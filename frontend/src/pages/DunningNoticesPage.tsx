@@ -714,7 +714,7 @@ export function DunningNoticesPage() {
         </div>
       )}
 
-      {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0">
+      {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0 reminder-list">
         {loading || listError || !notices.length ? (
           <ListState loading={loading} error={listError}
             retry={reload} empty="Keine Mahnungen vorhanden." flush />

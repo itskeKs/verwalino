@@ -12,3 +12,6 @@
 @media (max-width: 1023px) {
   .dunning-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+/* The reminder list has nine columns, eight of them fixed (dates, amounts, level, status, action): from 1024 px its one name column
+   holds a word of 90 px, so the row with a long word still fits the card. */
+@media (min-width: 1024px) { .reminder-list.card .cell-name { max-width: 6rem; } }

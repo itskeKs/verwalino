@@ -20,3 +20,6 @@
 .bank-review .today-queue[hidden] { display: none; }
 .bank-review .today-dossier .bank-transaction-context { display: grid; gap: 8px; }
 .bank-split-dialog .dialog-body > form { grid-template-columns: minmax(0, 1fr); }
+/* The list of transactions shares the main area with nothing, yet its table has two name columns beside a date, an amount, a status
+   and a choice: from 1024 px a counterparty or a purpose holds a word of 105 px, so the row with a long word in both fits. */
+@media (min-width: 1024px) { .bank-review .today-queue .cell-name { max-width: 7rem; } }

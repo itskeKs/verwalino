@@ -56,6 +56,7 @@ import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { SepaExport } from "../components/SepaExport";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
+import "./PaymentsPage.css";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -628,7 +629,7 @@ export function PaymentsPage() {
         </div>
       )}
 
-      <div className="card grid gap-4 [&>*]:!my-0">
+      <div className="card grid gap-4 [&>*]:!my-0 payment-list">
         {error ? (
           <ListState loading={false} error={error} retry={reload} empty={null} />
         ) : loading || loaded?.key !== queryKey ? (
