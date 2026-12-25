@@ -75,6 +75,7 @@ export function AssetReportDetailPage() {
   // The draft that a refused finalization names (#1117); shown only while its refusal text is the one on the page.
   const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [generation, setGeneration] = useState(0);
   const pageGeneration = useRef(0);
 
   const isDraft = run?.status === "draft";
@@ -98,7 +99,7 @@ export function AssetReportDetailPage() {
       .catch((err) => { if (active) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; pageGeneration.current += 1; };
-  }, [runId]);
+  }, [runId, generation]);
 
   function propName(id: string): string {
     return properties.find((p) => p.id === id)?.name ?? "—";
@@ -173,8 +174,9 @@ export function AssetReportDetailPage() {
     );
   }
 
-  if (loading) return <ListState loading error={null} empty={null} />;
-  if (!run) return <ListState loading={false} error={error ?? "Vermögensbericht nicht gefunden."} empty={null} />;
+  const reload = () => setGeneration(value => value + 1);
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!run) return <ListState loading={false} error={error ?? "Vermögensbericht nicht gefunden."} retry={reload} empty={null} />;
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
@@ -233,7 +235,7 @@ export function AssetReportDetailPage() {
             Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Der Anfangsbestand kann im ersten Rücklagenjahr mit Begründung importiert werden. Bitte prüfen Sie alle Kontostände zum Stichtag.
             Forderungen/Verbindlichkeiten sind manuelle Verwalter-Angaben (kein Buchungssaldo).
           </p>
-          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
+          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen …' : `${formatMoney(centsFromDecimal(currentOpening))}.`} Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklage Anfangsbestand
               <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />

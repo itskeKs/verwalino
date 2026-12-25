@@ -408,7 +408,7 @@ export function EconomicPlanDetailPage() {
                   <tr key={l.id}>
                     <td>
                       <div>{ownerName(l.owner_profile_id)}</div>
-                      <div className="break-words text-sm text-muted-foreground">{unitLabel(l.unit_id)}</div>
+                      <div className="text-sm text-muted-foreground">{unitLabel(l.unit_id)}</div>
                     </td>
                     <td>
                       {l.distribution_base_share != null && l.distribution_base_total != null ? formatMeaFraction(l.distribution_base_share, l.distribution_base_total) : "—"}

@@ -256,8 +256,8 @@ export default function SpecialLeviesPage() {
     {readScope && readValid && !listError && rows.map(row => <section className="card grid gap-4 [&>*]:!my-0" key={row.id} id={`sonderumlage-${row.id}`}>
       <h2>Sonderumlage · {formatMoney(centsFromDecimal(row.amount))}</h2><p>Fällig am {formatDate(row.due_date)}</p>
       {resolutionLink(row)}
-      <DataTable><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th>Anteil</th></tr></thead>
-        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{formatMeaNumber(item.mea)}</td><td>{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
+      <DataTable><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th className="numeric">Anteil</th></tr></thead>
+        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{formatMeaNumber(item.mea)}</td><td className="numeric">{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
       </DataTable>
     </section>)}
   </div>;

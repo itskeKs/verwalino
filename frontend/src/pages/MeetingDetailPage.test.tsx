@@ -161,3 +161,15 @@ it.each([
   expect(number.parentElement!.parentElement).toHaveClass("grid");
   expect(number.parentElement!.parentElement!.children[1]).toHaveTextContent("Beschreibung");
 });
+
+it("puts the MEA toggle of the resolution form in a group of its own, so the buttons of the card fill the row together on a phone", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda") || url.endsWith("/resolutions")) return json([]);
+    return json(meeting);
+  }));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss (ohne TOP)" }));
+  const toggle = await screen.findByRole("button", { name: "MEA-Stimmen anzeigen (optional)" });
+  expect(toggle.parentElement).toHaveClass("actions");
+});

@@ -171,7 +171,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           ['Endbestand', ledger.closing_balance]] as const).map(([label, value]) =>
           <div className="grid gap-1.5 [&>*]:!my-0" key={label}><dt className={keyTerm}>{label}</dt><dd className={keyValue}>{value === null ? 'Historisch nicht erfasst' : formatMoney(centsFromDecimal(value))}</dd></div>)}
       </dl>
-      {ledger.entries.length > 0 && <DataTable><thead><tr><th>Datum</th><th>Art / Beleg</th><th>Betrag</th></tr></thead>
+      {ledger.entries.length > 0 && <DataTable><thead><tr><th>Datum</th><th>Art / Beleg</th><th className="numeric">Betrag</th></tr></thead>
           <tbody>{ledger.entries.map((entry, index) => {
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
@@ -193,7 +193,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
                 }}>Korrektur zurücknehmen</button>}</div>}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
-            </td><td>{formatMoney(centsFromDecimal(entry.amount))}</td>
+            </td><td className="numeric">{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></DataTable>}
       {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));

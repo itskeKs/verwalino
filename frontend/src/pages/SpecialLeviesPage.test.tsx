@@ -1,7 +1,7 @@
 import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import SpecialLeviesPage from "./SpecialLeviesPage";
@@ -68,6 +68,15 @@ it("creates an exact decimal payload and displays only frozen server shares with
   expect(screen.getByText("Wohnung 3")).toBeVisible();
   expect(screen.getAllByText("300")).toHaveLength(2);
   expect(screen.getByText("400")).toBeVisible();
+});
+it("sets the shares of a levy in numeric cells under numeric headings, so an amount never splits across lines", async () => {
+  show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  await screen.findByText("Ada Besitzer 1");
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Anteil" })).toHaveClass("numeric");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  for (const row of rows) expect(within(row).getAllByRole("cell")[3]).toHaveClass("numeric");
 });
 it.each(["READ_ONLY", "UNKNOWN"])("%s cannot save but can list in READ scope", async role => {
   auth.role = role; show(); await choose();

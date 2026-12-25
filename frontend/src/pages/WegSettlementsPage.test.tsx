@@ -91,7 +91,7 @@ it("keeps the work-list row object-wide despite a saved unit selection", async (
     return [] as never;
   });
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
-  expect(await screen.findByRole("row", { name: /WEG Gartenstraße -2.400,00 € Beschlossen am 20.04.2027/ })).toBeVisible();
+  expect(await screen.findByRole("row", { name: /WEG Gartenstraße Guthaben 2.400,00 € Beschlossen am 20.04.2027/ })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "Einheit" })).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Eigentümer" })).toBeNull();
   expect(get.mock.calls.some(([path]) => path === "/api/owner-profiles" || path === "/api/persons")).toBe(false);

@@ -194,7 +194,7 @@ export function EconomicPlansPage() {
           <ListState flush loading={false} error={null} empty={plans.length === 0 ? "Keine Wirtschaftspläne vorhanden." : null} />
           {plans.length > 0 && <DataTable wide>
             <thead>
-              <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
+              <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th className="numeric">Rücklage</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {plans.map((p) => (

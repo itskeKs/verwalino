@@ -109,13 +109,13 @@ it("shows the German spelling of a stored owner-cost note and keeps the payment 
   expect(await screen.findByText("nicht umlagefähig (Eigentümerkosten) · Zahlung 100,00 € von 200,00 €")).toBeVisible();
 });
 
-it.each([["600.00", "weg-amount--owed"], ["-600.00", "weg-amount--credit"], ["0.00", null]])(
-  "gives the Abrechnungsspitze of %s the cue of its sign in the statement table", async (amount, tone) => {
+it.each([["600.00", "Nachzahlung 600,00 €", "weg-amount--owed"], ["-600.00", "Guthaben 600,00 €", "weg-amount--credit"], ["0.00", "0,00 €", null]])(
+  "gives the Abrechnungsspitze of %s the cue of its sign in the statement table, with its word and no minus", async (amount, shown, tone) => {
     install([{ ...draft(), lines: [frozenLine("seller", seller, "100.00"), { ...frozenLine("spitze", seller, amount), line_type: "ABRECHNUNGSSPITZE", label: "Abrechnungsspitze", note: null }] }]);
     show();
     const row = (await screen.findByRole("cell", { name: "Abrechnungsspitze" })).closest("tr")!;
     const figure = row.querySelector('td[data-label="Betrag"] > span')!;
-    expect(figure).toHaveTextContent(/^-?600,00 €$|^0,00 €$/);
+    expect(figure).toHaveTextContent(new RegExp(`^${shown}$`));
     if (tone) expect(figure).toHaveClass(tone);
     else expect(figure).not.toHaveAttribute("class");
     // A cost line carries no sign cue, and the cue is a class of the design tokens, not a colour of the page.
@@ -133,7 +133,7 @@ it("shows the frozen Hausgeld balance separately from the Spitze, which is provi
   // Every engine: no „beschlossen“ without a link (#900).
   expect(await screen.findByText("Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)")).toBeVisible();
   for (const text of ["Hausgeld-Soll laut Wirtschaftsplan", "Hausgeld gezahlt", "Rückstand / Guthaben aus Hausgeld", "Zahlbetrag",
-    "-800,00 €", "7.200,00 €", "6.600,00 €", "600,00 €", "-200,00 €", "Guthaben zugunsten des Eigentümers"]) {
+    "Guthaben 800,00 €", "7.200,00 €", "6.600,00 €", "Rückstand 600,00 €", "Guthaben 200,00 €", "Guthaben zugunsten des Eigentümers"]) {
     expect(screen.getByText(text)).toBeVisible();
   }
   expect(screen.getByText(/Einheit 1: 01.01.2026 bis 30.06.2026/)).toBeVisible();
@@ -188,7 +188,7 @@ it("shows the Spitze of a unit apart from the Hausgeld block, to the owner on th
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
   for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "1.500,00 €"]]) {
+      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "1.500,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
   // A sole owner's share is the whole Spitze, so there is no second row for it; no reserve and no levy, no row.
@@ -208,7 +208,7 @@ it("shows a co-owner's share, the planned reserve and the levy of the unit only 
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   for (const [label, value] of [["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", "2.400,00 €"],
-      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "900,00 €"],
+      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "900,00 €"],
       ["Ihr Anteil an der Abrechnungsspitze (vorläufig)", "450,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
@@ -373,23 +373,23 @@ it.each([[undefined], [[]]])('names no late payment where the statement has none
 // The late refund of #1260: a negative amount is a refund, in the same paragraph and the same list as the late credits; the minus sign is U+2212.
 it.each([
   [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-12-20', closed: { start: '2026-01-01', end: '2026-12-31' }, amount: '-100.00' }],
-    ['Hausgeld, Rückzahlung vom 20.12.2026 (Abrechnung 01.01.2026 bis 31.12.2026 bereits abgeschlossen): \u2212100,00 €']],
+    ['Hausgeld, Rückzahlung vom 20.12.2026 (Abrechnung 01.01.2026 bis 31.12.2026 bereits abgeschlossen): 100,00 €']],
   [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '600.00' },
     { payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-50.00' },
     { payment_type: 'RUECKLAGENANTEIL', value_date: '2025-12-05', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-1000.00' },
     { payment_type: 'SONDERZAHLUNG', value_date: '2025-11-15', closed: null, amount: '-1250.50' }],
     ['Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €',
-      'Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u221250,00 €',
-      'Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u22121.000,00 €',
-      'Sonderumlage, Rückzahlung vom 15.11.2025: \u22121.250,50 €']],
-])('names a refund booked after its year was finalized as a negative line beside the late credits: %#  (#1260)', async (lateBookings, lines) => {
+      'Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 50,00 €',
+      'Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 1.000,00 €',
+      'Sonderumlage, Rückzahlung vom 15.11.2025: 1.250,50 €']],
+])('names a refund booked after its year was finalized beside the late credits, with its word and an unsigned amount: %#  (#1260)', async (lateBookings, lines) => {
   install([lateBookingStatement(lateBookings as WegOwnerLateBooking[])]);
   show();
   const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
   expect(section).toHaveTextContent(LATE_SENTENCE);
   expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
   expect(within(section).getAllByRole('list')).toHaveLength(1);
-  expect(section.textContent).not.toMatch(/: -\d/);          // never the hyphen of formatMoney: the decided text has the minus sign
+  expect(section.textContent).not.toMatch(/: [-\u2212]\d/);     // an amount with a direction carries its word, never a minus (#1401)
   expect(section.textContent).not.toContain('Zurückgenommene Rückzahlungen');
 });
 
@@ -445,6 +445,21 @@ it('shows the current opening beside the corrected balance input and reason', as
   expect(screen.getByLabelText('Rücklagen-Anfangsbestand')).toHaveValue('5500.00');
   expect(screen.getByLabelText('Begründung der Rücklagenwerte')).toBeInTheDocument();
 });
+it('puts the lone button that takes the paid advances over in an actions row, so it fills the row on a phone like its neighbours', async () => {
+  install(); show();
+  expect((await screen.findByRole('button', { name: 'Aus Zahlenstand übernehmen' })).parentElement).toHaveClass('actions');
+});
+
+it('names the pending opening balance with the shared loading text and no second full stop', async () => {
+  const fetchMock = install();
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/reserve-ledger') ? new Promise<Response>(() => {}) : original(url, init));
+  show();
+  const sentence = await screen.findByText(/Aktueller Anfangsbestand:/);
+  expect(sentence).toHaveTextContent('Aktueller Anfangsbestand: Wird geladen … Geben Sie bei einer Berichtigung');
+  expect(sentence.textContent).not.toMatch(/\.\./);
+});
+
 const paymentLabel = (name: string) => `Tatsächlich gezahltes Hausgeld · ${name}`;
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); meetingRecords = noMeetings(); sessionStorage.clear(); auth.session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }; });
 
@@ -752,7 +767,7 @@ it('shows the special levy as its own Soll and gezahlt rows and keeps the Zahlbe
     'Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)0,00 €', 'Hausgeld-Soll laut Wirtschaftsplan4.200,00 €',
     'Hausgeld gezahlt4.200,00 €', 'Rückstand / Guthaben aus Hausgeld0,00 €',
     'Sonderumlage-Soll3.000,00 €', 'Sonderumlage gezahlt1.000,00 €',
-    'Rückstand / Guthaben aus Sonderumlage2.000,00 €', 'Zahlbetrag2.000,00 €']);
+    'Rückstand / Guthaben aus SonderumlageRückstand 2.000,00 €', 'ZahlbetragZahlung 2.000,00 €']);
   expect(within(section).getByText(/Sonderumlage: Soll aus den beschlossenen Sonderumlagen/)).toBeVisible();
 });
 
@@ -794,7 +809,7 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   expect(section).toHaveTextContent("Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.");
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
   await waitFor(() => expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true })).toHaveLength(2));
   // Only the accepted resolution is offered, with the day of its meeting and its TOP.
@@ -807,7 +822,7 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   const put = fetchMock.mock.calls.filter(([url, init]) => url === `/api/weg-settlements/${runId}/resolution` && init?.method === "PUT");
   expect(put.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ resolution_id: "accepted" }]);
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
-  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss").parentElement).toHaveTextContent("1.500,00 €");
+  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)").parentElement).toHaveTextContent("1.500,00 €");
   const owner = screen.getByLabelText("Hausgeld-Abgleich · Berta Neu");
   expect(within(owner).getByText("Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Berta Neu · alle Einheiten").parentElement).toHaveTextContent("1.500,00 €");
   expect(owner).toHaveTextContent("und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG).");
@@ -853,7 +868,7 @@ it("names the Beschluss-Sammlung date of a resolution in the choice and shows a 
   fireEvent.click(within(section).getByRole("button", { name: "Beschluss zuordnen" }));
   expect(await screen.findByText(/Der Beschlussbezug ist bereits festgeschrieben\./)).toBeVisible();
   expect(screen.getByRole("alert").parentElement).toHaveFocus();
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
 });
 
 it("names the day of the linked resolution in the label of a statement of an earlier engine (#900)", async () => {
@@ -914,7 +929,7 @@ it("shows the unit's Spitze to the owner on the day of the resolution, who has n
   expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 20.04.2027");
   for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss", "1.500,00 €"]]) {
+      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)", "1.500,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
 
@@ -1100,8 +1115,8 @@ it("selects Anna's unit, shows the six saved amounts and returns focus from evid
   const balance = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
   for (const [region, label, amount] of [
     [unit, "Kosten der Einheit (Ist)", "6.400,00 €"], [unit, "abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
-    [unit, "Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt · Anna Alt · alle Einheiten", "6.600,00 €"],
-    [balance, "Rückstand aus Hausgeld des Eigentümers · Anna Alt · alle Einheiten", "600,00 €"], [balance, "Zahlbetrag des Eigentümers (Guthaben) · Anna Alt · alle Einheiten", "-200,00 €"],
+    [unit, "Abrechnungsspitze der Einheit (vorläufig)", "Guthaben 800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt · Anna Alt · alle Einheiten", "6.600,00 €"],
+    [balance, "Saldo aus Hausgeld des Eigentümers · Anna Alt · alle Einheiten", "Rückstand 600,00 €"], [balance, "Zahlbetrag des Eigentümers · Anna Alt · alle Einheiten", "Guthaben 200,00 €"],
   ] as const) expect(within(region).getByText(label).parentElement).toHaveTextContent(amount);
   const evidence = screen.getByRole("button", { name: "Kostenaufstellung ansehen" });
   fireEvent.click(evidence);
@@ -1221,16 +1236,16 @@ it("labels every owner row as owner-wide when switching among three units", asyn
   expect(rows(unit)).toEqual([
     ["Kosten der Einheit (Ist)", "6.400,00 €"],
     ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
-    ["Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"],
+    ["Abrechnungsspitze der Einheit (vorläufig)", "Guthaben 800,00 €"],
   ]);
   expect(rows(balance)).toEqual([
-    ["Abrechnungsspitze erhalten (vorläufig)", "-2.400,00 €"],
+    ["Abrechnungsspitze erhalten (vorläufig)", "Guthaben 2.400,00 €"],
     ["Hausgeld-Soll des Eigentümers laut Wirtschaftsplan", "21.600,00 €"],
     ["Hausgeld des Eigentümers gezahlt", "19.800,00 €"],
-    ["Rückstand aus Hausgeld des Eigentümers", "1.800,00 €"],
+    ["Saldo aus Hausgeld des Eigentümers", "Rückstand 1.800,00 €"],
     ["Sonderumlage-Soll", "100,00 €"], ["Sonderumlage gezahlt", "100,00 €"],
     ["Rückstand / Guthaben aus Sonderumlage", "0,00 €"],
-    ["Zahlbetrag des Eigentümers (Guthaben)", "-600,00 €"],
+    ["Zahlbetrag des Eigentümers", "Guthaben 600,00 €"],
   ].map(([label, amount]) => [label + " · Anna Alt · alle Einheiten", amount]));
   const labels = [...rows(unit), ...rows(balance)].map(([label]) => label);
   expect(new Set(labels).size).toBe(labels.length);

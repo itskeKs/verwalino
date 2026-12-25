@@ -187,9 +187,11 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
 
   return (
     <div className="card grid gap-4 [&>*]:!my-0">
-      <button type="button" className="btn btn--primary" aria-expanded={open} aria-controls="hausgeld-booking" onClick={() => setOpen(value => !value)}>
-        {open ? "Hausgeld-Buchung schließen" : "Hausgeld buchen"}
-      </button>
+      <div className="actions">
+        <button type="button" className="btn btn--primary" aria-expanded={open} aria-controls="hausgeld-booking" onClick={() => setOpen(value => !value)}>
+          {open ? "Hausgeld-Buchung schließen" : "Hausgeld buchen"}
+        </button>
+      </div>
       {open && (
         <div id="hausgeld-booking" className="grid gap-4 [&>*]:!my-0">
           <h2>Hausgeld buchen</h2>
@@ -237,11 +239,11 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                 </p>
               )}
               {openRows.length > 0 && (
-                <p>
+                <div className="actions">
                   <button type="button" className="btn btn--small" onClick={() => selectAllOpen(!allSelected)}>
                     {allSelected ? "Auswahl aufheben" : "Alle offenen Monate auswählen"}
                   </button>
-                </p>
+                </div>
               )}
               {payerRows.length > 0 && (
                 <DataTable>
@@ -257,7 +259,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                         if (!entry) return null;
                         return (
                           <tr key={key}>
-                            <td>
+                            <td data-label="">
                               <label className="choice-cell"><input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft || unknown}
                                 onChange={e => update(key, { selected: e.target.checked })} /></label>
                             </td>

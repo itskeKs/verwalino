@@ -46,6 +46,7 @@ import { costPaymentBlockers, type CostPaymentChoice } from "../lib/costPayments
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { directedAmount } from "../lib/directedAmount";
 
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 const eur = (value: string) => formatMoney(centsFromDecimal(value));
@@ -68,25 +69,27 @@ function spitzeStatus(resolvedOn: string | null | undefined): string {
   return resolvedOn ? `beschlossen am ${formatDate(resolvedOn)}` : "vorläufig";
 }
 
+/** The rows of an owner's Hausgeld-Abgleich as label and shown amount: a balance, the Abrechnungsspitze and the Zahlbetrag have a
+ * direction and read as word and unsigned amount (#1401), the Soll and gezahlt figures are plain amounts. */
 function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined, selected: boolean): [string, string][] {
   const levy: [string, string][] = o.levy_soll != null && o.levy_paid != null && o.levy_balance != null
-    ? [["Sonderumlage-Soll", o.levy_soll], ["Sonderumlage gezahlt", o.levy_paid], ["Rückstand / Guthaben aus Sonderumlage", o.levy_balance]]
+    ? [["Sonderumlage-Soll", eur(o.levy_soll)], ["Sonderumlage gezahlt", eur(o.levy_paid)], ["Rückstand / Guthaben aus Sonderumlage", directedAmount(o.levy_balance, "Rückstand")]]
     : [];
   // Per unit (#899) the Spitze of each unit has its own block; here only the sum the owner received, and only an owner who received one.
   const spitze: [string, string][] = o.units == null
-    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
-    : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
+    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, directedAmount(o.abrechnungsspitze)]]
+    : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, directedAmount(o.abrechnungsspitze)]] : [];
   // An owner of the day of the resolution who owned no unit in the statement period has no Hausgeld figure of it (#901).
   const hausgeld: [string, string][] = o.plan_soll != null && o.paid != null && o.account_balance != null
-    ? [[selected ? "Hausgeld-Soll des Eigentümers laut Wirtschaftsplan" : "Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
-      [selected ? "Hausgeld des Eigentümers gezahlt" : "Hausgeld gezahlt", o.paid],
-      [selected ? `${Number(o.account_balance) > 0 ? "Rückstand" : Number(o.account_balance) < 0 ? "Guthaben" : "Saldo"} aus Hausgeld des Eigentümers` : "Rückstand / Guthaben aus Hausgeld", o.account_balance]]
+    ? [[selected ? "Hausgeld-Soll des Eigentümers laut Wirtschaftsplan" : "Hausgeld-Soll laut Wirtschaftsplan", eur(o.plan_soll)],
+      [selected ? "Hausgeld des Eigentümers gezahlt" : "Hausgeld gezahlt", eur(o.paid)],
+      [selected ? "Saldo aus Hausgeld des Eigentümers" : "Rückstand / Guthaben aus Hausgeld", directedAmount(o.account_balance, "Rückstand")]]
     : [];
   return [
     ...spitze,
     ...hausgeld,
     ...levy,
-    [selected ? `Zahlbetrag des Eigentümers (${Number(o.payment_amount) < 0 ? "Guthaben" : Number(o.payment_amount) > 0 ? "Zahlung" : "ausgeglichen"})` : "Zahlbetrag", o.payment_amount],
+    [selected ? "Zahlbetrag des Eigentümers" : "Zahlbetrag", directedAmount(o.payment_amount, "Zahlung")],
   ];
 }
 
@@ -130,10 +133,10 @@ function RefundTakeBacks({ refunds }: { refunds: WegOwnerRefundTakeBack[] }) {
   );
 }
 
-/** A late refund shows its magnitude with the minus sign of the decided text (U+2212), not the hyphen of `formatMoney`. */
+/** A late refund has a direction, and its line names it („Rückzahlung vom …“): the amount is unsigned (#1401). */
 const lateAmount = (amount: string) => {
   const cents = centsFromDecimal(amount);
-  return cents < 0n ? `\u2212${formatMoney(-cents)}` : formatMoney(cents);
+  return formatMoney(cents < 0n ? -cents : cents);
 };
 
 /** The payments this statement counts for a year that was already closed, each with the statement that closed it (#1122). The amount is
@@ -153,18 +156,17 @@ function LateBookings({ lateBookings }: { lateBookings: WegOwnerLateBooking[] })
 
 /** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
 function UnitSpitzeBlock({ unit, resolvedOn }: { unit: WegOwnerUnitSpitze; resolvedOn: string | null | undefined }) {
-  const rows: [string, string][] = [["Kosten der Einheit (Ist)", unit.cost_total]];
-  if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", unit.plan_reserve_soll]);
-  rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", unit.plan_advance]);
-  if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", unit.levy_soll]);
-  const direction = ` · ${Number(unit.abrechnungsspitze) < 0 ? "Guthaben" : Number(unit.abrechnungsspitze) > 0 ? "Nachschuss" : "ausgeglichen"}`;
-  rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})${direction}`, unit.abrechnungsspitze]);
-  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, unit.amount]);
+  const rows: [string, string][] = [["Kosten der Einheit (Ist)", eur(unit.cost_total)]];
+  if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", eur(unit.plan_reserve_soll)]);
+  rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", eur(unit.plan_advance)]);
+  if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", eur(unit.levy_soll)]);
+  rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})`, directedAmount(unit.abrechnungsspitze)]);
+  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, directedAmount(unit.amount)]);
   return (
     <section className="weg-owner-balance" aria-label={`Abrechnungsspitze Einheit ${unit.unit_number}`}>
       <h4>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
       <dl>
-        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{eur(value)}</dd></div>)}
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
     </section>
   );
@@ -566,7 +568,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                 {o.units == null && <p>Kostenanteil (Ist){ownerScope}: {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o, run.resolution_date, !!selected).map(([label, value]) => <div key={label}>
-                    <dt>{label}{ownerScope}</dt><dd>{eur(value)}</dd>
+                    <dt>{label}{ownerScope}</dt><dd>{value}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
@@ -626,7 +628,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                         <td data-label="Schlüssel">{distributionLabel(l.distribution_key)}</td>
                         <td data-label="Gesamt" className="numeric">{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
                         <td data-label="Betrag" className="numeric">
-                          <span className={isSpitze ? spitzeTone(l.amount) : undefined}>{formatMoney(centsFromDecimal(l.amount))}</span>
+                          <span className={isSpitze ? spitzeTone(l.amount) : undefined}>{isSpitze ? directedAmount(l.amount) : formatMoney(centsFromDecimal(l.amount))}</span>
                         </td>
                       </tr>
                     );
@@ -653,7 +655,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           <dt className={keyTerm}>Objekt</dt><dd className={keyValue}><Link to={`/objekte/${run.property_id}`} className="link">{context.property}</Link></dd>
           <dt className={keyTerm}>Zeitraum</dt><dd className={keyValue}>{context.period}</dd>
           {run.total_cost != null && <><dt className={keyTerm}>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.total_cost)}</dd></>}
-          {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.balance)}</dd></>}
+          {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{directedAmount(run.balance)}</dd></>}
           <dt className={keyTerm}>Engine-Version</dt><dd className={keyValue}><code>{run.engine_version}</code></dd>
           {run.finalized_at && <><dt className={keyTerm}>Finalisiert am</dt><dd className={keyValue}>{formatDateTime(run.finalized_at)}</dd></>}
         </dl>
@@ -673,12 +675,12 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
             </label>)}
           </div>}
-          <div>
+          <div className="actions">
             <button className="btn" onClick={handleTakePaidAdvances} disabled={busy}>
               Aus Zahlenstand übernehmen
             </button>
           </div>
-          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
+          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen …' : `${formatMoney(centsFromDecimal(currentOpening))}.`} Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklagen-Anfangsbestand
               <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />

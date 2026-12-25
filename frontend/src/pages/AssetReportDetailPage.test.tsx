@@ -59,6 +59,34 @@ it.each([
   expect(within(within(table).getByRole('row', { name: /^Bankkonto/ })).getAllByRole('cell')[1]).toHaveTextContent(expected);
 });
 
+it('names the pending opening balance with the shared loading text and no second full stop', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/reserve-ledger') ? new Promise<Response>(() => {}) : json(
+    url === '/api/properties' || url.includes('/bank-accounts') ? []
+    : { id: 'run-1', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null })));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const sentence = await screen.findByText(/Aktueller Anfangsbestand:/);
+  expect(sentence).toHaveTextContent('Aktueller Anfangsbestand: Wird geladen … Geben Sie bei einer Berichtigung');
+  expect(sentence.textContent).not.toMatch(/\.\./);
+});
+
+it('offers to load a report again when it could not be loaded', async () => {
+  let failing = true;
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/run-1')) requests.push(url);
+    if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' });
+    return failing ? json({ detail: 'Abruf fehlgeschlagen.' }, 503) : json({ id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [] });
+  }));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const retry = await screen.findByRole('button', { name: 'Erneut laden' });
+  expect(requests).toHaveLength(1);
+  failing = false;
+  fireEvent.click(retry);
+  expect(await screen.findByRole('link', { name: /Alle Vermögensberichte/ })).toBeInTheDocument();
+  expect(requests).toHaveLength(2);
+});
+
 it('keeps delete and ledger identities distinct without React console errors', async () => {
   const errors = vi.spyOn(console, 'error');
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(

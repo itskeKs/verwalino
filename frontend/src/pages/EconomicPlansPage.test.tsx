@@ -246,3 +246,18 @@ it.each([
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
   } finally { get.mockRestore(); }
 });
+
+it("right-aligns the Rücklage heading with its amounts", async () => {
+  const plan = { id: "plan-1", organization_id: "org-a", property_id: "property-weg", management_mandate_id: null, plan_year: 2026, period_start: "2026-01-01", period_end: "2026-12-31",
+    monthly_due_day: 1, reserve_contribution_total: "3000.00", status: "DRAFT", snapshot_sha256: null, engine_version: "m4.0.0", finalized_at: null, finalized_by: null, superseded_by_id: null, lines: [] };
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans") return [plan] as never;
+    if (path === "/api/properties") return [] as never;
+    if (path.startsWith("/api/accounting-scopes/page?")) return { items: [], next_cursor: null } as never;
+    throw new Error(`Unexpected GET ${path}`);
+  });
+  renderPage();
+  const amount = await screen.findByRole("cell", { name: "3.000,00 €" });
+  expect(amount).toHaveClass("numeric");
+  expect(screen.getByRole("columnheader", { name: "Rücklage" })).toHaveClass("numeric");
+});

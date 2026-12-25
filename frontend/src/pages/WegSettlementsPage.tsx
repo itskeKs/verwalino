@@ -13,7 +13,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listWegRuns, listProperties, listEconomicPlans, createWegRun } from "../api/endpoints";
 import type { WegRun, WegRunCreate, Property, EconomicPlan, LoginResponse } from "../api/types";
-import { centsFromDecimal, formatMoney } from "../lib/format";
+import { directedAmount } from "../lib/directedAmount";
 
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
@@ -150,7 +150,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
                   <td data-label="Objekt"><span className="cell-name">{context.property}</span></td>
-                  <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
+                  <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? directedAmount(r.balance) : "—"}</td>
                   <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>

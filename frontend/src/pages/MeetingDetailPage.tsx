@@ -1014,7 +1014,7 @@ export function MeetingDetailPage() {
             </label>
 
             {/* MEA toggle */}
-            <div className="form-full-width">
+            <div className="actions form-full-width">
               <button
                 type="button"
                 className="btn btn--small"

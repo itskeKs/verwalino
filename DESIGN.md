@@ -2164,13 +2164,17 @@ its labels above amounts at phone width. The complete snapshot SHA-256 wraps too
 The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
 „← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
 A stacked cell whose last line is a link (`td:has(a:not(.btn):last-child)`, in `ui/table.css` for
-every table and for `wide` ones; the link may sit in a line of its own, as in the reserve ledger) keeps 12 px below it instead of 6: the link's 44 px target (its
-`::after`, 12 px above and below the link) then stays inside the cell and the row grows by 6 px.
+every table and for `wide` ones; the link may sit in a line of its own, as in the reserve ledger) keeps 12 px of padding below it instead of 6: the link's 44 px target (its
+`::after`, 12 px above and below the link) then stays inside the cell. A −6 px margin below the cell takes back
+the difference, so the next cell or row starts as far below the link as below any other line (34 px between two
+single-line stacked rows, whether or not the first one ends in a link); `table.test.ts` keeps padding and margin in step.
 The `bounds` check measures every stacked cell (`td[data-label], td[data-header]`); the
 „Versand-PDF öffnen“ link in the dispatch history of a meeting is its case at 360 px, and the
 design scenario seeds one mail attempt for it. A stacked cell that holds a choice (`.choice-cell`, the months
-of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it. The reserve ledger takes
-the labels of its cells from the table header.
+of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it, and shows no caption: its
+cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
+its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
+reserve ledger takes the labels of its cells from the table header.
 The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
 Cent gerundet“), never as the code `HALF_UP`.
 
@@ -2210,14 +2214,19 @@ statement that is not yet calculated names its next step the same way. At 360 px
 category, amount and „×“ share one width, and so do an asset report item's label,
 amount and „×“. A TOP number and its title are one inline heading that wraps inside
 the card. The Abrechnungsspitze amount is red when the owner owes it and green when
-it is a credit (`weg-amount--owed`, `weg-amount--credit`).
+it is a credit (`weg-amount--owed`, `weg-amount--credit`); it reads „Nachzahlung 600,00 €“ or
+„Guthaben 600,00 €“.
 
 A page that waits for its context (the master data of the levy page, the permission of the
 dispatch panel, the receipts of the coverage review) shows the shared loading line „Wird geladen …“
 (`ListState`), never a sentence of its own. Below 900 px the buttons of one card either all fill
-its row or none does: a lone button („+ Position“, „Datengrundlage speichern“) sits in an
-`.actions` row like its neighbours, and the `cardbuttons` check of the P5 design scenarios
-refuses a card that mixes the two.
+its row or none does: a lone button („+ Position“, „Datengrundlage speichern“, „Aus Zahlenstand übernehmen“, „Hausgeld buchen“, „Alle offenen
+Monate auswählen“, „MEA-Stimmen anzeigen (optional)“) sits in an `.actions` row like its neighbours, and the `cardbuttons` check of the P5 design scenarios
+refuses a card that mixes the two. It measures the row a button can fill, the card's content box without its
+borders and padding; `test_design_foundation.py` carries a probe that fails on a mixed card. The sentence „Aktueller
+Anfangsbestand: …“ of the settlement and the asset report names a balance that is still loading with the same
+„Wird geladen …“ and goes on without a second full stop. The detail pages of the group (plan, WEG statement, asset
+report) show a failed read with „Erneut laden“.
 
 A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
 bestätigen“ and the confirmations of „Korrektur“) carries `choice-hang`: its 8 px of padding hang into the
@@ -2242,7 +2251,21 @@ gets. The tables of the meetings, the resolution register, the plans, the WEG st
 the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
 The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
 (property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the
-pages at 1280, 1024 and 360 px; `tablefit` refuses a table wider than its card.
+pages at 1280, 1024 and 360 px; `tablefit` refuses a table wider than its card. No cell of those tables carries
+`break-words`: it would override the wrapping the table inherits and keep a word without a space as the minimum
+width of its column. A second scenario opens the finalized plan of the WEG, whose owner table is not `wide` and sits
+side by side from 900 px, with 50-character unit numbers of the widest letter („WWW…“) at 900, 960, 1024 and 360 px: a label that keeps its word whole
+holds the table at about 900 px, a label that wraps anywhere at about 390 px.
+
+An amount in a table (a cell whose text is an amount, or an amount among its text) stays on one line, and a cell that
+holds nothing but amounts is `.numeric`: right-aligned from 900 px, with its heading, in every table that has a
+heading row (the Rücklage of the plan list, the shares of a special levy, the ledger entries, the position amounts of a statement or a report). A
+table without a heading row is a list of facts and keeps its values at the start. An amount with a direction shows
+the word and the unsigned amount („Guthaben 144,60 €“, „Nachzahlung 2.730,00 €“), lists included, never a minus
+sign (`directedAmount` in `lib/directedAmount.ts`); a neutral balance (a running balance, a column that sums both
+directions) keeps its sign. Such a cell is still right-aligned and on one line. The `amounts` check of the P5
+design scenarios refuses an amount that is split across lines, an amount cell or heading that is not aligned
+right and a minus sign beside „Guthaben“, „Nachzahlung“ or „Rückstand“.
 
 The statements of the owners of one run are tables of the same four columns. From 1024 px the key takes 22 %
 and each amount 16 % of the card (a `colgroup` of the table in `WegSettlementDetailPage.tsx`), so „Gesamt“ and
@@ -3805,13 +3828,12 @@ The button and heading „Rücklage des Objekts“ identify the reserve developm
 Its context shows „—“ for both „Einheit“ and „Eigentümer“ and it has no owner notice.
 
 The selected unit's „Abrechnungsspitze der Einheit (vorläufig)“ (or „beschlossen
-am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeglichen“. The
+am TT.MM.JJJJ“) shows „Nachzahlung“ or „Guthaben“ and the unsigned amount (#1401). The
 owner rows are „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld
-des Eigentümers gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben
-…“, „Saldo …“) and „Zahlbetrag des Eigentümers (Guthaben)“ (or „Zahlung“,
-„ausgeglichen“). As the only owner of Einheit 1 (the single-unit fixture of the browser
+des Eigentümers gezahlt“, „Saldo aus Hausgeld des Eigentümers“ („Rückstand 600,00 €“ or
+„Guthaben 600,00 €“) and „Zahlbetrag des Eigentümers“ („Zahlung“ or „Guthaben“). As the only owner of Einheit 1 (the single-unit fixture of the browser
 twin) Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 € unit costs,
-6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears and −200,00 €
+6.600,00 € paid, Guthaben 800,00 € provisional assessment, Rückstand 600,00 € and Guthaben 200,00 €
 resulting credit; the pictures below show her with two units. The units' cost calculations and the owner's
 payment result are separate, with no arithmetic in the browser. The prior
 all-owner labels and historical findings remain as documented below.
@@ -4354,9 +4376,9 @@ that is not finalized); only the naming is new, and no component, row or colour 
 section and need no horizontal scrolling at 360 px.
 
 1. A refund booked after its year was finalized is one more line of the list under „Nachträglich gebuchte Zahlungen“ (above), in the
-   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount negative, written with the minus sign „−“ (U+2212),
-   not the hyphen of the money format: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
-   −100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
+   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount unsigned, because the word carries the direction (#1401;
+   the PDF keeps „−100,00 EUR“): „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
+   100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
    what this statement counts of it. The paragraph above the lines is the one of the late credits, unchanged.
 2. A refund that a finalized year charged and that is reversed later is given back by the statement of the year of the Storno, which
    shows, after the credits taken back („Zurückgenommene Gutschriften“) and before „Nachträglich gebuchte Zahlungen“, its own paragraph

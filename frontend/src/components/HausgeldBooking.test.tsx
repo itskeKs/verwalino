@@ -55,6 +55,7 @@ async function openFor(unit: string, payer?: string) {
 }
 
 const SELECT_ALL = "Alle offenen Monate auswählen";
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 function selectAll() { fireEvent.click(screen.getByRole("button", { name: SELECT_ALL })); }
 const dataRows = () => screen.getAllByRole("row").slice(1);
 
@@ -83,6 +84,23 @@ it("preselects the only unit and the only owner of a unit", async () => {
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 12 offen"));
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue("Anna Berg"));
   await waitFor(() => expect(dataRows()).toHaveLength(12));
+});
+
+it("gives the selection cell of a month no caption when the rows stack, and the checkbox keeps its name", async () => {
+  mocks(); show(); await openFor("u1");
+  for (const [index, row] of dataRows().entries()) {
+    const box = within(row).getByRole("checkbox");
+    // The `Auswahl` heading stays for screen readers; an empty label keeps it from being copied above the checkbox.
+    expect(box.closest("td")).toHaveAttribute("data-label", "");
+    expect(box.closest("td")).not.toHaveAttribute("data-header");
+    expect(box).toHaveAccessibleName(`${MONTHS[index]} 2026 auswählen`);
+  }
+});
+
+it("puts the toggle and the select-all button in groups of their own, so the buttons of the card fill the row together on a phone", async () => {
+  mocks(); show(); await openFor("u1");
+  expect(screen.getByRole("button", { name: "Hausgeld-Buchung schließen" }).parentElement).toHaveClass("actions");
+  expect(screen.getByRole("button", { name: SELECT_ALL }).parentElement).toHaveClass("actions");
 });
 
 it("shows twelve months of a unit with its open amount and the due day as value date, none ticked", async () => {

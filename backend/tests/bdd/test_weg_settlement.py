@@ -405,7 +405,7 @@ def value_date_browser(browser_world, weg_balance):
             region = b.page.get_by_role('region', name=region_name, exact=True)
             # Clara's Zahlbetrag is the Spitze of unit 2 she receives (-533,33) plus her arrears (2.400,00) (#899).
             for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '2.400,00'), ('Hausgeld gezahlt', '0,00'),
-                                 ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '1.866,67')):
+                                 ('Rückstand / Guthaben aus Hausgeld', 'Rückstand 2.400,00'), ('Zahlbetrag', 'Zahlung 1.866,67')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
@@ -471,11 +471,13 @@ def balance_browser(browser_world, weg_balance):
             region = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg', exact=True)
             await expect(region).to_be_visible()
             for label, value in (
-                ('Abrechnungsspitze erhalten (vorläufig)', '-800,00'),
+                ('Abrechnungsspitze erhalten (vorläufig)', 'Guthaben 800,00'),
                 ('Hausgeld-Soll laut Wirtschaftsplan', '7.200,00'), ('Hausgeld gezahlt', '6.600,00'),
-                ('Rückstand / Guthaben aus Hausgeld', '600,00'), ('Zahlbetrag', '-200,00')):
+                ('Rückstand / Guthaben aus Hausgeld', 'Rückstand 600,00'), ('Zahlbetrag', 'Guthaben 200,00')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_contain_text(value)
+                shown = await row.locator('dd').inner_text()
+                assert '-' not in shown and '\u2212' not in shown  # a direction is a word, not a minus (#1401)
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
             await expect(region).to_contain_text('Guthaben zugunsten des Eigentümers')
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
@@ -583,10 +585,10 @@ def selected_unit_review(browser_world, weg_balance):
             for region, label, amount in (
                 (unit, 'Kosten der Einheit (Ist)', '6.400,00 €'),
                 (unit, 'abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '7.200,00 €'),
-                (unit, 'Abrechnungsspitze der Einheit (vorläufig) · Guthaben', '-800,00 €'),
+                (unit, 'Abrechnungsspitze der Einheit (vorläufig)', 'Guthaben 800,00 €'),
                 (owner, 'Hausgeld des Eigentümers gezahlt · Anna Berg · alle Einheiten', '6.600,00 €'),
-                (owner, 'Rückstand aus Hausgeld des Eigentümers · Anna Berg · alle Einheiten', '600,00 €'),
-                (owner, 'Zahlbetrag des Eigentümers (Guthaben) · Anna Berg · alle Einheiten', '-200,00 €'),
+                (owner, 'Saldo aus Hausgeld des Eigentümers · Anna Berg · alle Einheiten', 'Rückstand 600,00 €'),
+                (owner, 'Zahlbetrag des Eigentümers · Anna Berg · alle Einheiten', 'Guthaben 200,00 €'),
             ):
                 await expect(region.locator('dl > div').filter(has=page.get_by_text(label, exact=True))).to_contain_text(amount)
             evidence = page.get_by_role('button', name='Kostenaufstellung ansehen', exact=True)
@@ -926,15 +928,15 @@ def sold_unit_browser(browser_world, dated_soll):
             await expect(unit).to_contain_text('Einheit 1: Eigentümer am 31.12.2026')
             for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
                                  ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
-                                 ('Abrechnungsspitze der Einheit (vorläufig) · Nachschuss', '1.500,00')):
+                                 ('Abrechnungsspitze der Einheit (vorläufig)', 'Nachzahlung 1.500,00')):
                 row = unit.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
             await b.page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
             bernd = b.page.get_by_role('region', name='Hausgeld-Abgleich · Bernd Neu', exact=True)
-            for label, value in (('Abrechnungsspitze erhalten (vorläufig)', '1.500,00'),
+            for label, value in (('Abrechnungsspitze erhalten (vorläufig)', 'Nachzahlung 1.500,00'),
                                  ('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
-                                 ('Zahlbetrag', '1.500,00')):
+                                 ('Zahlbetrag', 'Zahlung 1.500,00')):
                 row = bernd.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
@@ -1121,11 +1123,11 @@ def recipients_on_the_page(browser_world, dated_soll):
             await expect(unit).to_contain_text('Einheit 1: Eigentümer am 20.04.2027')
             for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
                                  ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
-                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss', '1.500,00')):
+                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', 'Nachzahlung 1.500,00')):
                 await row_of(unit, label, value)
             await b.page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
-            await row_of(clara, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '1.500,00')
-            await row_of(clara, 'Zahlbetrag', '1.500,00')
+            await row_of(clara, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', 'Nachzahlung 1.500,00')
+            await row_of(clara, 'Zahlbetrag', 'Zahlung 1.500,00')
             await expect(clara).not_to_contain_text('Hausgeld gezahlt')
             for name in ('Bernd Neu', 'Anna Alt'):
                 # Their own blocks stay (Soll and booked Hausgeld 6.000,00 each), nothing of the Spitze.
@@ -2223,8 +2225,8 @@ def link_resolution_on_the_page(browser_world, weg_balance):
             await assert_statement_badge(b.page)
             await b.page.get_by_role('button', name='Einheit 1 · Anna Berg', exact=True).click()
             unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
-            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Guthaben', '-800,00'),
-                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Anna Berg · alle Einheiten', '-800,00')):
+            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', 'Guthaben 800,00'),
+                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Anna Berg · alle Einheiten', 'Guthaben 800,00')):
                 row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_contain_text(value)
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')

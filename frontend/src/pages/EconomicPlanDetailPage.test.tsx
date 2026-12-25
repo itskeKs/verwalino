@@ -205,6 +205,8 @@ it.each(["draft", "finalized"])("associates each unit with its own stored advanc
   }
   for (const [label, annual, monthly] of [["01 – Vorderhaus", "300,00 €", "25,00 €"], ["02 – Hinterhaus", "900,00 €", "75,00 €"]]) {
     const labelCell = await screen.findByText(`Einheit ${label}`, { exact: true });
+    // `break-words` would keep a unit number without a space as the column's minimum width and widen the table past its card.
+    expect(labelCell).not.toHaveClass("break-words");
     const row = within(labelCell.closest("tr")!);
     expect(row.getByText("Friedrich-Wilhelm Muster-Beispielhausen")).toBeInTheDocument();
     expect(row.getByText(annual, { exact: true })).toBeInTheDocument();
