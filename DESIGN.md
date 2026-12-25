@@ -2222,8 +2222,10 @@ dispatch panel, the receipts of the coverage review) shows the shared loading li
 (`ListState`), never a sentence of its own. Below 900 px the buttons of one card either all fill
 its row or none does: a lone button („+ Position“, „Datengrundlage speichern“, „Aus Zahlenstand übernehmen“, „Hausgeld buchen“, „Alle offenen
 Monate auswählen“, „MEA-Stimmen anzeigen (optional)“) sits in an `.actions` row like its neighbours, and the `cardbuttons` check of the P5 design scenarios
-refuses a card that mixes the two. It measures the row a button can fill, the card's content box without its
-borders and padding; `test_design_foundation.py` carries a probe that fails on a mixed card. The sentence „Aktueller
+refuses a card that mixes the two. A button is a `.btn`, a `button` of any other class or an element with `role=button`
+(the parts of a field and the close button of a notice are not). It measures the row a button can fill, the content box of
+the box that holds it (the card, or a padded child of the card) without its borders and padding; `test_design_foundation.py`
+carries a probe each that fails on a mixed card, on a padded child and on a button of another class. The sentence „Aktueller
 Anfangsbestand: …“ of the settlement and the asset report names a balance that is still loading with the same
 „Wird geladen …“ and goes on without a second full stop. The detail pages of the group (plan, WEG statement, asset
 report) show a failed read with „Erneut laden“.
@@ -2263,9 +2265,13 @@ heading row (the Rücklage of the plan list, the shares of a special levy, the l
 table without a heading row is a list of facts and keeps its values at the start. An amount with a direction shows
 the word and the unsigned amount („Guthaben 144,60 €“, „Nachzahlung 2.730,00 €“), lists included, never a minus
 sign (`directedAmount` in `lib/directedAmount.ts`); a neutral balance (a running balance, a column that sums both
-directions) keeps its sign. Such a cell is still right-aligned and on one line. The `amounts` check of the P5
+directions) keeps its sign. The neutral sum of the WEG pages is „Σ Abrechnungsspitze“ of the statement list and of the
+statement page: one owner owes 1.000,00 €, another is owed 1.300,00 €, the sum reads „-300,00 €“, never „Guthaben 300,00 €“.
+Such a cell is still right-aligned and on one line. The `amounts` check of the P5
 design scenarios refuses an amount that is split across lines, an amount cell or heading that is not aligned
-right and a minus sign beside „Guthaben“, „Nachzahlung“ or „Rückstand“.
+right and a minus sign beside „Guthaben“, „Nachzahlung“, „Rückstand“, „Zahlung“ or „Rückzahlung“, in a cell, a list item
+or a paragraph. A stacked cell that holds nothing shows no caption (the `captions` check): the third cell of a booked
+month of „Hausgeld buchen“ has an empty `data-label`.
 
 The statements of the owners of one run are tables of the same four columns. From 1024 px the key takes 22 %
 and each amount 16 % of the card (a `colgroup` of the table in `WegSettlementDetailPage.tsx`), so „Gesamt“ and

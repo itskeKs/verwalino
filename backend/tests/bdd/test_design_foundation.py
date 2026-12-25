@@ -70,14 +70,25 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     # A card's content box is narrower than the card by its padding and its borders: a button that fills it beside one that does not.
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button style="width:100%">Alle</button><button>Kurz</button></div></main>'),
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px"><button style="width:100%;display:block">Alle</button><button style="width:120px">Kurz</button></div></main>'),
+    # The buttons of a padded child of the card fill that child's content box, not the card's; a `button` of another class and an element with
+    # `role=button` count as buttons.
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div style="padding:20px"><button style="width:100%">Alle</button><button>Kurz</button></div></div></main>'),
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button class="link-button" style="width:100%">Alle</button><button>Kurz</button></div></main>'),
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div role="button" style="display:block">Alle</div><button>Kurz</button></div></main>'),
     ("amounts", '<main><table style="width:60px;table-layout:fixed"><tr><td style="overflow-wrap:anywhere">1.234,56 €</td></tr></table></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th>Anteil</th></tr></thead><tbody><tr><td>Müller</td><td>1.234,56 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:left">Anteil</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right">1.234,56 €</td></tr></tbody></table></main>'),
     # An amount with a direction is the word and the unsigned amount; a minus beside the word, or a direction cell at the start, fails.
     ("amounts", '<main><dl><div><dt>Zahlbetrag des Eigentümers (Guthaben)</dt><dd>-200,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th>Σ Abrechnungsspitze</th></tr></thead><tbody><tr><td>Müller</td><td>Guthaben 144,60 €</td></tr></tbody></table></main>'),
+    # A signed amount beside the words of a payment fails in a list item, a paragraph and a pair of term and value, not only in a cell.
+    ("amounts", '<main><ul><li>Hausgeld, Rückzahlung vom 01.01.2026: -100,00 €</li></ul></main>'),
+    ("amounts", '<main><p>Zahlung vom 01.01.2026: -100,00 €</p></main>'),
+    ("amounts", '<main><dl><div><dt>Zahlung</dt><dd>-200,00 €</dd></div></dl></main>'),
     # A stacked cell of a choice shows no caption: the checkbox names itself.
     ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    # A stacked cell with nothing in it shows no caption over nothing.
+    ("captions", '<style>td::before {content:"Betrag (EUR) und Wertstellung"}</style><main><table><tbody><tr><td></td></tr></tbody></table></main>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -154,6 +165,18 @@ async def accepts_rhythm(page, markup):
     ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
     ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    # The buttons of a padded child all fill it; a part of a field is no button of the card.
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div style="padding:20px"><button style="width:100%">Alle</button><button style="width:100%">Beide</button></div></div></main>'),
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div class="actions"><button style="width:100%">Alle</button></div><button class="ui-date-nav">Zurück</button></div></main>'),
+    # The words of a payment beside an unsigned amount, a sum that runs in both directions with its sign, a word that is no direction
+    # („Zahlungen“) and a sentence that wraps its amount.
+    ("amounts", '<main><ul><li>Hausgeld, Rückzahlung vom 01.01.2026: 100,00 €</li></ul></main>'),
+    ("amounts", '<main><dl><div><dt>Σ Abrechnungsspitze</dt><dd>-300,00 €</dd></div></dl></main>'),
+    ("amounts", '<main><p>Zahlungen des Jahres: -100,00 €</p></main>'),
+    ("amounts", '<main><p style="width:60px">Dachreparatur bis 5.000,00 € beschlossen</p></main>'),
+    # A stacked cell with content keeps its caption; one that holds nothing and is not shown has none to show.
+    ("captions", '<style>td::before {content:"Betrag"}</style><main><table><tbody><tr><td>Entwurf</td></tr></tbody></table></main>'),
+    ("captions", '<style>td::before {content:"Betrag"} td:empty {display:none}</style><main><table><tbody><tr><td></td><td>Entwurf</td></tr></tbody></table></main>'),
 ])
 def test_design_checks_accept_the_rule(browser_world, name, markup):
     browser_world.run(accepts(browser_world.page, name, markup))

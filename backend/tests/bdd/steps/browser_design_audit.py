@@ -143,28 +143,41 @@ AUDIT = r"""names => {
       }
     },
     cardbuttons() {
-      // Below 900 px the buttons of one card either all fill its row (an `.actions` group) or none does: never both.
+      // Below 900 px the buttons of one card either all fill their row (an `.actions` group) or none does: never both.
+      // A button is a `.btn`, a `button` of any other class, or an element with `role=button`; the parts of a field (the trigger of a
+      // select, the buttons of a calendar) and the close button of a notice are not.
       if (!mobile) return;
+      const part = '.ui-select-trigger, .ui-select-option, .ui-date-nav, .ui-date-day, .ui-date-icon, .notice-close, [role=option], [role=combobox], [role=tab]';
+      const like = all('.btn, button, [role=button]').filter(e => !e.matches(part) && e.closest('.app-main, main'));
+      // The row a button can fill is the content box of the box that holds it, which may be a padded child of the card: borders and
+      // padding are not part of it.
+      const rowOf = e => {
+        let box = e.parentElement;
+        while (box.parentElement && /^(contents|inline)$/.test(style(box).display)) box = box.parentElement;
+        return rect(box).width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
+          .reduce((sum, key) => sum + (parseFloat(style(box)[key]) || 0), 0);
+      };
       for (const card of all('.card')) {
-        // The row a button can fill is the card's content box: its borders and padding are not part of it.
-        const inner = rect(card).width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
-          .reduce((sum, key) => sum + (parseFloat(style(card)[key]) || 0), 0);
-        const own = buttons.filter(e => e.closest('.card') === card && !e.closest('table, dialog, [role=dialog]'));
-        const filling = own.filter(e => rect(e).width >= inner - 1);
+        const own = like.filter(e => e.closest('.card') === card && !e.closest('table, dialog, [role=dialog]'));
+        const filling = own.filter(e => rect(e).width >= rowOf(e) - 1);
         if (filling.length && filling.length < own.length)
-          for (const e of own) if (!filling.includes(e)) fail(e, 'card buttons', [rect(e).width, inner]);
+          for (const e of own) if (!filling.includes(e)) fail(e, 'card buttons', [rect(e).width, rowOf(e)]);
       }
     },
     amounts() {
       // An amount stays on one line, and a table cell that holds nothing but amounts sits at the right of its column
       // (`.numeric`), with its heading. A table without a heading row is a list of facts: its values stand at the start.
-      // An amount with a direction reads as the word and the unsigned amount („Guthaben 144,60 €“), never with a minus (#1401).
+      // An amount with a direction reads as the word and the unsigned amount („Guthaben 144,60 €“), never with a minus (#1401):
+      // in a cell, a list item or a paragraph, beside the words of a balance and the words of a payment („Zahlung vom …“, „Rückzahlung vom …“).
       const token = /-?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/gu;
-      const owedWords = /Guthaben|Nachzahlung|Rückstand/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Zahlung/gu;
-      for (const cell of all('td, th, dd')) {
+      const owedWords = /Guthaben|Nachzahlung|Rückstand|(?<!\p{L})(?:Zahlung|Rückzahlung)(?!\p{L})/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Zahlung/gu;
+      for (const cell of all('td, th, dd, li, p')) {
+        // A paragraph or an item inside a cell is part of that cell's text, which is checked as a whole.
+        if (cell.matches('li, p') && cell.parentElement.closest('td, th, dd')) continue;
+        // The one-line rule is the table's; a sentence wraps where it needs to.
         const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
-        for (let node; (node = walker.nextNode());) for (const match of node.data.matchAll(token)) {
+        for (let node; cell.matches('td, th, dd') && (node = walker.nextNode());) for (const match of node.data.matchAll(token)) {
           range.setStart(node, match.index);
           range.setEnd(node, match.index + match[0].length);
           const lines = [...range.getClientRects()].filter(r => r.width);
@@ -271,6 +284,12 @@ AUDIT = r"""names => {
         const offset = (caption.top + caption.bottom - box.top - box.bottom) / 2;
         if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
           fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
+      }
+      // A stacked cell without content shows no caption over nothing (a booked month of the Hausgeld booking).
+      for (const cell of all('td')) {
+        const caption = getComputedStyle(cell, '::before').content;
+        if (!['none', 'normal', '""'].includes(caption) && !cell.textContent.trim() && !cell.querySelector('input,select,textarea,button,a,img,svg,.badge'))
+          fail(cell, 'empty cell caption', caption);
       }
       // A stacked cell that holds only a choice shows no caption of its own: the choice names itself (aria-label).
       for (const cell of all('td:has(> .choice-cell)')) {
