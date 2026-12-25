@@ -217,16 +217,16 @@ never more than one open collected issue and no issue per failure.
 
 The script groups failed steps by `feature::scenario::step::error kind`, hashes that string with
 SHA-256 to a stable 16-character token and lists one line per token in the body: the token, the
-scenario, the failing step, the error kind, the modes it fails in and the date it was first seen.
+scenario, the failing step, the error kind, the modes it fails in, the date it was first seen and
+the identity of its scenario (short hashes of the feature and of the feature and scenario name).
 The error kind is the structured exception class; if absent, it is the first error line with ids,
 numbers, paths, timestamps and request ids normalized. Setup/teardown failures use the scenario
 error and a `setup/teardown` step. Browser/API variants with the same fingerprint are one line.
 
 Every run rewrites the body: the run URL, date and mode, and the list. A failure that still fails
-keeps its first-seen date (carried over from the previous body); one that no longer fails leaves
-the list, and one that returns after leaving starts again. The two nightly legs (`selfhost` and
-`hosted`) update only the lines of their own mode and keep the other leg's, so a passing leg never
-removes the failures of the other. The full error text of the failures that are new in a run goes
+keeps its first-seen date (carried over from the previous body), and one that returns after
+leaving the list starts again. The two nightly legs (`selfhost` and `hosted`) update only the
+lines of their own mode and keep the other leg's. The full error text of the failures that are new in a run goes
 into one comment of that run, not one per failure; all of it together is capped at 20,000 original
 characters, split between head and tail per failure with a marker counting omitted characters and
 pointing to the full run artifact. Body and comment stay below GitHub's 65,536-character limit.
@@ -236,12 +236,24 @@ know them; only lines beyond even that are counted in a closing line. The body a
 fixed line with the `make test-scenarios-report PYTEST_ARGS="-q -k …"` command that reproduces a
 listed scenario locally.
 
-A run without failures closes the collected issue with a comment naming the run. The next
-failing run opens a new collected issue (it does not reopen the closed one), so an issue that a
-person closed while scenarios still fail is not reopened either. Reports without any non-canary
-scenario (the canary's) never touch it, and neither does a report in which no scenario passed or
-failed (a collection error skips every collected scenario): that run says nothing about the list.
-The old per-failure issues are not touched; close them by hand. Searches and writes are sequential
+A mode leaves a line only on evidence about that scenario in the run of that mode. The report
+cannot tell a scenario that was skipped by mode or target from one that a stopped run (timeout,
+cancel, collection error) never reached, so a skipped row is never evidence:
+
+- The scenario ran whole (every row passed or failed, a passed one with every step run) and the
+  line's fingerprint is not among its failures now: it passed or fails differently, and the mode
+  leaves the line. A failure with a new fingerprint gets a line of its own with today's date.
+- The scenario has a skipped row: its lines stay untouched.
+- The scenario is not in the report: it was removed or renamed, and the mode leaves the line, only
+  when some scenario ran and no row of the line's feature was skipped. Otherwise the line stays; a
+  line that stays too long is harmless, one that leaves wrongly would restart its first-seen date.
+- A scenario tagged `@known-flaky` that ran leaves the list like a passed one.
+
+So a run that stopped early or skipped everything changes no line. The issue closes, with a comment
+naming the run, only when no mode lists a failure any more. The next failing run opens a new
+collected issue (it does not reopen the closed one), so an issue that a person closed while
+scenarios still fail is not reopened either. Reports without any non-canary scenario (the
+canary's) never touch it. The old per-failure issues are not touched; close them by hand. Searches and writes are sequential
 with at least two seconds between requests; the search finds the issue by its complete marker line,
 not by the fuzzy search match.
 
