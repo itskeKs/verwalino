@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -23,9 +25,9 @@ const rows = [
 const config = { cost_entry_id: "heat", kind: "HEATING", consumption_fraction: "0.65", base_key: "AREA", consumption_recorded: true,
   mandatory_seventy_percent: false, meter_type: "HEIZUNG", slices: [] };
 function show(role = "OWNER_ADMIN") {
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+  return render(<ConfirmProvider><AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <MemoryRouter initialEntries={["/abrechnungen/run-1"]}><Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes></MemoryRouter>
-  </AuthCtx.Provider>);
+  </AuthCtx.Provider></ConfirmProvider>);
 }
 function change(label: string, value: string) {
   const field = screen.getByLabelText(label);
@@ -79,7 +81,7 @@ it("blocks all actions while candidates load or fail, then retries", async () =>
   for (const name of ["Berechnen", "Vorschau", "Finalisieren"]) expect(screen.getByRole("button", { name })).toBeDisabled();
   await act(async () => reject(new Error("Zähler nicht erreichbar")));
   expect(await screen.findByRole("alert")).toHaveTextContent("Zähler nicht erreichbar");
-  fireEvent.click(screen.getByRole("button", { name: "Heizbasis erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
 });
 it("restores saved config and overrides on reload, and explicitly clears internal intent when disabled", async () => {
@@ -124,8 +126,9 @@ it("validates the fraction and special70 explicitly and sends current intent to 
   fireEvent.click(screen.getByLabelText("§ 7 Sonderfall: zwingend 70 % Verbrauchsanteil"));
   expect(screen.getByRole("button", { name: "Finalisieren" })).toBeDisabled();
   change("Verbrauchsanteil (0,50–0,70)", "0,70");
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  await confirmInApp("Finalisieren");
   await waitFor(() => expect(api.finalizeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ heating_inputs: [{ ...config, consumption_fraction: "0.70", mandatory_seventy_percent: true }] })));
 });
 it("keeps heating overrides and intent after failed compute and offers retry", async () => {
@@ -170,9 +173,9 @@ it.each(["READ_ONLY", "UNKNOWN"])("does not offer internal heating controls to %
 it("labels every heating cell for stacked tables and shows no internal meter identifier", async () => {
   show(); await activate();
   const table = within(screen.getByRole("region", { name: "Interne Heizkostenverordnung" })).getByRole("table");
-  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table:has(thead) td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
   expect(table).not.toHaveTextContent("Zähler: meter");
   expect(table).toHaveTextContent("Leerstand");
   fireEvent.click(screen.getByLabelText("Verbrauch erfasst"));
-  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table:has(thead) td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
 });

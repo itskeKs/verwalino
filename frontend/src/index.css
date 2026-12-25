@@ -1305,7 +1305,6 @@ dialog, .dialog-content {
 
 /* Frozen identifiers and long German titles must remain readable on phones. */
 .settlement-detail { min-width: 0; overflow-wrap: anywhere; }
-.settlement-detail .info-table { table-layout: fixed; }
 .weg-owner-balance { min-width: 0; margin-bottom: 1.5rem; }
 :where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; padding: 0.65rem 0; border-bottom: 1px solid hsl(var(--ui-border)); }
 :where(.weg-owner-balance dt) { flex: 1 1 14rem; }
@@ -1320,13 +1319,10 @@ dialog, .dialog-content {
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
 .reserve-correction-dialog .form-actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 0.75rem; }
 @media (max-width: 899.98px) {
-  :where(.settlement-detail .info-table td:first-child) { width: 45%; }
   :where(.reserve-ledger-table th:first-child) { width: 5.25rem; }
   :where(.reserve-ledger-table th:last-child) { width: 6rem; }
   :where(.reserve-ledger-table th),
   :where(.reserve-ledger-table td) { padding: 0.5rem 0.25rem; }
-  .settlement-detail .data-table { table-layout: fixed; }
-  :where(.settlement-detail .data-table td) { overflow-wrap: anywhere; }
   .settlement-detail .weg-statement-table { table-layout: auto; }
   :where(.settlement-detail .weg-statement-table th),
   :where(.settlement-detail .weg-statement-table td) { overflow-wrap: normal; }

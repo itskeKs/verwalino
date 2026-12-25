@@ -1,4 +1,3 @@
-import asyncio
 from decimal import Decimal
 from urllib.parse import urlsplit
 
@@ -7,7 +6,7 @@ from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
-from tests.bdd.steps.browser_common import browser_step, choose, expect_date, fill_date, pressed_box, submit
+from tests.bdd.steps.browser_common import browser_step, confirm_in_app, choose, expect_date, fill_date, pressed_box, submit, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
 from tests.declaration_fixtures import make_text_pdf
 
@@ -315,10 +314,9 @@ async def return_to_charge(browser_world):
 @browser_step
 async def cancel_finalization(browser_world):
     page = browser_world.page
-    async with page.expect_event("dialog") as prompt:
-        page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.dismiss()))
-        await page.get_by_role("button", name="Finalisieren", exact=True).click()
-    assert "unveränderbar" in (await prompt.value).message
+    await page.get_by_role("button", name="Finalisieren", exact=True).click()
+    await expect(page.get_by_role("dialog")).to_contain_text("unveränderbar")
+    await confirm_in_app(page, "Finalisieren", accept=False)
     await check_charge(page)
 
 
@@ -335,8 +333,8 @@ async def reload_draft(browser_world):
 @browser_step
 async def confirm_statement(browser_world):
     page = browser_world.page
-    page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
     await page.get_by_role("button", name="Finalisieren", exact=True).click()
+    await confirm_in_app(page, "Finalisieren")
     await expect(page.get_by_role("heading", name="Abrechnungsergebnis")).to_be_visible()
 
 
@@ -351,7 +349,7 @@ async def reload_final_statement(browser_world):
     await page.get_by_role("link", name="Alle Abrechnungen").click()
     row = page.locator("tbody tr").filter(has_text=REVIEW_PROPERTY)
     await expect(row).to_contain_text("Periodentest")
-    await expect(row).to_contain_text("2.730,00 €")
+    await expect(value_cell(row, "2.730,00 €")).to_be_visible()
     await check_review_layout(page)
     assert not browser_world.errors
 
