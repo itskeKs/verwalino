@@ -22,6 +22,8 @@
   --secondary: 96 16.129032% 93.921569%;
   --muted-foreground: 133.846154 8.074534% 31.568627%;
   --accent: 120 15.555556% 91.176471%;
+  /* A pressed row, tile or list entry: hover (`--accent`) darkened by a tenth of the ink. */
+  --row-pressed: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground)));
   --destructive: 3.783784 62.011173% 35.098039%;
   --warning: 44.571429 63.636364% 89.215686%;
   --warning-foreground: 43.738318 100% 20.980392%;
@@ -107,7 +109,8 @@
 .topbar-count { min-width: 20px; padding: 0 4px; background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); font-size: 14px; text-align: center; }
 .topbar-count--open { background: hsl(var(--primary)); color: white; }
 .meldung-row { display: grid; gap: 4px; min-width: 0; color: inherit; text-decoration: none; }
-.meldung-row:hover { border-color: hsl(var(--primary)); }
+.meldung-row:hover { background: hsl(var(--accent)); }
+.meldung-row:active { background: var(--row-pressed); }
 .app-desktop-nav { grid-row: 2; min-width: 0; background: hsl(var(--muted)); border-bottom: 1px solid hsl(var(--ui-border)); }
 .app-desktop-nav .app-sidebar { width: 100%; padding-inline: var(--gutter); color: hsl(var(--muted-foreground)); }
 .app-desktop-nav .app-brand, .app-desktop-nav .primary-navigation .navigation-icon { display: none; }
@@ -1071,6 +1074,7 @@ dialog, .dialog-content {
 }
 .dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
 .dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 8px; }
+.dialog-heading :is(h1, h2, h3) { hyphens: manual; }
 .dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .dialog-footer { flex: none; margin: 0; background: hsl(var(--background)); }
 .dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }

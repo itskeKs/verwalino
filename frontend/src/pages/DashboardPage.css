@@ -30,7 +30,8 @@
 /* The link fills its tile, so hover and focus mark the whole cell whatever its neighbours hold. */
 .today-totals > div, .today-totals dd { display: grid; }
 .today-totals a { display: grid; align-content: start; padding: 6px 12px; color: hsl(var(--muted-foreground)); }
-.today-totals a:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); }
+.today-totals a:is(:hover, :focus-visible) { background: hsl(var(--accent)); }
+.today-totals a:active { background: var(--row-pressed); }
 .today-totals strong { font-size: 1.65rem; line-height: 1.1; color: hsl(var(--primary)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .today-totals small { font-size: 14px; }
 
@@ -63,7 +64,8 @@
   padding: 8px 12px;
   border: 1px solid hsl(var(--ui-input));
 }
-.today-filter[aria-pressed="true"], .today-filter:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.today-filter[aria-pressed="true"], .today-filter:is(:hover, :focus-visible) { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.today-filter:active { background: var(--row-pressed); color: hsl(var(--primary)); }
 .today-filter[aria-pressed="true"] { border-color: hsl(var(--primary)); z-index: 1; }
 .today-search { position: relative; flex: 1; min-width: min(100%, 200px); }
 .today-search svg { position: absolute; inset: 50% auto auto 12px; transform: translateY(-50%); pointer-events: none; }
@@ -101,7 +103,8 @@
   border-bottom: 1px solid hsl(var(--ui-border));
   padding: 4px 12px;
 }
-.today-row[aria-current="true"] + .today-record-fields, .today-row:is(:hover, :focus-visible, :active) + .today-record-fields { background: hsl(var(--accent)); }
+.today-row[aria-current="true"] + .today-record-fields, .today-row:is(:hover, :focus-visible) + .today-record-fields { background: hsl(var(--accent)); }
+.today-row:active + .today-record-fields { background: var(--row-pressed); }
 .today-row[aria-current="true"] + .today-record-fields { box-shadow: inset 3px 0 hsl(var(--primary)); }
 .today-record-fields small { display: block; color: hsl(var(--muted-foreground)); font-size: 14px; }
 .today-row-assignee { color: hsl(var(--muted-foreground)); }
@@ -168,7 +171,8 @@
 .today-quick-action { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid hsl(var(--ui-border)); min-height: 44px; }
 .today-quick-action span { flex: 1; }
 .today-quick-action svg { flex: none; color: hsl(var(--primary)); }
-.today-quick-action:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); }
+.today-quick-action:is(:hover, :focus-visible) { background: hsl(var(--accent)); }
+.today-quick-action:active { background: var(--row-pressed); }
 
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
 [data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 8px; padding-block: 4px; }

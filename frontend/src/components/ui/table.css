@@ -3,7 +3,7 @@
 .table-wrap .numeric { text-align: right; }
 .table-wrap td.numeric { white-space: nowrap; }
 .table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
-.table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
+.table-wrap tbody tr:active { background: var(--row-pressed); }
 /* A link that is the only link of its cell shows the keyboard focus on the whole cell, like the choice cell: the ring
    sits inside the cell, not around the words of the link (#1401: the focus area of a control fills its visual cell). */
 .table-wrap td:has(> a:not(.btn):only-of-type:focus-visible) { outline: 3px solid currentColor; outline-offset: -3px; }
