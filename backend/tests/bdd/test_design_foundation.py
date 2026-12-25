@@ -35,6 +35,10 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td>850,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td style="text-align:right">850,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right">-1.234.567,89 €</td></tr></tbody></table></main>'),
+    # A cell with an amount and a word in brackets is an amount cell too.
+    ("amounts", '<main><table><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td>-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
+    # The click on a row's action lands on the action, not on a panel lying over it.
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><section style="position:absolute;top:0;left:0;width:100%;height:100%;background:white">Umsatzakte</section></main>'),
     # The line under a heading's title is a line of its own, at a step of the scale from the title.
     ("headings", '<main><h2 style="font-size:20px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("headings", '<main><h2 style="font-size:20px;display:grid;gap:3px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
@@ -101,11 +105,15 @@ async def probe(page, name, markup):
 
 @pytest.mark.browser
 @pytest.mark.parametrize(("name", "markup"), [
+    ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><section>Umsatzakte</section></main>'),
     # Data tables read their amounts in a number column; a key/value table has no header row and no column.
     ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">-1.234.567,89 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table><tbody><tr><th scope="row">Betrag</th><td>850,00 €</td></tr></tbody></table></main>'),
     ("headings", '<main><h2 style="font-size:20px;display:grid;gap:8px;margin:0">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("headings", '<main><h1 style="font-size:24px">Zahlung <span class="badge" style="font-size:14px">Entwurf</span></h1></main>'),
+    # A name that wraps over several lines keeps the same gap under its last line.
+    ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
 ])
 def test_data_checks_accept_the_layout(browser_world, name, markup):
     async def accepts():

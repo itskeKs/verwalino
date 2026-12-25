@@ -213,18 +213,23 @@ AUDIT = r"""names => {
       }
     },
     amounts() {
-      // An amount in a data table (one under a header row) sits in a number column: right-aligned under a right-aligned
-      // header while the table is laid out in columns (stacked cells read from the start, like their labels), and the
-      // number never breaks away from „€“. A key/value table has no header row and no column.
-      const amount = /^[-\u2212\u2013]?\d{1,3}(?:\.\d{3})*,\d{2}\s*€$/;
+      // A cell that holds an amount (with at most a word in brackets beside it, „… (Guthaben)“) in a data table (one under a
+      // header row) sits in a number column: right-aligned under a right-aligned header while the table is laid out in
+      // columns (stacked cells read from the start, like their labels), and the number never breaks away from „€“.
+      // A key/value table has no header row and no column.
+      const amount = /[-\u2212\u2013]?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/g;
       for (const cell of all('table:has(> thead) td')) {
+        if (cell.textContent.replace(amount, '').replace(/\([^)]*\)/g, '').trim()) continue;
         const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
         for (let node; (node = walker.nextNode());) {
-          if (!amount.test(node.textContent.trim())) continue;
+          const found = amount.exec(node.textContent);
+          amount.lastIndex = 0;
+          if (!found) continue;
           const range = document.createRange();
-          range.selectNodeContents(node);
+          range.setStart(node, found.index);
+          range.setEnd(node, found.index + found[0].length);
           const tops = [...range.getClientRects()].map(box => box.top);
-          if (Math.max(...tops) - Math.min(...tops) > 4) fail(cell, 'amount wraps', node.textContent.trim());
+          if (Math.max(...tops) - Math.min(...tops) > 4) fail(cell, 'amount wraps', found[0]);
           if (style(cell).display === 'block') break;
           if (!['right', 'end'].includes(style(cell).textAlign)) fail(cell, 'amount alignment', style(cell).textAlign);
           const head = cell.closest('table').tHead.rows[0]?.cells[cell.cellIndex];
@@ -232,6 +237,19 @@ AUDIT = r"""names => {
           break;
         }
       }
+    },
+    reach() {
+      // The action of a table row is where its button is drawn: the centre of the button hits the button (or something inside
+      // it). A panel, a card or a neighbouring cell lying over it would take the click.
+      const scrolled = [scrollX, scrollY];
+      for (const action of all('table tbody tr :is(button, a.btn, [role=button])')) {
+        action.scrollIntoView({block: 'center', inline: 'center'});
+        const box = rect(action), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        if (!hit) fail(action, 'action off screen', [box.left, box.top]);
+        else if (hit !== action && !action.contains(hit))
+          fail(action, 'action covered', hit.localName + [...hit.classList].map(c => '.' + c).join(''));
+      }
+      scrollTo(...scrolled);
     },
     headings() {
       // A line under the title of a heading (a property and unit, a contract date: smaller type in the heading) is a line of its
@@ -246,7 +264,9 @@ AUDIT = r"""names => {
           title.selectNodeContents(heading);
           title.setEndBefore(part);
           // The title's line box, not its glyphs: the half-leading of the line height belongs to the title (rounded to a pixel).
-          const glyphs = title.getBoundingClientRect(), line = parseFloat(style(heading).lineHeight) || parseFloat(style(heading).fontSize) * 1.2;
+          // A title that wraps (a long name) has its line box under its last line.
+          const lines = title.getClientRects(), glyphs = lines[lines.length - 1] || title.getBoundingClientRect();
+          const line = parseFloat(style(heading).lineHeight) || parseFloat(style(heading).fontSize) * 1.2;
           const gap = rect(part).top - (glyphs.bottom + (line - glyphs.height) / 2);
           if (!scale.some(step => Math.abs(step - gap) < 1)) fail(part, 'gap to the title', gap);
         }
