@@ -179,7 +179,7 @@ export function AssetReportDetailPage() {
   return (
     <div className="weg-page grid gap-6 [&>*]:!my-0">
       <p>
-        <Link to="/vermoegensberichte" className="link">&larr; Alle Vermögensberichte</Link>
+        <Link to="/vermoegensberichte" className="list-back-link link">&larr; Alle Vermögensberichte</Link>
       </p>
       <div className={headerRow}>
         <h1>

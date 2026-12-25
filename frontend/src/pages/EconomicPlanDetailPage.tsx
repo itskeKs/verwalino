@@ -285,7 +285,7 @@ export function EconomicPlanDetailPage() {
   return (
     <div className="weg-page grid gap-6 [&>*]:!my-0">
       <p>
-        <Link to="/wirtschaftsplaene" className="link">&larr; Alle Wirtschaftspläne</Link>
+        <Link to="/wirtschaftsplaene" className="list-back-link link">&larr; Alle Wirtschaftspläne</Link>
       </p>
       <div className={headerRow}>
         <h1>

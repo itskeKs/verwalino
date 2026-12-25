@@ -473,7 +473,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
   }
 
   if (loading || error || !run) return <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
-    <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
+    <Link to="/weg-abrechnungen" className="list-back-link link">&larr; Alle WEG-Abrechnungen</Link>
     <div className={headerRow}><h1>WEG-Jahresabrechnung</h1></div>
     <WegSettlementContext context={context} status={loading ? "Lade…" : "Nicht verfügbar"} />
     <ListState loading={loading} error={loading ? null : error ?? "WEG-Abrechnung nicht gefunden."} retry={() => setGeneration(value => value + 1)} empty={null} />
@@ -501,7 +501,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
   return (
     <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
       <p>
-        <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
+        <Link to="/weg-abrechnungen" className="list-back-link link">&larr; Alle WEG-Abrechnungen</Link>
       </p>
       <div className={headerRow}>
         <h1 ref={heading} tabIndex={-1}>
