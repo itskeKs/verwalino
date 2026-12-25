@@ -216,7 +216,7 @@ def cost_draft_from_invoice(browser_world):
         handler = lose_first_committed_reply(page, state, "/api/cost-entries", "Gespeichert, Antwort unterbrochen")
         await page.route("**/api/cost-entries", handler)
         await button(page, "Entwurf erstellen").click()
-        notice = page.locator(".error-text").filter(has_text=state["detail"])
+        notice = page.get_by_role("alert").filter(has_text=state["detail"])
         await expect(notice).to_be_visible()
         selector = page.get_by_role("combobox", name="Abrechnungskreis", exact=True)
         assert await (await native(selector)).input_value() == world.data["rental"]["id"], "the lost reply must retain the chosen scope"
