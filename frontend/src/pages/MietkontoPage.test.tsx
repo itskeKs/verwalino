@@ -347,3 +347,17 @@ it("keeps a refused statement next to the accounting scope until the next edit",
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-02-01" } });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("names what is empty when a period has no ledger line", async () => {
+  vi.mocked(api.leaseStatement).mockResolvedValue({
+    soll_total: "0.00", ist_total: "0.00", balance: "0.00", dunning_notices: [], other_scope_ist: null,
+    due_balance: "0.00", not_yet_due_balance: "0.00", open_items: [],
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
+  chooseOption(await screen.findByRole("combobox", { name: /^Mietvertrag \*$/ }), "lease-t12");
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  // The ledger lists every item of the period, settled or not: it is not „Keine offenen Posten“.
+  expect(await screen.findByText("Keine Posten in diesem Zeitraum vorhanden.")).toBeVisible();
+  expect(screen.queryByText(/Keine offenen Posten/)).not.toBeInTheDocument();
+});

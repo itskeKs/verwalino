@@ -429,7 +429,7 @@ export function MietkontoPage() {
           {/* Open items detail */}
           <h3>Offene Posten je Periode/Typ</h3>
           {result.open_items.length === 0 ? (
-            <ListState loading={false} error={null} empty="Keine offenen Posten vorhanden." flush />
+            <ListState loading={false} error={null} empty="Keine Posten in diesem Zeitraum vorhanden." flush />
           ) : (
             <DataTable wide>
                 <thead>
