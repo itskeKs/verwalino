@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { usageLabel } from "../lib/domainLabels";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
@@ -61,6 +63,7 @@ import { MeterPanel } from "../components/MeterPanel";
 import { LeaseDocuments } from "../components/LeaseDocuments";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 interface OwnershipFormData {
   owner_profile_id: string;
@@ -347,36 +350,37 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     }
   }
 
-  if (loading && !unit) return <p>Lade…</p>;
-  if (error && !unit) return <p className="error-text">{error}</p>;
-  if (!unit || !property) return <p className="error-text">Einheit nicht gefunden.</p>;
+  if (loading && !unit) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!unit || !property) return <ListState loading={false} error={error ?? "Einheit nicht gefunden."} retry={reload} empty={null} />;
 
   return (
-    <div style={{ overflowAnchor: "none" }}>
-      <p style={{ marginBottom: "0.5rem" }}>
-        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="link">&larr; {property.name}</Link>
+    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+      <p>
+        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="list-back-link link">&larr; {property.name}</Link>
       </p>
-      <h1>Einheit {unit.number}</h1>
-      <div className="actions mb-2">
-        {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
-        {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className={headerRow}>
+        <h1>Einheit {unit.number}</h1>
+        <div className="actions empty:hidden">
+          {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
+          {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+        </div>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Einheitsdaten</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
-            <tr><td>Nummer</td><td>{unit.number}</td></tr>
-            <tr><td>Lage</td><td>{unit.location || "—"}</td></tr>
-            <tr><td>Nutzungsart</td><td>{usageLabel(unit.usage_type)}</td></tr>
-            <tr><td>Gebäudeteil</td><td>{unit.building_part || "—"}</td></tr>
-            <tr><td>Fläche</td><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
-            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
-            <tr><td>MEA</td><td>{formatLegalMea(unit.mea, property)}</td></tr>
+            <tr><th scope="row">Nummer</th><td>{unit.number}</td></tr>
+            <tr><th scope="row">Lage</th><td>{unit.location || "—"}</td></tr>
+            <tr><th scope="row">Nutzungsart</th><td>{usageLabel(unit.usage_type)}</td></tr>
+            <tr><th scope="row">Gebäudeteil</th><td>{unit.building_part || "—"}</td></tr>
+            <tr><th scope="row">Fläche</th><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
+            <tr><th scope="row">Beheizte Fläche</th><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
+            <tr><th scope="row">MEA</th><td>{formatLegalMea(unit.mea, property)}</td></tr>
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       <HouseholdPanel key={unit.id} unitId={unit.id} canWrite={canWriteOwnership} />
@@ -386,8 +390,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {/* Ownership History */}
       <MeterPanel key={`${unit.id}:${meterRevision}`} propertyId={property.id} unitId={unit.id} canWrite={canWriteOwnership} />
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Eigentümer-Historie</h2>
+      <div className={headerRow}>
+        <h2>Eigentümer-Historie</h2>
         {canWriteOwnership && <button className="btn btn--primary" disabled={savingOwner} onClick={() => {
           setOwnerFormError(null);
           setOwnerForm({ owner_profile_id: "", valid_from: ownerSuggestion?.valid_from ?? "", valid_to: "", mea_share: ownerSuggestion?.mea_share ?? "" });
@@ -397,17 +401,17 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {ownerStatus && <p role="status" className="sticky top-0 z-10 bg-background py-2">{ownerStatus}</p>}
+      {ownerStatus && <Notice tone="success" sticky onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
 
       {canWriteOwnership && showOwnerForm && (
-        <div className="card" style={{ marginBottom: "1rem" }} ref={ownerFormCard}>
+        <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormCard}>
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
-            <p className="empty-hint">
-              Noch keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
+            <p className="empty-hint empty-hint--flush">
+              Keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link underline">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
             </p>
           )}
-          {ownerFormError && <p className="error-text">{ownerFormError}</p>}
+          {ownerFormError && <Notice tone="error">{ownerFormError}</Notice>}
           <form onSubmit={handleOwnerSubmit} className="select-caption-grid form-grid">
             <label>
               Eigentümer *
@@ -449,7 +453,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 onChange={(e) => setOwnerForm({ ...ownerForm, mea_share: e.target.value })}
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={savingOwner}>
                 {savingOwner ? "Speichern…" : "Speichern"}
               </button>
@@ -462,10 +466,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {ownerships.length === 0 ? (
-        <p className="empty-hint" style={{ marginBottom: "2rem" }}>Keine Eigentumshistorie vorhanden.</p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." /></div>
       ) : (
-        <div className="card" style={{ marginBottom: "2rem" }}>
-          <table className="data-table action-table">
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Eigentümer</th>
@@ -515,13 +519,13 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
 
       {/* Lease Agreements */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Mietverträge</h2>
+      <div className={headerRow}>
+        <h2>Mietverträge</h2>
         {canWriteOwnership && <button className="btn btn--primary" onClick={() => {
           setLeaseFormError(null);
           setEditingLease(null);
@@ -536,21 +540,21 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {leaseStatus && <p role="status" className="sticky top-0 z-10 bg-background py-2">{leaseStatus}</p>}
+      {leaseStatus && <Notice tone="success" sticky onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
       {canWriteOwnership && showLeaseForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>
           {!editingLease && tenantProfiles.length === 0 && (
-            <p className="empty-hint">
-              Noch keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
+            <p className="empty-hint empty-hint--flush">
+              Keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link underline">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
             </p>
           )}
-          {leaseFormError && <p id="lease-form-error" role="alert" className="error-text">{leaseFormError}</p>}
+          {leaseFormError && <div id="lease-form-error"><Notice tone="error">{leaseFormError}</Notice></div>}
           <form onSubmit={handleLeaseSubmit} className="select-caption-grid form-grid">
             <label>
-              <span id="lease-tenant-label">Mieter *</span>
+              <span>Mieter *</span>
               <Select
-                aria-labelledby="lease-tenant-label"
+                aria-label="Mieter *"
                 required
                 disabled={editingLease !== null}
                 value={leaseForm.tenant_profile_id}
@@ -630,7 +634,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 rows={2}
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={savingLease}>
                 {savingLease ? "Speichern…" : "Speichern"}
               </button>
@@ -643,9 +647,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {leases.length === 0 ? (
-        <p className="empty-hint">Keine Mietverträge vorhanden.</p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." /></div>
       ) : (
-        <><div className="card">
+        <><div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
             <thead>
               <tr>
@@ -663,7 +667,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td><span className="[overflow-wrap:anywhere]">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
+                    <td><span className="cell-name">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
                     <td>{formatDate(la.valid_from)}</td>
                     <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
                     <td className="numeric">{formatMoney(centsFromDecimal(la.base_rent))}</td>
@@ -777,8 +781,8 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
         </DialogDescription>
         <form onSubmit={submit} noValidate>
           <label>Letzter Eigentumstag<DateField className={inputClassName} required min={ownership.valid_from} max="9999-12-30" value={lastDay} disabled={saving} onChange={event => setLastDay(event.target.value)} /></label>
-          {error && <p role="alert" className="error-text">{error}</p>}
-          <div className="form-actions">
+          {error && <Notice tone="error">{error}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={saving}>Eigentum beenden</button>
             <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setOpen(false); }}>Abbrechen</button>
           </div>
@@ -849,8 +853,8 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
         <form onSubmit={submit} noValidate>
           <label>Eigentum ab<DateField className={inputClassName} required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
           <label>MEA-Anteil<Input type="text" inputMode="decimal" value={share} disabled={saving} onChange={event => setShare(event.target.value)} /></label>
-          {error && <p role="alert" className="error-text">{error}</p>}
-          <div className="form-actions">
+          {error && <Notice tone="error">{error}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={saving}>Korrigierten Eintrag speichern</button>
             <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setOpen(false); }}>Abbrechen</button>
           </div>
@@ -1080,7 +1084,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
 
   const source = rateAt(validFrom);
   const contractLabel = `${tenantLabel} · ${formatDate(lease.valid_from)} bis ${lease.valid_to ? formatDate(lease.valid_to) : "offen"}`;
-  return <section aria-label={`Mietänderungen: ${contractLabel}`}>
+  return <section className="grid gap-4 [&>*]:!my-0" aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
     <DataTable wide aria-label={`Miethistorie: ${contractLabel}`}>
@@ -1090,11 +1094,8 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(row.base_rent))}</td><td className="numeric">{advanceCell(row)}</td><td className="numeric">{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
     </DataTable>
-    {loading && <p role="status">Lade Mietänderungen…</p>}
-    {loadError && <div><p role="alert" className="error-text">{loadError}</p>
-      <button type="button" className="btn" onClick={() => setRevision(previous => previous + 1)}>Mietänderungen erneut laden</button>
-    </div>}
-    {!loading && !loadError && rows.length === 0 && <p>Noch keine Mietänderungen.</p>}
+    <ListState flush loading={loading} error={loadError} retry={() => setRevision(previous => previous + 1)}
+      empty={rows.length ? null : "Keine Mietänderungen vorhanden."} />
     <div className="actions">
       {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
         selectDate("");
@@ -1131,8 +1132,8 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
               ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(indexPreview.heating_advance_payment))}`}</p>
             <p>Gültig ab: {formatDate(indexPreview.valid_from)}</p>
           </div>}
-          {formError && <p role="alert" className="error-text">{formError}</p>}
-          <div className="form-actions">
+          {formError && <Notice tone="error">{formError}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={saving}>Berechnen</button>
             {indexPreview && <button type="button" className="btn btn--primary" disabled={saving} onClick={() => { void submitIndex(undefined, true); }}>Als Mietänderung übernehmen</button>}
             <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setIndexOpen(false); }}>Abbrechen</button>
@@ -1146,15 +1147,15 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         <DialogDescription>
           {contractLabel}. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
-        <form onSubmit={submit} noValidate className="select-caption-column select-caption-grid">
+        <form onSubmit={submit} noValidate className="select-caption-grid grid gap-4 [&>*]:!my-0">
           <label>Gültig ab<DateField className={inputClassName} value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
           <p>Vorbelegung: {source === lease ? "Originalvertrag" : `Mietänderung ab ${formatDate(source.valid_from)}`} · KALT {formatMoney(centsFromDecimal(source.base_rent))} / Betriebskosten {formatMoney(centsFromDecimal(source.advance_payment))}{source.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(source.heating_advance_payment))}`}. Bei Datumswechsel werden die gültigen Beträge neu vorbelegt.</p>
           <label>Kaltmiete (EUR)<Input inputMode="decimal" value={baseRent} disabled={saving} onChange={event => setBaseRent(event.target.value)} /></label>
           <AdvanceModePicker mode={advanceMode} allowLegacy={!source.advance_mode} disabled={saving} onChange={setAdvanceMode} />
           <label>{advanceAmountLabel(advanceMode)}<Input inputMode="decimal" value={advance} disabled={saving} onChange={event => setAdvance(event.target.value)} /></label>
           {advanceMode !== "COMBINED" && <label>Heizkosten-Vorauszahlung (EUR)<Input inputMode="decimal" value={heatingAdvance} disabled={saving} onChange={event => setHeatingAdvance(event.target.value)} /></label>}
-          {formError && <p role="alert" className="error-text">{formError}</p>}
-          <div className="form-actions">
+          {formError && <Notice tone="error">{formError}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={saving}>Mietänderung speichern</button>
             <button type="button" className="btn" disabled={saving} onClick={() => setOpen(false)}>Abbrechen</button>
           </div>
@@ -1171,7 +1172,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
           Prozent ist nur eine Rechenhilfe: Die schriftliche Vereinbarung muss Mieten oder Erhöhungen in Geldbeträgen ausweisen; eine rechtliche Prüfung der Miethöhe erfolgt hier nicht.
           Jede Stufe wird als unveränderliche historische Monatsrate gespeichert. Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
-        <form onSubmit={submitStaffel} noValidate className="select-caption-column select-caption-grid">
+        <form onSubmit={submitStaffel} noValidate className="select-caption-grid grid gap-4 [&>*]:!my-0">
           <label>Erste Erhöhung ab<DateField className={inputClassName} value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
           <label className="select-caption-stack">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>
@@ -1181,8 +1182,8 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
             : <label>Erhöhung (%)<Input inputMode="decimal" value={staffelPercent} disabled={saving} onChange={event => setStaffelPercent(event.target.value)} /></label>}
           <label>Intervall (Monate)<Input type="number" min="12" max="120" step="1" value={staffelInterval} disabled={saving} onChange={event => setStaffelInterval(event.target.value)} /></label>
           <label>Anzahl Erhöhungen<Input type="number" min="1" max="50" step="1" value={staffelSteps} disabled={saving} onChange={event => setStaffelSteps(event.target.value)} /></label>
-          {formError && <p role="alert" className="error-text">{formError}</p>}
-          <div className="form-actions">
+          {formError && <Notice tone="error">{formError}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={saving}>Staffelmiete speichern</button>
             <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setStaffelOpen(false); }}>Abbrechen</button>
           </div>

@@ -1,3 +1,4 @@
+import { Notice } from "./ui/notice";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -60,12 +61,12 @@ function DeleteConfirmation({ entityId, title, entityName, remove, onDeleted }: 
 
   return <>
     <button type="button" className="btn btn--small" disabled={busy} onClick={() => { setError(null); setOpen(true); }}>{title}</button>
-    {!open && error && <p role="alert" className="error-text">{error}</p>}
+    {!open && error && <Notice tone="error">{error}</Notice>}
     <Dialog open={open} onOpenChange={value => { if (!lock.current) setOpen(value); }}>
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>„{entityName}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern. Verknüpfte Daten werden nicht mitgelöscht.</DialogDescription>
-        {error && <p role="alert" className="error-text">{error}</p>}
+        {error && <Notice tone="error">{error}</Notice>}
         {busy && <p role="status">Löschung läuft…</p>}
         <div className="actions">
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void confirm(); }}>Löschen bestätigen</button>

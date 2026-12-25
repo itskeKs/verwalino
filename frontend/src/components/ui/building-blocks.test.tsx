@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import postcss from "postcss";
 import { expect, it, vi } from "vitest";
 import { useConfirm } from "./useConfirm";
@@ -9,6 +10,7 @@ import { MonthSelect } from "./month-select";
 import { DataTable } from "./table";
 import { chooseOption } from "../../test/select";
 import tableCss from "./table.css?raw";
+import indexCss from "../../index.css?raw";
 
 it("labels new rows from headings, respecting spans, overrides and actions", async () => {
   const view = (count: number) => <DataTable>
@@ -80,6 +82,79 @@ it.each([["info","note"], ["success","status"], ["warning","note"], ["error","al
   expect(screen.getByRole(role)).toHaveTextContent("Nachricht");
 });
 
+it("pins a sticky notice to the top edge and leaves the others in the flow", () => {
+  const { rerender } = render(<Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice>);
+  expect(screen.getByRole("status")).toHaveAttribute("data-sticky", "true");
+  rerender(<Notice tone="success">Gespeichert.</Notice>);
+  expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
+});
+
+const nextTask = () => new Promise(resolve => setTimeout(resolve));
+
+it("lets a sticky notice be closed by its button and by the next edit of a field outside it", async () => {
+  const close = vi.fn();
+  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(close).toHaveBeenCalledTimes(1);
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByLabelText("Feld"), { target: { value: "y" } });
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(3));
+  fireEvent.click(screen.getByLabelText("Feld"));
+  await nextTask();
+  expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("closes a sticky notice only after the edit has been handled, so a controlled field keeps its keystroke", async () => {
+  const close = vi.fn();
+  const seen: number[] = [];
+  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  screen.getByLabelText("Feld").addEventListener("input", () => seen.push(close.mock.calls.length));
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  await Promise.resolve(); // a native input event runs the microtasks between its listeners (the field's own handler is one)
+  expect(seen).toEqual([0]);
+  expect(close).not.toHaveBeenCalled();
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+});
+
+it("hands the focus to the page heading when the close button of a notice takes it along", async () => {
+  function Page() {
+    const [open, setOpen] = useState(true);
+    return <main><h1>Seite</h1>{open && <Notice tone="success" sticky onClose={() => setOpen(false)}>Gespeichert.</Notice>}</main>;
+  }
+  render(<Page />);
+  const button = screen.getByRole("button", { name: "Schließen" });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.queryByRole("status")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Seite" })).toHaveFocus());
+  expect(screen.getByRole("heading", { name: "Seite" })).toHaveAttribute("tabindex", "-1");
+});
+
+it("leaves the focus where it is when something else holds it after the notice closed", async () => {
+  render(<main><h1>Seite</h1><button>Anderes</button><Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice></main>);
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  screen.getByRole("button", { name: "Anderes" }).focus();
+  await new Promise(resolve => setTimeout(resolve));
+  expect(screen.getByRole("button", { name: "Anderes" })).toHaveFocus();
+});
+
+it("gives a notice without a close handler no button and no listener", () => {
+  const close = vi.fn();
+  render(<><input aria-label="Feld" /><Notice tone="success">Gespeichert.</Notice><Notice tone="info" onClose={close}>Hinweis</Notice></>);
+  expect(screen.getAllByRole("button", { name: "Schließen" })).toHaveLength(1);
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("offers the retry only to a page that hands one in", () => {
+  const { rerender } = render(<ListState loading={false} error="Fehler" retry={() => {}} empty={null} />);
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
+  rerender(<ListState loading={false} error="Fehler" empty={null} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Fehler");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 it("keeps loading, retry and empty actions mutually exclusive", () => {
   const retry = vi.fn();
   const view = (loading: boolean, error: string | null) => <ListState loading={loading} error={error} retry={retry} empty="Keine Personen vorhanden." action={<button>Anlegen</button>} />;
@@ -91,6 +166,17 @@ it("keeps loading, retry and empty actions mutually exclusive", () => {
   expect(retry).toHaveBeenCalledOnce();
   rerender(view(false, null));
   expect(screen.getByText("Anlegen")).toBeVisible();
+});
+
+it("lets a container that owns its gap take the padding off an empty hint", () => {
+  const { rerender } = render(<ListState loading={false} error={null} empty="Keine Einheiten vorhanden." />);
+  expect(screen.getByText("Keine Einheiten vorhanden.")).toHaveClass("empty-hint");
+  expect(screen.getByText("Keine Einheiten vorhanden.")).not.toHaveClass("empty-hint--flush");
+  rerender(<ListState flush loading={false} error={null} empty="Keine Einheiten vorhanden." />);
+  expect(screen.getByText("Keine Einheiten vorhanden.")).toHaveClass("empty-hint", "empty-hint--flush");
+  let padding = "";
+  postcss.parse(indexCss).walkRules(".empty-hint--flush", rule => rule.walkDecls("padding-block", decl => { padding = decl.value; }));
+  expect(padding).toBe("0");
 });
 
 it("displays names while submitting month numbers", () => {

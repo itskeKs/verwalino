@@ -56,7 +56,7 @@ it("retains useful contact data after a failed refresh and reports the failure",
   fireEvent.click(screen.getByRole("button", { name: "Als Mieter kennzeichnen" }));
   await screen.findByText("Error: Nachladen fehlgeschlagen");
   expect(screen.getByText("private@example.test")).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("Mieterprofil gespeichert.");
+  expect(screen.queryByText("Mieterprofil gespeichert.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Als Mieter kennzeichnen" })).not.toBeInTheDocument();
 });
 
@@ -153,7 +153,7 @@ it("leads an owner without a unit to the ownership form of the chosen unit", asy
   const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
   expect(await within(card).findByText(NOTHING_VISIBLE)).toBeVisible();
   const unit = within(card).getByRole("combobox", { name: "Einheit *" });
-  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1", "Einheit 2"]);
+  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1 · Sonnenhof", "Einheit 2 · Sonnenhof"]);
   const groups = within(nativeSelect(unit)).getAllByRole("group", { hidden: true });
   expect(groups.map(group => group.getAttribute("label"))).toEqual(["Sonnenhof"]);
   expect(within(groups[0]).getAllByRole("option", { hidden: true })).toHaveLength(2);

@@ -76,3 +76,58 @@ it("keeps the frame of a nested table free of every row tint", () => {
   expect(tints.length).toBeGreaterThanOrEqual(3);
   for (const tint of tints) expect(specificity(frame!.selector), tint.selector).toBeGreaterThan(tint.weight);
 });
+
+// A key/value table shows no reaction on rows without a control: its rule has to win over every tint a row can get.
+it("keeps the rows of a read-only key/value table free of every row tint", () => {
+  const readOnly = postcss.parse(css).nodes.find((node): node is postcss.Rule =>
+    node.type === "rule" && node.selector.includes(":not(:has(a, button"));
+  expect(readOnly?.selector).toBe(".data-table:not(:has(> thead)) > tbody > tr:not(:has(a, button, [tabindex], .ui-select, .ui-date))");
+  expect(readOnly!.nodes.map(node => node.toString())).toEqual(["background: none"]);
+  for (const sheet of Object.values(stylesheets)) {
+    postcss.parse(sheet).walkRules(rule => {
+      if (!rule.nodes.some(node => node.type === "decl" && /^background(-color)?$/.test(node.prop) && !/^(none|transparent)$/.test(node.value))) return;
+      for (const selector of topLevel(rule.selector)) {
+        const subject = selector.trim().replace(/^:where\((.*)\)$/, "$1").split(/[\s>+~]+(?![^(]*\))/).pop()!;
+        if (/^tr\b/.test(subject) && /:(hover|focus-within|active)/.test(subject) && /\.(data-table|table-wrap)\b/.test(selector)) {
+          expect(specificity(readOnly!.selector), selector).toBeGreaterThan(specificity(selector));
+        }
+      }
+    });
+  }
+});
+
+// A table of records that are not targets takes no hover or press tint: its rule has to win over every tint a row can get,
+// except the one a row gets while it holds the focus.
+it("keeps the rows of a static table free of the hover and press tint", () => {
+  const rule = postcss.parse(css).nodes.find((node): node is postcss.Rule =>
+    node.type === "rule" && node.selector.startsWith(".table-wrap[data-static-rows]"));
+  expect(rule?.selector).toBe(".table-wrap[data-static-rows] > .data-table > tbody > tr:not(:focus-within)");
+  expect(rule!.nodes.map(node => node.toString())).toEqual(["background: none"]);
+  let tints = 0;
+  for (const sheet of Object.values(stylesheets)) {
+    postcss.parse(sheet).walkRules(rule2 => {
+      if (!rule2.nodes.some(node => node.type === "decl" && /^background(-color)?$/.test(node.prop) && !/^(none|transparent)$/.test(node.value))) return;
+      for (const selector of topLevel(rule2.selector)) {
+        const subject = selector.trim().replace(/^:where\((.*)\)$/, "$1").split(/[\s>+~]+(?![^(]*\))/).pop()!;
+        if (/^tr\b/.test(subject) && /:(hover|active)/.test(subject) && !/:focus-within/.test(subject) && /\.(data-table|table-wrap)\b/.test(selector)) {
+          tints++;
+          expect(specificity(rule!.selector), selector).toBeGreaterThan(specificity(selector));
+        }
+      }
+    });
+  }
+  expect(tints).toBeGreaterThanOrEqual(2);
+});
+
+// #1401: the focus area of a control fills its visual cell. A link that is the only link of its cell shows the ring on the
+// cell; the ring of the link itself (3 px outside the words, from the global `.link` rule) has to give way to it.
+it("draws the focus of a link that is alone in its cell on the whole cell", () => {
+  const rules = new Map<string, string[]>();
+  postcss.parse(css).walkRules(rule => { rules.set(rule.selector, rule.nodes.map(node => node.toString())); });
+  const cell = ".table-wrap td:has(> a:not(.btn):only-of-type:focus-visible)";
+  const link = ".table-wrap td > a:not(.btn):only-of-type:focus-visible";
+  expect(rules.get(cell)).toEqual(["outline: 3px solid currentColor", "outline-offset: -3px"]);
+  expect(rules.get(link)).toEqual(["outline: none"]);
+  // The global rule that rings a `.link` from outside.
+  expect(specificity(link)).toBeGreaterThan(specificity(":is(.btn--primary, .link):focus-visible"));
+});

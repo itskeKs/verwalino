@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import "./table.css";
 
-/** `wide`: many columns of short values. Words stay whole and the rows stack below 1024 px instead of 900 px. */
-export function DataTable({ children, wide = false, "aria-label": label }: { children: ReactNode; wide?: boolean; "aria-label"?: string }) {
+/** `wide`: many columns of short values. Words stay whole and the rows stack below 1024 px instead of 900 px.
+ *  `staticRows`: a row is a record, not a target (the meters and their readings): it takes no hover tint, and a control inside
+ *  it tints its row only while it has focus. */
+export function DataTable({ children, wide = false, staticRows = false, "aria-label": label }: { children: ReactNode; wide?: boolean; staticRows?: boolean; "aria-label"?: string }) {
   const ref = useRef<HTMLTableElement>(null);
   useLayoutEffect(() => {
     const table = ref.current!;
@@ -38,5 +40,5 @@ export function DataTable({ children, wide = false, "aria-label": label }: { chi
       attributes: true, attributeFilter: ["colspan", "rowspan", "data-label"] });
     return () => observer.disconnect();
   }, []);
-  return <div className={wide ? "table-wrap table-wrap--wide" : "table-wrap"}><table className="data-table" ref={ref} aria-label={label}>{children}</table></div>;
+  return <div className={wide ? "table-wrap table-wrap--wide" : "table-wrap"} data-static-rows={staticRows || undefined}><table className="data-table" ref={ref} aria-label={label}>{children}</table></div>;
 }

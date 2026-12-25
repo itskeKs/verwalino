@@ -4,16 +4,33 @@
 .table-wrap td.numeric { white-space: nowrap; }
 .table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
 .table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
+/* A link that is the only link of its cell shows the keyboard focus on the whole cell, like the choice cell: the ring
+   sits inside the cell, not around the words of the link (#1401: the focus area of a control fills its visual cell). */
+.table-wrap td:has(> a:not(.btn):only-of-type:focus-visible) { outline: 3px solid currentColor; outline-offset: -3px; }
+.table-wrap td > a:not(.btn):only-of-type:focus-visible { outline: none; }
 /* A row whose only cell hosts a nested table (the rent history under a lease) is a frame, not a record. It takes no
    hover, focus-within, press or selected tint of its own, so the rows of the nested table show theirs against the
    frame's resting background. This rule outranks every row state rule; table.test.ts keeps it so. */
 .data-table > tbody > tr:has(> :is(td, th):only-child .data-table) { background: none; }
 .table-wrap .btn { max-width: 100%; }
+/* A key/value table (no header row; every row is a row header and its value) is read-only. One label column on every
+   page, and a row without a control takes no hover, focus-within or press tint. This rule outranks every row state
+   rule; table.test.ts keeps it so. */
+:where(.data-table:not(:has(> thead)) > tbody > tr > th[scope="row"]:first-child:has(+ td:last-child)) { width: 180px; }
+.data-table:not(:has(> thead)) > tbody > tr:not(:has(a, button, [tabindex], .ui-select, .ui-date)) { background: none; }
+/* A table whose rows are records, not targets (`staticRows`: the meters and their readings): a row takes no hover or press tint,
+   and the tint of a row that holds the focus stays. This rule outranks every row state rule; table.test.ts keeps it so. */
+.table-wrap[data-static-rows] > .data-table > tbody > tr:not(:focus-within) { background: none; }
 /* Values may wrap anywhere; a heading or a button label never breaks inside a word. */
 .table-wrap :is(th, .btn, button:not([class])) { overflow-wrap: normal; word-break: normal; }
 /* A wide table holds short values: its words stay whole and the table stacks before they would not fit. */
 .table-wrap--wide > .data-table { overflow-wrap: break-word; }
 .paged-list .paged-table:has(> .table-wrap) { overflow: visible; }
+/* A name in a column of a wide table: stacked rows give it the full width and let a long token wrap anywhere. Side by side,
+   its column is at least as wide as the longest word up to 10rem (150 px), so a normal name never breaks inside a word, and a
+   word that alone is longer wraps inside the column instead of widening the table past its card. */
+.table-wrap--wide .cell-name { overflow-wrap: anywhere; }
+@media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */

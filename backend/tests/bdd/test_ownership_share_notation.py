@@ -149,13 +149,13 @@ async def assign_on_page(browser_world, typed, width):
     await button(browser_world.page, "+ Eigentum").click()
     await save_owner(browser_world, typed)
     # The old code saves the entry and closes the form; the new code keeps the form open with the refusal.
-    await expect(browser_world.page.locator("p.error-text, [role=status]").first).to_be_visible()
+    await expect(browser_world.page.locator("[role=alert], [role=status]").first).to_be_visible()
     await capture(browser_world.page, "refusal", width, heading)
 
 
 async def refusal_in_view(browser_world, whole, decimal):
     page = browser_world.page
-    await expect(page.locator("p.error-text")).to_contain_text(offered_readings(whole, decimal))
+    await expect(page.get_by_role("alert").filter(has_text=offered_readings(whole, decimal))).to_be_visible()
     await expect((await owner_form(browser_world)).get_by_label("MEA-Anteil", exact=True)).to_have_value("1.000")
     await expect(page.get_by_text("Keine Eigentumshistorie vorhanden.", exact=True)).to_be_visible()
 

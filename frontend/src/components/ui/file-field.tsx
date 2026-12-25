@@ -1,10 +1,14 @@
 import { forwardRef, useId, useState, type InputHTMLAttributes } from "react";
 import "./file-field.css";
 
-type FileProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "defaultValue"> & { caption?: string };
+type FileProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "defaultValue"> & {
+  caption?: string;
+  /** What the status says while the input holds no file: a consumer that stages the files and clears the input names them here. */
+  heldStatus?: string;
+};
 
 export const FileField = forwardRef<HTMLInputElement, FileProps>(function FileField(
-  { caption, id, multiple, onChange, "aria-describedby": describedBy, ...props }, ref,
+  { caption, heldStatus, id, multiple, onChange, "aria-describedby": describedBy, ...props }, ref,
 ) {
   const status = useId();
   const [selection, setSelection] = useState("");
@@ -21,7 +25,7 @@ export const FileField = forwardRef<HTMLInputElement, FileProps>(function FileFi
         }} />
       <span className="btn" aria-hidden="true">{multiple ? "Dateien auswählen" : "Datei auswählen"}</span>
     </span>
-    <span id={status} aria-live="polite">{selection || "Keine Datei ausgewählt"}</span>
+    <span id={status} aria-live="polite">{selection || heldStatus || "Keine Datei ausgewählt"}</span>
   </span>;
   return caption ? <span className="ui-file-field"><label htmlFor={fieldId}>{caption}</label>{control}</span> : control;
 });

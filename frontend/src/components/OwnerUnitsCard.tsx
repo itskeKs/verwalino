@@ -1,3 +1,5 @@
+import { ListState } from "./ui/list-state";
+import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 /**
  * "Eigentümer von Einheiten" on the person page: the units a person owns and the way to assign one more.
@@ -23,6 +25,7 @@ const collator = new Intl.Collator("de", { numeric: true });
 export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds: string[]; canAssign: boolean }) {
   const navigate = useNavigate();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [unitId, setUnitId] = useState("");
 
@@ -32,7 +35,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
       .then(([ownerships, units, properties]) => { if (current) setLoaded({ ownerships, units, properties }); })
       .catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, []);
+  }, [revision]);
 
   function assign(event: React.FormEvent) {
     event.preventDefault();
@@ -56,15 +59,13 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
     .filter(group => group.units.length > 0);
 
   return (
-    <section className="card" aria-labelledby="owner-units-heading" style={{ marginBottom: "1.5rem" }}>
+    <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="owner-units-heading">
       <h2 id="owner-units-heading">Eigentümer von Einheiten</h2>
-      {failed && <p className="error-text" role="alert">Die Einheiten und das Eigentum konnten nicht geladen werden.</p>}
-      {!failed && !loaded && <p>Lade…</p>}
-      {loaded && (owned.length === 0 ? (
-        <p className="empty-hint">Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="data-table">
+      <ListState flush loading={!loaded && !failed} error={failed ? "Die Einheiten und das Eigentum konnten nicht geladen werden." : null}
+        retry={() => { setFailed(false); setRevision(value => value + 1); }}
+        empty={owned.length ? null : "Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist."} />
+      {loaded && owned.length > 0 && (
+        <DataTable>
             <thead>
               <tr><th>Einheit</th><th>Von</th><th>Bis</th><th>MEA-Anteil</th></tr>
             </thead>
@@ -88,11 +89,10 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                 );
               })}
             </tbody>
-          </table>
-        </div>
-      ))}
+          </DataTable>
+      )}
       {loaded && canAssign && (
-        <form onSubmit={assign} className="select-caption-grid form-grid" style={{ marginTop: "1rem" }}>
+        <form onSubmit={assign} className="select-caption-grid form-grid">
           <label>
             Einheit *
             <Select aria-label="Einheit *" required value={unitId} onChange={event => setUnitId(event.target.value)}>
@@ -101,7 +101,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                 <optgroup key={property.id} label={property.name}>
                   {units.map(unit => (
                     <option key={unit.id} value={unit.id}>
-                      Einheit {unit.number}{unit.location ? ` · ${unit.location}` : ""}
+                      Einheit {unit.number} · {property.name}{unit.location ? ` · ${unit.location}` : ""}
                     </option>
                   ))}
                 </optgroup>
@@ -111,7 +111,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
           <p className="muted form-full-width">
             Weiter zum Eigentum der Einheit: Dort tragen Sie ein, ab wann die Person Eigentümer ist und mit welchem MEA-Anteil.
           </p>
-          <div className="form-actions">
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary">Eigentum zuordnen</button>
           </div>
         </form>

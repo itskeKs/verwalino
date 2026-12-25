@@ -1,4 +1,5 @@
 import { countOf, formatDate } from "../../lib/format";
+import { ListState } from "../ui/list-state";
 import type { DocumentRelation, PropertyKnowledgeDocument } from "../../api/types";
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -16,9 +17,9 @@ interface PropertyDocumentsProps {
 export function PropertyDocuments({ documents, relations }: PropertyDocumentsProps) {
   const titles = new Map(documents.map((document) => [document.id, document.title]));
   return (
-    <section className="knowledge-section" aria-labelledby="knowledge-documents-heading">
+    <section className="knowledge-section grid !gap-4 [&>*]:!my-0" aria-labelledby="knowledge-documents-heading">
       <h2 id="knowledge-documents-heading">Dokumente</h2>
-      {!documents.length ? <p className="empty-hint">Noch keine freigegebenen Dokumente vorhanden.</p> : (
+      {!documents.length ? <ListState flush loading={false} error={null} retry={() => undefined} empty="Keine freigegebenen Dokumente vorhanden." /> : (
         <ul className="knowledge-document-list">
           {documents.map((document) => {
             const documentRelations = relations.filter((relation) => relation.source_document_id === document.id || relation.target_document_id === document.id);
@@ -30,7 +31,7 @@ export function PropertyDocuments({ documents, relations }: PropertyDocumentsPro
               <span>{countOf(document.page_count, "Seite", "Seiten")}</span>
               {documentRelations.map((relation) => {
                 const counterpart = relation.source_document_id === document.id ? relation.target_document_id : relation.source_document_id;
-                return <span key={relation.id} className="knowledge-relation">{relation.relation_type}: {titles.get(counterpart) ?? counterpart}</span>;
+                return <span key={relation.id} className="knowledge-relation">{relation.relation_type === "AMENDS" ? "Nachtrag zu" : "Bezug"}: {titles.get(counterpart) ?? counterpart}</span>;
               })}
             </li>;
           })}

@@ -1,5 +1,10 @@
+import { Notice } from "./ui/notice";
+import { DataTable } from "./ui/table";
+import { masterImportLabel, managementLabel, usageLabel } from "../lib/domainLabels";
+import { areaDecimal, formatDecimal } from "../lib/format";
+import { keyTerm, keyValue } from "../lib/utils";
 import { FileField } from "./ui/file-field";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { ApiError } from "../api/client";
@@ -10,7 +15,42 @@ import {
   type MasterImportResult, type MasterImportCounts,
 } from "../api/masterImport";
 
-const CSV_HEADER = "kind;key;property_key;name;street;zip_code;city;management_type;number;area;heated_area;usage_type;first_name;last_name;email;phone;company_name";
+// The file format of backend/app/services/master_import_service.py (FIELDS, KIND_FIELDS, the required fields and LIMITS). The names are the
+// header of the file and stay as they are; the text says in German which kind of row fills the column and which values it takes.
+const CSV_COLUMNS: readonly (readonly [name: string, text: ReactNode])[] = [
+  ["kind", <>Art der Zeile, in jeder Zeile Pflicht: <code>property</code> (Objekt), <code>unit</code> (Einheit) oder <code>person</code> (Person oder Firma, angelegt als Kontakt).</>],
+  ["key", <>Schlüssel der Zeile, in jeder Zeile Pflicht: höchstens 255 Zeichen, in der Datei nur einmal. Einheiten verweisen mit <code>property_key</code> darauf.</>],
+  ["property_key", <>Nur Einheiten, Pflicht: der <code>key</code> eines Objekts aus dieser Datei oder die UUID eines vorhandenen Objekts.</>],
+  ["name", "Nur Objekte, Pflicht: Name des Objekts."],
+  ["street", "Objekte und Kontakte: Straße mit Hausnummer."],
+  ["zip_code", "Objekte und Kontakte: Postleitzahl mit fünf Ziffern, zum Beispiel 12345."],
+  ["city", "Objekte und Kontakte: Ort."],
+  ["management_type", <>Nur Objekte, Pflicht: <code>MIET</code> (Mietobjekt), <code>WEG</code>, <code>SEV</code> oder <code>MISCH</code> (Mischobjekt).</>],
+  ["number", "Nur Einheiten, Pflicht: Nummer der Einheit, höchstens 50 Zeichen."],
+  ["area", "Nur Einheiten: Fläche in m² mit Komma oder Punkt, höchstens zwei Nachkommastellen und ohne Tausendertrennzeichen, zum Beispiel 60,25."],
+  ["heated_area", <>Nur Einheiten: beheizte Fläche in m², im selben Format wie <code>area</code>.</>],
+  ["usage_type", <>Nur Einheiten, Pflicht: <code>WOHNUNG</code>, <code>GEWERBE</code>, <code>STELLPLATZ</code> oder <code>SONSTIGE</code>.</>],
+  ["first_name", "Nur Kontakte: Vorname."],
+  ["last_name", "Nur Kontakte, Pflicht: Nachname."],
+  ["email", "Nur Kontakte: E-Mail-Adresse, höchstens 320 Zeichen."],
+  ["phone", "Nur Kontakte: Telefonnummer, höchstens 50 Zeichen."],
+  ["company_name", "Nur Kontakte: Firma."],
+];
+const CSV_HEADER = CSV_COLUMNS.map(([name]) => name).join(";");
+const KINDS = ["property", "unit", "person"];
+
+/** The kind of a row as the preview shows it: a known kind in German, a word the file made up as typed. */
+function kindLabel(kind: string) {
+  return KINDS.includes(kind) ? masterImportLabel(kind) : kind ? `„${kind}“` : "—";
+}
+
+/** What the user typed for a row, as the preview read it: the name of an object, the number of a unit, the name of a contact. */
+function rowName(kind: string, values: Record<string, string> | undefined) {
+  if (!values) return null;
+  if (kind === "property") return values.name || null;
+  if (kind === "unit") return values.number ? `${masterImportLabel("number")} ${values.number}` : null;
+  return [values.first_name, values.last_name].filter(Boolean).join(" ") || values.company_name || null;
+}
 
 function countsText(counts: MasterImportCounts) {
   return `${countOf(counts.properties, "Objekt", "Objekte")} · ${countOf(counts.units, "Einheit", "Einheiten")} · ${countOf(counts.persons, "Kontakt", "Kontakte")}`;
@@ -142,15 +182,23 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   }
 
   if (!isWrite) return null;
-  return <section className="card grid gap-4" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="CSV-Stammdatenimport">
     <h2>CSV-Stammdatenimport</h2>
-    <p>Objekte (property), Einheiten (unit) und Kontakte (person) neu anlegen. Bestehende Datensätze werden nicht verändert.
-      Kontakte werden ausschließlich als Personen angelegt, ohne Profile, Mietverträge oder geerbte Objektfreigaben.</p>
-    <p>UTF-8 (BOM erlaubt), höchstens 256 KiB und 500 Datenzeilen. Semikolon als Trennzeichen, exakte Kopfzeile wie in der Vorlage.
-      key muss je Datei eindeutig sein. property_key verweist bei Einheiten auf den CSV-Schlüssel eines Objekts oder ausdrücklich auf die UUID eines bestehenden Objekts; bei Kontakten bleibt es leer.
-      Flächen als einfache Dezimalzahlen mit Komma oder Punkt, ohne Tausendertrennzeichen.</p>
+    <p>Neue Objekte, Einheiten und Kontakte anlegen. Bestehende Daten bleiben unverändert.
+      Kontakte erhalten keine Profile, Mietverträge oder Objektfreigaben.</p>
+    <p><a className="btn btn--primary" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
+    <p>Die Vorlage enthält die Kopfzeile und je eine Beispielzeile für ein Objekt, eine Einheit und einen Kontakt. Ersetzen Sie die Beispiele durch Ihre Daten und lassen Sie die Kopfzeile unverändert.</p>
+    <ul className="grid gap-2">
+      <li>UTF-8 mit oder ohne BOM, höchstens 256 KiB und 500 Datenzeilen. Spalten mit Semikolon trennen.</li>
+      <li>Jeden Schlüssel nur einmal vergeben. Jede Zeile füllt nur die Spalten ihrer Art; die übrigen bleiben leer.</li>
+      <li>Für Einheiten den Objektschlüssel oder die UUID eines vorhandenen Objekts angeben. Bei Kontakten bleibt das Feld leer.</li>
+      <li>Flächen mit Komma oder Punkt und ohne Tausendertrennzeichen eingeben.</li>
+    </ul>
+    <h3>Spalten der Datei</h3>
+    <DataTable aria-label="CSV-Spalten">
+      <tbody>{CSV_COLUMNS.map(([name, text]) => <tr key={name}><th scope="row"><code>{name}</code></th><td>{text}</td></tr>)}</tbody>
+    </DataTable>
     <details><summary>CSV-Kopfzeile anzeigen</summary><code style={{ overflowWrap: "anywhere" }}>{CSV_HEADER}</code></details>
-    <p><a className="btn" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
     <FileField caption="CSV-Datei" accept=".csv,text/csv" onChange={event => void selectFile(event.target.files?.[0])} />
     {session?.role === "OWNER_ADMIN" && <fieldset>
       <legend>Datenfreigabe für neue Objekte</legend>
@@ -168,20 +216,22 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     <p>Änderungen an Datei oder Datenfreigabe verwerfen Vorschau und Wiederholungsschlüssel. Bei unklarem Importausgang zuerst denselben Import erneut versuchen, statt die Eingaben zu ändern.</p>
     <button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button>
     {busy && <p role="status">{busy === "file" ? "CSV-Datei wird gelesen…" : busy === "preview" ? "Vorschau wird geprüft…" : "Import läuft…"}</p>}
-    {error && <div role="alert" className="error-text"><p>{error}</p>
+    {error && <Notice tone="error"><p>{error}</p>
       {uncertain && <p>Der Importausgang ist unklar. Erneut versuchen verwendet dieselbe Anfrage und denselben Wiederholungsschlüssel; es wird kein zweiter Import gestartet.</p>}
-    </div>}
-    {preview && !result && <section aria-label="Importvorschau">
+    </Notice>}
+    {preview && !result && <section className="grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Importvorschau">
       <h3>Vorschau</h3><p>{countsText(preview.counts)}</p>
-      <div style={{ overflowX: "auto" }}><table className="data-table" aria-label="CSV-Vorschau">
+      <DataTable aria-label="CSV-Vorschau">
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
-          <td>{row.line}</td><td>{row.kind}</td><td>{row.key}</td>
-          <td><dl>{Object.entries(row.values).map(([field, value]) => <div key={field}><dt>{field}</dt><dd>{value}</dd></div>)}</dl></td>
+          <td>{row.line}</td><td>{kindLabel(row.kind)}</td><td>{row.key}</td>
+          <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt className={keyTerm}>{masterImportLabel(field)}</dt>
+            <dd className={keyValue}>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
+              : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</dd></div>)}</dl></td>
         </tr>)}</tbody>
-      </table></div>
-      {preview.errors.length > 0 ? <section aria-label="Zeilenfehler"><h3>Zeilenfehler</h3>
-        <ul>{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {row.field}: {row.message}</li>)}</ul>
+      </DataTable>
+      {preview.errors.length > 0 ? <section className="grid gap-4 [&>*]:!my-0" aria-label="Zeilenfehler"><h3>Zeilenfehler</h3>
+        <ul className="grid gap-2">{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {masterImportLabel(row.field)}: {row.message}</li>)}</ul>
         <p>Bitte die CSV-Datei korrigieren und erneut auswählen. Import ist bei Zeilenfehlern gesperrt.</p>
       </section> : preview.rows.length > 0 ? <>
         <label>
@@ -193,10 +243,11 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         </button>
       </> : <p>Keine importierbaren Zeilen vorhanden.</p>}
     </section>}
-    {result && <section aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>
-      <ul>{result.rows.map(row => {
+    {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>
+      <ul className="grid gap-2">{result.rows.map(row => {
         const path = resultPath(row);
-        const label = `${row.kind} ${row.key}: ${row.id}`;
+        const name = rowName(row.kind, preview?.rows.find(item => item.kind === row.kind && item.key === row.key)?.values);
+        const label = `${masterImportLabel(row.kind)} ${row.key}${name ? ` · ${name}` : ""}`;
         return <li key={`${row.kind}-${row.key}`}>Zeile {row.line} · {path ? <Link to={path}>{label}</Link> : label}</li>;
       })}</ul>
     </section>}

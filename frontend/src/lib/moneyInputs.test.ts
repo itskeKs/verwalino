@@ -44,6 +44,7 @@ const decimalInputs: Record<string, Inputs> = {
 // Hand-written `replace(",", ".")` outside the parser: the other way a typed amount can be read. Each one is no amount.
 const commaReplacements: Record<string, Inputs & { count: number }> = {
   "components/intake/InvoiceReviewPanel.tsx": { count: 1, other: 1, why: "the VAT rate in percent" },
+  "lib/format.ts": { count: 1, other: 1, why: "areaDecimal: property and unit areas in square metres" },
   "lib/heatingInputs.ts": { count: 1, other: 1, why: "consumption fractions and quantities" },
   "lib/utils.ts": { count: 1, other: 1, why: "canonicalValue: quantities with four decimals" },
   "pages/SettlementDetailPage.tsx": { count: 1, other: 1, why: "a consumption" },

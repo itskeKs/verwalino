@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { formatDecimal } from "./format";
-import { managementLabel, usageLabel, originLabel, runLabel, categoryLabel, apportionabilityLabel, distributionLabel, documentLabels, usageLabels, managementLabels, originLabels, runLabels } from "./domainLabels";
+import { managementLabel, usageLabel, originLabel, runLabel, categoryLabel, apportionabilityLabel, distributionLabel, documentLabels, usageLabels, managementLabels, originLabels, runLabels, meterTypeLabel } from "./domainLabels";
 
 it("formats quantities exactly with German separators", () => {
   expect(formatDecimal("12345678901234567.000001")).toBe("12.345.678.901.234.567,000001");
@@ -22,4 +22,10 @@ it("names unknown management, usage, origin and run values in German", () => {
   expect(usageLabel("NEW")).toBe("Unbekannte Nutzungsart");
   expect(originLabel("NEW")).toBe("Unbekannte Quelle");
   expect(runLabel("NEW")).toBe("Unbekannter Abrechnungstyp");
+});
+
+it("shows a meter type code in German and any other text as stored", () => {
+  expect(["KALTWASSER", "WARMWASSER", "HEIZUNG", "STROM", "GAS"].map(meterTypeLabel)).toEqual(["Kaltwasser", "Warmwasser", "Heizung", "Strom", "Gas"]);
+  expect([" kaltwasser ", "Heizung"].map(meterTypeLabel)).toEqual(["Kaltwasser", "Heizung"]);
+  expect([meterTypeLabel("Zwischenzähler"), meterTypeLabel("toString"), meterTypeLabel("")]).toEqual(["Zwischenzähler", "toString", ""]);
 });
