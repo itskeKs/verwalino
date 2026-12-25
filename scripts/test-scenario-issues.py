@@ -213,6 +213,9 @@ class ScenarioIssueTests(unittest.TestCase):
         for text in (RUN, "2026-10-30", "mode selfhost"):
             self.assertIn(text, issue["body"])
         self.assertEqual(len(self.listed(issue)), 3)
+        # One fixed line tells how to reproduce any listed failure; it names no scenario.
+        reproduce, = [line for line in issue["body"].splitlines() if "make test-scenarios-report" in line]
+        self.assertIn('PYTEST_ARGS="-q -k <scenario name in lower case with underscores>"', reproduce)
         for row in rows:
             line, = [line for line in self.listed(issue) if f"`{token(row)}`" in line]
             for text in (row["scenario"], "Then the entries are visible", "builtins.AssertionError",
@@ -312,11 +315,50 @@ class ScenarioIssueTests(unittest.TestCase):
         self.assertLessEqual(len(issue["body"]), 65_536)
         self.assertLessEqual(len(comment["body"]), 65_536)
         self.assertLessEqual(comment["body"].count("§"), reporter.ERROR_TEXT_LIMIT)
-        self.assertEqual(len(self.listed(issue)) + int(OMITTED.search(issue["body"])[1]), 700)
-        self.assertIn("further failing scenarios not listed", issue["body"])
+        # Lines that do not fit in full keep their token, modes and first-seen date, so none is left out here.
+        self.assertEqual(len(self.listed(issue)), 700)
+        self.assertNotIn("further failing scenarios not listed", issue["body"])
         self.assertIn("further new failures not shown", comment["body"])
         self.assertIn(RUN, issue["body"])
         self.assertIn("<!-- scenario-fingerprint: collected -->", issue["body"].splitlines())
+        # Even the short lines have a limit: what exceeds it is counted in a closing line.
+        self.client.issues.clear()
+        rows = [failing(f"Failure {number}") for number in range(1500)]
+        self.file(report(*rows))
+        issue, = self.client.issues
+        self.assertLessEqual(len(issue["body"]), 65_536)
+        self.assertEqual(len(self.listed(issue)) + int(OMITTED.search(issue["body"])[1]), 1500)
+
+    def test_lines_beyond_the_body_limit_stay_known_across_runs_and_modes(self):
+        rows = [failing(f"Failure {number} " + "with a long name " * 10, step="the long step " * 30,
+                        kind="builtins." + "LongError" * 30) for number in range(700)]
+        shortened = re.compile(r"- `[0-9a-f]+` …; modes: [^;]+; first seen \d{4}-\d{2}-\d{2}")
+
+        def check(issue, modes):
+            lines = self.listed(issue)
+            self.assertLessEqual(len(issue["body"]), 65_536)
+            self.assertEqual({line.split("`")[1] for line in lines}, {token(row) for row in rows})
+            self.assertEqual(len(self.client.comments[1]), 1)
+            for line in lines:
+                self.assertIn(f"modes: {modes}; first seen 2026-10-30", line)
+            return len([line for line in lines if shortened.fullmatch(line)])
+
+        self.file(report(*rows))
+        issue, = self.client.issues
+        # Some lines are in full and some are shortened, and the issue says so.
+        self.assertTrue(0 < check(issue, "selfhost") < 700)
+        self.assertIn("lost its description", issue["body"])
+        # The next run of the same mode neither forgets a shortened line nor reports it as new.
+        self.file(report(*rows, day="2026-10-31"), run_url(102))
+        self.assertLessEqual(check(issue, "selfhost"), 700)
+        # The other mode's leg keeps them too, and adds its own mode to each.
+        self.file(report(*rows, mode="hosted", day="2026-11-01"), run_url(103))
+        check(issue, "hosted, selfhost")
+        self.assertEqual(len(self.client.issues), 1)
+        # A leg without failures drops its mode and leaves the other mode's lines, shortened or not.
+        self.file(report(passing(), mode="selfhost", day="2026-11-02"), run_url(104))
+        check(issue, "hosted")
+        self.assertEqual(issue["state"], "open")
 
     def test_a_run_without_failures_closes_the_issue_and_the_next_failing_run_opens_a_new_one(self):
         self.file(report(failing("Failure A")))
@@ -350,6 +392,29 @@ class ScenarioIssueTests(unittest.TestCase):
         self.client.calls.clear()
         self.file(report())
         self.assertEqual(self.client.calls, [])
+
+    def test_a_run_in_which_nothing_ran_leaves_the_collected_issue_as_it_is(self):
+        # A collection error writes every collected scenario as skipped; that is no run without failures.
+        a, b = failing("Failure A"), failing("Failure B")
+        self.file(report(a, b))
+        before = deepcopy(self.client.issues)
+        comments = deepcopy(self.client.comments)
+        self.client.calls.clear()
+        for mode in ("selfhost", "hosted"):
+            self.file(report(scenario(outcome="skipped"), scenario(scenario="Other", outcome="skipped"),
+                             mode=mode, day="2026-11-02"), run_url(102))
+        self.assertEqual(self.kinds("edit") + self.kinds("create") + self.kinds("comment"), [])
+        self.assertEqual(self.client.issues, before)
+        self.assertEqual(self.client.comments, comments)
+        self.assertEqual(self.client.issues[0]["state"], "open")
+        self.assertEqual(len(self.listed(self.client.issues[0])), 2)
+        self.assertIn("first seen 2026-10-30", self.listed(self.client.issues[0])[0])
+        # The next run that does run the scenarios settles the issue as before, and a closed issue stays closed.
+        self.file(report(passing(), day="2026-11-03"), run_url(103))
+        self.assertEqual(self.client.issues[0]["state"], "closed")
+        self.client.calls.clear()
+        self.file(report(scenario(outcome="skipped")), run_url(104))
+        self.assertEqual(self.kinds("edit") + self.kinds("create") + self.kinds("comment"), [])
 
     def test_each_mode_updates_only_its_own_failures_and_the_issue_closes_when_no_mode_fails(self):
         a = failing("Failure A")
