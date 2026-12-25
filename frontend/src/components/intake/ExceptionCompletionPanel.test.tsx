@@ -35,6 +35,12 @@ it('shows every connected source, pair and retained disposition and requires exp
   expect(JSON.parse(String(requests[0].body))).toEqual({ preview_digest: 'digest', reason: 'Changed reason', completion_reviewed: true });
   expect(new Headers(requests[0].headers).get('If-Match')).toBe('"event"');
 });
+it('shows a heading only above a list that has entries', async () => {
+  const current = { ...preview, members: [], comparisons: [], dispositions: [] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/case') ? item : current)));
+  render(panel()); await refreshed();
+  for (const heading of ['Alle zusammenhängenden Belege', 'Erforderliche Belegvergleiche', 'Erhaltene Fallhinweise']) expect(screen.queryByRole('heading', { name: heading })).not.toBeInTheDocument();
+});
 it('preserves an unknown command through parent unavailability, changed basis and a recorded completion', async () => {
   const requests: RequestInit[] = []; let current = preview;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(url.endsWith('/case') ? { ...item, completion_id: 'receipt', completion_changed: current.preview_digest !== 'digest' } : url.includes('/completions/') ? receipt : current); }));

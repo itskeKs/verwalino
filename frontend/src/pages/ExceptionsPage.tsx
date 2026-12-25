@@ -19,7 +19,7 @@ export function ExceptionsPage() {
     return () => controller.abort();
   }, [workflow, cursor, generation]);
   return <div className="intake-journey min-w-0 grid gap-6">
-    <Link className="link" to="/posteingang">Zum Posteingang</Link>
+    <p><Link className="list-back-link link" to="/posteingang">&larr; Zum Posteingang</Link></p>
     <header className={headerRow}><div className="grid gap-2"><h1>Klärungsfälle</h1><p>Zugängliche Konflikte aus Zuordnungsvorschlägen.</p></div>
       <button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Fälle aktualisieren</button></header>
     <p>Beanspruchen und Zurückstellen dokumentieren die Bearbeitung. Die fachliche Sperre bleibt bestehen.</p>

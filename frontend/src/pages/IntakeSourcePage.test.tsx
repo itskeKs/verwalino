@@ -401,7 +401,7 @@ it('returns from a source to the same batch file, focuses its link and reopens i
   await act(async () => { await router.navigate(1); });
   await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
-  fireEvent.click(screen.getByRole('link', { name: 'Zum Dokumentenstapel' }));
+  fireEvent.click(screen.getByRole('link', { name: '← Zum Dokumentenstapel' }));
   const link = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
   await waitFor(() => expect(link).toHaveFocus());
   expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/intake-batches/batch-1')).map(([url]) => url)).toEqual([
@@ -436,7 +436,7 @@ it.each([
   historySource({ ...historyDraft, ...mismatch });
   await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
-  expect(screen.queryByRole('link', { name: 'Zum Dokumentenstapel' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: '← Zum Dokumentenstapel' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Private.pdf/)).not.toBeInTheDocument();
 });
 

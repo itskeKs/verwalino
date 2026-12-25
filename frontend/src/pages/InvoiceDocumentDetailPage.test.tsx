@@ -286,6 +286,13 @@ it("offers to start again after the AI settings were changed during the processi
   expect(await screen.findByRole("button", { name: "Verarbeitung erneut starten" })).toBeVisible();
 });
 
+it("shows the processing status under the title, not above it, below the arrow link back to the list", async () => {
+  openInvoice(failedInvoice("queued", null));
+  const title = await screen.findByRole("heading", { level: 1 });
+  expect(title.compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("link", { name: "← Alle Belege" }).compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it("says nothing about a problem while the invoice waits and reports nothing as done", async () => {
   openInvoice(failedInvoice("queued", null));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("wartet auf Verarbeitung"));
@@ -323,8 +330,8 @@ it("shows no extracted fields for the empty stub of an upload, and the fields of
 });
 
 /** The row of the card „Extrahierte Felder“ with this label: its term and its value. */
-const fieldRow = async (label: string) => (await screen.findByText(label, { selector: "dt" })).closest("div")!;
-const fieldValue = async (label: string) => (await fieldRow(label)).querySelector("dd")!.textContent;
+const fieldRow = async (label: string) => (await screen.findByText(label, { selector: "th" })).closest("tr")!;
+const fieldValue = async (label: string) => (await fieldRow(label)).querySelector("td")!.textContent;
 
 const proposalFields = { vendor_name: "Musterversicherung AG", invoice_date: "2026-01-15", document_number: "RE-2026-0042", gross_amount: "312.00",
   vat_amount: null, vat_rate: null, service_period_from: "2026-01-01", service_period_to: "2026-12-31", suggested_category_code: null,
@@ -374,8 +381,8 @@ it("shows the proposal in the display formats of the project, not as stored: dat
 
 it("keeps the certainty of a formatted value beside it", async () => {
   openInvoice(failedInvoice("succeeded", null, { extraction_payload: { ...proposalFields, field_confidences: { gross_amount: 0.98, invoice_date: 0.97 } } }));
-  expect(await fieldValue("Bruttobetrag")).toBe("312,00 €(98 %)");
-  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026(97 %)");
+  expect(await fieldValue("Bruttobetrag")).toBe("312,00 € (98 %)");
+  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026 (97 %)");
 });
 
 it("shows what an older proposal stored as stored, never as an invalid date or NaN", async () => {

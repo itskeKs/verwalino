@@ -233,3 +233,15 @@ it('shows the download and the retry request of a failed file in one action grou
   expect(download.parentElement).toHaveClass('actions');
   expect(download.parentElement!.parentElement).toBe(screen.getByLabelText('Grund für die Wiederholung').closest('fieldset'));
 });
+
+it('puts the link to the documents of a file and its download in one action group, below the arrow link back to the inbox', async () => {
+  const reviewed = { ...item, status: 'review', stage: 'split', document_ref_id: 'ref-1', logical_counts: { total: 1, processing: 0, review: 1, failed: 0 },
+    error_code: null, can_retry: false, can_export: true };
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, counts: { ...state.counts, review: 1, failed: 0 }, items: [reviewed] })));
+  page('/posteingang/batch-1');
+  const review = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
+  const download = screen.getByRole('link', { name: 'Original herunterladen' });
+  expect(review.parentElement).toBe(download.parentElement);
+  expect(review.parentElement).toHaveClass('actions');
+  expect(screen.getByRole('link', { name: '← Zum Posteingang' })).toHaveAttribute('href', '/posteingang');
+});

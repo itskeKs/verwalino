@@ -3256,7 +3256,30 @@ and sits 16 px from its neighbours elsewhere. A container never renders an empty
 case completion shows a heading above a list only when the list has entries (an empty `ol` in
 a `grid gap-4` adds a second 16 px gap). A key/value pair that is no table (the proposed
 „Abrechnungskreis“ of an assignment) is a `dl` of a muted term and a bold value 6 px apart
-(`keyTerm`, `keyValue`).
+(`keyTerm`, `keyValue`). The values of a key/value `DataTable` align to the start like its labels, even an amount („Bruttobetrag“
+in „Details“): right alignment (`numeric`) belongs to the cells of a table column, where the amounts of rows are compared. The
+`keyvalue` check of the browser audit fails a value that is aligned to the end, a row under 44 px and key/value tables of one
+page whose labels differ in inset or fill.
+
+The back link of a cost, receipt, inbox, case and review page has one form, the one of the master data detail pages: a `p` with a
+`link` that has the `list-back-link` class and starts with the arrow „← “ (`&larr;`): „← Alle Kostenpositionen“, „← Alle Belege“,
+„← Zum Posteingang“, „← Zum Dokumentenstapel“, „← Alle Klärungsfälle“. The processing status of a receipt („wartet auf
+Verarbeitung“ …), its explanation and the retry button sit under the title, not above it; the status line is 8 px from the `h1`
+like the line under the title of the inbox pages. The link to the documents of a file of an inbox batch („Belege
+und Vorschläge ansehen“), its download, upload and retry are one `.actions` row, not two containers. The confirmation of a
+revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice` with „Schließen“ like „Speicherung bestätigt“.
+
+A file name wraps wherever it is shown: a table cell of a `wide` list holds it in `.cell-name` (a name wider than 10 rem wraps
+inside the cell, so a 61-character name without a break point no longer widens the table past its card between 1024 and
+1150 px), and the headings, labels and key/value cells of the group let a long token wrap (`overflow-wrap: anywhere`, or `break-word` in a box that is bounded). `features/design/p3.feature`
+measures the lists and details with such a name at 1280, 1024 and 360 px; its `tablefit` check also holds the day grid of an
+open calendar to its popover (only the walk up to a scrolling ancestor stops at `.ui-date-calendar`).
+
+The full value of a shortened SHA-256 chip (`ShortHash`) appears above the chip, 12 px from its edge, so it covers neither the
+3 px focus ring (3 px off the chip) nor the actions that follow the chip in its row („Details“, „Ansehen“), whatever the width.
+It has the surface of the other floating lists (`--popover` with `--popover-foreground`, the 1 px `--ui-input` border and the
+shadow of the select list), so a hovered row (`--accent`) does not swallow it. `features/design/p3.feature` focuses and hovers
+every chip of the receipt list, the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
 
 The cost and receipt pages show German category names, distribution keys and apportionability.
 „Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
@@ -4859,11 +4882,13 @@ before paying. Only a valid IBAN reaches the row; one the model misread, or one 
 as does a proposal that was stored before the field existed. Nothing else uses the value: it is not copied into the cost
 position and matches no bank line.
 
-The rows are a definition list (`.extraction-fields`), not an `info-table`: label and value share a line where the row is at
-least about 450 px wide, otherwise the value sits below its label and has the whole line, as the labels of „Hausgeld-Abgleich“ wrap
-above their amounts. So a vendor name, a date, a document number or an amount never breaks inside a word at 360 px; only a value
-wider than a line by itself, such as a long code, breaks inside the word (`overflow-wrap: break-word`), and the IBAN breaks only
-between its groups of four. The journey twin checks at both widths that no word of a value is cut across two lines.
+The rows are a key/value `DataTable` named „Extrahierte Felder“ (a row header and one value cell per row), the same table as
+„Dokumenteigenschaften“ above it on the page: the same 12 px inset, 44 px rows, muted label fill and 180 px label column. The
+certainty sits after the value in brackets, one space after it, in the text of the cell. Below 900 px the rows stack like every
+table, so a vendor name, a date, a document number or an amount never breaks inside a word at 360 px; only a value wider than
+a line by itself, such as a long code, breaks inside the word, and the IBAN breaks only between its groups of four. The journey
+twin checks at both widths that no word of a value is cut across two lines, and `features/design/p3.feature` audits the card
+(the receipt answer carries a proposal) at 1280, 1024 and 360 px.
 
 Screenshots come from the real-browser twin of Journey 2 on the test database with synthetic data
 (`features/journeys/invoice_model_processing.feature`; `VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same

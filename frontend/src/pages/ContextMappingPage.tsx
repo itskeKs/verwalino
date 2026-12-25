@@ -1,5 +1,6 @@
 import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '../lib/format';
 import { useParams } from 'react-router-dom';
@@ -46,7 +47,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
   return <div className="intake-journey min-w-0 grid gap-6"><div className={headerRow}><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
     <p>Diese Zuordnung unterstützt die manuelle Prüfung weiterer Belege. Ein Widerruf beendet die künftige Wiederverwendung auch für frühere Leistungszeiträume.</p>
     <ListState flush loading={busy} error={error} retry={() => setGeneration(n => n + 1)} empty={null} />
-    {receipt && <p>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</p>}
+    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</Notice>}
     {view && <section className="card min-w-0 grid gap-4">
       <h2>Aktueller Zustand: {view.current.state === 'active' ? 'aktiv' : 'widerrufen'}</h2>
       <p>Version {view.current.revision_number}{view.receipt.id !== view.current.id ? ` · geöffneter Nachweis: Version ${view.receipt.revision_number}` : ''}</p>

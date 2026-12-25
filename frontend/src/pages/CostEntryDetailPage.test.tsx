@@ -47,6 +47,13 @@ it("shows the German label of the saved category default", async () => {
   show();
   expect(await screen.findByRole("cell", { name: "Gemischt prüfen" })).toBeVisible();
 });
+it("aligns the gross amount of the details with the other values of the list, not to the end of the row", async () => {
+  show();
+  const value = (await screen.findByRole("rowheader", { name: "Bruttobetrag" })).nextElementSibling!;
+  expect(value).toHaveTextContent("100,00");
+  expect(value).not.toHaveClass("numeric");
+  expect(screen.getByRole("link", { name: "← Alle Kostenpositionen" })).toHaveAttribute("href", "/kosten");
+});
 it.each(["edit", "correction"])("exposes exact native labels and canonical preselection in %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed", tenant_distribution_key: "VERBRAUCH" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));

@@ -80,22 +80,28 @@
 :is(.p3-page, .intake-journey) :is(.grid, .actions, .flex) > * { min-width: 0; }
 :is(.p3-page, .intake-journey) .short-hash { position: relative; }
 .p3-page .actions.items-end { align-items: end; }
-:is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after {
-  content: attr(title);
+/* The full value sits above its chip, 6 px clear of the 3 px focus ring that sits 3 px off the chip, so it covers neither the ring
+   nor the actions that follow the chip in its row. It has the surface of the other floating lists (`--popover`, border and
+   shadow of the select list), which a hovered row (`--accent`) does not swallow. The box is styled on the pseudo-element itself;
+   only hover and focus give it `content`, so it exists only then. */
+:is(.p3-page, .intake-journey) .short-hash::after {
   display: block;
   position: absolute;
   z-index: 1;
+  inset-block-end: calc(100% + 12px);
   inset-inline-end: 0;
   width: min(18rem, 60vw);
   padding: 8px;
-  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--ui-input));
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 6px 12px hsl(var(--popover-foreground) / .16);
   overflow-wrap: anywhere;
 }
+:is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after { content: attr(title); }
 .p3-page [data-confidence="success"] { color: hsl(var(--success-foreground)); }
 .p3-page [data-confidence="warning"] { color: hsl(var(--warning-foreground)); }
 .p3-page [data-confidence="error"] { color: hsl(var(--destructive)); }
-.p3-page .extraction-fields > div { gap: 6px 16px; }
-.p3-page .extraction-fields dd { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .intake-journey details[open] {
   display: grid;

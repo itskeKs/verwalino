@@ -4,7 +4,7 @@ import { Notice } from "../components/ui/notice";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { FileField } from "../components/ui/file-field";
 import { formatDateTime, formatFileSize } from "../lib/format";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { intakeReviewContext, intakeSessionKey } from '../lib/intakeNavigation';
@@ -43,7 +43,8 @@ const explain = (item: IntakeItem) => !item.error_code ? null : item.stage === '
   : item.stage === 'split' ? invoiceProcessingMessage('awaiting_split', item.error_code, 'inbox')
   : explanations[item.error_code] ?? 'Die Verarbeitung konnte nicht abgeschlossen werden. Bitte den Verarbeitungsstand prüfen.';
 
-function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; batchId: string; refresh: () => void; disabled: boolean }) {
+/** The actions of one file in one row: `review` is the link that opens its documents, then download, upload and retry. */
+function ItemActions({ item, batchId, refresh, disabled, review }: { item: IntakeItem; batchId: string; refresh: () => void; disabled: boolean; review: ReactNode }) {
   const [file, setFile] = useState<File | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -71,13 +72,14 @@ function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; b
       : 'Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Prüfauftrag.'); }
     finally { setBusy(false); }
   }
-  if (!item.can_upload && !item.can_retry && !busy && !error && (disabled || !item.can_export || !item.original_id)) return null;
   const download = !disabled && item.can_export ? item.original_id : null;
+  if (!review && !download && !item.can_upload && !item.can_retry && !busy && !error) return null;
   return <fieldset disabled={disabled} className="min-w-0 grid gap-4">
     {item.can_upload && <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>}
     {item.can_retry && <div className="select-caption-stack"><label className="block" htmlFor={`retry-${item.id}`}>Grund für die Wiederholung</label>
       <input id={`retry-${item.id}`} className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000} value={reason} disabled={busy || submitted} onChange={event => setReason(event.target.value)} /></div>}
-    {(download || item.can_upload || item.can_retry) && <div className="actions">
+    {(review || download || item.can_upload || item.can_retry) && <div className="actions">
+      {review}
       {download && <a className="btn" href={intakeApi.content(download)}>Original herunterladen</a>}
       {item.can_upload && <button className="btn" disabled={busy || !file} onClick={() => void upload()}>Datei übertragen</button>}
       {item.can_retry && <button className="btn" disabled={busy || !reason.trim()} onClick={() => void retryInspection()}>{submitted ? 'Denselben Prüfauftrag wiederholen' : 'Prüfung erneut anfordern'}</button>}
@@ -133,7 +135,7 @@ function BatchDetail({ batchId }: { batchId: string }) {
     }
   }, [busy, error, returning]);
   return <div className="intake-journey min-w-0 grid gap-6">
-    <Link className="link" to="/posteingang">Zum Posteingang</Link>
+    <p><Link className="list-back-link link" to="/posteingang">&larr; Zum Posteingang</Link></p>
     <header className={headerRow}><div className="grid gap-2"><h1>Dokumentenstapel</h1>
       <p>Der gespeicherte Stand bleibt auch nach dem Schließen dieses Tabs erhalten.</p></div>
       <button className="btn" disabled={busy} onClick={refresh}>Stand aktualisieren</button></header>
@@ -150,14 +152,14 @@ function BatchDetail({ batchId }: { batchId: string }) {
         <p className="text-sm">{formatFileSize(item.content_byte_size)} · {fileTypeLabel(item.mime_type)}</p>
         {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <Notice tone={groupOf(item) === 'failed' ? 'error' : 'info'}>{explain(item)}</Notice>}
-        {!busy && !error && item.document_ref_id && <Link className="btn" ref={returning?.refId === item.document_ref_id ? returnFocus : undefined} to={`/posteingang/belege/${item.document_ref_id}`} state={sourceContext(item)} onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          try {
-            // Remember the originating file on this history entry for Browser Back.
-            void Promise.resolve(navigate(location.pathname + location.search, { replace: true, state: sourceContext(item), preventScrollReset: true })).catch(() => undefined);
-          } catch { /* Opening the source still works. */ }
-        }}>Belege und Vorschläge ansehen</Link>}
-        <ItemActions key={`${item.id}:${item.fence ?? 'waiting'}`} item={item} batchId={batchId} refresh={refresh} disabled={busy || !!error} />
+        <ItemActions key={`${item.id}:${item.fence ?? 'waiting'}`} item={item} batchId={batchId} refresh={refresh} disabled={busy || !!error}
+          review={!busy && !error && item.document_ref_id && <Link className="btn" ref={returning?.refId === item.document_ref_id ? returnFocus : undefined} to={`/posteingang/belege/${item.document_ref_id}`} state={sourceContext(item)} onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            try {
+              // Remember the originating file on this history entry for Browser Back.
+              void Promise.resolve(navigate(location.pathname + location.search, { replace: true, state: sourceContext(item), preventScrollReset: true })).catch(() => undefined);
+            } catch { /* Opening the source still works. */ }
+          }}>Belege und Vorschläge ansehen</Link>} />
       </article>)}</div>
       {batch.next_cursor && <button className="btn" disabled={busy} onClick={() => setLimit(value => Math.min(200, value + 50))}>Weitere Dateien</button>}
     </>}

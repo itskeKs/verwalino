@@ -211,8 +211,8 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
   const refresh = useCallback(() => setGeneration(value => value + 1), []);
   const document = documents?.find(item => item.id === selected);
   return <div className="intake-journey min-w-0 grid gap-6">
-    {review?.batch && !error ? <Link className="link" to={`/posteingang/${review.batch.id}`} state={{ intakeReview: reading }}>Zum Dokumentenstapel</Link>
-      : <Link className="link" to="/posteingang">Zum Posteingang</Link>}
+    <p>{review?.batch && !error ? <Link className="list-back-link link" to={`/posteingang/${review.batch.id}`} state={{ intakeReview: reading }}>&larr; Zum Dokumentenstapel</Link>
+      : <Link className="list-back-link link" to="/posteingang">&larr; Zum Posteingang</Link>}</p>
     <header className={headerRow}><div className="grid gap-2"><h1>Belege und Vorschläge</h1>
       <p>Aus dem Original erkannte Werte und ihre Fundstellen.</p></div><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Belege aktualisieren</button></header>
     {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel · Datei {review.batch.position} · {review.batch.filename}</p>}

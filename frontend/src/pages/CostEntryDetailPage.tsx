@@ -408,7 +408,7 @@ export function CostEntryDetailPage() {
                 </tr>
                 <tr>
                   <th scope="row">Bruttobetrag</th>
-                  <td className="numeric">
+                  <td>
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>
                 </tr>
@@ -946,7 +946,7 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
+                  <td data-label="Dateiname"><span className="cell-name">{doc.original_filename ?? "—"}</span></td>
                   <td data-label="Version">v{doc.version}</td>
                   <td data-label="Status">
                     <span

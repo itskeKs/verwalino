@@ -91,7 +91,7 @@ function ExceptionDetail({ id }: { id: string }) {
     } finally { if (alive.current) setBusy(false); }
   }
   return <div className="intake-journey min-w-0 grid gap-6">
-    <Link className="link" to="/klaerungsfaelle">Alle Klärungsfälle</Link>
+    <p><Link className="list-back-link link" to="/klaerungsfaelle">&larr; Alle Klärungsfälle</Link></p>
     <header className={headerRow}><h1>Klärungsfall</h1>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Fall aktualisieren</button></header>
     <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)} empty={null} />

@@ -413,30 +413,32 @@ export function InvoiceDocumentDetailPage() {
   return (
     <div className="p3-page grid gap-6">
       <p>
-        <Link to="/belege" className="link">
+        <Link to="/belege" className="list-back-link link">
           &larr; Alle Belege
         </Link>
       </p>
-      <p><InvoiceProcessingStatus document={doc} /></p>
+      <div className="grid gap-2">
+        <h1 className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 break-words">Beleg: {doc.original_filename ?? "Ohne Name"}</span>
+          <span
+            className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
+          >
+            {documentLabels[doc.status] ?? "Unbekannt"}
+          </span>
+          {isReleased && (
+            <span
+              className="badge badge--weg"
+            >
+              freigegeben
+            </span>
+          )}
+        </h1>
+        <p><InvoiceProcessingStatus document={doc} /></p>
+      </div>
       <InvoiceProcessingExplanation document={doc} />
       {["legacy", "needs_review", "unsupported", "unavailable", "timeout", "failed", "canceled"].includes(doc.processing_status) && !doc.released_at && doc.status === "active" && (
         <button className="btn" onClick={handleRetry} disabled={actionLoading}>Verarbeitung erneut starten</button>
       )}
-      <h1 className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 break-words">Beleg: {doc.original_filename ?? "Ohne Name"}</span>
-        <span
-          className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
-        >
-          {documentLabels[doc.status] ?? "Unbekannt"}
-        </span>
-        {isReleased && (
-          <span
-            className="badge badge--weg"
-          >
-            freigegeben
-          </span>
-        )}
-      </h1>
 
       {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
       {actionError && <p className="error-text">{actionError}</p>}
@@ -583,58 +585,60 @@ export function InvoiceDocumentDetailPage() {
           <Notice tone={confidenceTone(ext.confidence)}>
             Gesamtkonfidenz: {confidenceLabel(ext.confidence)} ({Math.round(ext.confidence * 100)} %)
           </Notice>
-          <dl className="extraction-fields">
-            <ExtractionRow
-              label="Lieferant"
-              value={ext.vendor_name}
-              fieldConf={ext.field_confidences?.vendor_name}
-            />
-            <ExtractionRow
-              label="Rechnungsdatum"
-              value={shown(ext.invoice_date, formatDate)}
-              fieldConf={ext.field_confidences?.invoice_date}
-            />
-            <ExtractionRow
-              label="Belegnummer"
-              value={ext.document_number}
-              fieldConf={ext.field_confidences?.document_number}
-            />
-            <ExtractionRow
-              label="Bruttobetrag"
-              value={shown(ext.gross_amount, formatDecimalMoney)}
-              fieldConf={ext.field_confidences?.gross_amount}
-            />
-            <ExtractionRow
-              label="USt-Betrag"
-              value={shown(ext.vat_amount, formatDecimalMoney)}
-              fieldConf={ext.field_confidences?.vat_amount}
-            />
-            <ExtractionRow
-              label="USt-Satz"
-              value={shown(ext.vat_rate, formatVatRate)}
-              fieldConf={ext.field_confidences?.vat_rate}
-            />
-            <ExtractionRow
-              label="Leistungszeitraum von"
-              value={shown(ext.service_period_from, formatDate)}
-              fieldConf={ext.field_confidences?.service_period_from}
-            />
-            <ExtractionRow
-              label="Leistungszeitraum bis"
-              value={shown(ext.service_period_to, formatDate)}
-              fieldConf={ext.field_confidences?.service_period_to}
-            />
-            <ExtractionRow
-              label="Kategorievorschlag"
-              value={shown(ext.suggested_category_code, code => categoryLabel(categories.find(c => c.code === code)))}
-              fieldConf={ext.field_confidences?.suggested_category_code}
-            />
-            <ExtractionRow
-              label="IBAN des Rechnungsstellers"
-              value={ext.vendor_iban ? formatIban(ext.vendor_iban) : null}
-              fieldConf={ext.field_confidences?.vendor_iban}
-            />
-          </dl>
+          <DataTable aria-label="Extrahierte Felder">
+            <tbody>
+              <ExtractionRow
+                label="Lieferant"
+                value={ext.vendor_name}
+                fieldConf={ext.field_confidences?.vendor_name}
+              />
+              <ExtractionRow
+                label="Rechnungsdatum"
+                value={shown(ext.invoice_date, formatDate)}
+                fieldConf={ext.field_confidences?.invoice_date}
+              />
+              <ExtractionRow
+                label="Belegnummer"
+                value={ext.document_number}
+                fieldConf={ext.field_confidences?.document_number}
+              />
+              <ExtractionRow
+                label="Bruttobetrag"
+                value={shown(ext.gross_amount, formatDecimalMoney)}
+                fieldConf={ext.field_confidences?.gross_amount}
+              />
+              <ExtractionRow
+                label="USt-Betrag"
+                value={shown(ext.vat_amount, formatDecimalMoney)}
+                fieldConf={ext.field_confidences?.vat_amount}
+              />
+              <ExtractionRow
+                label="USt-Satz"
+                value={shown(ext.vat_rate, formatVatRate)}
+                fieldConf={ext.field_confidences?.vat_rate}
+              />
+              <ExtractionRow
+                label="Leistungszeitraum von"
+                value={shown(ext.service_period_from, formatDate)}
+                fieldConf={ext.field_confidences?.service_period_from}
+              />
+              <ExtractionRow
+                label="Leistungszeitraum bis"
+                value={shown(ext.service_period_to, formatDate)}
+                fieldConf={ext.field_confidences?.service_period_to}
+              />
+              <ExtractionRow
+                label="Kategorievorschlag"
+                value={shown(ext.suggested_category_code, code => categoryLabel(categories.find(c => c.code === code)))}
+                fieldConf={ext.field_confidences?.suggested_category_code}
+              />
+              <ExtractionRow
+                label="IBAN des Rechnungsstellers"
+                value={ext.vendor_iban ? formatIban(ext.vendor_iban) : null}
+                fieldConf={ext.field_confidences?.vendor_iban}
+              />
+            </tbody>
+          </DataTable>
         </div>
       )}
 
@@ -866,7 +870,7 @@ export function InvoiceDocumentDetailPage() {
   );
 }
 
-/** Helper component: one row of extraction data with confidence indicator. */
+/** Helper component: one row of extraction data with confidence indicator, a row of the key/value table of the card. */
 function ExtractionRow({
   label,
   value,
@@ -877,20 +881,23 @@ function ExtractionRow({
   fieldConf?: number;
 }) {
   return (
-    <div>
-      <dt>{label}</dt>
-      <dd>
+    <tr>
+      <th scope="row">{label}</th>
+      <td>
         {value ?? (
           <span className="muted italic">
             nicht erkannt
           </span>
         )}
         {fieldConf !== undefined && fieldConf > 0 && (
-          <span className="font-medium whitespace-nowrap" data-confidence={confidenceTone(fieldConf)}>
-            ({Math.round(fieldConf * 100)} %)
-          </span>
+          <>
+            {" "}
+            <span className="font-medium whitespace-nowrap" data-confidence={confidenceTone(fieldConf)}>
+              ({Math.round(fieldConf * 100)} %)
+            </span>
+          </>
         )}
-      </dd>
-    </div>
+      </td>
+    </tr>
   );
 }
