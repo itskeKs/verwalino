@@ -4,6 +4,7 @@ import { Notice } from "../components/ui/notice";
 import { headerRow } from "../lib/utils";
 import { DateField } from "../components/ui/date-field";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notices list page -- Mahnungen with filters, creation form,
@@ -714,12 +715,12 @@ export function DunningNoticesPage() {
         </div>
       )}
 
-      {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0 reminder-list">
+      {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0">
         {loading || listError || !notices.length ? (
           <ListState loading={loading} error={listError}
             retry={reload} empty="Keine Mahnungen vorhanden." flush />
         ) : (
-          <DataTable wide>
+          <DataTable wide="xl">
             <thead>
               <tr>
                 <th>Datum</th>
@@ -737,7 +738,7 @@ export function DunningNoticesPage() {
               {notices.map((n) => (
                 <tr key={n.id}>
                   <td>{formatDate(n.issue_date)}</td>
-                  <td><span className="cell-name">{getRecipientName(n)}</span></td>
+                  <td><BreakableText>{getRecipientName(n)}</BreakableText></td>
                   <td>{getRecipientType(n)}</td>
                   <td>
                     Stufe {n.level}

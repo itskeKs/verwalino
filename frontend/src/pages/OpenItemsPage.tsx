@@ -8,7 +8,7 @@ import { DateField } from "../components/ui/date-field";
  * Open items page -- overview of offene Posten across all leases.
  *
  * Loads one complete scoped result and displays a summary per tenant/lease.
- * Rückstand (debt) highlighted in red, Guthaben in green.
+ * An amount with a direction reads as its word and the unsigned amount: „Rückstand 100,00 €“, „Guthaben 144,60 €“.
  */
 
 import { useEffect, useState, useCallback, useContext, useRef, type MouseEvent } from "react";

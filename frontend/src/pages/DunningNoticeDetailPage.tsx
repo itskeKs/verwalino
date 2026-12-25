@@ -5,6 +5,7 @@ import { ListState } from "../components/ui/list-state";
 import { useConfirm } from "../components/ui/useConfirm";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
@@ -383,8 +384,8 @@ export function DunningNoticeDetailPage() {
       {selection && <section className="card dunning-context grid gap-4 [&>*]:!my-0">
         <h2>Auswahl beim Anlegen</h2>
         <dl>
-          <dt>Mietvertrag</dt><dd>{selectionDetails?.unit ?? "Mietvertrag wird geladen…"}</dd>
-          <dt>Abrechnungskreis</dt><dd>{selectionDetails?.scope ?? "Abrechnungskreis wird geladen…"}</dd>
+          <dt>Mietvertrag</dt><dd><BreakableText>{selectionDetails?.unit ?? "Mietvertrag wird geladen…"}</BreakableText></dd>
+          <dt>Abrechnungskreis</dt><dd><BreakableText>{selectionDetails?.scope ?? "Abrechnungskreis wird geladen…"}</BreakableText></dd>
           <dt>Zeitraum</dt><dd>{formatDate(selection.periodStart)} – {formatDate(selection.periodEnd)}</dd>
           {selection.referenceDate && <><dt>Gewählter Stichtag</dt><dd>{formatDate(selection.referenceDate)}</dd></>}
           {source && source.leaseId === selection.leaseId && source.scopeId === selection.scopeId && source.periodStart === selection.periodStart && source.periodEnd === selection.periodEnd && <><dt>Zeitraumsaldo der Liste</dt><dd>{source.periodBalance}</dd></>}
@@ -397,7 +398,7 @@ export function DunningNoticeDetailPage() {
           <tbody>
             <tr>
               <th scope="row"><span className={keyTerm}>Empfänger</span></th>
-              <td>{getRecipientLabel()}</td>
+              <td><BreakableText>{getRecipientLabel()}</BreakableText></td>
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Stufe</span></th>
@@ -430,7 +431,7 @@ export function DunningNoticeDetailPage() {
             {notice.note && (
               <tr>
                 <th scope="row"><span className={keyTerm}>Notiz</span></th>
-                <td>{notice.note}</td>
+                <td><BreakableText>{notice.note}</BreakableText></td>
               </tr>
             )}
           </tbody>

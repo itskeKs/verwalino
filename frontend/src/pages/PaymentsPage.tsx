@@ -5,6 +5,7 @@ import { ListBackLink } from "../components/ListBackLink";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { DateField } from "../components/ui/date-field";
 import { MonthSelect } from "../components/ui/month-select";
 import { Select } from "../components/ui/select";
@@ -56,7 +57,6 @@ import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { SepaExport } from "../components/SepaExport";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
-import "./PaymentsPage.css";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -629,7 +629,7 @@ export function PaymentsPage() {
         </div>
       )}
 
-      <div className="card grid gap-4 [&>*]:!my-0 payment-list">
+      <div className="card grid gap-4 [&>*]:!my-0">
         {error ? (
           <ListState loading={false} error={error} retry={reload} empty={null} />
         ) : loading || loaded?.key !== queryKey ? (
@@ -637,7 +637,7 @@ export function PaymentsPage() {
         ) : payments.length === 0 ? (
           <ListState loading={false} error={null} empty="Keine Zahlungen vorhanden." flush />
         ) : (
-            <DataTable wide>
+            <DataTable wide="xl">
               <thead>
                 <tr>
                   <th>Datum</th>
@@ -675,11 +675,11 @@ export function PaymentsPage() {
                       </span>
                     </td>
                     <td>
-                      <span className="cell-name">{getCounterpartyName(p)}</span>
-                      {p.unit_id && <div className="text-sm text-muted-foreground"><span className="cell-name">Einheit: {getUnitNumber(p.unit_id)}</span></div>}
+                      <BreakableText>{getCounterpartyName(p)}</BreakableText>
+                      {p.unit_id && <div className="text-sm text-muted-foreground"><BreakableText>{`Einheit: ${getUnitNumber(p.unit_id)}`}</BreakableText></div>}
                     </td>
                     <td>
-                      <span className="cell-name">{getAccountLabel(p.bank_account_id)}</span>
+                      <BreakableText>{getAccountLabel(p.bank_account_id)}</BreakableText>
                     </td>
                     <td className="numeric">
                       <span className="amount">{formatMoney(centsFromDecimal(p.amount))}</span>

@@ -1,0 +1,47 @@
+/* A table with several name columns beside fixed ones (`wide="xl"`: the payment, reminder and account lists, the statement import
+   preview, the transaction queue, the reminder batch) keeps every word whole, and its columns hold no such words in the 883 px of
+   a card at 1024 px: its cells overflow the card. It stacks below 1280 px instead of 1024 px; from 1280 px the payments and the
+   reminders hold a word of up to 24 characters in each name column. The block repeats the stacked rules of `table.css`;
+   table.test.ts keeps the two in step. */
+@media (min-width: 1024px) and (max-width: 1279.98px) {
+  .table-wrap--xl > table,
+  .table-wrap--xl > table > tbody,
+  .table-wrap--xl > table > tbody > tr,
+  .table-wrap--xl > table > tbody > tr > :is(td, th) {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap--xl > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table-wrap--xl > table > tbody > tr {
+    padding-block: 12px;
+    border-bottom: 1px solid hsl(var(--ui-border));
+  }
+  .table-wrap--xl > table > tbody > tr:last-child { border-bottom: 0; }
+  .table-wrap--xl > table > tbody > tr > :is(td, th) {
+    padding-block: 6px;
+    border: 0;
+    text-align: start;
+  }
+  .table-wrap--xl > table > tbody > tr > .numeric { text-align: start; }
+  .table-wrap--xl td:is([data-header], [data-label]:not([data-label=""]))::before {
+    content: attr(data-header);
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 600;
+    color: hsl(var(--muted-foreground));
+  }
+  .table-wrap--xl td[data-label]:not([data-label=""])::before { content: attr(data-label); }
+  .table-wrap--xl td a:not(.btn) { min-height: 0; position: relative; }
+  .table-wrap--xl td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
+  .table-wrap--xl td > .badge { margin-block: -1px; }
+  .table-wrap--xl td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
+  .table-wrap--xl td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
+}

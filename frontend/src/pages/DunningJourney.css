@@ -1,7 +1,8 @@
 /* The page is one column as wide as the main area; a name, a unit or a scope label of any length wraps inside its card, heading or
-   list and never widens the page. */
+   paragraph and never widens the page. The text of a cell or a list row goes through `BreakableText`, which breaks only a string
+   of more than 30 characters, so a word stays whole there. */
 .dunning-journey { grid-template-columns: minmax(0, 1fr); }
-.dunning-journey :is(h1, h2, h3, p, li, dt, dd) { overflow-wrap: anywhere; }
+.dunning-journey :is(h1, h2, h3, p) { overflow-wrap: anywhere; }
 .dunning-journey .card { min-width: 0; }
 .dunning-journey .dunning-context { background: hsl(var(--muted)); }
 .dunning-journey .dunning-back { display: inline-flex; align-items: center; min-height: 44px; }
@@ -12,6 +13,3 @@
 @media (max-width: 1023px) {
   .dunning-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
-/* The reminder list has nine columns, eight of them fixed (dates, amounts, level, status, action): from 1024 px its one name column
-   holds a word of 90 px, so the row with a long word still fits the card. */
-@media (min-width: 1024px) { .reminder-list.card .cell-name { max-width: 6rem; } }

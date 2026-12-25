@@ -1,11 +1,12 @@
 import postcss from "postcss";
 import { expect, it } from "vitest";
 import css from "./table.css?raw";
+import xlCss from "./table-xl.css?raw";
 
 // The `wide` table repeats the stacked rules for 900-1023 px; plain CSS has no way to share them.
-function stackedDeclarations(query: RegExp, root: string) {
+function stackedDeclarations(query: RegExp, root: string, source = css) {
   const found: string[] = [];
-  postcss.parse(css).walkAtRules("media", media => {
+  postcss.parse(source).walkAtRules("media", media => {
     if (!query.test(media.params)) return;
     media.walkRules(rule => {
       if (rule.selector.includes(root)) found.push(rule.nodes.map(node => node.toString()).join(";"));
@@ -19,6 +20,13 @@ it("keeps the stacked rules of a wide table equal to those of every table", () =
   const wide = stackedDeclarations(/^\(min-width: 900px\) and \(max-width: 1023\.98px\)$/, ".table-wrap--wide");
   expect(narrow.length).toBeGreaterThan(8);
   expect(wide).toEqual(narrow);
+});
+
+// `wide="xl"` stacks up to 1280 px with the same rules.
+it("keeps the stacked rules of an xl table equal to those of every table", () => {
+  const narrow = stackedDeclarations(/^\(max-width: 899\.98px\)$/, ".table-wrap");
+  const xl = stackedDeclarations(/^\(min-width: 1024px\) and \(max-width: 1279\.98px\)$/, ".table-wrap--xl", xlCss);
+  expect(xl).toEqual(narrow);
 });
 
 // A row that only hosts a nested table is a frame: the rows of the nested table must show their own hover, focus and

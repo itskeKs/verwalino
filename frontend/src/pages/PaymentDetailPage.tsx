@@ -6,6 +6,7 @@ import { useConfirm } from "../components/ui/useConfirm";
 import { MonthSelect } from "../components/ui/month-select";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 /**
  * Payment detail page -- view, book (draft->booked), reverse (Storno),
  * delete draft. GoBD-compliant: booked payments are immutable.
@@ -426,7 +427,7 @@ export function PaymentDetailPage() {
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Bankkonto</span></th>
-              <td>{getAccountLabel(payment.bank_account_id)}</td>
+              <td><BreakableText>{getAccountLabel(payment.bank_account_id)}</BreakableText></td>
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Objekt</span></th>
@@ -435,20 +436,20 @@ export function PaymentDetailPage() {
                   to={`/objekte/${payment.property_id}`}
                   className="link underline"
                 >
-                  {getPropertyName(payment.property_id)}
+                  <BreakableText>{getPropertyName(payment.property_id)}</BreakableText>
                 </Link>
               </td>
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Gegenpartei</span></th>
               <td>
-                {getCounterpartyLabel()}
-                {payment.unit_id && <div>Einheit: {units.find((unit) => unit.id === payment.unit_id)?.number ?? "—"}</div>}
+                <BreakableText>{getCounterpartyLabel()}</BreakableText>
+                {payment.unit_id && <div><BreakableText>{`Einheit: ${units.find((unit) => unit.id === payment.unit_id)?.number ?? "—"}`}</BreakableText></div>}
               </td>
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Mietvertrag</span></th>
-              <td>{getLeaseLabel()}</td>
+              <td><BreakableText>{getLeaseLabel()}</BreakableText></td>
             </tr>
             <tr>
               <th scope="row"><span className={keyTerm}>Periode</span></th>
@@ -475,17 +476,17 @@ export function PaymentDetailPage() {
             {payment.note && (
               <tr>
                 <th scope="row"><span className={keyTerm}>Notiz</span></th>
-                <td>{payment.note}</td>
+                <td><BreakableText>{payment.note}</BreakableText></td>
               </tr>
             )}
             {costId && <tr>
               <th scope="row"><span className={keyTerm}>Kostenbeleg</span></th>
-              <td><Link className="link underline" to={`/kosten/${costId}`}>{reserveReceipt?.document_number || 'Kostenbeleg öffnen'}</Link></td>
+              <td><Link className="link underline" to={`/kosten/${costId}`}><BreakableText>{reserveReceipt?.document_number || 'Kostenbeleg öffnen'}</BreakableText></Link></td>
             </tr>}
             {registerId && <tr>
               <th scope="row"><span className={keyTerm}>Beschluss</span></th>
               <td><Link className="link underline" to={`/beschluss-sammlung?property_id=${payment.property_id}#beschluss-${registerId}`}>
-                {reserveResolution ? `Beschluss Nr. ${reserveResolution.sequence_number} · ${reserveResolution.wording}` : 'Beschluss öffnen'}
+                <BreakableText>{reserveResolution ? `Beschluss Nr. ${reserveResolution.sequence_number} · ${reserveResolution.wording}` : 'Beschluss öffnen'}</BreakableText>
               </Link></td>
             </tr>}
           </tbody>

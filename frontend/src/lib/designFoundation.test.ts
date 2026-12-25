@@ -50,7 +50,8 @@ function violations() {
     const fail = (selector: string, check: string) => found.add([file, selector, check].join(" | "));
     root.walkAtRules("media", rule => {
       for (const part of rule.params.matchAll(/\(([^()]*\bwidth\b[^()]*)\)/gi)) {
-        if (!/^(?:min-width:\s*(900|1024)|max-width:\s*(899\.98|1023(?:\.98)?))px$/.test(part[1]))
+        // 900 and 1024 px are the breakpoints; 1280 px ends the stacked layout of a `wide="xl"` table (`components/ui/table-xl.css`).
+        if (!/^(?:min-width:\s*(900|1024)|max-width:\s*(899\.98|1023(?:\.98)?|1279\.98))px$/.test(part[1]))
           fail("@media " + rule.params, "width");
       }
     });

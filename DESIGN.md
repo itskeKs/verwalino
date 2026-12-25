@@ -762,26 +762,24 @@ The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“,
 „Mahnungen“, the import and SEPA previews and the reminder run use `DataTable`.
 At 360 px each value appears under its column heading. A detail table pairs a row
 header with its value. The account list groups its links and editing controls in
-one `.actions` cell. IBANs are grouped in fours and a grouped IBAN stays on one line from 1280 px;
-below that the groups may wrap, so the seven columns still fit between 1024 and 1280 px.
+one `.actions` cell. IBANs are grouped in fours and wrap between the groups; the buttons of an account stay on one line each.
 Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
 never break between the number and „€“ (a cell with an amount and a direction word, „Guthaben 600,00 €“, is an amount cell too); the audit check `amounts` keeps it and
 fails on the old form with the word in brackets after the amount („-600,00 € (Guthaben)“), the check `direction` on a minus beside a direction word. Property
 searches keep the server's order by lowercased name and ID, without German collation.
 
-Free text never widens a table, a card or the page, whatever its length. A counterparty,
-purpose, bank, account, scope, tenant, property or unit in a column of a `wide` table
-(accounts, payments, import preview, review list, reminder list, reminder run, SEPA
-preview) sits in `.cell-name`: from 1024 px a name is at most 10 rem (150 px)
-wide, as everywhere, and breaks inside a word only when the word alone is wider. The account list
-holds four such columns beside a badge, an IBAN and the actions, which no longer fit the card at
-1024 px (925 px) with 150 px each: from 1024 px its label column holds a word of 139 px („Mietkautionskonto“,
-17 characters), property a word of 112 px, bank 101 px and scope 97 px, its cells take 6 px beside their text and its
-buttons keep their labels on one line (`.bank-account-list` and `.account-cell` in `BankAccountsPage.css`). A row with a
-long word in all four columns is then 909 px wide at 1024 px and 1095 px at 1280 px; a longer word wraps inside its column.
-The payment list (two name columns, 112 px), the reminder list (one, 90 px) and the list of transactions (two, 105 px) shrink
-the cap the same way in their own page CSS. The design walk keeps
-„Hausgeldkonto“ and „Mietkautionskonto“ whole beside such rows. Detail tables, key/value
+Free text never widens a table, a card or the page, whatever its length, and an ordinary word is never taken apart.
+A counterparty, purpose, reference, bank, account, scope, tenant, property or unit in a cell of
+the payment, reminder and bank lists, the import and SEPA previews, the reminder run and the detail tables
+goes through `BreakableText`: „Mietkautionskonto“, „Schwarzenberger“ or „Wohngebäudeversicherungsprämie“ (30
+characters) stay whole, and only an unbreakable string of more than 30 characters (a mandate reference of 35
+capitals, a file name, a pasted ID) wraps inside its column. No column carries a width cap for text and the pages
+do not use `.cell-name`. A column then is as wide as its longest word, and the wider tables do not hold such words in the
+883 px of a card at 1024 px (the queue of transactions has 638 px beside its „Umsatzakte“): the lists of payments, reminders, bank accounts and transactions, the import preview and the reminder run
+(`<DataTable wide="xl">`) stack below 1280 px instead of 1024 px (`ui/table-xl.css`); the SEPA preview stays
+side by side. From 1280 px the payments and the reminders hold a word of up to 24
+characters in each name column. The design walk keeps „Hausgeldkonto“ and „Mietkautionskonto“ whole beside such rows.
+Detail tables, key/value
 lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
 reminder pages and the bank review head do too, and so does the SEPA panel, whose grids
 have one `grid-cols-1` column and whose bank and tenant choices may shrink. The buttons of a mandate read
@@ -792,8 +790,10 @@ and opens the preview. The „Umsätze“ page is one column as wide
 as the main area (`grid-template-columns: minmax(0, 1fr)`), so the table, its queue and the
 „Umsatzakte“ divide that width and the dossier never lies over a row. The design walk of
 group P2 uses names, labels, a note, a file name and a receipt of 70 characters without a
-space (50 for a unit number, the column's limit) at 1280, 1024 and 360 px; `tablefit` and
-`bounds` fail when one of them widens a table or the page, and `reach` fails when the
+space (50 for a unit number, the column's limit), each name ending in an ordinary long word („Schwarzenberger“,
+„Mietkautionskonto“, „Wohngebäudeversicherungsprämie“), and a receipt of ordinary long words only, at 1280, 1024
+and 360 px; `tablefit` and `bounds` fail when one of them widens a table or the page, `words` fails when a word
+of up to 30 characters breaks inside the word anywhere on the page, and `reach` fails when the
 centre of a row action is not hit by the action itself.
 
 The page owns 24 px between sections. Forms and cards own 16 px between fields,
@@ -2448,7 +2448,9 @@ imports and on a design token nothing reads.
   button fills the row. An empty cell without a label disappears. Headings and button labels
   never break inside a word; values may. A table whose columns do not fit before 1024 px
   (`<DataTable wide>`: the reminder and unit lists, the lease table of a unit and the rent history nested in
-  its rows, which stack together) stacks below 1024 px instead of 900 px.
+  its rows, which stack together) stacks below 1024 px instead of 900 px. A table with several columns of names, whose
+  words stay whole (`<DataTable wide="xl">`: the payment, reminder and bank account lists, the statement import preview and
+  the reminder run), stacks below 1280 px (`ui/table-xl.css`, kept equal to the stacked rules by `ui/table.test.ts`).
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
   Master data, deposits and the CSV preview use the same stacked layout. A row header
@@ -2456,6 +2458,7 @@ imports and on a design token nothing reads.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
   of a unit and the rent history of a lease use `DataTable`. Legacy `.info-table` rows stack their two cells.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
+  Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters never breaks inside the word; a longer unbreakable string may break after any character. Columns carry no width cap for text.
   Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`

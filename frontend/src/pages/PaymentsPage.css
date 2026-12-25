@@ -1,3 +1,0 @@
-/* The payment list has nine columns; from 1024 px its two name columns (counterparty with the unit, and account) hold a word of
-   112 px each, so the row with a long word in both still fits the card. */
-@media (min-width: 1024px) { .payment-list.card .cell-name { max-width: 7.5rem; } }

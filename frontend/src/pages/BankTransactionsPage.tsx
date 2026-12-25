@@ -4,6 +4,7 @@ import { ListState } from "../components/ui/list-state";
 import { MonthSelect } from "../components/ui/month-select";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { FileField } from "../components/ui/file-field";
 import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
@@ -391,10 +392,10 @@ function AccountTransactions({ id }: { id: string }) {
           <p>Zeitraum: {date(preview.date_from)} bis {date(preview.date_to)}</p>
           <p>Gesamtbetrag: {money(preview.total_amount)} · Davon neu: {money(preview.new_total_amount)}</p>
           {preview.preview_truncated && <p>Vorschau gekürzt. Die Übernahme umfasst alle oben gezählten Umsätze der Datei.</p>}
-          <DataTable wide>
+          <DataTable wide="xl">
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><span className="cell-name">{item.counterparty_name ?? "—"}</span></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><span className="cell-name">{item.purpose ?? "—"}</span></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -447,10 +448,10 @@ function AccountTransactions({ id }: { id: string }) {
           {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>
-      </div>) : <DataTable wide>
+      </div>) : <DataTable wide="xl">
           <thead><tr><th>Buchung</th><th>Gegenpartei</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Status</th><th><span className="sr-only">Auswahl</span></th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id} className={selected?.id === item.id ? "bg-accent" : undefined}>
-            <td>{date(item.booking_date)}</td><td><span className="cell-name">{item.counterparty_name ?? "—"}</span></td><td><span className="cell-name">{item.purpose ?? "—"}</span></td><td className="numeric">{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td>{date(item.booking_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
             <td><button type="button" className="today-row-arrow aria-[current=true]:bg-primary aria-[current=true]:text-primary-foreground" aria-current={selected?.id === item.id ? "true" : undefined}
               aria-label={`Umsatz prüfen: ${item.counterparty_name ?? "Unbekannte Gegenpartei"}, ${date(item.booking_date)}, ${money(item.amount)}, ${item.purpose ?? ""}`}
               ref={button => { if (button) rowButtons.current.set(item.id, button); else rowButtons.current.delete(item.id); }}
@@ -585,7 +586,7 @@ function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchS
   return <div className="grid gap-2 [&>*]:!my-0">
     <strong>{suggestion.target_name} · {CONFIDENCE_LABELS[suggestion.confidence]}</strong>
     <ul className="grid gap-2">{suggestion.lines.map((line, index) => <li key={index}>
-      {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? "—"} · {formatMonthYear(line.period_month, line.period_year)}{line.unit_id && unitNumbers[line.unit_id] ? ` · Einheit ${unitNumbers[line.unit_id]}` : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
+      {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? "—"} · {formatMonthYear(line.period_month, line.period_year)}{line.unit_id && unitNumbers[line.unit_id] ? <> · <BreakableText>{`Einheit ${unitNumbers[line.unit_id]}`}</BreakableText></> : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
     </li>)}</ul>
     <ul className="grid gap-2">{suggestion.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {(suggestion.requires_review || suggestion.confidence === "LOW") && <p>Prüfung erforderlich – Beträge und Ziele vor dem Buchen prüfen.</p>}
