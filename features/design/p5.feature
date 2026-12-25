@@ -32,12 +32,33 @@ Feature: WEG plans, levies, statements, reports and meetings
     Given an administrator of "Verwaltung Alpha" is signed in
     And a WEG whose annual statement for 2025 is finalized
     And the units of the WEG carry numbers of 50 wide characters without a space
+    And the manager began a correction of the annual statement and calculated it
     When the foundation is opened at <width> pixels
     Then the finalized plan of the WEG passes the design checks "frame font colour radius loaded height stretch cardbuttons amounts amountfields fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue lastrule cardinset linkline"
+    And the calculated correction of the WEG passes the design checks "frame font colour radius loaded height stretch cardbuttons amounts amountfields fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue lastrule cardinset linkline"
 
     Examples:
       | width |
       | 900   |
       | 960   |
       | 1024  |
+      | 360   |
+
+  Scenario Outline: Read the WEG pages in plain German, with forms free of placeholders and every refusal in view
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG whose annual statement for 2025 is finalized
+    And the WEG has a previous owner and a correction draft
+    And the WEG design records include plans, a levy, reports and meetings
+    And the owners of the levy have names, postal addresses and e-mail addresses
+    And an invitation to the meeting of the levy was sent by e-mail to its first owner
+    When the foundation is opened at <width> pixels
+    Then the asset report and the levy name accounts and units in German
+    And the creation form of a WEG statement has its hint above the fields and no empty context
+    And the previous-year proposal names the rule of its year only after a wrong input
+    And the mail dispatch of a meeting fills the row of a phone and ends the refusal of the server with a full stop
+    And the correction dialog of the reserve ledger shows its refusal without scrolling
+
+    Examples:
+      | width |
+      | 1280  |
       | 360   |

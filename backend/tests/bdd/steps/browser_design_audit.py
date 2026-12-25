@@ -134,6 +134,10 @@ AUDIT = r"""names => {
         if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
         if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
+        // A button with a record's own text (`.btn--data`) that wraps stands as wide as the row it is limited by: the lines of its
+        // label end short of the box by less than one character.
+        const holder = e.parentElement, box = style(holder);
+        if (e.matches('.btn--data') && r.width >= holder.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) - 1) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
       // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
@@ -394,7 +398,14 @@ AUDIT = r"""names => {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
-            if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
+            if (!lines.some(r => r.top > lines[0].top + 1)) continue;
+            // A button that carries a record's own text (`.btn--data`) breaks a token only when that token, in one piece, is wider
+            // than the line the button can offer: the pieces on the lines add up to its width.
+            const holder = e.parentElement, box = style(holder), own = style(e);
+            const room = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
+              - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
+            if (e.matches('.btn--data') && lines.reduce((sum, r) => sum + r.width, 0) > room + .5) continue;
+            fail(e,'split',token[0]);
           }
         }
       }

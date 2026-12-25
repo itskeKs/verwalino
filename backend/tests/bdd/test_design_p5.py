@@ -118,6 +118,16 @@ def levy_invitation_sent(world):
     assert response.status_code == 200 and response.json()["status"] == "accepted", world.describe_response()
 
 
+@given("the owners of the levy have names, postal addresses and e-mail addresses")
+def levy_owners_can_be_mailed(world):
+    """The invitation needs the full name and the postal address of every owner; the dispatch panel offers those with an address."""
+    for index, owner in enumerate(world.data["levy_owners"]):
+        response = world.act("PUT", f"/api/persons/{owner['person_id']}", json={
+            "last_name": f"Eigentuemer{index}", "street": "Gartenstraße 5", "zip_code": "10115", "city": "Berlin",
+            "email": f"eigentuemer{index}@example.invalid"})
+        assert response.status_code == 200, world.describe_response()
+
+
 @then(parsers.parse('the WEG editors and confirmations pass the design checks "{names}"'))
 @browser_step
 async def editors(browser_world, names):
@@ -258,3 +268,133 @@ async def previous_plan(browser_world, names):
     failures.extend(await audit(page, names))
     await confirm_in_app(page, "Plan aus Vorjahr anlegen", accept=False)
     assert not failures, "\n".join(failures)
+
+
+@then(parsers.parse('the calculated correction of the WEG passes the design checks "{names}"'))
+@browser_step
+async def calculated_correction(browser_world, names):
+    """The statement of a calculated draft names the units as they are now. Its unit buttons carry the unit numbers: a number of
+    50 wide characters is a token that has no place to break, and the button must wrap it inside itself, not at the edge of the
+    screen. (A finalized statement keeps the numbers of the day it was frozen.)"""
+    page = browser_world.page
+    await browser_world.visit(f"/weg-abrechnungen/{browser_world.world.data['draft']}")
+    await expect(page.get_by_role("button", name=re.compile(r"^Einheit W1W+ ·")).first).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    failures = await audit(page, names)
+    assert not failures, "\n".join(failures)
+
+
+@then("the asset report and the levy name accounts and units in German")
+@browser_step
+async def accounts_and_units_in_german(browser_world):
+    """A stored bank line carries the account's code („Girokonto (LAUFEND)“) and the engine's own „Bankkonto“; a unit of any use is
+    a „Einheit“, never a „Wohnung“ because the page says so."""
+    page = browser_world.page
+    data = browser_world.world.data
+    await browser_world.visit(f"/vermoegensberichte/{data['recipient_report']['id']}")
+    card = page.locator(".card", has=page.get_by_role("heading", name="Vermögensaufstellung", exact=True))
+    await expect(card).to_contain_text("Girokonto (Laufendes Konto)")
+    await expect(card).not_to_contain_text(re.compile(r"LAUFEND|RUECKLAGE|KAUTION|Bankkonto\s*—\s*Bankkonto"))
+    await browser_world.visit(f"/sonderumlagen?property_id={data['property']['id']}&accounting_scope_id={data['scope']['id']}")
+    await expect(page.get_by_text("720,00 €", exact=True).first).to_be_visible()
+    await expect(page.get_by_text("Einheit 1", exact=True).first).to_be_visible()
+    await expect(page.get_by_text(re.compile(r"Wohnung \d"))).to_have_count(0)
+
+
+@then("the creation form of a WEG statement has its hint above the fields and no empty context")
+@browser_step
+async def creation_form(browser_world):
+    """The hint takes the whole row of the two-column grid, so that the fields of a row stay together, and a card of „—“ values
+    that repeat only that nothing is chosen does not stand above them."""
+    page = browser_world.page
+    await browser_world.visit("/weg-abrechnungen")
+    await button(page, "+ Neue WEG-Abrechnung").click()
+    form = page.locator("form.form-grid", has=page.get_by_text("Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen."))
+    await expect(form).to_be_visible()
+    await expect(page.get_by_role("region", name="Abrechnungskontext")).to_have_count(0)
+    hint = await form.get_by_text("Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.").bounding_box()
+    box = await form.bounding_box()
+    assert hint["width"] >= box["width"] - 1, (hint, box)
+    if page.viewport_size["width"] >= 900:
+        # Two columns: the object and the plan share the first row, the two dates the second.
+        tops = [(await form.locator("label").filter(has_text=re.compile(rf"^{re.escape(label)}")).bounding_box())["y"]
+                for label in ("WEG-Objekt *", "Wirtschaftsplan (Soll) *", "Zeitraum von *", "Zeitraum bis *")]
+        assert abs(tops[0] - tops[1]) <= 1 and abs(tops[2] - tops[3]) <= 1 and tops[2] > tops[0] + 20, tops
+    await choose(page.get_by_role("combobox", name="WEG-Objekt *"), str(browser_world.world.data["weg"]["property"]))
+    await expect(page.get_by_role("region", name="Abrechnungskontext")).to_be_visible()
+
+
+@then("the previous-year proposal names the rule of its year only after a wrong input")
+@browser_step
+async def previous_year_rule(browser_world):
+    page = browser_world.page
+    rule = page.get_by_text("Bitte geben Sie das Zieljahr als ganze Zahl von 2 bis 9998 an.", exact=True)
+    await page.route("**/api/fristen/context", lambda route: route.fulfill(json={"requires_accounting_scope": False}))
+    await browser_world.visit("/wirtschaftsplaene")
+    await button(page, "Plan aus Vorjahres-Ist").click()
+    year = page.get_by_label("Zieljahr", exact=True)
+    await expect(year).to_be_visible()
+    await expect(rule).to_have_count(0)
+    await year.fill("1")
+    await expect(rule).to_have_count(1)
+    await year.fill("")
+    await expect(rule).to_have_count(0)
+
+
+@then("the mail dispatch of a meeting fills the row of a phone and ends the refusal of the server with a full stop")
+@browser_step
+async def mail_dispatch(browser_world):
+    page = browser_world.page
+    data = browser_world.world.data
+    refused = "Der Mailserver ist nicht erreichbar"
+
+    async def refuse(route):
+        if route.request.method == "POST":
+            await route.fulfill(status=502, json={"detail": refused})
+        else:
+            await route.fallback()
+
+    await page.route("**/api/mail/invitation/*", refuse)
+    await browser_world.visit(f"/versammlungen/{data['register_meeting']}")
+    section = page.get_by_role("region", name="E-Mail-Versand")
+    await expect(section).to_be_visible()
+    await choose(section.get_by_role("combobox", name="E-Mail-Empfänger"), str(data["levy_owners"][0]["person_id"]))
+    for name in ("Versandhistorie neu laden", "E-Mail-Versand bestätigen"):
+        action = button(section, name)
+        await expect(action).to_be_visible()
+        assert await action.evaluate("element => element.parentElement.matches('.actions')"), name
+        if page.viewport_size["width"] < 900:
+            # A phone: every action of a card fills the row, as the buttons of the other cards do.
+            fill = await action.evaluate("""element => {
+                const row = element.parentElement, style = getComputedStyle(row);
+                return [element.getBoundingClientRect().width,
+                  row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)];
+            }""")
+            assert abs(fill[0] - fill[1]) <= 1, (name, fill)
+    await button(section, "E-Mail-Versand bestätigen").click()
+    await confirm_in_app(page, "E-Mail versenden")
+    await expect(section.get_by_role("alert")).to_have_text(re.compile(
+        rf"Versandversuch: HTTP 502: {refused}\. Vor einem erneuten Versuch die Historie prüfen\."))
+
+
+@then("the correction dialog of the reserve ledger shows its refusal without scrolling")
+@browser_step
+async def correction_refusal(browser_world):
+    """„Speichern“ with nothing entered refuses at the end of the form, which scrolls inside the dialog; the refusal must be
+    in view, or the button seems to do nothing."""
+    page = browser_world.page
+    # The draft asset report of the fixture lies in a year whose statement is finalized, so its ledger is frozen: the correction
+    # draft of that statement has the open one.
+    await browser_world.visit(f"/weg-abrechnungen/{browser_world.world.data['correction']['id']}")
+    await button(page, "Korrektur erfassen").click()
+    dialog = page.get_by_role("dialog")
+    await expect(dialog).to_be_visible()
+    await button(dialog, "Speichern").click()
+    alert = dialog.get_by_role("alert")
+    await expect(alert).to_be_visible()
+    # The form scrolls inside the dialog: the refusal lies within what the form shows, and within the window.
+    seen = await alert.evaluate("""element => {
+        const box = element.getBoundingClientRect(), form = element.closest('fieldset').getBoundingClientRect();
+        return [box.top >= form.top - 1, box.bottom <= form.bottom + 1, box.top >= 0, box.bottom <= innerHeight];
+    }""")
+    assert all(seen), seen
