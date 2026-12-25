@@ -60,7 +60,7 @@ it("shows a failed extraction as stored original and queues a retry without a co
   render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
     <Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} />
   </Routes></MemoryRouter>);
-  expect(await screen.findByRole("status")).toHaveTextContent("Zeitlimit erreicht");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Zeitlimit erreicht"));
   expect(screen.getByText("Dokument ansehen")).toHaveAttribute("href", "/api/invoice-documents/doc-1/content");
   fireEvent.click(screen.getByText("Verarbeitung erneut starten"));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Gespeichert"));
@@ -288,7 +288,7 @@ it("offers to start again after the AI settings were changed during the processi
 
 it("says nothing about a problem while the invoice waits and reports nothing as done", async () => {
   openInvoice(failedInvoice("queued", null));
-  expect(await screen.findByRole("status")).toHaveTextContent("wartet auf Verarbeitung");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("wartet auf Verarbeitung"));
   expect(screen.queryByText(/Original bleibt erhalten/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Verbrauch der KI-Verarbeitung/)).not.toBeInTheDocument();
 });

@@ -101,7 +101,7 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
     <div className="actions">
       <button className="btn" disabled={busy || sending || parentBusy} onClick={() => setRefresh(value => value + 1)}>Auszüge neu laden</button>
     </div>
-    <ListState loading={busy || sending} error={error} retry={() => setRefresh(value => value + 1)}
+    <ListState flush loading={busy || sending} error={error} retry={() => setRefresh(value => value + 1)}
       empty={null} />
     {!unknown && authorized && <>
       <label className="select-caption-stack">Geprüfter Auszug<Select className="w-full min-w-0" value={artifact} disabled={blocked} onChange={event => {
@@ -116,7 +116,7 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
         {disclosureCursor && <div className="actions">
           <button className="btn" disabled={blocked} onClick={() => void load('disclosures', artifact, disclosureCursor)}>Weitere Freigaben laden</button>
         </div>}
-        <ListState loading={false} error={null} retry={() => setRefresh(value => value + 1)}
+        <ListState flush loading={false} error={null} retry={() => setRefresh(value => value + 1)}
           empty={!busy && !error && !available.length ? "Keine nutzbare Freigabe geladen. Prüfen Sie die Freigaben dieses Auszugs." : null} />
       </>}
       {disclosure && <><a className="link" href={visualDisclosureApi.content(disclosure)} target="_blank" rel="noopener noreferrer">Genau diesen freigegebenen Auszug öffnen</a><div className="actions">

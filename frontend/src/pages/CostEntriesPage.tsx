@@ -1,3 +1,4 @@
+import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import "./IntakeJourney.css";
 import { ListState } from "../components/ui/list-state";
@@ -300,7 +301,7 @@ export function CostEntriesPage() {
 
   return (
     <div className="p3-page grid gap-6">
-      <div className="actions justify-between">
+      <div className={headerRow}>
         <h1>Kostenpositionen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Kostenposition
@@ -583,8 +584,13 @@ export function CostEntriesPage() {
         </div>
       )}
 
-      <ListState loading={loading} error={error ? `Liste nicht verfügbar. ${error}` : null}
-        retry={reload} empty={entries.length === 0 ? "Keine Kostenpositionen vorhanden." : null} />
+      <ListState flush loading={loading} error={error ? `Liste nicht verfügbar. ${error}` : null}
+        retry={reload} empty={null} />
+      {!loading && !error && entries.length === 0 && (
+        <div className="card grid gap-4">
+          <ListState flush loading={false} error={null} empty="Keine Kostenpositionen vorhanden." />
+        </div>
+      )}
       {currentDataset && entries.length > 0 && (
         <div className="card">
           <DataTable wide>

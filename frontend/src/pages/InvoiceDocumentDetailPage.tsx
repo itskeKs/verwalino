@@ -1,7 +1,8 @@
 import { DataTable } from "../components/ui/table";
 import "./IntakeJourney.css";
 import { ShortHash } from "../components/ShortHash";
-import { fileTypeLabel, formatBytes, formatVatRate } from "../lib/invoiceDocumentFormat";
+import { fileTypeLabel, formatVatRate } from "../lib/invoiceDocumentFormat";
+import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { documentLabels, categoryLabel } from "../lib/domainLabels";
 import { FileField } from "../components/ui/file-field";
@@ -46,7 +47,7 @@ import { InvoiceModelUsage } from "../components/InvoiceModelUsage";
 import { InvoiceProcessingExplanation, InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
 import { INVOICE_RETRY_FAILED, INVOICE_RETRY_REFUSED } from "../lib/invoiceProcessing";
 import { Badge } from "../components/ui/badge";
-import { formatDate, formatDateTime, formatDecimalMoney, formatIban, shown } from "../lib/format";
+import { formatDate, formatDateTime, formatDecimalMoney, formatFileSize, formatIban, shown } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 /** Human-readable short label for source_format values from the e-invoice parser. */
@@ -400,9 +401,9 @@ export function InvoiceDocumentDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (error && !doc) return <p className="error-text">{error}</p>;
-  if (!doc) return <p className="error-text">Beleg nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (error && !doc) return <ListState loading={false} error={error} retry={reload} empty={null} />;
+  if (!doc) return <ListState loading={false} error="Beleg nicht gefunden." retry={reload} empty={null} />;
 
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
@@ -437,7 +438,7 @@ export function InvoiceDocumentDetailPage() {
         )}
       </h1>
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
       {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for released documents */}
@@ -463,7 +464,7 @@ export function InvoiceDocumentDetailPage() {
             </tr>
             <tr>
               <th scope="row">Größe</th>
-              <td>{formatBytes(doc.content_byte_size)}</td>
+              <td>{formatFileSize(doc.content_byte_size)}</td>
             </tr>
             <tr>
               <th scope="row">Version</th>
@@ -647,7 +648,7 @@ export function InvoiceDocumentDetailPage() {
           >
             {card.hint.text}
             {card.hint.link && (
-              <Link to={card.hint.link.to} className="link">
+              <Link to={card.hint.link.to} className="link underline">
                 {card.hint.link.label}
               </Link>
             )}

@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { categoryLabel } from "../../lib/domainLabels";
 import { Select } from "../ui/select";
@@ -89,11 +90,11 @@ export function AllocationProposalPanel({ logicalId, contextDecisionId, ready, p
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="card min-w-0 grid gap-4" aria-label="Kostenaufteilung vorschlagen">
-    <div className="actions justify-between"><h2>Kostenaufteilung vorschlagen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Aufteilungen aktualisieren</button></div>
+    <div className={headerRow}><h2>Kostenaufteilung vorschlagen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Aufteilungen aktualisieren</button></div>
     <p>Teilen Sie den geprüften Belegbetrag auf Kostenarten innerhalb dieses Abrechnungskreises auf. Alle Zeilen müssen zusammen genau den Belegbetrag ergeben.</p>
     <p>Dies speichert einen Vorschlag. Kostenübernahme, Umlagefähigkeit, Steuern und Dubletten benötigen weitere Prüfungen. Eine Aufteilung auf mehrere Objekte ist hier noch nicht möglich.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
-      empty={view?.history.items.length === 0 ? "Noch keine lesbare Kostenaufteilung." : null} />
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Keine lesbare Kostenaufteilung vorhanden." : null} />
     {view && <>
       {view.history.items.map((proposal, index) => <details key={proposal.id} open={index === 0} className="min-w-0"><summary className="cursor-pointer">Aufteilungsvorschlag · Version {proposal.revision_number} · {formatDateTime(proposal.created_at)}</summary><div className="grid min-w-0 gap-4">
         <p>Brutto: {formatMoney(centsFromDecimal(proposal.gross_amount))} · Umsatzsteuer: {proposal.vat_amount != null ? formatMoney(centsFromDecimal(proposal.vat_amount)) : 'unbekannt'} · Keine Kostenfreigabe</p>

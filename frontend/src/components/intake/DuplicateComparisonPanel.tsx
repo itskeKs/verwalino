@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../../lib/format";
@@ -84,10 +85,10 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="card min-w-0 grid gap-4" aria-label="Dubletten vergleichen">
-    <div className="actions justify-between"><h2>Dubletten vergleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Vergleiche aktualisieren</button></div>
+    <div className={headerRow}><h2>Dubletten vergleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Vergleiche aktualisieren</button></div>
     <p>Vergleichen Sie mögliche Dubletten mit dem Original. Angezeigt werden nur für Sie lesbare Prüfstände im selben Abrechnungskreis. Eine leere Liste bestätigt keine Dublettenfreiheit.</p>
     <p>Ein Vergleich dokumentiert Ihre Prüfung. Er bucht keine Kosten, löscht keine Belege und erteilt keine Kostenfreigabe.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
       empty={page?.items.length === 0 ? "Keine lesbaren Kandidaten in dieser Suche." : null} />
     {!reviewId && <p>Für die Suche wird ein menschlicher Feldprüfstand benötigt.</p>}
     {page && <>

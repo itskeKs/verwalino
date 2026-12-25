@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
@@ -73,13 +74,13 @@ export function AllocationAdoptionPanel({ logicalId, reviewId, ready, parentBusy
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Kosten übernehmen">
-    <div className="actions justify-between"><h2>Kosten übernehmen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Übernahme aktualisieren</button></div>
+    <div className={headerRow}><h2>Kosten übernehmen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Übernahme aktualisieren</button></div>
     <p>Mit der Übernahme werden alle geprüften Teilkosten verbindlich bestätigt. Wählen Sie den Beleg, der im Abrechnungskreis aufbewahrt werden soll.</p>
     {!view?.result && <fieldset className="actions" disabled={blocked || submitted}><legend>Beleg für die Kostenübernahme</legend>
       <label><input type="radio" name={`financial-source-${logicalId}`} checked={sourceVariant === 'original'} onChange={() => setSourceVariant('original')} /> Vollständiges Original</label>
       <label><input type="radio" name={`financial-source-${logicalId}`} checked={sourceVariant === 'visual'} onChange={() => setSourceVariant('visual')} /> Freigegebener Auszug</label>
     </fieldset>}
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
       empty={null} />
     {view?.result && <div className="grid gap-4" role="status"><h3>Kostenübernahme bestätigt</h3><p>{formatDateTime(view.result.confirmed_at)} · {view.result.cost_count} bestätigte Teilkosten</p>
       <section className="grid gap-2"><h4>Bestätigte Kosten</h4><ol className="grid gap-2">{view.result.costs.map(cost => <li key={cost.cost_entry_id}><a className="link" href={`/kosten/${cost.cost_entry_id}`}>Teilkosten {cost.position}: {formatMoney(centsFromDecimal(cost.gross_amount))}</a><span> · Mieteranteil {cost.tenant_amount != null ? formatMoney(centsFromDecimal(cost.tenant_amount)) : 'nicht angegeben'}</span></li>)}</ol></section>

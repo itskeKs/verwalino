@@ -187,7 +187,7 @@ it('preserves an uncertain partition through a transient parent read failure', a
     if (url.startsWith('/api/logical-documents?')) return offline ? json({}, 503) : json({ items: [whole] });
     return response(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Whole document reviewed' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
@@ -350,7 +350,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   const routes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
   const router = createMemoryRouter(routes, { initialEntries: ['/posteingang/belege/ref-1'] });
   const view = render(<RouterProvider router={router} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
   fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
@@ -368,7 +368,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   view.unmount();
   const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
   render(<RouterProvider router={reloaded} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('second');
   expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
@@ -393,13 +393,13 @@ it('returns from a source to the same batch file, focuses its link and reopens i
   render(<RouterProvider router={router} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Weitere Dateien' }));
   fireEvent.click(await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' }));
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Draft retained' } });
   await act(async () => { await router.navigate(-1); });
   await waitFor(() => expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveFocus());
   await act(async () => { await router.navigate(1); });
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
   fireEvent.click(screen.getByRole('link', { name: 'Zum Dokumentenstapel' }));
   const link = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
@@ -408,7 +408,7 @@ it('returns from a source to the same batch file, focuses its link and reopens i
     '/api/intake-batches/batch-1?limit=50', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100',
   ]);
   fireEvent.click(link);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
   expect(screen.getByText('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
@@ -434,7 +434,7 @@ it.each([
 ])('ignores stored draft and batch context of a different source or session (%o)', async mismatch => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
   historySource({ ...historyDraft, ...mismatch });
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
   expect(screen.queryByRole('link', { name: 'Zum Dokumentenstapel' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Private.pdf/)).not.toBeInTheDocument();
@@ -461,7 +461,7 @@ it('retains the boundaries, reason and uncertain command after reload, requiring
     return url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url);
   }));
   const { router, view } = historySource();
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
   if (!ack.checked) fireEvent.click(ack);
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
@@ -470,7 +470,7 @@ it('retains the boundaries, reason and uncertain command after reload, requiring
   expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
   view.unmount();
   render(<RouterProvider router={createMemoryRouter(sourceRoutes, { initialEntries: [entry] })} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
   expect(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();

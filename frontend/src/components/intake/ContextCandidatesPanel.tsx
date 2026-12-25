@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { managementLabel } from "../../lib/domainLabels";
 import { useEffect, useState } from 'react';
@@ -23,9 +24,9 @@ export function ContextCandidatesPanel({ logicalId, partitionId, extractionId, d
   if (!partitionId || !extractionId) return null;
   const exact = view?.logical_document_id === logicalId && view.partition_revision_id === partitionId && view.extraction_revision_id === extractionId;
   return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Hinweise zur Objektzuordnung">
-    <div className="actions justify-between"><h3>Hinweise zur Objektzuordnung</h3><button type="button" className="btn" disabled={busy || disabled} onClick={() => setGeneration(value => value + 1)}>Zuordnungshinweise aktualisieren</button></div>
+    <div className={headerRow}><h3>Hinweise zur Objektzuordnung</h3><button type="button" className="btn" disabled={busy || disabled} onClick={() => setGeneration(value => value + 1)}>Zuordnungshinweise aktualisieren</button></div>
     <p>Treffer aus beschrifteten Belegangaben unterstützen Ihre Prüfung. Auch ein einzelner Treffer muss am Original geprüft werden. Die Zeitraumprüfung verwendet ungeprüfte Extraktionswerte.</p>
-    <ListState loading={busy} error={error ? "Zuordnungshinweise derzeit nicht verfügbar. Ihre manuelle Eingabe bleibt erhalten." : null} retry={() => setGeneration(value => value + 1)}
+    <ListState flush loading={busy} error={error ? "Zuordnungshinweise derzeit nicht verfügbar. Ihre manuelle Eingabe bleibt erhalten." : null} retry={() => setGeneration(value => value + 1)}
       empty={null} />
     {view && exact && <>
       {view.status !== 'manual_review' && <p>{statuses[view.status] ?? 'Bitte die Zuordnung manuell prüfen.'}</p>}
@@ -34,7 +35,7 @@ export function ContextCandidatesPanel({ logicalId, partitionId, extractionId, d
       {view.items.length > 0 && <ul className="grid gap-4">{view.items.map(item => <li key={item.scope_id} className="min-w-0 grid gap-2 border-b border-border pb-3">
         <h4 className="break-words">{item.property_name} · {item.scope_label} · {managementLabel(item.scope_type)}</h4>
         {item.evidence.map((evidence, index) => <Evidence key={index} item={evidence} />)}
-        {item.mappings?.map(mapping => <p className="break-words" key={mapping.id}>Gespeicherter Hinweis · Version {mapping.revision_number} · Leistungszeitraum {formatDate(mapping.valid_from)} bis {mapping.valid_to ? formatDate(mapping.valid_to) : 'unbefristet'}. <a className="link" href={`/zuordnungen/${mapping.id}`}>Zuordnung prüfen oder widerrufen</a></p>)}
+        {item.mappings?.map(mapping => <p className="break-words" key={mapping.id}>Gespeicherter Hinweis · Version {mapping.revision_number} · Leistungszeitraum {formatDate(mapping.valid_from)} bis {mapping.valid_to ? formatDate(mapping.valid_to) : 'unbefristet'}. <a className="link underline" href={`/zuordnungen/${mapping.id}`}>Zuordnung prüfen oder widerrufen</a></p>)}
         {item.meter_period_unverified && <p>Die Zählernummer belegt keine Gültigkeit im Leistungszeitraum und keine Zuständigkeit für das gesamte Objekt.</p>}
         {item.exclusions.map(reason => <p key={reason}>{exclusions[reason] ?? 'Weitere Prüfung erforderlich.'}</p>)}
         <button type="button" className="btn" disabled={disabled || busy || !view.can_prepare || item.exclusions.length > 0} onClick={() => onPick(item)}>Als manuelle Auswahl übernehmen: {item.scope_label}</button>

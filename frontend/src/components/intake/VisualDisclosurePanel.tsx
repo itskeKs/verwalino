@@ -1,3 +1,4 @@
+import { Notice } from "../ui/notice";
 import { managementLabel } from "../../lib/domainLabels";
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -76,7 +77,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
         <button className="btn" disabled={sending || withdrawPending} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Freigabegrundlage neu prüfen</button>
       </div>
       {error && <p role="alert" className="error-text">{error}</p>}
-      {receipt && <p role="status">Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</p>}
+      {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</Notice>}
     </> : <p>Die privaten Auszugsdaten sind derzeit nicht verfügbar. Ausgehende Freigaben können Sie über die Übersicht prüfen und gegebenenfalls widerrufen.</p>}
     <div hidden={!canRead}><VisualDisclosureList endpoint={`/api/visual-extracts/${artifact.id}/disclosures`} enabled={canRead}
       onWithdrawn={() => { setReceipt(null); setGeneration(value => value + 1); }}

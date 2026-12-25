@@ -2752,7 +2752,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
-| Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
+| Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx` |
 | File size | Documents of an object, unit, person and mandate, receipts and inbox documents: `512 B`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on every page. The number and the unit are joined by a non-breaking space (`\u00a0`), so a narrow screen never wraps between them | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`, `InvoiceDocumentsPage.tsx`, `InvoiceDocumentDetailPage.tsx`, `IntakeBatchPage.tsx`) |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal. For cost, receipt and inbox VAT rates, `formatDecimal` preserves the stored precision (`19,00 %`). |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
@@ -3244,17 +3244,37 @@ Each container of these pages owns the distance between its children through its
 or 24 px). In `IntakeJourney.css` no direct child of a page root, card, form, fieldset or action
 group inside `.p3-page` or `.intake-journey` carries a block margin, so the `* + .actions` rule
 and the heading and paragraph defaults cannot add to the gap; the page root counts as a
-container. A `legend` is no grid item of its fieldset and keeps its 8 px bottom margin. A heading
-beside an action (`.actions.justify-between`) grows to the free width, so the gap between them is
-the container's 8 px and not the free space. The failed item of an inbox batch stacks its inputs
-at 16 px and puts every button (download, upload, retry) in one `.actions` row.
+container. A `legend` is no grid item of its fieldset and keeps its 8 px bottom margin. The
+title of a page, card or panel and its action (`„Fälle aktualisieren“`, `„Liste aktualisieren“`,
+`„Zuordnung aktualisieren“`) are one `headerRow`, as on the master data pages; only the batch
+cards of the inbox list keep an `.actions` group, whose heading grows to the free width. The
+failed item of an inbox batch stacks its inputs at 16 px and puts every button (download, upload,
+retry) in one `.actions` row. A list that is empty (`ListState flush`, „Keine Belege vorhanden.“,
+„Keine Kostenpositionen vorhanden.“, „Keine zugänglichen Eingänge vorhanden.“, „Keine geprüfte
+Aufteilung vorhanden.“) keeps the `card` shell of the filled list on the cost and receipt lists,
+and sits 16 px from its neighbours elsewhere. A container never renders an empty list: the
+case completion shows a heading above a list only when the list has entries (an empty `ol` in
+a `grid gap-4` adds a second 16 px gap). A key/value pair that is no table (the proposed
+„Abrechnungskreis“ of an assignment) is a `dl` of a muted term and a bold value 6 px apart
+(`keyTerm`, `keyValue`).
 
 The cost and receipt pages show German category names, distribution keys and apportionability.
 „Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
+File sizes of receipts and inbox documents read `1,5 MB` through `formatFileSize`
+(1.572.864 bytes), never `KiB` or a dot decimal. The VAT rate keeps the stored precision
+(`19,00 %`). A link inside a sentence of a notice or hint („Zur bestätigten Version“, „Korrektur der
+Kostenposition erstellen“, „Zuordnung prüfen oder widerrufen“) is `link underline`.
 A shortened SHA-256 value is a focusable group named by the full value and shows that
 text on hover or focus. A cost without linked receipts reads „Keine Belege vorhanden.“ like the
 receipt list. A failed reload of a cost keeps the loaded cost and shows the error as a `Notice`
-with „Erneut laden“. Correction history, GoBD warnings and integrity results use `Notice`.
+with „Erneut laden“; the receipt page does the same, and its loading and failure states are
+`ListState` (the page itself, no `Lade…` line). Correction history, GoBD warnings and integrity
+results use `Notice`. A save confirmation of the inbox pages („Aufteilung als Version N gespeichert.“,
+„Abschlussnachweis gespeichert.“, „Auszug gespeichert.“, „Freigabebefehl gespeichert.“,
+„Speicherung bestätigt“ and the recorded action of a Klärungsfall) is a `Notice` with `sticky` and
+„Schließen“. Without a loaded extraction result the assignment card does not ask for property
+hints, so a failed extraction shows one explanation and one retry. The usage card of an invoice
+or inbox document (`ModelUsage`) is a `card grid gap-4` like the one of the declaration import.
 No month picker or confirmation is introduced. The existing discard action stays immediate.
 Paged property and person choices keep the server's case-insensitive ordering without German
 collation.

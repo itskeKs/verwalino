@@ -1,3 +1,5 @@
+import { Notice } from "../ui/notice";
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { DateField } from "../ui/date-field";
 import { useEffect, useRef, useState } from 'react';
@@ -50,10 +52,10 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
   }
   if (!target && !receipt) return null;
   return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Zuordnung für weitere Belege speichern">
-    <div className="actions justify-between"><h3>Zuordnung für weitere Belege speichern</h3><button className="btn" disabled={blocked} onClick={() => setGeneration(n => n + 1)}>Gespeicherte Zuordnung aktualisieren</button></div>
+    <div className={headerRow}><h3>Zuordnung für weitere Belege speichern</h3><button className="btn" disabled={blocked} onClick={() => setGeneration(n => n + 1)}>Gespeicherte Zuordnung aktualisieren</button></div>
     <p>Speichern Sie eine geprüfte Kennung ausdrücklich als Hinweis für weitere Belege. Jeder spätere Beleg und sein Abrechnungskreis müssen erneut geprüft werden.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }} empty={null} />
-    {receipt && authorized && receiptTarget === target && <p>Speicherung bestätigt, Version {receipt.revision_number}. <a className="link" href={`/zuordnungen/${receipt.id}`}>Aktuellen Zustand prüfen oder widerrufen</a></p>}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }} empty={null} />
+    {receipt && authorized && receiptTarget === target && <Notice tone="success" sticky onClose={() => { setReceipt(null); setReceiptTarget(null); }}>Speicherung bestätigt, Version {receipt.revision_number}. <a className="link underline" href={`/zuordnungen/${receipt.id}`}>Aktuellen Zustand prüfen oder widerrufen</a></Notice>}
     {view && authorized && <>
       <p className="break-words">Ziel: {view.scope_label ?? 'übernommener Abrechnungskreis'}</p>
       {(!view.can_activate || !view.options.length) && <p>Auf dieser Grundlage kann derzeit keine unterstützte Kennung gespeichert werden.</p>}

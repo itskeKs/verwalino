@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { managementLabel } from "../../lib/domainLabels";
 import { formatDate, formatDateTime } from "../../lib/format";
@@ -84,11 +85,11 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
   }
   const latestDecision = view?.history.items[0];
   return <><section className="card min-w-0 grid gap-4" aria-label="Objekt und Abrechnungskreis abgleichen">
-    <div className="actions justify-between"><h2>Objekt und Abrechnungskreis abgleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Kontextprüfungen aktualisieren</button></div>
+    <div className={headerRow}><h2>Objekt und Abrechnungskreis abgleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Kontextprüfungen aktualisieren</button></div>
     <p>Vergleichen Sie die Objektangaben im Original mit dem vorgesehenen Abrechnungskreis. Die Anschrift des Ausstellers allein belegt das Objekt nicht.</p>
     <p>Diese menschliche Prüfung gilt für genau den ausgewählten Zuordnungsvorschlag und Feldprüfstand. Andere Vorschläge, Steuern und Dubletten bleiben separat zu klären.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
-      empty={view?.history.items.length === 0 ? "Noch keine lesbare Kontextprüfung." : null} />
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Keine lesbare Kontextprüfung vorhanden." : null} />
     {view && <>
       {view.history.items.map((decision, index) => <details key={decision.id} open={index === 0} className="min-w-0">
         <summary className="cursor-pointer">Manueller Kontextvergleich · Version {decision.revision_number} · {formatDateTime(decision.created_at)}</summary><div className="grid min-w-0 gap-4">

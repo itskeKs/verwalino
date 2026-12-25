@@ -72,7 +72,7 @@ export function AllocationReplacementPanel({ reviewId, enabled, parentBusy, gene
       <button className="btn" disabled={!enabled || !reviewId || busy || sending || unknown || parentBusy} onClick={() => void load()}>Bisherigen Beleg suchen</button>
     </div>
     {sending && <p role="status">Bestätige Belegersetzung…</p>}
-    <ListState loading={busy} error={error} retry={() => void load()}
+    <ListState flush loading={busy} error={error} retry={() => void load()}
       empty={!unknown && !sending && loaded && items.length === 0 ? "Keine zugänglichen bestätigten Belege mit diesem Lieferanten und dieser Rechnungsnummer gefunden." : null} />
     {unknown && <div className="actions">
       <button className="btn" disabled={busy || sending || parentBusy} onClick={() => void send()}>Dieselbe Belegersetzung erneut senden</button>

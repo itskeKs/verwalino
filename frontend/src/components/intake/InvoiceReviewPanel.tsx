@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { DateField } from "../ui/date-field";
 import { Select } from "../ui/select";
@@ -88,10 +89,10 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
     } finally { if (alive.current) setSending(false); }
   }
   return <><section className="card min-w-0 grid gap-4" aria-label="Rechnungsfelder prüfen">
-    <div className="actions justify-between"><h2>Rechnungsfelder prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Feldprüfungen aktualisieren</button></div>
+    <div className={headerRow}><h2>Rechnungsfelder prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Feldprüfungen aktualisieren</button></div>
     <p>Hier halten Sie Ihre Prüfung der Feldwerte fest. Zuordnungskonflikte, Steuerbehandlung und Dubletten bleiben separat zu klären; es werden keine Kosten bestätigt.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
-      empty={history?.items.length === 0 ? "Noch keine lesbare Feldprüfung." : null} />
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={history?.items.length === 0 ? "Keine lesbare Feldprüfung vorhanden." : null} />
     {history && <>
       {history.items.map((review, index) => <details key={review.id} open={index === 0} className="min-w-0">
         <summary className="cursor-pointer">Menschlicher Prüfstand · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">

@@ -95,7 +95,7 @@ it('waits for initial extraction evidence without treating normal loading as an 
   const denied = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
   const view = render(<AssignmentPanel logicalId="logical" refId="ref" extractionId={null} evidenceReady={false} parentBusy={false} parentGeneration={0} onDenied={denied} />);
-  await screen.findByText('Noch kein lesbarer Zuordnungsvorschlag.');
+  await screen.findByText('Kein lesbarer Zuordnungsvorschlag vorhanden.');
   view.rerender(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={denied} />);
   await fill();
   expect(screen.queryByRole('button', { name: 'Aktuelle Grundlage übernehmen' })).not.toBeInTheDocument();

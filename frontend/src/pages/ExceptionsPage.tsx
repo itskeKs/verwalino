@@ -1,3 +1,4 @@
+import { headerRow } from "../lib/utils";
 import { managementLabel } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { Select } from "../components/ui/select";
@@ -19,7 +20,7 @@ export function ExceptionsPage() {
   }, [workflow, cursor, generation]);
   return <div className="intake-journey min-w-0 grid gap-6">
     <Link className="link" to="/posteingang">Zum Posteingang</Link>
-    <header className="actions justify-between"><div className="grid gap-2"><h1>Klärungsfälle</h1><p>Zugängliche Konflikte aus Zuordnungsvorschlägen.</p></div>
+    <header className={headerRow}><div className="grid gap-2"><h1>Klärungsfälle</h1><p>Zugängliche Konflikte aus Zuordnungsvorschlägen.</p></div>
       <button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Fälle aktualisieren</button></header>
     <p>Beanspruchen und Zurückstellen dokumentieren die Bearbeitung. Die fachliche Sperre bleibt bestehen.</p>
     <div className="max-w-sm select-caption-stack"><label htmlFor="exception-filter">Bearbeitungsstand</label>
@@ -27,7 +28,7 @@ export function ExceptionsPage() {
         onChange={event => { setWorkflow(event.target.value as ExceptionWorkflow | ''); setCursor(undefined); }}>
         <option value="open">Offen</option><option value="snoozed">Zurückgestellt</option><option value="completed">Abgeschlossen</option><option value="">Alle</option>
       </Select></div>
-    <ListState loading={busy} error={error ? "Klärungsfälle derzeit nicht verfügbar." : null}
+    <ListState flush loading={busy} error={error ? "Klärungsfälle derzeit nicht verfügbar." : null}
       retry={() => setGeneration(value => value + 1)} empty={page?.items.length === 0 ? "Keine zugänglichen Fälle für diesen Bearbeitungsstand." : null} />
     {page && !busy && <>
       {page.items.map(item => <article key={item.id} className="card min-w-0 grid gap-2">

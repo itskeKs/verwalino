@@ -312,19 +312,17 @@ export function CostEntryDetailPage() {
           &larr; Alle Kostenpositionen
         </ListBackLink>
       </p>
-      <div className="actions justify-between">
-        <h1>
-          Kostenposition{" "}
-          <span
-            className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
-          >
-            {STATUS_LABELS[entry.status] ?? "Unbekannt"}
-          </span>
-        </h1>
-      </div>
+      <h1>
+        Kostenposition{" "}
+        <span
+          className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
+        >
+          {STATUS_LABELS[entry.status] ?? "Unbekannt"}
+        </span>
+      </h1>
 
       {/* A failed reload keeps the loaded entry and says so above it. */}
-      {error && <ListState loading={false} error={error} retry={reload} empty={null} />}
+      {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
       {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for confirmed entries */}
@@ -339,7 +337,7 @@ export function CostEntryDetailPage() {
       {entry.status === "confirmed" && entry.superseded_by_id && countedElsewhere && (
         <Notice tone="info">
           Diese Position wurde ersetzt. Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
-          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link underline">
             Zur bestätigten Version
           </Link>
           .
@@ -348,7 +346,7 @@ export function CostEntryDetailPage() {
       {entry.status === "confirmed" && entry.superseded_by_id && countsItself && (
         <Notice tone="info">
           Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt. Die spätere{" "}
-          <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+          <Link to={`/kosten/${entry.superseded_by_id}`} className="link underline">
             Korrekturversion
           </Link>{" "}
           ist nicht bestätigt.
@@ -360,14 +358,14 @@ export function CostEntryDetailPage() {
             ? "Diese Korrektur wurde verworfen und wird nicht gezählt. "
             : "Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. "}
           Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
-          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link underline">
             Zur bestätigten Version
           </Link>
           .
           {entry.superseded_by_id && (
             <>
               {" "}Danach wurde eine neue{" "}
-              <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+              <Link to={`/kosten/${entry.superseded_by_id}`} className="link underline">
                 Korrektur
               </Link>{" "}
               erstellt.
@@ -933,7 +931,7 @@ export function CostEntryDetailPage() {
       {/* Linked documents */}
       <div className="card grid gap-4">
         <h2>Verknüpfte Belege</h2>
-        <ListState loading={false} error={null} retry={reload} empty={documents.length === 0 ? "Keine Belege vorhanden." : null} />
+        <ListState flush loading={false} error={null} retry={reload} empty={documents.length === 0 ? "Keine Belege vorhanden." : null} />
         {documents.length > 0 && (
           <DataTable wide>
             <thead>

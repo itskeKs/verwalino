@@ -1,3 +1,5 @@
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { managementLabel } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { DateTimeField } from "../components/ui/date-field";
@@ -90,10 +92,10 @@ function ExceptionDetail({ id }: { id: string }) {
   }
   return <div className="intake-journey min-w-0 grid gap-6">
     <Link className="link" to="/klaerungsfaelle">Alle Klärungsfälle</Link>
-    <header className="actions justify-between"><h1>Klärungsfall</h1>
+    <header className={headerRow}><h1>Klärungsfall</h1>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Fall aktualisieren</button></header>
-    <ListState loading={busy} error={error} retry={() => setGeneration(value => value + 1)} empty={null} />
-    {notice && <p role="status">{notice}</p>}
+    <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)} empty={null} />
+    {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
     {view && <>
       <section className="card min-w-0 grid gap-4" aria-label="Fallgrundlage">
         <h2>{exceptionCauses[view.item.cause] ?? 'Klärung erforderlich'}</h2>

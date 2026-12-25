@@ -1,3 +1,4 @@
+import { headerRow, keyTerm, keyValue } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { managementLabel } from "../../lib/domainLabels";
 import { formatDate } from "../../lib/format";
@@ -66,18 +67,18 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="card min-w-0 grid gap-4" aria-label="Zuordnungsvorschläge">
-    <div className="actions justify-between"><h2>Abrechnungskreis vorschlagen</h2>
+    <div className={headerRow}><h2>Abrechnungskreis vorschlagen</h2>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Zuordnung aktualisieren</button></div>
     <p>Wählen Sie den Kontext nach eigener Prüfung. Dieser Vorschlag bestätigt weder Feldwerte noch Kosten und gibt das Original nicht für weitere Personen frei.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
-      empty={view?.items.length === 0 ? "Noch kein lesbarer Zuordnungsvorschlag." : null} />
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.items.length === 0 ? "Kein lesbarer Zuordnungsvorschlag vorhanden." : null} />
     {view && <>
       {!member && <p>Dieser Beleg gehört noch nicht zur aktuellen geprüften Aufteilung.</p>}
       {!evidenceReady && <p>Für einen neuen Vorschlag wird ein verfügbarer Extraktionsstand benötigt.</p>}
       {!view.partition.can_review && <p>Die Zuordnung ist derzeit nur lesbar.</p>}
       {view.items.map((item, index) => <details key={item.id} className="min-w-0" open={index === 0}>
         <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary><div className="grid min-w-0 gap-4">
-        <dl><dt className="font-semibold">Vorgeschlagener Abrechnungskreis</dt><dd className="break-words">{item.scope_label} · {managementLabel(item.scope_type)}</dd></dl><p className="break-words">{item.reason}</p>
+        <dl className="grid gap-1.5"><dt className={keyTerm}>Vorgeschlagener Abrechnungskreis</dt><dd className={`${keyValue} break-words`}>{item.scope_label} · {managementLabel(item.scope_type)}</dd></dl><p className="break-words">{item.reason}</p>
         {item.blockers.map(code => <p key={code}>{blockers[code] ?? 'Dieser Vorschlag benötigt weitere Klärung.'}</p>)}
         {(item.partition_revision_id !== view.partition.current?.id || item.extraction_revision_id !== extractionId) && <p>Dieser Vorschlag bezieht sich auf eine frühere Grundlage. Er wurde nicht automatisch angepasst.</p>}
       </div></details>)}
@@ -85,12 +86,12 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       {view.partition.can_review && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Die aktuelle Grundlage muss ausdrücklich übernommen werden. Ihre Formulareingaben werden dabei zurückgesetzt.</p>
           <button className="btn" disabled={blocked} onClick={() => { setDraft(fresh(view, extractionId)); setConflict(false); setError(null); }}>Aktuelle Grundlage übernehmen</button></div>}
-        <ContextCandidatesPanel logicalId={logicalId} partitionId={view.partition.current?.id ?? null} extractionId={extractionId}
+        {evidenceReady && <ContextCandidatesPanel logicalId={logicalId} partitionId={view.partition.current?.id ?? null} extractionId={extractionId}
           disabled={blocked || submitted || stale || !ready} parentGeneration={parentGeneration + generation}
           onPick={candidate => { if (!blocked && !submitted && !stale && ready) setDraft({ ...draft,
             scope: { id: candidate.scope_id, label: candidate.scope_label, scope_type: candidate.scope_type },
             mappingNote: candidate.mappings?.[0],
-            reason: draft.reason || `Belegangabe auf Seite ${candidate.evidence[0].page_number}: ${candidate.evidence[0].quotation}`.slice(0, 1000) }); }} />
+            reason: draft.reason || `Belegangabe auf Seite ${candidate.evidence[0].page_number}: ${candidate.evidence[0].quotation}`.slice(0, 1000) }); }} />}
         <fieldset disabled={blocked || submitted || !ready} className="grid gap-4 min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
             value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${managementLabel(scope.scope_type)}`} />

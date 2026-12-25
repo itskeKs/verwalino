@@ -1,3 +1,4 @@
+import { Notice } from "../ui/notice";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -71,7 +72,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
     </div>
     {loading && <p role="status">Prüfe aktuelle Berechnung und Nachweise…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
-    {saved && <p role="status">Abschlussnachweis gespeichert. Den aktuellen Bearbeitungsstand können Sie erneut prüfen.</p>}
+    {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Abschlussnachweis gespeichert. Den aktuellen Bearbeitungsstand können Sie erneut prüfen.</Notice>}
     {pending && <div className="actions">
       <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void send()}>Denselben Abschluss erneut senden</button>
     </div>}

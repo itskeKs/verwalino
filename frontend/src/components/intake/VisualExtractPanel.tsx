@@ -1,3 +1,4 @@
+import { Notice } from "../ui/notice";
 import { ListState } from "../ui/list-state";
 import { Select } from "../ui/select";
 import { formatDateTime } from "../../lib/format";
@@ -85,11 +86,11 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
     {canGenerate && <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
       {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>}
     {error && !logical && <p role="alert" className="error-text">{error}</p>}
-    {saved && canRead && !accessDenied && <p role="status">Auszug gespeichert. <a className="link" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></p>}
+    {saved && canRead && !accessDenied && <Notice tone="success" sticky onClose={() => setSaved(null)}>Auszug gespeichert. <a className="link underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></Notice>}
     {logical && canRead && <div className="grid gap-2">
       <div className="actions"><h4>Gespeicherte Auszüge</h4>
         <button className="btn" disabled={blocked || loading} onClick={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}>Auszüge neu laden</button></div>
-      <ListState loading={loading} error={error} retry={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}
+      <ListState flush loading={loading} error={error} retry={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}
         empty={items.length === 0 || accessDenied ? "Keine Auszüge auf dieser Ergebnisseite." : null} />
       {!loading && items.length > 0 && !accessDenied && <ul className="grid gap-2">{items.map(item => <li key={item.id} className="break-words grid gap-2">
         <a className="link" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>

@@ -1,11 +1,5 @@
 import { formatDecimal } from "./format";
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${formatDecimal((bytes / 1024).toFixed(1))} KB`;
-  return `${formatDecimal((bytes / (1024 * 1024)).toFixed(1))} MB`;
-}
-
 export function fileTypeLabel(mime: string): string {
   switch (mime) {
     case "application/pdf": return "PDF";

@@ -1,3 +1,5 @@
+import { Notice } from "../ui/notice";
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -96,13 +98,13 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
   const sourceDocument = selectedDocument ?? documents[0];
   const canInspect = !blocked && !!state?.can_export && !!original;
   return <section className="card min-w-0 grid gap-4" aria-label="Geprüfte Seitenaufteilung">
-    <div className="actions justify-between"><h2>Seiten zu Belegen zusammenstellen</h2>
+    <div className={headerRow}><h2>Seiten zu Belegen zusammenstellen</h2>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); refresh(); }}>Aufteilung aktualisieren</button></div>
     <p>Ordnen Sie jede sichtbare Seite genau einem Beleg zu. Prüfen Sie die Grenzen anhand des Originals. Eingebettete XML-Daten und Anlagen werden hier nicht bewertet; Feldwerte und Kosten bleiben ungeprüft.</p>
     {needsDivision && <p>Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben, und dann jeder Beleg nur mit seinen eigenen Seiten. Wählen Sie nur den Beleg mit allen Seiten, um das Original als einen Beleg zu bestätigen.</p>}
-    <ListState loading={busy} error={error} retry={() => { setError(null); refresh(); }}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); refresh(); }}
       empty={null} />
-    {saved !== null && <p role="status">Aufteilung als Version {saved} gespeichert.</p>}
+    {saved !== null && <Notice tone="success" sticky onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
     {state && <>
       <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
       <div className="intake-review-grid" data-inspecting={inspecting && canInspect}>
@@ -128,7 +130,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
         </div>}
       </section>
       <div className="intake-boundaries grid gap-4">
-      <ListState loading={false} error={null} retry={refresh} empty={state.current ? null : "Noch keine geprüfte Aufteilung."} />
+      <ListState flush loading={false} error={null} retry={refresh} empty={state.current ? null : "Keine geprüfte Aufteilung vorhanden."} />
       {state.current ? <div className="grid gap-2"><h3>Geprüfte Aufteilung · Version {state.current.revision_number}</h3>
         <p>{state.current.logical_document_ids.map(id => documents.find(item => item.id === id)).filter((item): item is LogicalDocument => !!item).map(range).join(' · ')}</p>
         <p className="break-words">{state.current.reason}</p></div> : null}

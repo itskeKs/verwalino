@@ -1,3 +1,4 @@
+import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
 import { FileField } from "../components/ui/file-field";
 import { formatDateTime } from "../lib/format";
@@ -107,9 +108,9 @@ export function InboxPage() {
     <Link className="btn" to="/klaerungsfaelle">Klärungsfälle öffnen</Link>
     {canWrite && <NewIntake />}
     <section className="grid gap-4" aria-label="Gespeicherte Eingänge">
-      <div className="actions justify-between"><h2>Ihre Eingänge</h2><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Liste aktualisieren</button></div>
-      <ListState loading={busy} error={error} retry={() => setGeneration(value => value + 1)}
-        empty={!rows.length ? "Noch keine zugänglichen Eingänge vorhanden." : null} />
+      <div className={headerRow}><h2>Ihre Eingänge</h2><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Liste aktualisieren</button></div>
+      <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)}
+        empty={!rows.length ? "Keine zugänglichen Eingänge vorhanden." : null} />
       {rows.map(row => <article className="card actions justify-between" key={row.id}>
         <div className="min-w-0 grid gap-2"><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p></div>
         <Link className="btn" to={`/posteingang/${row.id}`}>Stapel öffnen</Link>

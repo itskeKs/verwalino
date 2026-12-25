@@ -1,8 +1,9 @@
+import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { FileField } from "../components/ui/file-field";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, formatFileSize } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
@@ -133,10 +134,10 @@ function BatchDetail({ batchId }: { batchId: string }) {
   }, [busy, error, returning]);
   return <div className="intake-journey min-w-0 grid gap-6">
     <Link className="link" to="/posteingang">Zum Posteingang</Link>
-    <header className="actions justify-between"><div className="grid gap-2"><h1>Dokumentenstapel</h1>
+    <header className={headerRow}><div className="grid gap-2"><h1>Dokumentenstapel</h1>
       <p>Der gespeicherte Stand bleibt auch nach dem Schließen dieses Tabs erhalten.</p></div>
       <button className="btn" disabled={busy} onClick={refresh}>Stand aktualisieren</button></header>
-    <ListState loading={busy} error={error && batch ? error + ' Die angezeigten Daten stammen vom letzten erfolgreichen Abruf.' : error}
+    <ListState flush loading={busy} error={error && batch ? error + ' Die angezeigten Daten stammen vom letzten erfolgreichen Abruf.' : error}
       retry={refresh} empty={batch?.items.length === 0 ? "Keine Dateien vorhanden." : null} />
     {batch && counts && <>
       <section className="grid grid-cols-2 gap-4 md:grid-cols-3" aria-label="Verarbeitungsstand">
@@ -146,7 +147,7 @@ function BatchDetail({ batchId }: { batchId: string }) {
       <p className="intake-context">Eingang vom {formatDateTime(batch.created_at)} · {batch.item_count} Datei(en)</p>
       <div className="grid gap-4">{batch.items.map(item => <article className="card min-w-0 grid gap-4" key={item.id}>
         <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 max-w-full grid gap-2"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename">{item.filename}</h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
-        <p className="text-sm">{(item.content_byte_size / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} KiB · {fileTypeLabel(item.mime_type)}</p>
+        <p className="text-sm">{formatFileSize(item.content_byte_size)} · {fileTypeLabel(item.mime_type)}</p>
         {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <Notice tone={groupOf(item) === 'failed' ? 'error' : 'info'}>{explain(item)}</Notice>}
         {!busy && !error && item.document_ref_id && <Link className="btn" ref={returning?.refId === item.document_ref_id ? returnFocus : undefined} to={`/posteingang/belege/${item.document_ref_id}`} state={sourceContext(item)} onClick={event => {

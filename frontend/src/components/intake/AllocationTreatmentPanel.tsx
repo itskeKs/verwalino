@@ -1,3 +1,4 @@
+import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { apportionabilityLabel, categoryLabel, distributionLabel } from "../../lib/domainLabels";
 import { Select } from "../ui/select";
@@ -118,10 +119,10 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
     return <div className="select-caption-stack"><label htmlFor={id}>{label} · Zeile {index + 1}</label><Select id={id} className="w-full select-padded" value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</Select></div>;
   }
   return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Behandlung der Kosten prüfen">
-    <div className="actions justify-between"><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>
+    <div className={headerRow}><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>
     <p>Erfassen Sie Ihre Prüfung für jede Zeile der Kostenaufteilung. Ungeklärte Fragen dürfen ausdrücklich offen bleiben. Diese Angaben erzeugen keine Kostenübernahme oder Freigabe.</p>
-    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
-      empty={view?.history.items.length === 0 ? "Noch keine lesbare Behandlungsprüfung." : null} />
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Keine lesbare Behandlungsprüfung vorhanden." : null} />
     {view && <>
       {view.history.items.map((review, i) => <details className="min-w-0" key={review.id} open={i === 0}><summary className="cursor-pointer">Behandlungsprüfung · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">
         {review.allocation_proposal_id !== allocationId && <p>Frühere Kostenaufteilung; keine automatische Übernahme.</p>}

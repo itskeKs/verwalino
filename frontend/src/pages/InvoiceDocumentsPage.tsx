@@ -1,7 +1,9 @@
+import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import "./IntakeJourney.css";
 import { ShortHash } from "../components/ShortHash";
-import { fileTypeLabel, formatBytes } from "../lib/invoiceDocumentFormat";
+import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
+import { formatFileSize } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
 import { documentLabels } from "../lib/domainLabels";
 import { clearFileInput } from "../components/ui/form-control";
@@ -68,7 +70,7 @@ export function InvoiceDocumentsPage() {
 
   return (
     <div className="p3-page grid gap-6">
-      <div className="actions justify-between">
+      <div className={headerRow}>
         <h1>Belege</h1>
         <Link className="btn" to="/seitenauszuege">Freigegebene Seitenauszüge</Link>
       </div>
@@ -102,8 +104,12 @@ export function InvoiceDocumentsPage() {
         )}
       </div>
 
-      <ListState loading={loading} error={error} retry={reload}
-        empty={documents.length === 0 ? "Keine Belege vorhanden." : null} />
+      <ListState flush loading={loading} error={error} retry={reload} empty={null} />
+      {!loading && !error && documents.length === 0 && (
+        <div className="card grid gap-4">
+          <ListState flush loading={false} error={null} empty="Keine Belege vorhanden." />
+        </div>
+      )}
       {!loading && !error && documents.length > 0 && (
         <div className="card grid gap-4">
           <DataTable wide>
@@ -123,7 +129,7 @@ export function InvoiceDocumentsPage() {
                 <tr key={doc.id}>
                   <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
                   <td data-label="Version">v{doc.version}</td>
-                  <td data-label="Größe">{formatBytes(doc.content_byte_size)}</td>
+                  <td data-label="Größe">{formatFileSize(doc.content_byte_size)}</td>
                   <td data-label="Typ">{fileTypeLabel(doc.mime_type)}</td>
                   <td data-label="Status">
                     <div className="flex flex-wrap gap-2">
