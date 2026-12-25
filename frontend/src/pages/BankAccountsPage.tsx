@@ -297,18 +297,18 @@ function BankAccounts() {
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td data-label="Bezeichnung"><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
-                  <td data-label="Objekt">{a.property_name ?? "Objekt nicht verfügbar"}</td>
+                  <td data-label="Bezeichnung"><strong className="cell-name">{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
+                  <td data-label="Objekt"><span className="cell-name">{a.property_name ?? "Objekt nicht verfügbar"}</span></td>
                   <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
                       {ACCOUNT_TYPE_LABELS[a.account_type] ?? "—"}
                     </span>
                   </td>
-                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
+                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ? <span className="cell-name">{a.accounting_scope_label}</span> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>
                   <td data-label="IBAN">
-                    {a.iban ? <span className="min-[1100px]:whitespace-nowrap">{formatIban(a.iban)}</span> : "—"}
+                    {a.iban ? <span className="min-[1280px]:whitespace-nowrap">{formatIban(a.iban)}</span> : "—"}
                   </td>
-                  <td data-label="Bank">{a.bank_name ?? "—"}</td>
+                  <td data-label="Bank">{a.bank_name ? <span className="cell-name">{a.bank_name}</span> : "—"}</td>
                   <td>
                     <div className="actions [&>*]:!my-0">
                       <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>

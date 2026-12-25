@@ -1,8 +1,14 @@
+/* The page is one column as wide as the main area; a name, a unit or a scope label of any length wraps inside its card, heading or
+   list and never widens the page. */
+.dunning-journey { grid-template-columns: minmax(0, 1fr); }
+.dunning-journey :is(h1, h2, h3, p, li, dt, dd) { overflow-wrap: anywhere; }
 .dunning-journey .card { min-width: 0; }
 .dunning-journey .dunning-context { background: hsl(var(--muted)); }
 .dunning-journey .dunning-back { display: inline-flex; align-items: center; min-height: 44px; }
 .dunning-journey .dunning-context dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 16px; }
 .dunning-journey .dunning-context dd { font-weight: 600; }
+/* A grid cell of the selection card shrinks below the width of its longest word. */
+.dunning-journey .dunning-context :is(dt, dd) { min-width: 0; }
 @media (max-width: 1023px) {
   .dunning-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }

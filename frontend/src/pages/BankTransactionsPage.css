@@ -1,3 +1,8 @@
+/* The page is one column as wide as the main area, whatever a value is long: the queue, its table and the dossier divide that width,
+   and a long unbroken value wraps inside its panel instead of widening the page past the screen. */
+.bank-review { grid-template-columns: minmax(0, 1fr); }
+.bank-review .bank-review-dossier, .bank-review .bank-transaction-context, .bank-review-head { overflow-wrap: anywhere; }
+.bank-review-head { grid-template-columns: minmax(0, 1fr); }
 .bank-review .today-workspace > * { min-width: 0; }
 .bank-review .bank-review-dossier { position: sticky; top: 0; max-height: 80dvh; overflow-y: auto; }
 .bank-review[data-receipt="true"] .bank-review-dossier { position: static; max-height: none; overflow-y: visible; }

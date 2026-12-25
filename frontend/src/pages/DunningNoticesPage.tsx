@@ -543,6 +543,7 @@ export function DunningNoticesPage() {
                   <input
                     type="number"
                     min="0"
+                    step="1"
                     value={tenantForm.grace_days ?? 0}
                     onChange={(e) =>
                       setTenantForm({
@@ -658,6 +659,7 @@ export function DunningNoticesPage() {
                   <input
                     type="number"
                     min="0"
+                    step="1"
                     value={ownerForm.grace_days ?? 0}
                     onChange={(e) =>
                       setOwnerForm({
@@ -735,7 +737,7 @@ export function DunningNoticesPage() {
               {notices.map((n) => (
                 <tr key={n.id}>
                   <td>{formatDate(n.issue_date)}</td>
-                  <td>{getRecipientName(n)}</td>
+                  <td><span className="cell-name">{getRecipientName(n)}</span></td>
                   <td>{getRecipientType(n)}</td>
                   <td>
                     Stufe {n.level}

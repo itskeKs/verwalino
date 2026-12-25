@@ -367,7 +367,7 @@ function AccountTransactions({ id }: { id: string }) {
 
   return (
     <div className="today paged-list bank-review grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-receipt={!!success || undefined} style={{ overflowAnchor: "none" }}>
-      <div hidden={showingDossier} className="grid gap-4 [&>*]:!my-0">
+      <div hidden={showingDossier} className="bank-review-head grid gap-4 [&>*]:!my-0">
       <ListBackLink to="/bankkonten">← Bankkonten</ListBackLink>
       <h1>Umsätze{account ? ` – ${account.label}` : ""}</h1>
       {account?.iban && <p>{formatIban(account.iban)}</p>}
@@ -394,7 +394,7 @@ function AccountTransactions({ id }: { id: string }) {
           <DataTable wide>
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><span className="cell-name">{item.counterparty_name ?? "—"}</span></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><span className="cell-name">{item.purpose ?? "—"}</span></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -450,7 +450,7 @@ function AccountTransactions({ id }: { id: string }) {
       </div>) : <DataTable wide>
           <thead><tr><th>Buchung</th><th>Gegenpartei</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Status</th><th><span className="sr-only">Auswahl</span></th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id} className={selected?.id === item.id ? "bg-accent" : undefined}>
-            <td>{date(item.booking_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.purpose ?? "—"}</td><td className="numeric">{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td>{date(item.booking_date)}</td><td><span className="cell-name">{item.counterparty_name ?? "—"}</span></td><td><span className="cell-name">{item.purpose ?? "—"}</span></td><td className="numeric">{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
             <td><button type="button" className="today-row-arrow aria-[current=true]:bg-primary aria-[current=true]:text-primary-foreground" aria-current={selected?.id === item.id ? "true" : undefined}
               aria-label={`Umsatz prüfen: ${item.counterparty_name ?? "Unbekannte Gegenpartei"}, ${date(item.booking_date)}, ${money(item.amount)}, ${item.purpose ?? ""}`}
               ref={button => { if (button) rowButtons.current.set(item.id, button); else rowButtons.current.delete(item.id); }}
@@ -768,7 +768,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });
             }}>{Object.entries(BANK_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
             <label className="min-w-0">Betrag (EUR)<input inputMode="decimal" placeholder="700,00" value={item.amount} onChange={event => update(item.key, { amount: event.target.value })} /></label>
-            <label className="min-w-0">Periode Jahr<input type="number" min="1" max="9999" value={item.period_year} onChange={event => update(item.key, { period_year: event.target.value })} /></label>
+            <label className="min-w-0">Periode Jahr<input type="number" min="1" max="9999" step="1" value={item.period_year} onChange={event => update(item.key, { period_year: event.target.value })} /></label>
             <MonthSelect label="Periode Monat" value={item.period_month} onChange={event => update(item.key, { period_month: event.target.value })} />
             {item.payment_type === "NACHZAHLUNG" && <label className="min-w-0">Zielart<Select aria-label="Zielart" value={item.targetKind} onChange={event => update(item.key, { targetKind: event.target.value as SplitRow["targetKind"], target: "", unit: undefined })}><option value="lease">Mietvertrag</option><option value="owner">Eigentümer</option></Select></label>}
             {item.payment_type === 'RUECKLAGENENTNAHME' ? <ReserveEvidenceFields propertyId={account?.property_id}

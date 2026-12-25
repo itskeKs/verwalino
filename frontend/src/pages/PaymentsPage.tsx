@@ -583,6 +583,7 @@ export function PaymentsPage() {
                 type="number"
                 min="2000"
                 max="2100"
+                step="1"
                 value={form.period_year ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -673,11 +674,11 @@ export function PaymentsPage() {
                       </span>
                     </td>
                     <td>
-                      {getCounterpartyName(p)}
-                      {p.unit_id && <div className="text-sm text-muted-foreground">Einheit: {getUnitNumber(p.unit_id)}</div>}
+                      <span className="cell-name">{getCounterpartyName(p)}</span>
+                      {p.unit_id && <div className="text-sm text-muted-foreground"><span className="cell-name">Einheit: {getUnitNumber(p.unit_id)}</span></div>}
                     </td>
                     <td>
-                      {getAccountLabel(p.bank_account_id)}
+                      <span className="cell-name">{getAccountLabel(p.bank_account_id)}</span>
                     </td>
                     <td className="numeric">
                       <span className="amount">{formatMoney(centsFromDecimal(p.amount))}</span>

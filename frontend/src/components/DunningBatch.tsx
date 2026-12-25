@@ -191,8 +191,8 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
         <DataTable wide><thead><tr><th>Auswahl</th><th>Mieter</th><th>Objekt / Einheit</th><th className="numeric">Hauptforderung</th><th className="numeric">Gebühr</th><th className="numeric">Zinsen</th><th className="numeric">Gesamt</th><th>Stufe</th></tr></thead><tbody>
           {currentPreview.data.candidates.map(row => <tr key={row.lease_agreement_id}>
             <td><label className="choice-cell"><input type="checkbox" aria-label={`${row.person_name} · ${row.property_name} / Einheit ${row.unit_number} auswählen`} checked={selected.includes(row.lease_agreement_id)} onChange={e => { setConfirming(false); setSelected(e.target.checked ? [...selected, row.lease_agreement_id] : selected.filter(id => id !== row.lease_agreement_id)); }} /></label></td>
-            <td>{row.person_name}</td>
-            <td>{row.property_name} / {row.unit_number}</td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.principal_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.fee_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.interest_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.total_amount))}</span></td><td>{row.level}</td>
+            <td><span className="cell-name">{row.person_name}</span></td>
+            <td><span className="cell-name">{row.property_name} / {row.unit_number}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.principal_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.fee_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.interest_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.total_amount))}</span></td><td>{row.level}</td>
           </tr>)}
         </tbody></DataTable>
         <div className="actions [&>*]:!my-0">
