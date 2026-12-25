@@ -29,13 +29,13 @@ export function MeldungenPage() {
       {items && items.length > 0 && (
         <ul aria-label="Meldungen" className="grid gap-4 list-none p-0 [&>*]:!my-0">
           {items.map((item) => (
-            <li key={`${item.kind}:${item.id}`}>
+            <li key={`${item.kind}:${item.id}`} className="min-w-0">
               <Link to={item.target} className="card meldung-row !gap-2 [overflow-wrap:anywhere]">
                 <span className="flex flex-wrap items-start justify-between gap-2">
-                  <span className="font-semibold break-words min-w-0">{item.title}</span>
+                  <span className="font-semibold min-w-0">{item.title}</span>
                   <Badge tone={TONES[item.state]}>{item.state_label}</Badge>
                 </span>
-                <span className="text-sm break-words">{item.subject}</span>
+                <span className="text-sm">{item.subject}</span>
                 {stageLabel(item.stage) && <span className="text-sm">Stufe: {stageLabel(item.stage)}</span>}
                 {item.at && <span className="text-sm text-muted-foreground">{item.kind === "INTAKE_BATCH" ? "Eingang vom" : "Gestartet:"} {formatDateTime(item.at)}</span>}
               </Link>

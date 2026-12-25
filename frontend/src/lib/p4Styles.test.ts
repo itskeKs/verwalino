@@ -88,7 +88,7 @@ const cells: [string, RegExp[]][] = [
   ["pages/LettersPage.tsx", [/cell-name">\{item\.recipient_name\}/, /cell-name">\{item\.subject\}/]],
   ["pages/ReportsPage.tsx", [/cell-name[^"]*">\{row\.label\}/, /cell-name[^"]*">\{row\.note\}/, /cell-name">\{row\.category_name\}/]],
   ["pages/SettlementsPage.tsx", [/cell-name">\{settlementContext\(run, records\)\.property\}/]],
-  ["pages/SettlementDetailPage.tsx", [/cell-name">\{ln\.label\}<\/strong>/, /cell-name">\{getCategoryLabel\(ln\.cost_category_code\)\}/, /cell-name">\{ln\.note\}/, /cell-name">\{ln\.label\}<\/span><\/th>/]],
+  ["pages/SettlementDetailPage.tsx", [/cell-name">\{ln\.label\}<\/strong>/, /cell-name">\{getCategoryLabel\(ln\.cost_category_code\)\}/, /cell-name">\{ln\.note\}/, /cell-name">\{ln\.label\}<\/span><\/th>/, /cell-name">\{advanceSummaryLabel\}/]],
   ["components/HeatingInputs.tsx", [/cell-name">\{label\}/, /cell-name">\{row\.reason \|\| "—"\}/]],
   ["components/SettlementCorrectionGroup.tsx", [/cell-name">\{label\(draft\)\}/]],
 ];

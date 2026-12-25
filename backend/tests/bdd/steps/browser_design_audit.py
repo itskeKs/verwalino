@@ -259,6 +259,8 @@ AUDIT = r"""names => {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
+          // Free text in a cell (`.cell-name`, also in a row header) breaks anywhere when it has no space to break at.
+          if (node.parentElement.closest('.cell-name')) continue;
           for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
@@ -453,6 +455,9 @@ AUDIT = r"""names => {
       // Inline links may occupy several disjoint line fragments.
       // For targets in different panes only the painted portions can touch.
       // Within a pane keep testing even the rows below the fold.
+      // A sticky bar is measured where the flow puts it, not where scrolling has pinned it over the content below the fold.
+      const pinned = all('*').filter(e => style(e).position === 'sticky').map(e => [e, e.style.position]);
+      for (const [e] of pinned) e.style.position = 'static';
       const boxes = interactive.map(e => {
         let pane = e.parentElement;
         while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
@@ -462,6 +467,7 @@ AUDIT = r"""names => {
         })).filter(r => r.bottom > r.top) : full;
         return {pane,full,clipped};
       });
+      for (const [e, before] of pinned) e.style.position = before;
       interactive.forEach((e,i) => {
         for (let j=0;j<i;j++) {
           const other=interactive[j];

@@ -350,7 +350,7 @@ async def reload_final_statement(browser_world):
     await page.get_by_role("link", name="Alle Abrechnungen").click()
     row = page.locator("tbody tr").filter(has_text=REVIEW_PROPERTY)
     await expect(row).to_contain_text("Periodentest")
-    await expect(value_cell(row, "2.730,00 €")).to_be_visible()
+    await expect(value_cell(row, "Nachzahlung 2.730,00 €")).to_be_visible()
     await check_review_layout(page)
     assert not browser_world.errors
 

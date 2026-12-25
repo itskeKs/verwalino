@@ -1078,7 +1078,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
               <td>{runLabel(run.run_type)}</td>
             </tr>
             <tr>
-              <th scope="row">{advanceSummaryLabel}</th>
+              <th scope="row"><span className="cell-name">{advanceSummaryLabel}</span></th>
               <td>
                 <div className="grid gap-2 [&>*]:!my-0">
                   <div><span className="tabular-nums">
