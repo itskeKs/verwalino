@@ -7,7 +7,7 @@ Feature: Work overview, statements, reports and correspondence
     And the records of the work pages carry long unbreakable texts
     When the foundation is opened at <width> pixels
     Then the router paths of the "settlement" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction"
-    And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction sticky"
+    And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction sticky columns"
     And the long texts of the work pages pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction"
     And the P4 confirmations pass the dialog and footer checks
     And the P4 context rows and overview tiles keep their states apart

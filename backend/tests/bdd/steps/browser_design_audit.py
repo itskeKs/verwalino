@@ -15,8 +15,12 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
+# The pages of group P4 (#1517): their free text goes through `BreakableText`, so the `words` check skips no `.cell-name` there.
+P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
+
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
+  const p4Page = P4_PAGE_PATHS.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -322,8 +326,8 @@ AUDIT = r"""names => {
       // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
-      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of pages
-      // that have not moved to `BreakableText` yet keeps its cap and is skipped.
+      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of group P4 nothing is skipped (`P4_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -335,7 +339,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest('.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -566,6 +570,40 @@ AUDIT = r"""names => {
         }
       });
     },
+    columns() {
+      // The rows of one list start every column at the same x, and a header label stands over its values. A row is a grid whose cells
+      // stand side by side. The rows of a list are consecutive rows of one kind (the same tag and classes) with one box and one number
+      // of cells; the row just before them with that box and number is their header. A row that sizes its columns from its own longest
+      // word (a grid of its own, not a subgrid of the list's) zig-zags.
+      const sets = new Map();
+      for (const row of all('*')) {
+        if (!/grid/.test(style(row).display)) continue;
+        const cells = [...row.children].filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
+        if (cells.length < 2) continue;
+        const first = rect(cells[0]);
+        if (cells.some(c => rect(c).top >= first.bottom || rect(c).bottom <= first.top)) continue;
+        const box = rect(row);
+        const key = [cells.length, Math.round(box.left), Math.round(box.right)].join();
+        if (!sets.has(key)) sets.set(key, []);
+        sets.get(key).push({row, cells, kind: row.localName + '.' + [...row.classList].sort().join('.')});
+      }
+      // A cell that is centred or pushed to the end of its track has no start to compare.
+      const atStart = (row, cell) => /^(?:normal|stretch|start|left|self-start|flex-start)$/.test(style(cell).justifySelf === 'auto' ? style(row).justifyItems : style(cell).justifySelf);
+      for (const rows of sets.values()) {
+        for (let from = 0, to; from < rows.length; from = to) {
+          for (to = from + 1; to < rows.length && rows[to].kind === rows[from].kind; to++);
+          if (to - from < 2) continue;
+          const list = rows.slice(Math.max(from - 1, 0), to);
+          list[0].cells.forEach((_, index) => {
+            const starts = list.filter(r => atStart(r.row, r.cells[index])).map(r => ({row: r.row, x: rect(r.cells[index]).left}));
+            for (const {row, x} of starts.slice(1)) {
+              if (Math.abs(x - starts[0].x) > 1)
+                fail(row, 'column ' + (index + 1) + ' starts at', x.toFixed(1) + ' but at ' + starts[0].x.toFixed(1) + ' in ' + starts[0].row.innerText.replace(/\s+/g, ' ').slice(0, 30));
+            }
+          });
+        }
+      }
+    },
     direction() {
       // A direction is a word and the amount has no sign: no minus beside „Guthaben“, no „(Guthaben)“ behind an amount.
       const word = /\b(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\b/;
@@ -619,7 +657,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES))
 
 
 async def audit(page, names):
