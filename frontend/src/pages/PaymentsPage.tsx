@@ -1,3 +1,10 @@
+import { headerRow, keyValue } from "../lib/utils";
+import { centsFromDecimal, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { paymentStatusLabels, paymentDirectionLabels } from "../lib/domainLabels";
+import { ListBackLink } from "../components/ListBackLink";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -41,7 +48,6 @@ import type {
 } from "../api/types";
 import type { PaymentListQuery } from "../api/endpoints";
 import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
@@ -52,16 +58,8 @@ import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
-  { value: "draft", label: "Entwurf" },
-  { value: "booked", label: "Gebucht" },
-  { value: "cancelled", label: "Verworfen" },
+  ...Object.entries(paymentStatusLabels).map(([value, label]) => ({ value, label })),
 ];
-
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Entwurf",
-  booked: "Gebucht",
-  cancelled: "Verworfen",
-};
 
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
@@ -70,11 +68,6 @@ const STATUS_CSS: Record<string, string> = {
 };
 
 const PAYMENT_TYPE_OPTIONS = Object.entries(PAYMENT_TYPE_LABELS).map(([value, label]) => ({ value, label }));
-
-const DIRECTION_LABELS: Record<string, string> = {
-  IN: "Eingang",
-  OUT: "Ausgang",
-};
 
 // Tenant-bound types: counterparty = tenant
 const TENANT_TYPES = new Set(["KALTMIETE", "NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG", "KAUTION"]);
@@ -115,6 +108,8 @@ export function PaymentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [savedDraft, setSavedDraft] = useState<PaymentMutationResult | null>(null);
   const [form, setForm] = useState<PaymentCreate>(makeEmptyForm());
+  const [formError, setFormError] = useState<string | null>(null);
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState<{ query: PaymentListQuery; key: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -235,7 +230,7 @@ export function PaymentsPage() {
 
   function getAccountLabel(id: string): string {
     const a = bankAccounts.find((ba) => ba.id === id);
-    if (!a) return id.slice(0, 8);
+    if (!a) return "—";
     const prop = properties.find((p) => p.id === a.property_id);
     const propName = prop ? prop.name : "";
     return `${a.label}${propName ? ` (${propName})` : ""}`;
@@ -261,11 +256,13 @@ export function PaymentsPage() {
   }
 
   function getUnitNumber(id: string): string {
-    return units.find((unit) => unit.id === id)?.number ?? id.slice(0, 8);
+    return units.find((unit) => unit.id === id)?.number ?? "—";
   }
 
   function openCreate() {
     setSavedDraft(null);
+    setFormError(null);
+    setAmountError(null);
     setForm(makeEmptyForm());
     setShowForm(true);
   }
@@ -280,11 +277,11 @@ export function PaymentsPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (form.payment_type === 'RUECKLAGENENTNAHME' && (!form.reserve_cost_entry_id || !form.reserve_register_entry_id)) {
-      setError('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.'); return;
+      setFormError('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.'); return;
     }
     const amounts = amountReader();
     const amount = amounts.required("Betrag", form.amount);
-    setError(amounts.refusal?.message ?? null);
+    setAmountError(amounts.refusal?.message ?? null);
     if (amounts.refusal) return;
     setSaving(true);
     try {
@@ -301,9 +298,9 @@ export function PaymentsPage() {
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        setFormError(err.message);
       } else {
-        setError(String(err));
+        setFormError(String(err));
       }
     } finally {
       setSaving(false);
@@ -311,39 +308,24 @@ export function PaymentsPage() {
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Zahlungen</h1>
+    <div className="grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
+        <h1>Zahlungen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Zahlung
         </button>
       </div>
 
-      <div className="actions mb-2">
+      <div className="actions [&>*]:!my-0">
         <button type="button" className="btn" aria-expanded={showSepa} aria-controls="payments-sepa" onClick={() => setShowSepa(value => !value)}>
           {showSepa ? "SEPA-Lastschrift schließen" : "SEPA-Lastschrift öffnen"}
         </button>
+        <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
       </div>
       {showSepa && <div id="payments-sepa"><SepaExport bankAccounts={bankAccounts} properties={properties} /></div>}
 
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+      <div className="flex flex-wrap items-end gap-2 [&>*]:!my-0">
         <Select
           aria-label="Statusfilter"
           value={statusFilter}
@@ -384,31 +366,31 @@ export function PaymentsPage() {
         </Select>
       </div>
 
-      <div className="actions">
-        <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
-      </div>
       {downloading && <p>CSV wird geladen…</p>}
-      {downloadError && <p role="alert" className="error-text">{downloadError} Bitte CSV herunterladen erneut versuchen.</p>}
-      {error && <p role="alert" className="error-text">{error} <button type="button" onClick={reload}>Liste erneut laden</button></p>}
-      {currentDataset && <div>
-        <p>Listensaldo: <output aria-label="Listensaldo">{formatMoney(payments.reduce((total, payment) => total + (payment.direction === "OUT" ? -centsFromDecimal(payment.amount) : centsFromDecimal(payment.amount)), 0n))}</output></p>
+      {downloadError && <Notice tone="error">{downloadError} Bitte CSV herunterladen erneut versuchen.</Notice>}
+      {currentDataset && <div className="grid gap-2 [&>*]:!my-0">
+        <p>Listensaldo: <output aria-label="Listensaldo" className="amount">{formatMoney(payments.reduce((total, payment) => total + (payment.direction === "OUT" ? -centsFromDecimal(payment.amount) : centsFromDecimal(payment.amount)), 0n))}</output></p>
         <p>Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen Zahlungen und Stornos je Filter. Kein tatsächlicher Kontostand.</p>
       </div>}
 
       {savedDraft?.account_type_warning && (
-        <div className="card">
-          <div role="status" className="space-y-2">
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <Notice tone="success" sticky onClose={() => setSavedDraft(null)}>
             <p>Zahlung als Entwurf gespeichert.</p>
-            <PaymentAccountWarning code={savedDraft.account_type_warning} />
-          </div>
-          <Link className="link mt-2 inline-block" to={`/zahlungen/${savedDraft.id}`}>Entwurf öffnen</Link>
+          </Notice>
+          <PaymentAccountWarning code={savedDraft.account_type_warning} />
+          <Link className="link underline inline-block" to={`/zahlungen/${savedDraft.id}`}>Entwurf öffnen</Link>
         </div>
       )}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue Zahlung anlegen</h2>
-          <form onSubmit={handleSubmit} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`select-caption-grid form-grid ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
+          <form onSubmit={handleSubmit} onChangeCapture={() => setFormError(null)} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`select-caption-grid form-grid [&>*]:!my-0 ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
+            {formError && <div className="form-full-width"><Notice tone="error">{formError}</Notice></div>}
+            {!loading && !error && !bankAccounts.length && <div className="form-full-width">
+              <Notice tone="info">Kein Bankkonto vorhanden. Legen Sie unter <ListBackLink className="link underline" to="/bankkonten">Bankkonten</ListBackLink> ein Konto an.</Notice>
+            </div>}
             <label>
               Bankkonto *
               <Select
@@ -419,7 +401,7 @@ export function PaymentsPage() {
                   setForm({ ...form, bank_account_id: e.target.value, unit_id: undefined, reserve_cost_entry_id: null, reserve_register_entry_id: null })
                 }
               >
-                <option value="">-- Konto wählen --</option>
+                <option value="">Konto wählen</option>
                 {bankAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {getAccountLabel(a.id)}
@@ -474,11 +456,16 @@ export function PaymentsPage() {
                 required
                 inputMode="decimal"
                 placeholder="700,00"
+                aria-label="Betrag *"
                 value={form.amount}
-                onChange={(e) =>
-                  setForm({ ...form, amount: e.target.value })
-                }
+                aria-invalid={!!amountError}
+                aria-describedby={amountError ? "payment-amount-error" : undefined}
+                onChange={(e) => {
+                  setAmountError(null);
+                  setForm({ ...form, amount: e.target.value });
+                }}
               />
+              {amountError && <span id="payment-amount-error" className="error-text" role="alert">{amountError}</span>}
             </label>
             <label>
               Wertstellungsdatum *
@@ -504,12 +491,12 @@ export function PaymentsPage() {
                     })
                   }
                 >
-                  <option value="">-- Mieter wählen --</option>
+                  <option value="">Mieter wählen</option>
                   {tenantProfiles.map((tp) => {
                     const person = persons.find((p) => p.id === tp.person_id);
                     const name = person
                       ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                      : tp.id.slice(0, 8);
+                      : "—";
                     return (
                       <option key={tp.id} value={tp.id}>
                         {name}
@@ -533,12 +520,12 @@ export function PaymentsPage() {
                     })
                   }
                 >
-                  <option value="">-- Eigentümer wählen --</option>
+                  <option value="">Eigentümer wählen</option>
                   {ownerProfiles.map((op) => {
                     const person = persons.find((p) => p.id === op.person_id);
                     const name = person
                       ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                      : op.id.slice(0, 8);
+                      : "—";
                     return (
                       <option key={op.id} value={op.id}>
                         {name}
@@ -629,7 +616,7 @@ export function PaymentsPage() {
                 placeholder="Optionale Bemerkung"
               />
             </label>
-            <div className="form-actions">
+            <div className="form-actions [&>*]:!my-0">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -649,14 +636,18 @@ export function PaymentsPage() {
         </div>
       )}
 
-      {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
-      ) : payments.length === 0 ? (
-        <p className="empty-hint">Keine Zahlungen vorhanden.</p>
-      ) : (
-        <div className="card">
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table pinned-actions">
+      <div className="card grid gap-4 [&>*]:!my-0">
+        {error ? (
+          <>
+            <ListState loading={false} error={error} empty={null} />
+            <button type="button" className="btn" onClick={reload}>Liste erneut laden</button>
+          </>
+        ) : loading || loaded?.key !== queryKey ? (
+          <ListState loading error={null} empty={null} />
+        ) : payments.length === 0 ? (
+          <ListState loading={false} error={null} empty="Keine Zahlungen vorhanden." flush />
+        ) : (
+            <DataTable wide>
               <thead>
                 <tr>
                   <th>Datum</th>
@@ -664,10 +655,10 @@ export function PaymentsPage() {
                   <th>Richtung</th>
                   <th>Gegenpartei</th>
                   <th>Konto</th>
-                  <th style={{ textAlign: "right" }}>Betrag</th>
+                  <th className="numeric">Betrag</th>
                   <th>Periode</th>
                   <th>Status</th>
-                  <th></th>
+                  <th><span className="sr-only">Aktionen</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -681,47 +672,36 @@ export function PaymentsPage() {
                   >
                     <td>{formatDate(p.value_date)}</td>
                     <td>
-                      {PAYMENT_TYPE_LABELS[p.payment_type] ?? p.payment_type}
+                      {PAYMENT_TYPE_LABELS[p.payment_type] ?? "—"}
                       {p.reverses_id && (
-                        <div style={{ fontSize: "14px", color: "#b71c1c" }}>
+                        <div className="text-sm text-destructive">
                           Storno
                         </div>
                       )}
                     </td>
                     <td>
-                      <span
-                        style={{
-                          color: p.direction === "IN" ? "#2e7d32" : "#b71c1c",
-                          fontWeight: 600,
-                        }}
-                      >
-                        {DIRECTION_LABELS[p.direction] ?? p.direction}
+                      <span className={keyValue}>
+                        {paymentDirectionLabels[p.direction] ?? "—"}
                       </span>
                     </td>
                     <td>
                       {getCounterpartyName(p)}
                       {p.unit_id && <div className="text-sm text-muted-foreground">Einheit: {getUnitNumber(p.unit_id)}</div>}
                     </td>
-                    <td style={{ fontSize: "14px" }}>
+                    <td>
                       {getAccountLabel(p.bank_account_id)}
                     </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "var(--mono)",
-                        fontWeight: 600,
-                      }}
-                    >
-                      {formatMoney(centsFromDecimal(p.amount))}
+                    <td className="numeric">
+                      <span className="amount">{formatMoney(centsFromDecimal(p.amount))}</span>
                     </td>
                     <td>
                       {p.period_year
-                        ? `${p.period_year}${p.period_month ? "/" + String(p.period_month).padStart(2, "0") : ""}`
+                        ? formatMonthYear(p.period_month, p.period_year)
                         : "—"}
                     </td>
                     <td>
                       <span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>
-                        {STATUS_LABELS[p.status] ?? p.status}
+                        {paymentStatusLabels[p.status] ?? "—"}
                       </span>
                     </td>
                     <td>
@@ -735,10 +715,9 @@ export function PaymentsPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+            </DataTable>
+        )}
+      </div>
     </div>
   );
 }

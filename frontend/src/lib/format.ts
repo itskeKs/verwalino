@@ -145,3 +145,9 @@ export function formatFileSize(bytes: number): string {
   if (kilobytes < 1024) return `${formatDecimal(String(kilobytes))}\u00a0KB`;
   return `${formatDecimal((bytes / 1024 / 1024).toFixed(1))}\u00a0MB`;
 }
+
+const monthName = new Intl.DateTimeFormat("de-DE", { month: "long", timeZone: "UTC" });
+
+export function formatMonthYear(month: number | null | undefined, year: number): string {
+  return month ? `${monthName.format(new Date(Date.UTC(2026, month - 1, 1)))} ${year}` : String(year);
+}

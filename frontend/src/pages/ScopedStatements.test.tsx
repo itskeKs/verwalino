@@ -76,7 +76,7 @@ it("never turns a blocked open-items query into an empty success and can retry t
   expect(screen.queryByText(/Keine offenen Posten/)).toBeNull();
   expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
-  await screen.findByText("Keine offenen Posten im abgefragten Bereich und Zeitraum.");
+  await screen.findByText("Keine offenen Posten vorhanden.");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2025-12-31" } });
   await waitFor(() => expect(screen.queryByText(/Keine offenen Posten/)).toBeNull());

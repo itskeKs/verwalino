@@ -53,7 +53,7 @@ it("classifies unit balances at the selected cutoff and displays the resolved du
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
   expect(saldo).not.toHaveTextContent(/R[uü]e?ckstand/);
-  const july = screen.getByText("2026/07").closest("tr")!;
+  const july = screen.getByText("Juli 2026").closest("tr")!;
   expect(july).toHaveTextContent("noch nicht fällig");
   expect(july).toHaveTextContent("03.07.2026");
   expect(api.unitStatement).toHaveBeenLastCalledWith("unit-2", expect.any(String), expect.any(String), undefined, undefined, "2026-07-02");
@@ -86,7 +86,7 @@ it("keeps the full-year balance and labels only the selected cutoff's due part a
   expect(saldo).not.toHaveTextContent(/R[uü]e?ckstand/);
   expect(screen.getByText("davon fällig").closest("tr")).toHaveTextContent("100,00 € (Rückstand)");
   expect(screen.getAllByText("noch nicht fällig")[0].closest("tr")).toHaveTextContent("1.800,00 €");
-  for (const [period, status, amount] of [["2026/04", "fällig", "100,00 €"], ["2026/11", "noch nicht fällig", "750,00 €"], ["2026/12", "noch nicht fällig", "-50,00 €"], ["2026/10", "ausgeglichen", "0,00 €"]]) {
+  for (const [period, status, amount] of [["April 2026", "fällig", "100,00 €"], ["November 2026", "noch nicht fällig", "750,00 €"], ["Dezember 2026", "noch nicht fällig", "-50,00 €"], ["Oktober 2026", "ausgeglichen", "0,00 €"]]) {
     const row = screen.getByText(period).closest("tr")!;
     expect(within(row).getByText(status)).toBeVisible();
     expect(row).toHaveTextContent(amount);
@@ -138,10 +138,10 @@ it("shows no row for other accounting scopes when none of their payments counts"
 
 describe("Mietkonto saldo (Soll minus Ist)", () => {
   it.each([
-    { ist: "6600.00", balance: "600.00", shown: "600,00 €", label: null, color: "" },
-    { ist: "7800.00", balance: "-600.00", shown: "-600,00 €", label: "Guthaben", color: "rgb(46, 125, 50)" },
-    { ist: "7200.00", balance: "0.00", shown: "0,00 €", label: null, color: "" },
-  ])("shows $balance correctly for 7200.00 Soll and $ist Ist", async ({ ist, balance, shown, label, color }) => {
+    { ist: "6600.00", balance: "600.00", shown: "600,00 €", label: null },
+    { ist: "7800.00", balance: "-600.00", shown: "-600,00 €", label: "Guthaben" },
+    { ist: "7200.00", balance: "0.00", shown: "0,00 €", label: null },
+  ])("shows $balance correctly for 7200.00 Soll and $ist Ist", async ({ ist, balance, shown, label }) => {
     vi.mocked(api.leaseStatement).mockResolvedValue({
       soll_total: "7200.00", ist_total: ist, balance,
       dunning_notices: [], other_scope_ist: null, due_balance: balance, not_yet_due_balance: "0.00",
@@ -164,9 +164,9 @@ describe("Mietkonto saldo (Soll minus Ist)", () => {
     await user.type(screen.getByLabelText("Zeitraum bis *"), "2025-12-31");
     await user.click(screen.getByRole("button", { name: "Abrufen" }));
     const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
-    const amount = within(saldo).getAllByRole("cell")[1];
+    const amount = within(saldo).getByRole("cell");
     expect(amount.textContent).toBe(`${shown}${label ? ` (${label})` : ""}`);
-    expect(amount.style.color).toBe(color);
+    expect(amount.querySelector(".amount")).toHaveTextContent(shown);
     const due = screen.getByText("davon fällig").closest("tr")!;
     expect(due).toHaveTextContent(`${shown}${Number(balance) > 0 ? " (Rückstand)" : Number(balance) < 0 ? " (Guthaben)" : ""}`);
     expect(api.leaseStatement).toHaveBeenCalledWith("lease-t12", "2025-01-01", "2025-12-31", undefined, expect.any(String));
@@ -189,7 +189,7 @@ it("gives unit account selectors exact accessible names and lists the units of W
   expect(unit).toBeVisible();
   // The units of WEG objects only, by number in natural order: 2 before 10, never the rented house.
   expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual([
-    "-- Einheit wählen --", "Sonnenhof · Einheit 2", "Sonnenhof · Einheit 10"]);
+    "Einheit wählen", "Sonnenhof · Einheit 2", "Sonnenhof · Einheit 10"]);
   const picker = screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/);
   fireEvent.keyDown(picker, { key: "Enter" });
   expect(screen.getByRole("option", { name: "Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)" })).toBeVisible();
@@ -302,8 +302,8 @@ it("shows the dates of owners who change inside the period and marks a claim in 
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-12-31" } });
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   expect(await screen.findByText("Eigentümer im Zeitraum: Bernd Brandt (bis 28.02.2026), Carla Brandt (ab 01.04.2026)")).toBeVisible();
-  expect(screen.getByText("2026/03").closest("tr")).toHaveTextContent("Eigentümer unbekannt");
-  expect(screen.getByText("2026/02").closest("tr")).not.toHaveTextContent("Eigentümer unbekannt");
+  expect(screen.getByText("März 2026").closest("tr")).toHaveTextContent("Eigentümer unbekannt");
+  expect(screen.getByText("Februar 2026").closest("tr")).not.toHaveTextContent("Eigentümer unbekannt");
 });
 
 it("says so when no owner holds the unit in the period", async () => {
@@ -327,13 +327,23 @@ it("names the plan's due day and the rule and explains each Hausgeld row whose d
   expect(screen.getByText(`Fälligkeit: jeweils zum 1. des Monats. ${RULE}`)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const rowOf = async (period: string) => (await screen.findByText(period)).closest("tr")!;
-  expect(await rowOf("2026/01")).toHaveTextContent("Fällig am 02.01.2026");
-  expect(await rowOf("2026/01")).toHaveTextContent("Verschoben vom 01.01.2026");
-  expect(await rowOf("2026/02")).toHaveTextContent("Fällig am 02.02.2026");
-  expect(await rowOf("2026/02")).toHaveTextContent("Verschoben vom 01.02.2026");
-  expect(await rowOf("2026/04")).toHaveTextContent("Fällig am 01.04.2026");
-  expect(await rowOf("2026/04")).not.toHaveTextContent("Verschoben");
+  expect(await rowOf("Januar 2026")).toHaveTextContent("Fällig am 02.01.2026");
+  expect(await rowOf("Januar 2026")).toHaveTextContent("Verschoben vom 01.01.2026");
+  expect(await rowOf("Februar 2026")).toHaveTextContent("Fällig am 02.02.2026");
+  expect(await rowOf("Februar 2026")).toHaveTextContent("Verschoben vom 01.02.2026");
+  expect(await rowOf("April 2026")).toHaveTextContent("Fällig am 01.04.2026");
+  expect(await rowOf("April 2026")).not.toHaveTextContent("Verschoben");
   // A levy has its own due date; the plan's due day says nothing about it.
-  expect(await rowOf("2026/05")).toHaveTextContent("Fällig am 15.05.2026");
-  expect(await rowOf("2026/05")).not.toHaveTextContent("Verschoben");
+  expect(await rowOf("Mai 2026")).toHaveTextContent("Fällig am 15.05.2026");
+  expect(await rowOf("Mai 2026")).not.toHaveTextContent("Verschoben");
+});
+
+it("keeps a refused statement next to the accounting scope until the next edit", async () => {
+  vi.mocked(api.leaseStatement).mockRejectedValueOnce(new Error("Abrechnungskreis fehlt."));
+  render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
+  chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
+  fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect((await screen.findByRole("alert")).closest("fieldset")).not.toBeNull();
+  fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-02-01" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

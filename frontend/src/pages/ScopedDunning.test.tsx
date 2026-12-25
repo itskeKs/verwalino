@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -74,7 +76,7 @@ it("keeps a tenant creation refusal clear of the viewport edge", async () => {
   fireEvent.click(submit);
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Abrechnungskreis fehlt");
-  expect(alert).toHaveClass("scroll-mt-2");
+  expect(alert.parentElement).toHaveClass("scroll-mt-2");
 });
 
 it("returns focus to Neue Mahnung when a standalone form is cancelled", async () => {
@@ -104,7 +106,7 @@ async function renderOpenItemsDraft(source: OpenItemsContext = openItems, tenant
   render(<MemoryRouter initialEntries={[{
     pathname: "/mahnungen", search: "?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&period_start=2026-04-01&period_end=2026-04-30&accounting_scope_id=scope",
     state: { openItems: source },
-  }]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  }]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
   if (source === openItems) expect(screen.getByRole("region", { name: "Auswahl aus den offenen Posten" })).toBeVisible();
 }
@@ -195,7 +197,7 @@ it.each([
     return allowed ? new Response(JSON.stringify(scope)) : new Response(JSON.stringify({ detail: "Not accessible" }), { status: 404 });
   });
   vi.stubGlobal("fetch", request);
-  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
   const issue = () => screen.queryByRole("button", { name: "Mahnung ausgeben" });
   const discard = () => screen.queryByRole("button", { name: "Entwurf verwerfen" });
@@ -255,10 +257,10 @@ it("does not present unavailable notices as an empty result and offers retry", a
 it("hides the loaded snapshot after a denied issue and presents the scoped cancellation action", async () => {
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue(notice as never);
   vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(404, "Dunning notice not accessible"));
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   await screen.findByRole("button", { name: "Entwurf verwerfen" });
   fireEvent.click(screen.getByRole("button", { name: /ausgeben/i }));
+  await confirmInApp("Mahnung ausgeben");
   await screen.findByRole("alert");
   expect(screen.queryByText("7.100,00 €")).toBeNull();
   expect(screen.queryByRole("button", { name: "Entwurf verwerfen" })).toBeNull();
@@ -322,15 +324,15 @@ it("offers the units of the chosen WEG-Objekt in natural order, disabled until o
   expect(unit).toBeDisabled();
   expect(screen.queryByRole("combobox", { name: "Eigentümer *" })).toBeNull();
   const options = () => Array.from(nativeSelect(unit).querySelectorAll("option")).map(option => option.textContent);
-  expect(options()).toEqual(["-- Einheit wählen --"]);
+  expect(options()).toEqual(["Einheit wählen"]);
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "property");
   expect(unit).toBeEnabled();
-  expect(options()).toEqual(["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 10 · 2. OG links"]);
+  expect(options()).toEqual(["Einheit wählen", "Einheit 1", "Einheit 2", "Einheit 10 · 2. OG links"]);
   chooseOption(unit, "unit-2");
   expect(nativeSelect(unit)).toHaveValue("unit-2");
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "other");
   expect(nativeSelect(unit)).toHaveValue("");
-  expect(options()).toEqual(["-- Einheit wählen --", "Einheit 7"]);
+  expect(options()).toEqual(["Einheit wählen", "Einheit 7"]);
 });
 
 it("lists and shows a unit notice under the owners' addressee, a notice made per owner under its owner", async () => {
@@ -345,7 +347,7 @@ it("lists and shows a unit notice under the owners' addressee, a notice made per
   expect(rows[2]).toHaveTextContent("Test Person");
   expect(rows[2]).toHaveTextContent("Eigentümer");
   unmount();
-  render(<MemoryRouter initialEntries={["/mahnungen/unit-notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/mahnungen/unit-notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   expect(await screen.findByText("Eigentümer: Bernd Brandt und Carla Brandt")).toBeVisible();
 });
 
@@ -367,9 +369,9 @@ it("shows the sentence of a refused unit notice at creation and at issue verbati
   const sentence = "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.";
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue({ ...notice, tenant_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt" } as never);
   vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(409, sentence, "dunning_owner_draft_per_owner"));
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button", { name: /ausgeben/i }));
+  await confirmInApp("Mahnung ausgeben");
   expect(await screen.findByText(sentence)).toBeVisible();
   cleanup();
 });
@@ -400,7 +402,7 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
     return <><HistoryControl /><RememberedPeriod /><button onClick={() => setPage(current => current + 1)}>Reload page</button><Routes key={page}>
       <Route path="/offene-posten" element={<OpenItemsPage />} />
       <Route path="/mahnungen" element={<DunningNoticesPage />} />
-      <Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} />
+      <Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} />
     </Routes></>;
   }
   render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/offene-posten"]}><Journey /></MemoryRouter></AuthCtx.Provider>);
@@ -464,8 +466,8 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect.soft(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
   expect.soft(mayLink).not.toHaveFocus();
-  expect.soft(screen.getByText(/Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge/)).toHaveClass("my-4");
+  expect.soft(screen.getByText(/Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge/)).toBeVisible();
   const table = within(mayLink.closest(".card")! as HTMLElement).getByRole("table");
   expect.soft(within(table).getAllByRole("columnheader")[0]).toHaveTextContent("Offen");
-  for (const cell of within(table).getAllByRole("cell").slice(0, 3)) expect.soft(cell).toHaveClass("whitespace-nowrap");
+  for (const cell of within(table).getAllByRole("cell").slice(0, 3)) expect.soft(cell).toHaveClass("numeric");
 });

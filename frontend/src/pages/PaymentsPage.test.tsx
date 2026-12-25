@@ -581,11 +581,23 @@ it("keeps the successful draft accessible beside the account type warning", asyn
     fireEvent.submit(amount.closest("form")!);
 
     const warning = await screen.findByText("Kautionszahlungen gehören auf ein Kautionskonto.");
-    expect(warning.closest('[role="status"]')).toHaveTextContent("Zahlung als Entwurf gespeichert.");
+    expect(warning.closest('[role="note"]')).toBeInTheDocument();
+    expect(screen.getByText("Zahlung als Entwurf gespeichert.").closest('[role="status"]')).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Entwurf öffnen" })).toHaveAttribute("href", "/zahlungen/saved-deposit");
     expect(post).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Anlegen" })).not.toBeInTheDocument();
   } finally {
     post.mockRestore();
   }
+});
+
+it("shows a refused payment inside the form and keeps the entered amount", async () => {
+  vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(409, "Abrechnungskreis fehlt."));
+  await openCreate();
+  const amount = screen.getByLabelText("Betrag *");
+  fireEvent.change(amount, { target: { value: "850,00" } });
+  fireEvent.submit(amount.closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Abrechnungskreis fehlt.");
+  expect(amount.closest("form")).toContainElement(screen.getByRole("alert"));
+  expect(amount).toHaveValue("850,00");
 });

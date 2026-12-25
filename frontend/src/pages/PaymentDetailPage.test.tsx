@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption } from "../test/select";
 import { AuthCtx } from "../auth/useAuth";
 import { api, ApiError } from "../api/client";
@@ -18,7 +20,7 @@ it('shows the booked payout receipt and resolution wording with read-only links'
     reserve_cost_entry_id: 'cost', reserve_register_entry_id: 'resolution',
   } : url === '/api/cost-entries/cost' ? { id: 'cost', document_number: 'RE-Ä-123' }
     : url === '/api/meetings/register/property' ? [{ id: 'resolution', sequence_number: 42, wording: 'Dachreparatur aus der Erhaltungsrücklage finanzieren' }] : [])));
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   expect(await screen.findByRole('link', { name: 'RE-Ä-123' })).toHaveAttribute('href', '/kosten/cost');
   expect(screen.getByRole('link', { name: 'Beschluss Nr. 42 · Dachreparatur aus der Erhaltungsrücklage finanzieren' }))
     .toHaveAttribute('href', '/beschluss-sammlung?property_id=property#beschluss-resolution');
@@ -38,8 +40,7 @@ it('links both references on an imported payout draft before booking', async () 
     return json([]);
   });
   vi.stubGlobal('fetch', fetchMock);
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   expect(await screen.findByRole('alert')).toHaveTextContent('bleibt ein Entwurf');
   expect(screen.queryByRole('button', { name: 'Entwurf verwerfen' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
@@ -52,6 +53,7 @@ it('links both references on an imported payout draft before booking', async () 
   expect(payment.reserve_cost_entry_id).toBe('cost');
   expect(payment.reserve_register_entry_id).toBe('resolution');
   fireEvent.click(screen.getByRole('button', { name: 'Buchen' }));
+  await confirmInApp("Buchen");
   await waitFor(() => expect(payment.status).toBe('booked'));
 });
 
@@ -62,17 +64,17 @@ it('confirms release of an imported payout and returns to its bank transactions'
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => init?.method === 'DELETE'
     ? new Response(null, { status: 204 }) : json(url === '/api/payments/payout' ? payment : []));
   vi.stubGlobal('fetch', fetchMock);
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes>
-    <Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} />
+    <Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} />
     <Route path="/bankkonten/bank/umsaetze" element={<p>Bankumsätze · Neu</p>} />
   </Routes></MemoryRouter></AuthCtx.Provider>);
   const release = await screen.findByRole('button', { name: 'Zuordnung lösen' });
   fireEvent.click(release);
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Neu'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Neu');
+  await confirmInApp('Abbrechen');
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
-  confirm.mockReturnValue(true);
   fireEvent.click(release);
+  await confirmInApp("Zuordnung lösen");
   await screen.findByText('Bankumsätze · Neu');
   expect(fetchMock).toHaveBeenCalledWith('/api/payments/payout', expect.objectContaining({ method: 'DELETE' }));
 });
@@ -83,9 +85,9 @@ it('retains the imported draft and displays the bound refusal after a release at
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'DELETE'
     ? new Response(JSON.stringify({ detail: { code: 'RESERVE_IMPORTED_DRAFT_BOUND', message: 'Diese Zuordnung bleibt gebunden.' } }), { status: 409 })
     : json(url === '/api/payments/payout' ? payment : [])));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Zuordnung lösen' }));
+  await confirmInApp("Zuordnung lösen");
   await screen.findByText('Diese Zuordnung bleibt gebunden.');
   expect(screen.getByRole('button', { name: 'Zuordnung lösen' })).toBeEnabled();
 });
@@ -95,7 +97,7 @@ it.each(['booked', 'evidenced'])('offers no release for a %s imported payout', a
     payment_type: 'RUECKLAGENENTNAHME', amount: '1200.00', direction: 'OUT', value_date: '2025-02-03',
     status: state === 'booked' ? 'booked' : 'draft', reserve_cost_entry_id: 'cost', reserve_register_entry_id: 'register' };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/payments/payout' ? payment : [])));
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   await screen.findByRole('heading', { name: /Zahlung/ });
   expect(screen.queryByRole('button', { name: 'Zuordnung lösen' })).not.toBeInTheDocument();
 });
@@ -107,7 +109,7 @@ it.each([
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
-    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/zahlungen/missing"]}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/zahlungen/missing"]}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
     const rendered = await screen.findByText(expected, { exact: true });
     expect(rendered.firstChild?.textContent?.trim()).toBe(expected);
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
@@ -123,8 +125,8 @@ it('shows the unit an owner payment names next to the owner', async () => {
     '/api/units': [{ id: 'unit-1', property_id: 'property', number: '1' }, { id: 'unit-2', property_id: 'property', number: '2' }],
   };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(rows[url] ?? [])));
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/bernd']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
-  const counterparty = (await screen.findByText('Gegenpartei')).nextElementSibling!;
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/bernd']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  const counterparty = (await screen.findByRole('rowheader', { name: 'Gegenpartei' })).nextElementSibling!;
   expect(counterparty).toHaveTextContent('Eigentümer: Bernd Brandt');
   expect(counterparty).toHaveTextContent('Einheit: 2');
 });
@@ -135,7 +137,7 @@ it.each([
 ])('says in a sentence that a payment is %s and puts the link beside it', async (_name, extra, sentence, linkText, href) => {
   const payment = { property_id: 'property', bank_account_id: 'bank', payment_type: 'KALTMIETE', amount: '40.00', direction: 'IN', value_date: '2026-03-02', ...extra };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === `/api/payments/${payment.id}` ? payment : [])));
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[`/zahlungen/${payment.id}`]}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[`/zahlungen/${payment.id}`]}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   const link = await screen.findByRole('link', { name: linkText });
   expect(link).toHaveAttribute('href', href);
   expect(link.parentElement).toHaveTextContent(`${sentence} ${linkText}`);
@@ -146,7 +148,7 @@ it('shows no unit for a payment that names none', async () => {
   const payment = { id: 'plain', property_id: 'property', bank_account_id: 'bank', payment_type: 'HAUSGELD_VORSCHUSS',
     amount: '40.00', direction: 'IN', value_date: '2026-03-02', status: 'booked', owner_profile_id: 'owner', unit_id: null };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/payments/plain' ? payment : [])));
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/plain']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/plain']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   await screen.findByText('Gegenpartei');
   expect(screen.queryByText(/Einheit/)).not.toBeInTheDocument();
 });
@@ -158,10 +160,10 @@ it('shows the returned account warning after booking a directly opened draft', a
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === path ? draft : url === path + '/book' ? {
     ...draft, status: 'booked', account_type_warning: 'DEPOSIT_ACCOUNT_TYPE_MISMATCH',
   } : [])));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/deposit']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/deposit']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
   expect(screen.queryByText('Kautionszahlungen gehören auf ein Kautionskonto.')).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'Buchen' }));
+  await confirmInApp("Buchen");
   expect(await screen.findByRole('heading', { name: 'Zahlung Gebucht' })).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent('Kautionszahlungen gehören auf ein Kautionskonto.');
 });

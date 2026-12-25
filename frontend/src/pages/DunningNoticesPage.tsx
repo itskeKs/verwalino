@@ -1,3 +1,7 @@
+import { dunningLevelLabels, dunningStatusLabels } from "../lib/domainLabels";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { DateField } from "../components/ui/date-field";
 import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
@@ -48,16 +52,8 @@ import "./DunningJourney.css";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
-  { value: "draft", label: "Entwurf" },
-  { value: "issued", label: "Ausgestellt" },
-  { value: "cancelled", label: "Verworfen" },
+  ...Object.entries(dunningStatusLabels).map(([value, label]) => ({ value, label })),
 ];
-
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Entwurf",
-  issued: "Ausgestellt",
-  cancelled: "Verworfen",
-};
 
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
@@ -66,16 +62,8 @@ const STATUS_CSS: Record<string, string> = {
 
 const LEVEL_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Stufen" },
-  { value: "1", label: "Stufe 1 - Zahlungserinnerung" },
-  { value: "2", label: "Stufe 2 - Mahnung" },
-  { value: "3", label: "Stufe 3 - Letzte Mahnung" },
+  ...Object.entries(dunningLevelLabels).map(([value, name]) => ({ value, label: `Stufe ${value} - ${name}` })),
 ];
-
-const LEVEL_LABELS: Record<number, string> = {
-  1: "Zahlungserinnerung",
-  2: "Mahnung",
-  3: "Letzte Mahnung",
-};
 
 type RecipientType = "tenant" | "owner";
 
@@ -387,18 +375,9 @@ export function DunningNoticesPage() {
   }
 
   return (
-    <div className="today dunning-journey">
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Mahnungen</h1>
+    <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
+        <h1>Mahnungen</h1>
         {canWrite && !creationFormOpen && <button ref={createButton} className="btn btn--primary" disabled={saving} onClick={openCreate}>
           + Neue Mahnung
         </button>}
@@ -407,14 +386,7 @@ export function DunningNoticesPage() {
       {(!source || !creationFormOpen) && <DunningSettingsForm key={sessionKey} editable={session?.role === "OWNER_ADMIN"} />}
 
       {/* Filters */}
-      {(!source || !creationFormOpen) && <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+      {(!source || !creationFormOpen) && <div className="flex flex-wrap items-end gap-2 [&>*]:!my-0">
         <Select
           aria-label="Mahnstatus"
           value={statusFilter}
@@ -441,21 +413,15 @@ export function DunningNoticesPage() {
         </Select>
       </div>}
 
-      {source && creationFormOpen && listError && <p role="alert" className="error-text">Auswahl nicht verfügbar: {listError} <button className="btn" onClick={reload}>Erneut laden</button></p>}
+      {source && creationFormOpen && listError && <ListState loading={false} error={`Auswahl nicht verfügbar: ${listError}`} retry={reload} empty={null} />}
       {error && (
-        <p
-          ref={creationFormOpen ? creationErrorRef : undefined}
-          role={creationFormOpen ? "alert" : undefined}
-          className={creationFormOpen ? "error-text scroll-mt-2" : "error-text"}
-        >
-          {error}
-        </p>
+        <div ref={creationFormOpen ? creationErrorRef : undefined} className="scroll-mt-2"><Notice tone="error">{error}</Notice></div>
       )}
 
       {creationFormOpen && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2 ref={creationHeading} tabIndex={-1}>Neue Mahnung anlegen</h2>
-          {sourceMatches && <section className="card dunning-context" aria-label="Auswahl aus den offenen Posten">
+          {sourceMatches && <section className="card dunning-context grid gap-4 [&>*]:!my-0" aria-label="Auswahl aus den offenen Posten">
             <h3>Auswahl aus den offenen Posten</h3>
             {selectedTenant && selectedLease && <p><strong>{getPersonName(selectedTenant.person_id)}</strong> · {leaseContexts.get(selectedLease.id)}</p>}
             <p>Zeitraum: {formatDate(source.periodStart)} – {formatDate(source.periodEnd)}</p>
@@ -463,12 +429,12 @@ export function DunningNoticesPage() {
             <p>Der Zeitraumsaldo enthält auch noch nicht fällige Beträge. Die Hauptforderung und mögliche Verzugszinsen werden beim Anlegen zum gewählten Stichtag ermittelt.</p>
             <p>Die Fälligkeit einzelner Posten können Sie im Mietkonto prüfen.</p>
           </section>}
-          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "1rem" }}>
+          <p className="text-sm text-muted-foreground">
             Beim Anlegen werden die überfälligen Posten und gegebenenfalls Verzugszinsen ermittelt.
             Es entsteht ein Entwurf, der separat ausgegeben werden kann. Der E-Mail-Versand ist erst nach der Ausgabe möglich.
           </p>
           <form onSubmit={handleSubmit}>
-            <fieldset disabled={saving} className="select-caption-grid form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <fieldset disabled={saving} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0" >
             {/* Recipient type toggle */}
             <label>
               Empfängertyp *
@@ -490,7 +456,7 @@ export function DunningNoticesPage() {
 
             {recipientType === "tenant" ? (
               <>
-                <div>
+                <div className="grid gap-2 [&>*]:!my-0">
                   <label>
                     Mieter *
                     <Select
@@ -505,7 +471,7 @@ export function DunningNoticesPage() {
                         })
                       }
                     >
-                      <option value="">-- Mieter wählen --</option>
+                      <option value="">Mieter wählen</option>
                       {tenantProfiles.map((tp) => (
                         <option key={tp.id} value={tp.id}>
                           {tenantOption(tp)}
@@ -513,7 +479,7 @@ export function DunningNoticesPage() {
                       ))}
                     </Select>
                   </label>
-                  {selectedTenant && <p className="muted mt-1">{tenantOption(selectedTenant)}</p>}
+                  {selectedTenant && <p className="muted">{tenantOption(selectedTenant)}</p>}
                 </div>
                 <label>
                   Mietvertrag *
@@ -524,7 +490,7 @@ export function DunningNoticesPage() {
                       setTenantForm({ ...tenantForm, lease_agreement_id: e.target.value, accounting_scope_id: null })
                     }
                   >
-                    <option value="">-- Mietvertrag wählen --</option>
+                    <option value="">Mietvertrag wählen</option>
                     {filteredLeases.map((l) => {
                       const tp = tenantProfiles.find((t) => t.id === l.tenant_profile_id);
                       const person = tp ? persons.find((p) => p.id === tp.person_id) : null;
@@ -612,7 +578,7 @@ export function DunningNoticesPage() {
                       setOwnerForm({ ...ownerForm, unit_id: "", economic_plan_id: null, accounting_scope_id: null });
                       setScopeValid(false);
                     }}>
-                    <option value="">-- WEG-Objekt wählen --</option>
+                    <option value="">WEG-Objekt wählen</option>
                     {properties.filter(p => p.management_type === "WEG" || p.management_type === "MISCH").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </Select>
                 </label>
@@ -627,7 +593,7 @@ export function DunningNoticesPage() {
                       setOwnerForm({ ...ownerForm, unit_id: e.target.value, accounting_scope_id: null })
                     }
                   >
-                    <option value="">-- Einheit wählen --</option>
+                    <option value="">Einheit wählen</option>
                     {ownerUnits.map((unit) => (
                       <option key={unit.id} value={unit.id}>
                         Einheit {unit.number}{unit.location ? ` · ${unit.location}` : ""}
@@ -725,7 +691,7 @@ export function DunningNoticesPage() {
               onChange={accounting_scope_id => recipientType === "tenant"
                 ? setTenantForm({ ...tenantForm, accounting_scope_id }) : setOwnerForm({ ...ownerForm, accounting_scope_id })} />
             <p className="muted">Für bereits zugeordnete Zahlungen einen Abrechnungskreis wählen. Fällige Sonderumlagen können im WEG-Abrechnungskreis auch ohne Wirtschaftsplan gemahnt werden.</p>
-            <div className="form-actions">
+            <div className="form-actions [&>*]:!my-0">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -746,14 +712,11 @@ export function DunningNoticesPage() {
         </div>
       )}
 
-      {(!source || !creationFormOpen) && (loading ? (
-        <p>Lade…</p>
-      ) : listError ? (
-        <p role="alert" className="error-text">Mahnungen nicht verfügbar: {listError} <button className="btn" onClick={reload}>Erneut laden</button></p>
-      ) : notices.length === 0 ? (
-        <p className="empty-hint">Keine Mahnungen vorhanden.</p>
-      ) : (
-        <div className="card">
+      {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0">
+        {loading || listError || !notices.length ? (
+          <ListState loading={loading} error={listError ? `Mahnungen nicht verfügbar: ${listError}` : null}
+            retry={reload} empty="Keine Mahnungen vorhanden." flush />
+        ) : (
           <DataTable wide>
             <thead>
               <tr>
@@ -776,22 +739,22 @@ export function DunningNoticesPage() {
                   <td>{getRecipientType(n)}</td>
                   <td>
                     Stufe {n.level}
-                    <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
-                      {LEVEL_LABELS[n.level] ?? ""}
+                    <div className="text-sm text-muted-foreground">
+                      {dunningLevelLabels[n.level] ?? ""}
                     </div>
                   </td>
                   <td className="numeric">
-                    {formatMoney(centsFromDecimal(n.principal_amount))}
+                    <span className="amount">{formatMoney(centsFromDecimal(n.principal_amount))}</span>
                   </td>
                   <td className="numeric">
-                    {formatMoney(centsFromDecimal(n.fee_amount))}
+                    <span className="amount">{formatMoney(centsFromDecimal(n.fee_amount))}</span>
                   </td>
                   <td className="numeric">
                     <span className="font-semibold">{formatMoney(centsFromDecimal(n.total_amount))}</span>
                   </td>
                   <td>
                     <span className={`badge ${STATUS_CSS[n.status] ?? ""}`}>
-                      {STATUS_LABELS[n.status] ?? n.status}
+                      {dunningStatusLabels[n.status] ?? "—"}
                     </span>
                   </td>
                   <td>
@@ -806,8 +769,8 @@ export function DunningNoticesPage() {
               ))}
             </tbody>
           </DataTable>
-        </div>
-      ))}
+        )}
+      </div>}
     </div>
   );
 }

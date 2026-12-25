@@ -1,125 +1,17 @@
 {
-  "css": [
-    {
-      "file": "pages/DunningJourney.css",
-      "selector": "@media (max-width: 640px)",
-      "check": "width",
-      "reason": "Stack reminder context labels and amounts."
-    },
-    {
-      "file": "pages/BankTransactionsPage.css",
-      "selector": ".bank-review[data-layout=\"mobile\"] .bank-review-table tbody",
-      "check": "stack",
-      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
-    },
-    {
-      "file": "pages/BankTransactionsPage.css",
-      "selector": ".bank-review[data-layout=\"mobile\"] .bank-review-table tr",
-      "check": "stack",
-      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
-    },
-    {
-      "file": "pages/DunningJourney.css",
-      "selector": ".dunning-journey .info-table",
-      "check": "stack",
-      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
-    },
-    {
-      "file": "pages/DunningJourney.css",
-      "selector": ".dunning-journey .info-table :is(tbody, tr, td)",
-      "check": "stack",
-      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
-    }
-  ],
+  "css": [],
   "sites": {
-    "components/DunningBatch.tsx": {
-      "tables": 1,
-      "dialogs": 1
-    },
     "components/SepaExport.tsx": {
-      "tables": 1,
       "months": 1,
-      "reason": "The picker already shows month names from a local list. What remains: use the shared MonthSelect once it offers the explicit empty choice „Bitte ausdrücklich wählen“ and the caption-row layout of this form."
-    },
-    "pages/BankAccountsPage.tsx": {
-      "tables": 1,
-      "fonts": 1,
-      "aliases": 1
-    },
-    "pages/BankTransactionsPage.tsx": {
-      "tables": 2,
-      "months": 1
-    },
-    "pages/DunningNoticeDetailPage.tsx": {
-      "tables": 2,
-      "confirms": 2,
-      "fonts": 7,
-      "colours": 7,
-      "aliases": 7
-    },
-    "pages/DunningNoticesPage.tsx": {
-      "colours": 2,
-      "aliases": 2
-    },
-    "pages/MietkontoPage.tsx": {
-      "tables": 3,
-      "fonts": 9,
-      "colours": 4,
-      "palette": 1,
-      "aliases": 9
-    },
-    "pages/OpenItemsPage.tsx": {
-      "tables": 1,
-      "fonts": 4,
-      "colours": 3,
-      "aliases": 5
+      "reason": "MonthSelect cannot offer the explicit empty choice „Bitte ausdrücklich wählen“."
     },
     "pages/PaymentDetailPage.tsx": {
-      "tables": 1,
-      "confirms": 3,
       "months": 1,
-      "fonts": 1,
-      "colours": 11,
-      "aliases": 1
+      "reason": "The optional period needs an empty choice in MonthSelect."
     },
     "pages/PaymentsPage.tsx": {
-      "tables": 1,
       "months": 1,
-      "fonts": 1,
-      "colours": 2,
-      "aliases": 1
+      "reason": "The optional period needs an empty choice in MonthSelect."
     }
-  },
-  "tableRules": {
-    "index.css": [
-      ":where(.pinned-actions tr > :last-child)",
-      ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",
-      ":where(.action-table td .actions)",
-      ":where(.action-table > thead)",
-      ".data-table.action-table > :where(tbody) > :where(tr) > :where(td)",
-      ":where(.action-table td[data-label])::before",
-      ".paged-list .paged-table"
-    ],
-    "pages/BankTransactionsPage.css": [
-      ".bank-review .bank-review-table",
-      ".bank-review .bank-review-table th, .bank-review .bank-review-table td",
-      ".bank-review .bank-review-table td",
-      ".bank-review .bank-review-table th:last-child",
-      ".bank-review .bank-review-table th:nth-child(3)",
-      ".bank-review .bank-review-table tr[data-selected=\"true\"]",
-      ".bank-review .bank-review-table button[aria-current=\"true\"]",
-      ".bank-review[data-layout=\"mobile\"] .bank-review-table thead",
-      ".bank-review[data-layout=\"mobile\"] .bank-review-table tbody",
-      ".bank-review[data-layout=\"mobile\"] .bank-review-table tr",
-      ".bank-review[data-layout=\"mobile\"] .bank-review-table td",
-      ".bank-review[data-layout=\"mobile\"] .bank-review-table td:last-child"
-    ],
-    "pages/DunningJourney.css": [
-      ".dunning-journey .info-table",
-      ".dunning-journey .info-table td",
-      ".dunning-journey .info-table, .dunning-journey .info-table :is(tbody, tr, td)",
-      ".dunning-journey .info-table td:first-child",
-      ".dunning-journey .info-table td + td"
-    ]
   }
 }

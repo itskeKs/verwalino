@@ -1,3 +1,8 @@
+import { centsFromDecimal, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { keyTerm } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -9,7 +14,6 @@ import { Select } from "../components/ui/select";
 
 import { useEffect, useState, useCallback, useContext, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import {
   listLeases,
   listTenantProfiles,
@@ -56,6 +60,7 @@ export function MietkontoPage() {
   const [units, setUnits] = useState<Unit[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [economicPlans, setEconomicPlans] = useState<EconomicPlan[]>([]);
+  const [queryError, setQueryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -108,7 +113,7 @@ export function MietkontoPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(err instanceof ApiError ? err.message : String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -177,7 +182,7 @@ export function MietkontoPage() {
     if (!asOf) return;
 
     setQuerying(true);
-    setError(null);
+    setQueryError(null);
     setResult(null);
     try {
       if (viewMode === "lease") {
@@ -197,27 +202,13 @@ export function MietkontoPage() {
       setResultPeriod([periodStart, periodEnd]);
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        setQueryError(err.message);
       } else {
-        setError(String(err));
+        setQueryError(String(err));
       }
     } finally {
       setQuerying(false);
     }
-  }
-
-  function balanceColor(balance: string): string | undefined {
-    const val = parseFloat(balance);
-    if (val > 0) return "#b71c1c"; // Soll - Ist > 0: Rückstand
-    if (val < 0) return "#2e7d32"; // Guthaben
-    return undefined;
-  }
-
-  function openAmountColor(amount: string): string | undefined {
-    const val = parseFloat(amount);
-    if (val > 0) return "#b71c1c"; // open debt = red
-    if (val < 0) return "#2e7d32"; // overpayment = green
-    return undefined;
   }
 
   // The line under a Hausgeld row whose due date moved off the plan's due day (a levy has a date of its own).
@@ -240,22 +231,22 @@ export function MietkontoPage() {
     </p>
   );
 
-  if (loading) return <p>Lade…</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
 
   return (
-    <div className="today dunning-journey">
+    <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
       {source && <p><OpenItemsBackLink source={source} /></p>}
       <h1 ref={headingRef} tabIndex={-1}>Mietkonto</h1>
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <ListState loading={false} error={error} retry={loadLookups} empty={null} />}
 
       {/* Selection form */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontoauszug abrufen</h2>
-        <fieldset disabled={querying} className="select-caption-grid form-grid [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={event => {
+        <fieldset disabled={querying} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0 [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0"  onChangeCapture={event => {
           if ((event.target as Element).closest(".ui-date-calendar")) return;
           setResult(null);
-          setError(null);
+          setQueryError(null);
         }}>
           <label>
             Ansicht
@@ -282,7 +273,7 @@ export function MietkontoPage() {
                 value={selectedLeaseId}
                 onChange={(e) => { setSelectedLeaseId(e.target.value); setScopeId(null); }}
               >
-                <option value="">-- Mietvertrag wählen --</option>
+                <option value="">Mietvertrag wählen</option>
                 {leases.map((l) => (
                   <option key={l.id} value={l.id}>
                     {getLeaseLabel(l)}
@@ -306,7 +297,7 @@ export function MietkontoPage() {
                     setScopeId(null);
                   }}
                 >
-                  <option value="">-- Einheit wählen --</option>
+                  <option value="">Einheit wählen</option>
                   {wegUnits.map(({ unit, property }) => (
                     <option key={unit.id} value={unit.id}>
                       {property!.name} · Einheit {unit.number}
@@ -336,9 +327,12 @@ export function MietkontoPage() {
             </>
           )}
 
-          <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedUnitId}:${selectedPlanId}`}
-            propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
-            capability="read" value={scopeId} onChange={setScopeId} />
+          <div className="grid gap-2 min-w-0">
+            <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedUnitId}:${selectedPlanId}`}
+              propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
+              capability="read" value={scopeId} onChange={setScopeId} />
+            {queryError && <Notice tone="error">{queryError}</Notice>}
+          </div>
           {viewMode === "unit" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
           {selectedPlan && <p className="muted col-span-full">{hausgeldDueDayLabel(selectedPlan.monthly_due_day)}. {HAUSGELD_DUE_DATE_RULE}</p>}
           {!result && noPlanNote}
@@ -364,7 +358,7 @@ export function MietkontoPage() {
             <DateField required value={asOf} onChange={(e) => setAsOf(e.target.value)} />
           </label>
 
-          <div className="form-actions">
+          <div className="form-actions [&>*]:!my-0">
             <button
               className="btn btn--primary"
               onClick={handleQuery}
@@ -378,82 +372,73 @@ export function MietkontoPage() {
 
       {/* Result */}
       {result && (
-        <div className="card">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Kontoauszug</h2>
-          {"owners" in result && <p className="mb-3">{ownersLine(result.owners)}</p>}
-          {noPlanNote && <div className="mb-3">{noPlanNote}</div>}
+          {"owners" in result && <p className="grid gap-4 [&>*]:!my-0">{ownersLine(result.owners)}</p>}
+          {noPlanNote && <div className="grid gap-4 [&>*]:!my-0">{noPlanNote}</div>}
 
           {/* Summary */}
-          <table className="info-table" style={{ marginBottom: "1.25rem" }}>
+          <DataTable>
             <tbody>
               <tr>
-                <td>Soll gesamt</td>
-                <td style={{ fontFamily: "var(--mono)" }}>
-                  {formatMoney(centsFromDecimal(result.soll_total))}
+                <th scope="row"><span className={keyTerm}>Soll gesamt</span></th>
+                <td>
+                  <span className="amount">{formatMoney(centsFromDecimal(result.soll_total))}</span>
                 </td>
               </tr>
               <tr>
-                <td>Ist gesamt</td>
-                <td style={{ fontFamily: "var(--mono)" }}>
-                  {formatMoney(centsFromDecimal(result.ist_total))}
+                <th scope="row"><span className={keyTerm}>Ist gesamt</span></th>
+                <td>
+                  <span className="amount">{formatMoney(centsFromDecimal(result.ist_total))}</span>
                 </td>
               </tr>
               {"other_scope_ist" in result && result.other_scope_ist !== null && (
                 <tr>
-                  <td>davon Zahlungen aus anderen Abrechnungskreisen</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>
-                    {formatMoney(centsFromDecimal(result.other_scope_ist))}
+                  <th scope="row"><span className={keyTerm}>davon Zahlungen aus anderen Abrechnungskreisen</span></th>
+                  <td>
+                    <span className="amount">{formatMoney(centsFromDecimal(result.other_scope_ist))}</span>
                   </td>
                 </tr>
               )}
               <tr>
-                <td>
+                <th scope="row"><span className={keyTerm}>
                   <strong>Saldo</strong>
-                </td>
-                <td
-                  style={{
-                    fontFamily: "var(--mono)",
-                    fontWeight: 700,
-                    fontSize: "1.05rem",
-                    color: parseFloat(result.balance) > 0 ? undefined : balanceColor(result.balance),
-                  }}
-                >
-                  {formatMoney(centsFromDecimal(result.balance))}
+                </span></th>
+                <td>
+                  <span className="amount font-semibold">{formatMoney(centsFromDecimal(result.balance))}</span>
                   {parseFloat(result.balance) < 0 && " (Guthaben)"}
                 </td>
               </tr>
               {"due_balance" in result && <>
                 <tr>
-                  <td>davon fällig</td>
-                  <td className={parseFloat(result.due_balance) > 0 ? "text-destructive" : parseFloat(result.due_balance) < 0 ? "text-emerald-700" : undefined}
-                    style={{ fontFamily: "var(--mono)" }}>
-                    {formatMoney(centsFromDecimal(result.due_balance))}
+                  <th scope="row"><span className={keyTerm}>davon fällig</span></th>
+                  <td>
+                    <span className="amount">{formatMoney(centsFromDecimal(result.due_balance))}
                     {parseFloat(result.due_balance) > 0 && " (Rückstand)"}
-                    {parseFloat(result.due_balance) < 0 && " (Guthaben)"}
+                    {parseFloat(result.due_balance) < 0 && " (Guthaben)"}</span>
                   </td>
                 </tr>
                 <tr>
-                  <td>noch nicht fällig</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(result.not_yet_due_balance))}</td>
+                  <th scope="row"><span className={keyTerm}>noch nicht fällig</span></th>
+                  <td><span className="amount">{formatMoney(centsFromDecimal(result.not_yet_due_balance))}</span></td>
                 </tr>
               </>}
             </tbody>
-          </table>
+          </DataTable>
 
           {/* Open items detail */}
           <h3>Offene Posten je Periode/Typ</h3>
           {result.open_items.length === 0 ? (
-            <p className="empty-hint">Keine Posten in diesem Zeitraum.</p>
+            <ListState loading={false} error={null} empty="Keine offenen Posten vorhanden." flush />
           ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table className="data-table">
+            <DataTable wide>
                 <thead>
                   <tr>
                     <th>Periode</th>
                     <th>Typ</th>
-                    <th style={{ textAlign: "right" }}>Soll</th>
-                    <th style={{ textAlign: "right" }}>Ist</th>
-                    <th style={{ textAlign: "right" }}>Offen</th>
+                    <th className="numeric">Soll</th>
+                    <th className="numeric">Ist</th>
+                    <th className="numeric">Offen</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -461,7 +446,7 @@ export function MietkontoPage() {
                     <tr key={idx}>
                       <td>
                         <span>{item.period_year
-                          ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
+                          ? formatMonthYear(item.period_month, item.period_year)
                           : "—"}</span>
                         {"is_due" in item && <span className="block text-xs text-muted-foreground">
                           {Number(item.open_amount) === 0 ? "ausgeglichen" : item.is_due ? "fällig" : "noch nicht fällig"}
@@ -477,48 +462,40 @@ export function MietkontoPage() {
                       <td>
                         {"combined_advance" in item && item.combined_advance
                           ? "Betriebskosten-Vorauszahlung inkl. Heizkosten"
-                          : PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
+                          : PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}
                       </td>
-                      <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
-                        {formatMoney(centsFromDecimal(item.soll))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.soll))}</span>
                       </td>
-                      <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
-                        {formatMoney(centsFromDecimal(item.ist))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
-                      <td
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                          fontWeight: 600,
-                          color: parseFloat(item.open_amount) > 0 ? undefined : openAmountColor(item.open_amount),
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.open_amount))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.open_amount))}</span>
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
           )}
           {"dunning_notices" in result && result.dunning_notices.length > 0 && (
-            <section className="mt-4">
+            <section className="grid gap-4 [&>*]:!my-0">
               <h3>Ausgestellte Mahnungen</h3>
               <p className="muted">Gebühren und Verzugszinsen dienen hier der Information. Soll, Ist und Saldo bleiben davon unberührt.</p>
-              <div className="overflow-x-auto"><table className="data-table [&_th]:!px-1.5 [&_td]:!px-1.5">
+              <DataTable wide>
                 <thead><tr><th>Mahnung</th><th>Mahngebühr</th><th>Verzugszinsen</th></tr></thead>
                 <tbody>{result.dunning_notices.map(notice => (
                   <tr key={notice.id}>
                     <td><Link to={`/mahnungen/${notice.id}`}>{formatDate(notice.issue_date)}<br />Stufe {notice.level}</Link></td>
-                    <td className="whitespace-nowrap">{formatMoney(centsFromDecimal(notice.fee_amount))}</td>
-                    <td className="whitespace-nowrap">{formatMoney(centsFromDecimal(notice.interest_amount))}</td>
+                    <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(notice.fee_amount))}</span></td>
+                    <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(notice.interest_amount))}</span></td>
                   </tr>
                 ))}</tbody>
-              </table></div>
+              </DataTable>
             </section>
           )}
           {"dunning_notices" in result && scopeId === null && (
-            <p className="muted mt-4">
+            <p className="muted">
               Ältere Mahnungen ohne Vertragszuordnung finden Sie unter <Link to="/mahnungen" className="underline">Mahnungen</Link>.
             </p>
           )}

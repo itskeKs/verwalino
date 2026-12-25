@@ -115,3 +115,14 @@ export function ruleTopicLabel(topic: string) {
   if (known) return known;
   return /^\p{Lu}\p{Ll}/u.test(topic) && !topic.includes("_") ? topic : OTHER_RULE_TOPIC;
 }
+
+export const paymentStatusLabels: Record<string, string> = {
+  draft: "Entwurf", booked: "Gebucht", cancelled: "Verworfen",
+};
+export const paymentDirectionLabels: Record<string, string> = { IN: "Eingang", OUT: "Ausgang" };
+export const dunningStatusLabels: Record<string, string> = {
+  draft: "Entwurf", issued: "Ausgestellt", cancelled: "Verworfen",
+};
+export const dunningLevelLabels: Record<number, string> = {
+  1: "Zahlungserinnerung", 2: "Mahnung", 3: "Letzte Mahnung",
+};

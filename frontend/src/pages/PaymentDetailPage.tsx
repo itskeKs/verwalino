@@ -1,3 +1,10 @@
+import { headerRow, keyTerm, keyValue } from "../lib/utils";
+import { centsFromDecimal, formatDate, formatDateTime, formatMoney, formatMonthYear } from "../lib/format";
+import { paymentStatusLabels, paymentDirectionLabels } from "../lib/domainLabels";
+import { ListState } from "../components/ui/list-state";
+import { useConfirm } from "../components/ui/useConfirm";
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
 /**
  * Payment detail page -- view, book (draft->booked), reverse (Storno),
  * delete draft. GoBD-compliant: booked payments are immutable.
@@ -41,14 +48,7 @@ import type {
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
-
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Entwurf",
-  booked: "Gebucht",
-  cancelled: "Verworfen",
-};
 
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
@@ -56,12 +56,8 @@ const STATUS_CSS: Record<string, string> = {
   cancelled: "badge--superseded",
 };
 
-const DIRECTION_LABELS: Record<string, string> = {
-  IN: "Eingang",
-  OUT: "Ausgang",
-};
-
 export function PaymentDetailPage() {
+  const confirm = useConfirm();
   const { paymentId } = useParams<{ paymentId: string }>();
   const navigate = useNavigate();
 
@@ -144,14 +140,14 @@ export function PaymentDetailPage() {
 
   function getAccountLabel(id: string): string {
     const a = bankAccounts.find((ba) => ba.id === id);
-    if (!a) return id.slice(0, 8);
+    if (!a) return "—";
     const prop = properties.find((p) => p.id === a.property_id);
     return `${a.label}${prop ? ` (${prop.name})` : ""}`;
   }
 
   function getPropertyName(id: string): string {
     const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+    return prop ? prop.name : "—";
   }
 
   function getPersonName(personId: string): string {
@@ -177,7 +173,7 @@ export function PaymentDetailPage() {
   function getLeaseLabel(): string {
     if (!payment?.lease_agreement_id) return "—";
     const lease = leases.find((l) => l.id === payment.lease_agreement_id);
-    if (!lease) return payment.lease_agreement_id.slice(0, 8);
+    if (!lease) return "—";
     const tp = tenantProfiles.find((t) => t.id === lease.tenant_profile_id);
     const person = tp ? persons.find((p) => p.id === tp.person_id) : null;
     const name = person
@@ -197,10 +193,12 @@ export function PaymentDetailPage() {
 
   async function handleBook() {
     if (!paymentId) return;
-    const confirmed = window.confirm(
-      "Zahlung buchen? Nach der Buchung ist die Zahlung unveränderbar (GoBD). " +
+    const confirmed = await confirm({
+      title: "Zahlung buchen?",
+      action: "Buchen",
+      description: "Nach der Buchung ist die Zahlung unveränderbar (GoBD). " +
         "Korrekturen sind nur als Stornobuchung möglich.",
-    );
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -216,10 +214,12 @@ export function PaymentDetailPage() {
 
   async function handleReverse() {
     if (!paymentId) return;
-    const confirmed = window.confirm(
-      "Stornobuchung erstellen? Es wird eine Gegenbuchung erzeugt, " +
+    const confirmed = await confirm({
+      title: "Stornobuchung erstellen?",
+      action: "Stornieren",
+      description: "Es wird eine Gegenbuchung erzeugt, " +
         "die den Betrag neutralisiert. Die Originalbuchung bleibt erhalten (GoBD).",
-    );
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -236,11 +236,13 @@ export function PaymentDetailPage() {
 
   async function handleDelete() {
     if (!paymentId) return;
-    const confirmed = window.confirm(
-      canReleaseImport
-        ? 'Möchten Sie die Zuordnung lösen? Der Zahlungsentwurf wird verworfen und der Bankumsatz erhält den Status „Neu“. Sie können ihn anschließend neu zuordnen oder ignorieren.'
-        : "Entwurf verwerfen? Die Zahlung kann danach nicht mehr gebucht werden.",
-    );
+    const action = canReleaseImport ? "Zuordnung lösen" : "Entwurf verwerfen";
+    const confirmed = await confirm({
+      title: `${action}?`, action, destructive: true,
+      description: canReleaseImport
+        ? 'Der Zahlungsentwurf wird verworfen und der Bankumsatz erhält den Status „Neu“. Sie können ihn anschließend neu zuordnen oder ignorieren.'
+        : "Die Zahlung kann danach nicht mehr gebucht werden.",
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -306,49 +308,37 @@ export function PaymentDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade…</p>;
-  if (error && !payment) return <p className="error-text">{error}</p>;
-  if (!payment) return <p className="error-text">Zahlung nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
+  if (error && !payment) return <Notice tone="error">{error}</Notice>;
+  if (!payment) return <Notice tone="error">Zahlung nicht gefunden.</Notice>;
   const accountTypeWarning = "account_type_warning" in payment ? payment.account_type_warning : null;
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
-        <ListBackLink to="/zahlungen" className="link">
+    <div className="grid gap-6 [&>*]:!my-0">
+      <p>
+        <ListBackLink to="/zahlungen" className="link underline">
           &larr; Alle Zahlungen
         </ListBackLink>
       </p>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>
+      <div className={headerRow}>
+        <h1>
           Zahlung{" "}
           <span
             className={`badge ${STATUS_CSS[payment.status] ?? ""}`}
-            style={{ verticalAlign: "middle" }}
           >
-            {STATUS_LABELS[payment.status] ?? payment.status}
+            {paymentStatusLabels[payment.status] ?? "—"}
           </span>
           {isStorno && (
             <span
-              className="badge badge--rejected"
-              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
+              className="badge badge--rejected align-middle"
             >
               Storno
             </span>
           )}
           {isReversed && (
             <span
-              className="badge badge--superseded"
-              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
+              className="badge badge--superseded align-middle"
             >
               Storniert
             </span>
@@ -357,194 +347,161 @@ export function PaymentDetailPage() {
       </div>
 
       {accountTypeWarning && (
-        <div role="status" className="mb-4">
+        <div role="status" className="grid gap-2">
           <PaymentAccountWarning code={accountTypeWarning} />
         </div>
       )}
 
       {actionError && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
+        <Notice tone="error">
           <strong>Fehler:</strong> {actionError}
-        </div>
+        </Notice>
       )}
 
       {/* GoBD notice for booked payments */}
       {isBooked && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
+        <Notice tone="warning">
           <strong>GoBD:</strong> Diese Zahlung ist gebucht und unveränderbar.
           Korrekturen sind nur als Stornobuchung (Gegenbuchung) möglich.
           {payment.retention_until && (
-            <div style={{ marginTop: "0.25rem", fontSize: "14px" }}>
+            <div className="text-sm">
               Aufbewahrung bis: {formatDate(payment.retention_until)}
             </div>
           )}
-        </div>
+        </Notice>
       )}
 
       {/* Storno chain */}
       {isReversed && payment.reversed_by_id && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
+        <Notice tone="info">
           Diese Zahlung wurde storniert.{" "}
           <Link
             to={`/zahlungen/${payment.reversed_by_id}`}
-            className="link"
+            className="link underline"
           >
             Stornobuchung anzeigen
           </Link>
-        </div>
+        </Notice>
       )}
 
       {isStorno && payment.reverses_id && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#e3f2fd",
-            borderColor: "#90caf9",
-          }}
-        >
+        <Notice tone="info">
           Dies ist eine Stornobuchung (Gegenbuchung).{" "}
-          <Link to={`/zahlungen/${payment.reverses_id}`} className="link">
+          <Link to={`/zahlungen/${payment.reverses_id}`} className="link underline">
             Originalbuchung anzeigen
           </Link>
-        </div>
+        </Notice>
       )}
 
       {/* Detail card */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Details</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
             <tr>
-              <td>Zahlungstyp</td>
+              <th scope="row"><span className={keyTerm}>Zahlungstyp</span></th>
               <td>
-                {PAYMENT_TYPE_LABELS[payment.payment_type] ?? payment.payment_type}
+                {PAYMENT_TYPE_LABELS[payment.payment_type] ?? "—"}
               </td>
             </tr>
             <tr>
-              <td>Richtung</td>
+              <th scope="row"><span className={keyTerm}>Richtung</span></th>
               <td>
                 <span
-                  style={{
-                    color: payment.direction === "IN" ? "#2e7d32" : "#b71c1c",
-                    fontWeight: 600,
-                  }}
+                  className={keyValue}
                 >
-                  {DIRECTION_LABELS[payment.direction] ?? payment.direction}
+                  {paymentDirectionLabels[payment.direction] ?? "—"}
                 </span>
               </td>
             </tr>
             <tr>
-              <td>Betrag</td>
-              <td style={{ fontFamily: "var(--mono)", fontWeight: 700, fontSize: "1.05rem" }}>
-                {formatMoney(centsFromDecimal(payment.amount))}
+              <th scope="row"><span className={keyTerm}>Betrag</span></th>
+              <td>
+                <span className="amount">{formatMoney(centsFromDecimal(payment.amount))}</span>
               </td>
             </tr>
             <tr>
-              <td>Wertstellung</td>
+              <th scope="row"><span className={keyTerm}>Wertstellung</span></th>
               <td>{formatDate(payment.value_date)}</td>
             </tr>
             <tr>
-              <td>Bankkonto</td>
+              <th scope="row"><span className={keyTerm}>Bankkonto</span></th>
               <td>{getAccountLabel(payment.bank_account_id)}</td>
             </tr>
             <tr>
-              <td>Objekt</td>
+              <th scope="row"><span className={keyTerm}>Objekt</span></th>
               <td>
                 <Link
                   to={`/objekte/${payment.property_id}`}
-                  className="link"
+                  className="link underline"
                 >
                   {getPropertyName(payment.property_id)}
                 </Link>
               </td>
             </tr>
             <tr>
-              <td>Gegenpartei</td>
+              <th scope="row"><span className={keyTerm}>Gegenpartei</span></th>
               <td>
                 {getCounterpartyLabel()}
-                {payment.unit_id && <div>Einheit: {units.find((unit) => unit.id === payment.unit_id)?.number ?? payment.unit_id.slice(0, 8)}</div>}
+                {payment.unit_id && <div>Einheit: {units.find((unit) => unit.id === payment.unit_id)?.number ?? "—"}</div>}
               </td>
             </tr>
             <tr>
-              <td>Mietvertrag</td>
+              <th scope="row"><span className={keyTerm}>Mietvertrag</span></th>
               <td>{getLeaseLabel()}</td>
             </tr>
             <tr>
-              <td>Periode</td>
+              <th scope="row"><span className={keyTerm}>Periode</span></th>
               <td>
                 {payment.period_year
-                  ? `${payment.period_year}${payment.period_month ? "/" + String(payment.period_month).padStart(2, "0") : ""}`
+                  ? formatMonthYear(payment.period_month, payment.period_year)
                   : "—"}
               </td>
             </tr>
             <tr>
-              <td>Status</td>
+              <th scope="row"><span className={keyTerm}>Status</span></th>
               <td>
                 <span className={`badge ${STATUS_CSS[payment.status] ?? ""}`}>
-                  {STATUS_LABELS[payment.status] ?? payment.status}
+                  {paymentStatusLabels[payment.status] ?? "—"}
                 </span>
               </td>
             </tr>
             {payment.booked_at && (
               <tr>
-                <td>Gebucht am</td>
+                <th scope="row"><span className={keyTerm}>Gebucht am</span></th>
                 <td>{payment.booked_at ? formatDateTime(payment.booked_at) : "—"}</td>
               </tr>
             )}
             {payment.note && (
               <tr>
-                <td>Notiz</td>
+                <th scope="row"><span className={keyTerm}>Notiz</span></th>
                 <td>{payment.note}</td>
               </tr>
             )}
             {costId && <tr>
-              <td>Kostenbeleg</td>
-              <td><Link className="link" to={`/kosten/${costId}`}>{reserveReceipt?.document_number || 'Kostenbeleg öffnen'}</Link></td>
+              <th scope="row"><span className={keyTerm}>Kostenbeleg</span></th>
+              <td><Link className="link underline" to={`/kosten/${costId}`}>{reserveReceipt?.document_number || 'Kostenbeleg öffnen'}</Link></td>
             </tr>}
             {registerId && <tr>
-              <td>Beschluss</td>
-              <td><Link className="link" to={`/beschluss-sammlung?property_id=${payment.property_id}#beschluss-${registerId}`}>
+              <th scope="row"><span className={keyTerm}>Beschluss</span></th>
+              <td><Link className="link underline" to={`/beschluss-sammlung?property_id=${payment.property_id}#beschluss-${registerId}`}>
                 {reserveResolution ? `Beschluss Nr. ${reserveResolution.sequence_number} · ${reserveResolution.wording}` : 'Beschluss öffnen'}
               </Link></td>
             </tr>}
           </tbody>
-        </table>
-        {reserveEvidenceError && <p role="alert" className="error-text">{reserveEvidenceError}</p>}
+        </DataTable>
+        {reserveEvidenceError && <Notice tone="error">{reserveEvidenceError}</Notice>}
       </div>
 
       {/* Action buttons */}
-      <div className="actions"
-        style={{
-          marginBottom: "1.5rem" }}>
+      <div className="actions [&>*]:!my-0">
         {isDraft && (
           <>
             {payment.payment_type === 'RUECKLAGENENTNAHME' && !isEditing && (!payment.reserve_cost_entry_id || !payment.reserve_register_entry_id) &&
-              <p role="alert">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</p>}
+              <Notice tone="error">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</Notice>}
             {isEditing ? (
-              <div className="actions">
-                <label style={{ fontSize: "14px" }}>
+              <div className="form-grid select-caption-grid w-full [&>*]:!my-0">
+                <label>
                   Monat:
                   <input
                     type="number"
@@ -552,32 +509,30 @@ export function PaymentDetailPage() {
                     max={12}
                     value={editPeriodMonth ?? ""}
                     onChange={(e) => setEditPeriodMonth(e.target.value ? parseInt(e.target.value, 10) : null)}
-                    style={{ marginLeft: "4px", width: "60px" }}
                   />
                 </label>
-                <label style={{ fontSize: "14px" }}>
+                <label>
                   Jahr:
                   <input
                     type="number"
                     value={editPeriodYear ?? ""}
                     onChange={(e) => setEditPeriodYear(e.target.value ? parseInt(e.target.value, 10) : null)}
-                    style={{ marginLeft: "4px", width: "80px" }}
                   />
                 </label>
-                <label style={{ fontSize: "14px" }}>
+                <label>
                   Notiz:
                   <input
                     type="text"
                     value={editNote ?? ""}
                     onChange={(e) => setEditNote(e.target.value || null)}
-                    style={{ marginLeft: "4px", width: "200px" }}
                   />
                 </label>
-                {payment.payment_type === 'RUECKLAGENENTNAHME' && <div className="form-grid" style={{ width: '100%' }}>
+                {payment.payment_type === 'RUECKLAGENENTNAHME' && <div className="form-grid form-full-width">
                   <ReserveEvidenceFields propertyId={payment.property_id} cost={(evidence || payment).reserve_cost_entry_id || ''}
                     register={(evidence || payment).reserve_register_entry_id || ''}
                     onChange={(cost, register) => setEvidence({ reserve_cost_entry_id: cost || null, reserve_register_entry_id: register || null })} />
                 </div>}
+                <div className="actions form-full-width [&>*]:!my-0">
                 <button
                   className="btn btn--primary"
                   onClick={handleSaveEdit}
@@ -592,6 +547,7 @@ export function PaymentDetailPage() {
                 >
                   Abbrechen
                 </button>
+                </div>
               </div>
             ) : (
               <>
@@ -610,10 +566,9 @@ export function PaymentDetailPage() {
                   Bearbeiten
                 </button>
                 {!payment.bank_transaction_id && <button
-                  className="btn"
+                  className="btn btn--danger"
                   onClick={handleDelete}
                   disabled={actionLoading}
-                  style={{ color: "#b71c1c" }}
                 >
                   Entwurf verwerfen
                 </button>}
@@ -626,10 +581,9 @@ export function PaymentDetailPage() {
         )}
         {isBooked && !isReversed && !isStorno && (
           <button
-            className="btn"
+            className="btn btn--danger"
             onClick={handleReverse}
             disabled={actionLoading}
-            style={{ color: "#b71c1c" }}
           >
             {actionLoading ? "Stornieren…" : "Stornieren (Gegenbuchung)"}
           </button>

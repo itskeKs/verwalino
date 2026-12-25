@@ -1,3 +1,8 @@
+import { centsFromDecimal, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 /**
  * Open items page -- overview of offene Posten across all leases.
@@ -26,7 +31,6 @@ import type {
 } from "../api/types";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { api, ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { AuthCtx } from "../auth/useAuth";
 import { DunningBatch } from "../components/DunningBatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -104,7 +108,7 @@ export function OpenItemsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(err instanceof ApiError ? err.message : String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -128,7 +132,7 @@ export function OpenItemsPage() {
 
   function getUnitLabel(unitId: string): string {
     const unit = units.find((u) => u.id === unitId);
-    return unit ? unit.number : unitId.slice(0, 8);
+    return unit ? unit.number : "—";
   }
 
   function getPropertyName(unitId: string): string {
@@ -198,18 +202,18 @@ export function OpenItemsPage() {
     navigate(location.pathname, { replace: true, state: { openItems: context } });
   }
 
-  if (loading) return <p>Lade…</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
 
   return (
-    <div className="today dunning-journey">
+    <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
       <h1 ref={headingRef} tabIndex={-1}>Offene Posten</h1>
 
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {/* Period selection */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Zeitraum wählen</h2>
-        <fieldset disabled={querying} className="form-grid select-caption-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
+        <fieldset disabled={querying} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0"  onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
           <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
           <label>
             Zeitraum von *
@@ -227,7 +231,7 @@ export function OpenItemsPage() {
               onChange={(e) => setPeriodEnd(e.target.value)}
             />
           </label>
-          <div className="form-actions">
+          <div className="form-actions [&>*]:!my-0">
             <button
               className="btn btn--primary"
               onClick={loadAndRemember}
@@ -242,116 +246,67 @@ export function OpenItemsPage() {
       {auth && <DunningBatch periodStart={periodStart} periodEnd={periodEnd} properties={properties} />}
 
       {/* Results */}
-      {results !== null && <p className="muted my-4">Zeitraum: {formatDate(periodStart)} – {formatDate(periodEnd)}. Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge. Fälligkeit und Rückstand können Sie im Mietkonto prüfen.</p>}
+      {results !== null && <p className="muted">Zeitraum: {formatDate(periodStart)} – {formatDate(periodEnd)}. Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge. Fälligkeit und Rückstand können Sie im Mietkonto prüfen.</p>}
       {results !== null && results.length === 0 && !querying && !error && (
-        <p className="empty-hint">
-          Keine offenen Posten im abgefragten Bereich und Zeitraum.
-        </p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState loading={false} error={null} empty="Keine offenen Posten vorhanden." flush /></div>
       )}
 
       {(results ?? []).map((r) => (
         <div
           key={r.lease.id}
-          className="card"
-          style={{ marginBottom: "1rem" }}
+          className="card grid gap-4 [&>*]:!my-0"
         >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "baseline",
-              marginBottom: "0.75rem",
-              flexWrap: "wrap",
-              gap: "0.5rem",
-            }}
-          >
-            <h2 style={{ margin: 0 }}>
+          <div className={headerRow}>
+            <h2>
               {getTenantName(r.lease.tenant_profile_id)}
-              <span
-                style={{
-                  fontSize: "14px",
-                  fontWeight: 400,
-                  color: "var(--text-muted)",
-                  marginLeft: "0.5rem",
-                }}
-              >
+              <span className="text-sm font-normal text-muted-foreground">
                 {getPropertyName(r.lease.unit_id)} / Einheit{" "}
                 {getUnitLabel(r.lease.unit_id)} · Vertrag ab {formatDate(r.lease.valid_from)}{r.lease.valid_to ? ` bis ${formatDate(r.lease.valid_to)}` : ""}
               </span>
             </h2>
-            <span
-              style={{
-                fontFamily: "var(--mono)",
-                fontWeight: 700,
-                fontSize: "1.05rem",
-                color: r.totalOpen > 0n ? "#b71c1c" : r.totalOpen < 0n ? "#2e7d32" : undefined,
-              }}
-            >
+            <span className="amount font-semibold">
               Zeitraumsaldo: {formatMoney(r.totalOpen)}
             </span>
           </div>
 
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <DataTable wide>
               <thead>
                 <tr>
-                  <th style={{ textAlign: "right" }}>Offen</th>
-                  <th style={{ textAlign: "right" }}>Soll</th>
-                  <th style={{ textAlign: "right" }}>Ist</th>
+                  <th className="numeric">Offen</th>
+                  <th className="numeric">Soll</th>
+                  <th className="numeric">Ist</th>
                   <th>Periode</th>
                   <th>Typ</th>
                 </tr>
               </thead>
               <tbody>
                 {r.items.map((item, idx) => {
-                  const openVal = parseFloat(item.open_amount);
                   return (
                     <tr key={idx}>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                          fontWeight: 600,
-                          color: openVal > 0 ? "#b71c1c" : openVal < 0 ? "#2e7d32" : undefined,
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.open_amount))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.open_amount))}</span>
                       </td>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.soll))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.soll))}</span>
                       </td>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.ist))}
+                      <td className="numeric">
+                        <span className="amount">{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td>
                         {item.period_year
-                          ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
+                          ? formatMonthYear(item.period_month, item.period_year)
                           : "—"}
                       </td>
                       <td>
-                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
+                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
 
-          <div className="actions" style={{ marginTop: "0.5rem" }}>
+          <div className="actions [&>*]:!my-0">
             <Link to="/mietkonto" className="btn btn--small" id={openItemsActionId(rowContext(r, "account"))}
               state={{ openItems: rowContext(r, "account") }} onClick={event => rememberReturn(event, rowContext(r, "account"))}>
               Zum Mietkonto
