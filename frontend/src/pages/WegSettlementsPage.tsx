@@ -149,7 +149,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 return (
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
-                  <td data-label="Objekt">{context.property}</td>
+                  <td data-label="Objekt"><span className="cell-name">{context.property}</span></td>
                   <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
                   <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>

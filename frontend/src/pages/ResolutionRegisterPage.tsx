@@ -220,9 +220,9 @@ export function ResolutionRegisterPage() {
                     </td>
                     <td>{formatDate(entry.resolution_date)}</td>
                     <td>{formatDate(entry.entry_date)}</td>
-                    <td>{entry.location || "—"}</td>
+                    <td><span className="cell-name">{entry.location || "—"}</span></td>
                     <td>
-                      <div className="whitespace-pre-wrap">{entry.wording}</div>
+                      <div className="cell-text whitespace-pre-wrap">{entry.wording}</div>
                       {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
                     </td>
                     <td>
@@ -257,7 +257,7 @@ export function ResolutionRegisterPage() {
                       ) : (
                         <div className="grid gap-2 [&>*]:!my-0">
                           {entry.challenge_annotation ? (
-                            <span className="text-sm font-medium text-destructive">
+                            <span className="cell-text text-sm font-medium text-destructive">
                               {entry.challenge_annotation}
                             </span>
                           ) : (

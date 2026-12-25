@@ -38,7 +38,7 @@ function unresolved(attempt: MailAttempt) {
 
 export function MailDispatch(props: Props) {
   const { session, loading } = useAuth();
-  if (loading) return <p role="status">Lade Versandberechtigung…</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
   if (!session) return null;
   const canSend = session.role === "OWNER_ADMIN" || session.role === "CLERK";
   // A new document/session must never inherit a selection or an idempotency key.
@@ -154,8 +154,8 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {!!data?.attempts.length && <DataTable wide>
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>
-        <td data-label="Person">{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? "—"}</td>
-        <td data-label="E-Mail">{attempt.email}</td><td data-label="Status">{labels[attempt.status]}</td><td data-label="Vorbereitet am">{formatDateTime(attempt.created_at)}</td><td data-label="Abgeschlossen am">{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
+        <td data-label="Person"><span className="cell-name">{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? "—"}</span></td>
+        <td data-label="E-Mail"><span className="cell-name">{attempt.email}</span></td><td data-label="Status">{labels[attempt.status]}</td><td data-label="Vorbereitet am">{formatDateTime(attempt.created_at)}</td><td data-label="Abgeschlossen am">{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
         <td data-label="Versand-PDF"><a className="link" href={`/api/mail/${kind}/${encodeURIComponent(documentId)}/${encodeURIComponent(attempt.id)}/pdf`} target="_blank" rel="noopener">Versand-PDF öffnen</a></td>
       </tr>)}</tbody>
     </DataTable>}

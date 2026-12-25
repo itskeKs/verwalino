@@ -166,7 +166,9 @@ export function AssetReportDetailPage() {
             <button className="btn btn--small" aria-label="Position entfernen" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
           </div>
         ))}
-        <button className="btn btn--small justify-self-start" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
+        <div className="actions">
+          <button className="btn btn--small" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
+        </div>
       </div>
     );
   }
@@ -240,17 +242,19 @@ export function AssetReportDetailPage() {
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-          {accounts.map((account) => {
-            const refused = balanceRefusal?.field === balanceLabel(account);
-            return <Fragment key={account.id}>
-              <label>{balanceLabel(account)}
-                <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
-                  aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
-                  onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
-              </label>
-              {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text">{balanceRefusal.message}</p>}
-            </Fragment>;
-          })}
+          {accounts.length > 0 && <div className="form-grid select-caption-grid">
+            {accounts.map((account) => {
+              const refused = balanceRefusal?.field === balanceLabel(account);
+              return <Fragment key={account.id}>
+                <label>{balanceLabel(account)}
+                  <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
+                    aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
+                    onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
+                </label>
+                {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text form-full-width">{balanceRefusal.message}</p>}
+              </Fragment>;
+            })}
+          </div>}
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}

@@ -2163,9 +2163,14 @@ its labels above amounts at phone width. The complete snapshot SHA-256 wraps too
 
 The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
 „← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
-The reserve ledger takes the labels of its cells from the table header: a hand-written
-`data-label` on a cell whose last line is a link lets the link's 44 px target (its
-`::after`) overflow the stacked cell, which the `bounds` check refuses.
+A stacked cell whose last line is a link (`td:has(a:not(.btn):last-child)`, in `ui/table.css` for
+every table and for `wide` ones; the link may sit in a line of its own, as in the reserve ledger) keeps 12 px below it instead of 6: the link's 44 px target (its
+`::after`, 12 px above and below the link) then stays inside the cell and the row grows by 6 px.
+The `bounds` check measures every stacked cell (`td[data-label], td[data-header]`); the
+„Versand-PDF öffnen“ link in the dispatch history of a meeting is its case at 360 px, and the
+design scenario seeds one mail attempt for it. A stacked cell that holds a choice (`.choice-cell`, the months
+of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it. The reserve ledger takes
+the labels of its cells from the table header.
 The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
 Cent gerundet“), never as the code `HALF_UP`.
 
@@ -2206,6 +2211,42 @@ category, amount and „×“ share one width, and so do an asset report item's 
 amount and „×“. A TOP number and its title are one inline heading that wraps inside
 the card. The Abrechnungsspitze amount is red when the owner owes it and green when
 it is a credit (`weg-amount--owed`, `weg-amount--credit`).
+
+A page that waits for its context (the master data of the levy page, the permission of the
+dispatch panel, the receipts of the coverage review) shows the shared loading line „Wird geladen …“
+(`ListState`), never a sentence of its own. Below 900 px the buttons of one card either all fill
+its row or none does: a lone button („+ Position“, „Datengrundlage speichern“) sits in an
+`.actions` row like its neighbours, and the `cardbuttons` check of the P5 design scenarios
+refuses a card that mixes the two.
+
+A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
+bestätigen“ and the confirmations of „Korrektur“) carries `choice-hang`: its 8 px of padding hang into the
+card's own, so its box starts at the text edge of the heading and paragraphs around it, as the box of a choice
+in a table cell starts at the text of its column.
+
+A money field is one column of the form grid: half a card from 900 px, the whole row below. So the
+Anfangsbestand, the paid Hausgeld of each owner, the account balances, the reserve proposal and the amount
+of a special levy sit in `form-grid` containers. The amount of an item row („Forderungen“, „Verbindlichkeiten“)
+keeps its 12 rem beside its label, a field in a table cell fills the cell (planned costs, previous-year
+proposal, Hausgeld months) and a field in a dialog fills its one column. No money field sets a width of its
+own; the `amountfields` check refuses one outside the form grid, a table cell, a dialog and an item row.
+
+A select in a filter row takes a column of the form grid as well: the filter card of the levy page
+(„WEG-Objekt“, „Abrechnungskreis“, „Aktualisieren“) and its form „Sonderumlage anlegen“ are form grids whose
+title, notices and buttons span the row.
+
+A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name` and
+running text (a resolution's wording, a note, a position label of a statement) in `.cell-text`
+(`ui/table.css`): both wrap anywhere, a name from 1024 px in a column of at most 10 rem, a text in the width its column
+gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
+the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
+The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
+(property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the
+pages at 1280, 1024 and 360 px; `tablefit` refuses a table wider than its card.
+
+The statements of the owners of one run are tables of the same four columns. From 1024 px the key takes 22 %
+and each amount 16 % of the card (a `colgroup` of the table in `WegSettlementDetailPage.tsx`), so „Gesamt“ and
+„Betrag“ stand at the same place in the card of every owner.
 
 Synthetic long-owner statements from the test database, at 1280 px and 360 px wide
 (the capture height fits the entire owner card):

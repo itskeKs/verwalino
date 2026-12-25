@@ -21,7 +21,7 @@
 }
 .weg-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px 16px; align-items: start; }
 .weg-overview dd { min-width: 0; margin: 0; overflow-wrap: break-word; }
-.weg-overview dd a { display: inline-block; }
+.weg-overview dd a { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .weg-unit-list h2 { overflow-wrap: normal; font-size: 1.05rem; }
 @media (max-width: 899.98px) {
   .weg-settlement-journey .settlement-context dl { gap: 6px; }

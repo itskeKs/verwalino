@@ -41,7 +41,7 @@ export function FinancialCorrectionControls({ run }: { run: WegRun }) {
     <h2>Korrektur</h2>
     {successor ? <Link className="link" to={base + successor}>Korrekturvorgang öffnen</Link> : <>
       <p>Ein neuer Entwurf übernimmt Objekt und Zeitraum. Eingaben, Datengrundlage und Berechnung müssen erneut geprüft werden. Das festgeschriebene Original bleibt erhalten.</p>
-      {!unknown && <><label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Neuen Korrekturentwurf für diesen Vorgang anlegen.</label>
+      {!unknown && <><label className="choice-hang flex items-center gap-2"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Neuen Korrekturentwurf für diesen Vorgang anlegen.</label>
         <div className="actions">
           <button className="btn" disabled={busy || !confirmed} onClick={() => void create()}>Korrekturentwurf anlegen</button>
         </div></>}
@@ -101,7 +101,7 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
         <legend>Nachfolger übernehmen</legend>
         <p>Die bisherige Entwurfsberechnung wird zurückgesetzt. Prüfen Sie anschließend Zahlungen und Datengrundlage und berechnen Sie erneut.</p>
         <label className="select-caption-stack">Grundlage der Auswahl<textarea className="block w-full" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Nachfolger und seine Soll-Vorschüsse für diesen Abrechnungskontext geprüft.</label>
+        <label className="choice-hang flex items-center gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Nachfolger und seine Soll-Vorschüsse für diesen Abrechnungskontext geprüft.</label>
         <button className="btn" disabled={disabled || busy || !!pending || !confirmed || !reason.trim()} onClick={() => void apply()}>Geprüften Wirtschaftsplan übernehmen</button>
       </fieldset>
     </>}

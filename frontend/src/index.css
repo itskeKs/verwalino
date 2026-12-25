@@ -627,6 +627,8 @@ summary:where(main details > summary) {
   overflow-wrap: anywhere;
 }
 :where(.property-selector + label):has(> :is([type="checkbox"], [type="radio"])) { align-self: end; }
+/* A choice label among the text of a card hangs its 8 px of padding into the card's own, so its box starts at the text edge of the heading and paragraphs around it. */
+.choice-hang { margin-inline-start: -8px; }
 /* Leave space around standalone rows. Grid and flex groups supply their own gaps. */
 :where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
   margin-block-start: 8px;

@@ -368,7 +368,7 @@ export function EconomicPlanDetailPage() {
                 ))}
               </tbody>
             </DataTable>}
-          <div>
+          <div className="actions">
             <button className="btn btn--small" onClick={addRow}>+ Position</button>
           </div>
           <div className="form-grid">

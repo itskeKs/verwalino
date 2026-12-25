@@ -18,6 +18,11 @@ function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Em
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("shows the shared loading line while the session loads", () => {
+  render(<AuthCtx.Provider value={{ loading: true, session: null, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MailDispatch kind="dunning" documentId="doc1" /></AuthCtx.Provider>);
+  expect(screen.getByRole("status")).toHaveTextContent("Wird geladen …");
+});
+
 it("stacks the recipient label and field above the dispatch action", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
   render(view());

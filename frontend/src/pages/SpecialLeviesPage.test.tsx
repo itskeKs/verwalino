@@ -53,6 +53,12 @@ it("does not issue an unscoped GET, and links existing workflows", async () => {
   expect(screen.getByRole("link", { name: "Eigentümerkonto" })).toHaveAttribute("href", "/mietkonto");
   expect(screen.getByRole("link", { name: "Mahnungen" })).toHaveAttribute("href", "/mahnungen");
 });
+it("shows the shared loading line while the master data loads", async () => {
+  show();
+  expect(screen.getByText("Wird geladen …")).toBeVisible();
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  expect(screen.queryByText("Wird geladen …")).toBeNull();
+});
 it("creates an exact decimal payload and displays only frozen server shares with human labels", async () => {
   show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   await screen.findByText("Ada Besitzer 1");

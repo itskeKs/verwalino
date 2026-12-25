@@ -220,27 +220,31 @@ export default function SpecialLeviesPage() {
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
     {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Sonderumlage gespeichert.</Notice>}
     {contextError && <Notice tone="error">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></Notice>}
-    {!context && !contextError && <p role="status">Lade Stammdaten…</p>}
-    <div className="card grid gap-4 select-caption-grid [&>*]:!my-0">
+    {!context && !contextError && <ListState loading error={null} empty={null} />}
+    <div className="card form-grid select-caption-grid [&>*]:!my-0">
       <label className="select-caption-stack">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
         <option value="">-- WEG-Objekt wählen --</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
       {propertyId && <AccountingScopeSelector key={`read-${propertyId}`} propertyId={propertyId} kind="WEG" capability="read" value={readScope} onChange={changeReadScope} onValidityChange={setReadValid} />}
-      <button className="btn" disabled={!propertyId || !readScope || !readValid || loading || pending} onClick={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}>Aktualisieren</button>
+      <div className="actions form-full-width">
+        <button className="btn" disabled={!propertyId || !readScope || !readValid || loading || pending} onClick={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}>Aktualisieren</button>
+      </div>
     </div>
     {resolutionError && <Notice tone="error">{resolutionError} <button className="btn" onClick={() => setResolutionRevision(value => value + 1)}>Beschlüsse erneut laden</button></Notice>}
-    {canWrite && propertyId && <form className="card grid gap-4 select-caption-grid [&>*]:!my-0" onSubmit={create} onChange={() => setSaved(false)}>
-      <h2>Sonderumlage anlegen</h2>
+    {canWrite && propertyId && <form className="card form-grid select-caption-grid [&>*]:!my-0" onSubmit={create} onChange={() => setSaved(false)}>
+      <h2 className="form-full-width">Sonderumlage anlegen</h2>
       <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} label={prepareScopeLabel} onChange={id => { generation.current++; setPrepareScope(id); setScopeMissing(false); }} onValidityChange={setPrepareValid} />
-      {scopeMissing && <Notice tone="error">Bitte den {prepareScopeLabel} wählen.</Notice>}
+      {scopeMissing && <div className="form-full-width"><Notice tone="error">Bitte den {prepareScopeLabel} wählen.</Notice></div>}
       <label className="select-caption-stack">Beschluss *<Select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
         onInvalid={event => { event.preventDefault(); setError({ message: missingResolutionMessage }); }}
         onChange={event => setResolutionId(event.target.value)}>{resolutionOptions()}</Select></label>
       <label className="select-caption-stack">Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
       <label className="select-caption-stack">Fällig am *<DateField aria-label="Fällig am *" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
-      <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
-      {pending && <p role="status">Sonderumlage wird angelegt…</p>}
+      <div className="actions form-full-width">
+        <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
+      </div>
+      {pending && <p role="status" className="form-full-width">Sonderumlage wird angelegt…</p>}
     </form>}
     {error && <Notice tone="error">{error.message}</Notice>}
     <ListState flush loading={loading} error={listError?.message ?? null}

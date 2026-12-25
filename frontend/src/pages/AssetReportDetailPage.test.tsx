@@ -170,6 +170,13 @@ async function showDraftReport() {
   return bodies;
 }
 
+it("puts the buttons that add a receivable and a payable in an actions row", async () => {
+  await showDraftReport();
+  const adders = screen.getAllByRole("button", { name: "+ Position" });
+  expect(adders).toHaveLength(2);
+  for (const adder of adders) expect(adder.parentElement).toHaveClass("actions");
+});
+
 it("sends the German amounts of the reserve, the account and the receivable and payable items as decimals", async () => {
   const bodies = await showDraftReport();
   expect(screen.getByLabelText("Rücklage Anfangsbestand")).toHaveAttribute("placeholder", "700,00");

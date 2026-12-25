@@ -297,11 +297,11 @@ export function MeetingsPage() {
                 {meetings.map((m) => (
                   <tr key={m.id}>
                     <td>{formatDate(m.meeting_date)}</td>
-                    <td>{getPropertyName(m.property_id)}</td>
+                    <td><span className="cell-name">{getPropertyName(m.property_id)}</span></td>
                     <td>
                       {MEETING_TYPE_LABELS[m.meeting_type] ?? m.meeting_type}
                     </td>
-                    <td>{m.location || "—"}</td>
+                    <td><span className="cell-name">{m.location || "—"}</span></td>
                     <td>
                       <span className={`badge ${STATUS_CSS[m.status] ?? ""}`}>
                         {STATUS_LABELS[m.status] ?? m.status}

@@ -200,7 +200,7 @@ export function EconomicPlansPage() {
               {plans.map((p) => (
                 <tr key={p.id}>
                   <td>{p.plan_year}</td>
-                  <td>{propName(p.property_id)}</td>
+                  <td><span className="cell-name">{propName(p.property_id)}</span></td>
                   <td>{formatDate(p.period_start)} bis {formatDate(p.period_end)}</td>
                   <td className="numeric">{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
                   <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? p.status}</span></td>

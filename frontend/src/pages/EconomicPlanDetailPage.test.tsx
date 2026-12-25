@@ -75,6 +75,10 @@ async function showManualDraft() {
   fireEvent.click(screen.getByRole("button", { name: "+ Position" }));
   return post;
 }
+it("puts the lone button of the cost editor in an actions row, so it fills the row on a phone like its neighbours", async () => {
+  await showManualDraft();
+  expect(screen.getByRole("button", { name: "+ Position" }).parentElement).toHaveClass("actions");
+});
 it.each([[" 7200.00 ", "7200.00"], ["7200,00", "7200.00"], ["7.200,00", "7200.00"], ["7200", "7200.00"]])("computes a new zero-reserve draft with typed cost %j as %s", async (enteredAmount, sent) => {
   const post = await showManualDraft();
   fireEvent.change(screen.getByLabelText("Position – Jahresbetrag"), { target: { value: enteredAmount } });

@@ -607,6 +607,8 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                 </div>
               </>}
               <DataTable wide>
+                {/* The statements of the owners of one run are tables of the same four columns: the key and the two amounts take the same share of every card from 1024 px, so "Gesamt" and "Betrag" line up from one owner to the next. */}
+                <colgroup><col /><col className="lg:w-[22%]" /><col className="lg:w-[16%]" /><col className="lg:w-[16%]" /></colgroup>
                 <thead><tr><th>Position</th><th>Schlüssel</th><th className="numeric">Gesamt</th><th className="numeric">Betrag</th></tr></thead>
                 <tbody>
                   {ownerLines(oid).filter(l => !run.owner_results?.some(o => o.owner_profile_id === oid) || !["PLAN_ADVANCE", "ABRECHNUNGSSPITZE", "ADVANCE_PAYMENT"].includes(l.line_type)).map((l) => {
@@ -615,8 +617,8 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                     return (
                       <tr key={l.id} className={isSummary ? (isSpitze ? "font-bold" : "font-semibold") : undefined}>
                         <td data-label="Position">
-                          {LINE_LABELS[l.line_type] ?? l.label}
-                          {l.note ? <div className="text-sm text-muted-foreground italic">{l.note.replace(
+                          <span className="cell-text">{LINE_LABELS[l.line_type] ?? l.label}</span>
+                          {l.note ? <div className="cell-text text-sm text-muted-foreground italic">{l.note.replace(
                             /^nicht umlagef(?:ae|ä)hig \(Eigent(?:ue|ü)merkosten\)(?= · |$)/,
                             "nicht umlagefähig (Eigentümerkosten)",
                           )}</div> : null}
@@ -666,9 +668,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}>{paidLabel(id)}
-            <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
-          </label>)}
+          {paidOwners.length > 0 && <div className="form-grid select-caption-grid">
+            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}>{paidLabel(id)}
+              <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
+            </label>)}
+          </div>}
           <div>
             <button className="btn" onClick={handleTakePaidAdvances} disabled={busy}>
               Aus Zahlenstand übernehmen
