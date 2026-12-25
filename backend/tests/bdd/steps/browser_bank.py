@@ -6,7 +6,7 @@ from decimal import Decimal
 from pytest_bdd import given, then, when, parsers
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, ledger_row, native
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, ledger_row, native, value_cell
 from tests.bdd.steps.browser_setup import bank_account, rental
 from tests.bdd.steps.browser_setup import create
 
@@ -24,7 +24,7 @@ def transactions(browser):
 
 
 def transaction(browser, purpose):
-    return transactions(browser).get_by_role("row").filter(has=browser.page.get_by_role("cell", name=purpose, exact=True))
+    return transactions(browser).get_by_role("row").filter(has=value_cell(browser.page, purpose))
 
 
 async def review_transaction(page, row):
@@ -46,8 +46,8 @@ async def open_transactions(browser):
     page = browser.page
     await field(page, "Objekte durchsuchen").fill(browser.world.data["property"]["name"])
     await browser.select("Nach Objekt filtern", browser.world.data["property"]["id"])
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name=browser.world.data["account"]["label"], exact=True))
-    row = row.filter(has=page.get_by_role("cell", name=browser.world.data["property"]["name"], exact=True))
+    row = page.get_by_role("row").filter(has=value_cell(page, browser.world.data["account"]["label"]))
+    row = row.filter(has=value_cell(page, browser.world.data["property"]["name"]))
     await row.get_by_role("link", name="Kontoauszug importieren", exact=True).click()
     await expect(page.get_by_role("heading", name=f"Umsätze – {browser.world.data['account']['label']}", exact=True)).to_be_visible()
 
@@ -103,7 +103,7 @@ async def persisted_transactions(browser_world):
     await browser_world.page.reload()
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(3)
     for value in ("850,00 €", "600,00 €", "25,00 €"):
-        await expect(transactions(browser_world).get_by_role("cell", name=value, exact=True)).to_be_visible()
+        await expect(value_cell(transactions(browser_world), value)).to_be_visible()
 
 
 @then('the "Zugeordnet" filter shows no transactions')
@@ -160,7 +160,7 @@ async def assign_sparkasse_cost(browser_world, width):
     page = browser_world.page
     await page.set_viewport_size({'width': width, 'height': 1000})
     row = transaction(browser_world, 'Abschlag Allgemeinstrom Musterstr 1').filter(
-        has=page.get_by_role('cell', name='15.01.2026', exact=True))
+        has=value_cell(page, '15.01.2026'))
     await button(await review_transaction(page, row), 'Aufteilen').click()
     await choose(field(page, 'Kostenposition'), browser_world.world.data['electricity_cost']['id'])
     await expect(page.get_by_text('Nach Zuordnung noch offen: 0,00 €', exact=True)).to_be_visible()
@@ -258,8 +258,8 @@ async def january_assigned(browser_world):
 @browser_step
 async def january_paid(browser_world):
     await ledger(browser_world, end="2026-01-31")
-    await ledger_row(browser_world, "2026/01", "Kaltmiete", ["700.00", "700.00", "0.00"])
-    await ledger_row(browser_world, "2026/01", "Betriebskosten-Vorauszahlung", ["150.00", "150.00", "0.00"])
+    await ledger_row(browser_world, "Januar 2026", "Kaltmiete", ["700.00", "700.00", "0.00"])
+    await ledger_row(browser_world, "Januar 2026", "Betriebskosten-Vorauszahlung", ["150.00", "150.00", "0.00"])
 
 
 @when("the manager splits the February receipt into 500 EUR rent and 100 EUR advance payment")
@@ -335,12 +335,12 @@ async def confirm_sparkasse(browser_world):
 @then("the browser confirms 31 imported transactions")
 @browser_step
 async def sparkasse_imported(browser_world):
-    await expect(browser_world.page.get_by_role("status")).to_have_text("31 neue Umsätze importiert.")
+    await expect(browser_world.page.get_by_role("status").locator("p").first).to_have_text("31 neue Umsätze importiert.")
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(31)
 
 
 def anna_april_receipt(browser):
-    return transaction(browser, "Miete April").filter(has=browser.page.get_by_role("cell", name="Anna Beispiel", exact=True))
+    return transaction(browser, "Miete April").filter(has=value_cell(browser.page, "Anna Beispiel"))
 
 
 @then("Anna's April receipt shows 800 EUR on 07.04.2026 with her name and IBAN")
@@ -350,7 +350,7 @@ async def sparkasse_anna_receipt(browser_world):
     await expect(row).to_have_count(1)
     await expect(row.get_by_role("cell").nth(0)).to_have_text("07.04.2026")
     for value in ("Anna Beispiel", "800,00 €"):
-        await expect(row.get_by_role("cell", name=value, exact=True)).to_be_visible()
+        await expect(value_cell(row, value)).to_be_visible()
     dossier = await review_transaction(browser_world.page, row)
     await expect(dossier).to_contain_text("IBAN: DE89 3704 0044 0532 0130 00")
     await return_to_transactions(browser_world.page)
@@ -385,7 +385,7 @@ async def sparkasse_duplicates(browser_world):
 @then("the browser confirms no imported transactions and still lists 31 after reload")
 @browser_step
 async def sparkasse_unchanged(browser_world):
-    await expect(browser_world.page.get_by_role("status")).to_have_text("0 neue Umsätze importiert.")
+    await expect(browser_world.page.get_by_role("status").locator("p").first).to_have_text("0 neue Umsätze importiert.")
     await browser_world.page.reload()
     await choose(field(browser_world.page, "Status"), "")
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(31)
@@ -406,8 +406,8 @@ async def sparkasse_foreign_account(browser_world):
 @browser_step
 async def february_partial(browser_world):
     await ledger(browser_world, start="2026-02-01", end="2026-02-28")
-    await ledger_row(browser_world, "2026/02", "Kaltmiete", ["700.00", "500.00", "200.00"])
-    await ledger_row(browser_world, "2026/02", "Betriebskosten-Vorauszahlung", ["150.00", "100.00", "50.00"])
+    await ledger_row(browser_world, "Februar 2026", "Kaltmiete", ["700.00", "500.00", "200.00"])
+    await ledger_row(browser_world, "Februar 2026", "Betriebskosten-Vorauszahlung", ["150.00", "100.00", "50.00"])
     await browser_world.row("Saldo", "250,00 €")
 
 
@@ -482,7 +482,7 @@ async def grouped_deposit_is_booked(browser_world):
     b = browser_world
     await b.page.reload()
     await choose(field(b.page, "Status"), "ZUGEORDNET")
-    await expect(transaction(b, "Kaution Sonnenhof").get_by_role("cell", name="2.250,00 €", exact=True)).to_be_visible()
+    await expect(value_cell(transaction(b, "Kaution Sonnenhof"), "2.250,00 €")).to_be_visible()
     response = await b.context.request.get("/api/payments", params={"bank_account_id": b.world.data["account"]["id"]})
     assert response.ok, await response.text()
     payment, = await response.json()

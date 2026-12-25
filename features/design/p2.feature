@@ -1,0 +1,54 @@
+@browser
+Feature: Payments, bank accounts and reminders
+  Scenario Outline: Review rent, payments and bank accounts
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a rental bank account ready for a statement
+    And the payment design walk has <count> payments and transactions
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "payments" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    And the payment actions and results pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+
+    Examples:
+      | width | count |
+      | 1280  | 1     |
+      | 360   | 1     |
+      | 1280  | 3     |
+      | 360   | 3     |
+
+  Scenario Outline: Review a draft and its issued notice
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And an unpaid rental agreement for 1234.56 EUR rent and no advance payment
+    When the foundation is opened at <width> pixels
+    And the manager creates a January notice as of 2 March 2026 with automatic interest
+    Then the router paths of the "reminders" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    And the draft confirmations and issued reminder with dispatch history pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Review the reminder run and its confirmation
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And three unpaid rental agreements in one accounting scope
+    When the foundation is opened at <width> pixels
+    Then the reminder selection and confirmation pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Review, split, assign and ignore bank transactions
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a rental bank account with a full rent receipt, a partial receipt and an unrelated receipt
+    When the foundation is opened at <width> pixels
+    Then the bank review and split dialog pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    When the manager accepts the January rent suggestion
+    And the manager ignores the unrelated receipt
+    Then the assigned and ignored transactions pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

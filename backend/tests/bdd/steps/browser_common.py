@@ -362,11 +362,16 @@ def field(scope, name):
     return scope.get_by_label(name, exact=True)
 
 
+def month_year(month, year):
+    months = "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split()
+    return f"{months[month - 1]} {year}"
+
+
 def value_cell(scope, text):
     """The cell whose own text is `text`, in the table and in the stacked layout of a phone.
 
     A stacked cell shows its heading through `::before`, which Chromium counts into the accessible name
-    (`get_by_role("cell", name=...)` then reads „Monat 2026/01“); the text of the cell stays the value.
+    (`get_by_role("cell", name=...)` then reads „Periode Januar 2026“); the text of the cell stays the value.
     """
     return scope.get_by_role("cell").filter(has_text=re.compile(rf"^{re.escape(text)}$"))
 
@@ -393,13 +398,13 @@ async def ledger(browser, *, start="2026-01-01", end="2026-12-31"):
     await fill_date(field(browser.page, "Zeitraum von *"), start)
     await fill_date(field(browser.page, "Zeitraum bis *"), end)
     await button(browser.page, "Abrufen").click()
-    await expect(browser.page.get_by_role("cell", name="Soll gesamt", exact=True)).to_be_visible()
+    await expect(browser.page.get_by_role("rowheader", name="Soll gesamt", exact=True)).to_be_visible()
 
 
 async def ledger_row(browser, period, kind, expected):
     page = browser.page
     row = page.get_by_role("row").filter(has=page.get_by_text(period, exact=True)).filter(
-        has=page.get_by_role("cell", name=kind, exact=True))
+        has=value_cell(page, kind))
     cells = row.get_by_role("cell")
     await expect(cells).to_have_count(5)
     await expect(cells.nth(0).get_by_text(period, exact=True)).to_be_visible()

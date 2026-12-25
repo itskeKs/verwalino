@@ -9,7 +9,7 @@ import pdfplumber
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, ledger, native, submit, value_cell
+from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, field, fill_date, ledger, native, submit, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create, create_scope, rental
 
 
@@ -93,8 +93,8 @@ async def draft_interest(browser_world):
 @browser_step
 async def issue_notice(browser_world):
     page = browser_world.page
-    page.once("dialog", lambda dialog: dialog.accept())
     await button(page, "Mahnung ausgeben").click()
+    await confirm_in_app(page, "Mahnung ausgeben")
     await expect(page.get_by_text("Ausgestellt", exact=True).first).to_be_visible()
 
 
@@ -140,9 +140,9 @@ async def readable_issued_amounts(browser_world):
 @then("the issue time is displayed in German date and minute format")
 @browser_step
 async def readable_issue_time(browser_world):
-    row = browser_world.page.get_by_role("row").filter(has=browser_world.page.get_by_role("cell", name="Ausgestellt am", exact=True))
-    await expect(row.get_by_role("cell").nth(1)).to_have_text(re.compile(r"^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2} Uhr$"))
-    value = await row.get_by_role("cell").nth(1).inner_text()
+    row = browser_world.page.get_by_role("row").filter(has=browser_world.page.get_by_role("rowheader", name="Ausgestellt am", exact=True))
+    await expect(row.get_by_role("cell")).to_have_text(re.compile(r"^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2} Uhr$"))
+    value = await row.get_by_role("cell").inner_text()
     await expect(browser_world.page.get_by_text(f"Ausgestellt am: {value}", exact=True)).to_be_visible()
 
 
@@ -244,8 +244,8 @@ async def scoped_amount(browser_world):
 @when('the manager confirms "Entwurf verwerfen"')
 @browser_step
 async def discard(browser_world):
-    browser_world.page.once("dialog", lambda dialog: dialog.accept())
     await button(browser_world.page, "Entwurf verwerfen").click()
+    await confirm_in_app(browser_world.page, "Entwurf verwerfen")
     await browser_world.page.wait_for_url("**/mahnungen")
 
 

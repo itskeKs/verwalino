@@ -630,6 +630,7 @@ FAMILIES = {
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
         "/wirtschaftsplaene/:planId": "plan",
     },
+    "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
     "settlement": {"/abrechnungen/:runId": "draft"},
     "weg": {"/weg-abrechnungen/:runId": "original"},
@@ -644,7 +645,7 @@ EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
     "/klaerungsfaelle/:caseId": "P3",
-    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
+    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3",
 }
 
 
@@ -697,7 +698,7 @@ OPENERS = {
     "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
     "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
     "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
-    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
     "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
@@ -755,8 +756,8 @@ OTHER_CONTROLS = {
     "/altquellen": ["Liste neu laden"],
     "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
     # "Abrechnungskreis zuordnen" shows for every account without a scope, which earlier scenarios of a run leave behind.
-    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
-    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren"],
+    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen", "Aufteilen", "Ignorieren", "Vorschlag übernehmen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
     "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
     "/berechtigungen": ["Status und Bestand neu laden"],
@@ -791,7 +792,7 @@ OTHER_CONTROLS = {
     "/kosten/:entryId": ["Ansehen"],
     "/mahnquarantaene": ["Quarantäne neu laden"],
     "/mahnungen": ["Details"],
-    "/mahnungen/:dunningId": ["Erneut laden"],
+    "/mahnungen/:dunningId": ["Erneut laden", "Entwurf verwerfen", "Mahnung ausgeben"],
     "/mandate": ["Öffnen"],
     "/mandate/:mandateId": ["Öffnen", "Unterlagen neu laden"],
     "/mandatsquarantaene": ["Quarantäne neu laden"],
@@ -898,6 +899,8 @@ async def opened_checks(page, pattern, checks):
             "Abmelden", "Navigation umschalten",
         }:
             continue
+        elif pattern == "/bankkonten/:id/umsaetze" and name.startswith("Umsatz prüfen: "):
+            continue  # The bank review scenario opens the transaction and its split dialog.
         elif pattern == "/objekte/:propertyId" and name.startswith("Eigentümer zuweisen, Einheit "):
             continue
         elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
@@ -955,7 +958,13 @@ async def route_checks(browser_world, family, names):
         "/signup": ("meta", {"deployment_mode": "hosted"}),
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
-    if family == "master data":
+    if family == "payments":
+        paths = {path: key for path, key in FAMILIES["work"].items() if key in {"account", "payment"}}
+        paths.update(dict.fromkeys(("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten")))
+    elif family == "reminders":
+        data["notice"] = data["notice_url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+        paths = {"/mahnungen": None, **FAMILIES[family]}
+    elif family == "master data":
         paths = {path: key for path, key in FAMILIES["work"].items()
                  if path.startswith(("/mandate/", "/personen/", "/objekte/"))}
         paths.update(dict.fromkeys(("/mandate", "/personen", "/objekte", "/kautionen", "/teilungserklaerung/import")))
@@ -1026,6 +1035,8 @@ async def route_checks(browser_world, family, names):
             if pattern == unit:
                 await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
+            if family in {"payments", "reminders"}:
+                await capture(page, "p2-" + pattern.strip("/").replace("/", "-").replace(":", ""))
             route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern
             failures.extend(f"{pattern}: {item}" for item in await opened_checks(page, route, checks))
         finally:
