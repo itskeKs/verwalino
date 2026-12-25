@@ -6,8 +6,10 @@ const sources = import.meta.glob<string>(["../**/*.tsx", "!../**/*.test.tsx"],
 
 // Below 900 px `ui/table.css` stacks a row and prints the heading as the label of each cell. A style or
 // a text utility class on the cell itself changes the value but not the generated label, so the two
-// differ in size or alignment. Formatting belongs on an element inside the cell.
-const cellClasses = new Set(["numeric"]);
+// differ in size or alignment. Formatting belongs on an element inside the cell. `account-cell` is the one exception
+// besides `numeric`: from 1024 px it trims the side padding of the account list (`pages/BankAccountsPage.css`), where
+// the rows are not stacked and print no label.
+const cellClasses = new Set(["numeric", "account-cell"]);
 
 function offences(file: string, source: string) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -51,6 +53,8 @@ it.each([
   ['<DataTable><tbody><tr><td style={{ fontSize: "14px" }}>x</td></tr></tbody></DataTable>', 1],
   ['<DataTable><tbody>{rows.map(r => <tr><th style={{ width: 4 }}>x</th></tr>)}</tbody></DataTable>', 1],
   ['<DataTable><tbody><tr><td className="numeric text-xs">x</td></tr></tbody></DataTable>', 1],
+  ['<DataTable><tbody><tr><td className="account-cell numeric">x</td></tr></tbody></DataTable>', 0],
+  ['<DataTable><tbody><tr><td className="account-cell text-xs">x</td></tr></tbody></DataTable>', 1],
   ['<DataTable><tbody><tr><td className={cls}>x</td></tr></tbody></DataTable>', 1],
   ['<DataTable><tbody><tr><td {...rest}>x</td></tr></tbody></DataTable>', 1],
   ['<DataTable><tbody><tr><td className="numeric"><span style={{ fontSize: 14 }}>x</span></td></tr></tbody></DataTable>', 0],

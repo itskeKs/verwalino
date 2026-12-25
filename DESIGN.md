@@ -776,9 +776,11 @@ preview) sits in `.cell-name`: from 1024 px a name is at most 10 rem (150 px)
 wide, as everywhere, and breaks inside a word only when the word alone is wider. The account list
 holds four such columns beside a badge, an IBAN and the actions, which no longer fit the card at
 1024 px (925 px) with 150 px each: from 1024 px its label column holds a word of 139 px („Mietkautionskonto“,
-17 characters), property, scope and bank a word of 120 px, and its cells take 8 px beside their text
-(`.bank-account-list` and `.account-cell` in `BankAccountsPage.css`). A row with a long word in all four columns is then
-892 px wide at 1024 px and 1077 px at 1280 px; a longer word wraps inside its column. The design walk keeps
+17 characters), property a word of 112 px, bank 101 px and scope 97 px, its cells take 6 px beside their text and its
+buttons keep their labels on one line (`.bank-account-list` and `.account-cell` in `BankAccountsPage.css`). A row with a
+long word in all four columns is then 909 px wide at 1024 px and 1095 px at 1280 px; a longer word wraps inside its column.
+The payment list (two name columns, 112 px), the reminder list (one, 90 px) and the list of transactions (two, 105 px) shrink
+the cap the same way in their own page CSS. The design walk keeps
 „Hausgeldkonto“ and „Mietkautionskonto“ whole beside such rows. Detail tables, key/value
 lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
 reminder pages and the bank review head do too, and so does the SEPA panel, whose grids
