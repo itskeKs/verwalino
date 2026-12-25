@@ -743,7 +743,7 @@ without a selected scope.
 For WEG units the statement for the current finalized plan supplies monthly Hausgeld
 advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
 statement’s `balance` for the period. Positive balances are amounts owed by the unit,
-and negative balances carry “(Guthaben)” as on the unit account page. Scoped reads require the
+and negative balances read “Guthaben 500,00 €” (the word carries the sign, as for the result of a statement). Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
@@ -938,11 +938,13 @@ of 44 px, including the compact status and property filters at desktop widths
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
-widths, each label aligns with the first line of its value. The „Objekt“ link keeps a
-44 px target (a `::after` area) without making its row taller than the others.
+widths, each label aligns with the first line of its value. The rows are 12 px apart. The „Objekt“ link keeps a
+44 px target (a `::after` area) without making its row taller than the others: the area reaches into the gap
+between the rows and never into a neighbouring row, so a click on „Mieter“ or „Einheit“ opens nothing.
 The result row of a statement and of its preview is labelled by its direction,
 „Nachzahlung“, „Guthaben“ or „Saldo“, and shows the amount without a sign
-(„Guthaben 144,60 €“). A lease reads
+(„Guthaben 144,60 €“). The „Ergebnis“ column of the list reads the same way in one cell, right-aligned and on one line
+(„Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, „—“ without a result). A lease reads
 „ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
 use „—“. The selected billing dates can cover only part of the lease.
 „Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
@@ -2771,6 +2773,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | What | Contract | Implemented by |
 |---|---|---|
 | Money | `1.234,56 €`: `.` thousands, `,` decimals, always two, sign first (`-1.234,56 €`), no float arithmetic | Shared `formatMoney(cents)` in `lib/format.ts`, fed by `centsFromDecimal()` for API decimal strings; used by every money call site |
+| Result of a statement, a balance with a direction | The direction is a word and the amount has no sign: „Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, never „-144,60 €“ next to „Guthaben“. In a table cell word and amount share one line, right-aligned; in the key/value row of a statement the word is the label | `directedMoney` and `formatDirectedMoney` in `lib/format.ts`; `settlementResult` in `lib/settlementContext.ts` for the statement detail, its preview and the „Ergebnis“ column of the list; the Hausgeld Saldo of the work overview names only „Guthaben“ |
 | Date | `TT.MM.JJJJ`, e.g. `05.03.2026`, from the ISO API value | Shared `formatDate(iso)` in `lib/format.ts` |
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
@@ -2829,15 +2832,18 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
   saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
 - **Quantities (one parser, other decimals):** a consumption, a base area and a share of the statement are read by the
-  same parser with their own allowed digits (`parseGermanQuantity`: up to six decimals and eighteen integer digits, no sign,
-  no padding). `1.234,5` and `1234,5` are `1234.5`, `1,5` and `1.5` are `1.5`, `1234.5000` is sent as `1234.5000`. A thousands
+  same parser with their own allowed digits (`parseGermanQuantity`: eighteen integer digits, no sign, no padding). The decimals
+  follow what the server takes: a heating slice (`Grundmenge`, `Heizverbrauch`) is exact to six decimals (`HeatingSliceIn`),
+  but the „Verbrauchsanteil“ (any decimal from 0.50 to 0.70, `HeatingConfigIn`) and the „Verbrauch (…)“ of a unit (`Decimal(...)`,
+  no check) have no limit of decimals, so a stored `0.6666666666` loads, shows as `0,6666666666` and is sent back unchanged
+  (`ANY_DECIMALS`). `1.234,5` and `1234,5` are `1234.5`, `1,5` and `1.5` are `1.5`, `1234.5000` is sent as `1234.5000`. A thousands
   dot without the decimal comma is ambiguous and refused (`1.234`, `12.345`, `1.000`), as are `1,234.50`, a minus, more than six
-  decimals and any other text. The field keeps the text as typed (no `.` to `,` rewriting while typing) and shows
-  „Verbrauch (Wohnung 1): Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen
-  eingeben.“ beside the field (`aria-invalid`, `role="alert"`, the label of the field in front). „Grundmenge“ and „Heizverbrauch“
+  decimals of a slice and any other text. A field that holds only spaces is nothing entered, for the field and for the actions alike. The field keeps the text as typed (no `.` to `,` rewriting while typing) and shows
+  „Grundmenge …: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen
+  eingeben.“ (without „und höchstens sechs Nachkommastellen“ where the server has no limit) beside the field (`aria-invalid`, `role="alert"`, the label of the field in front). „Grundmenge“ and „Heizverbrauch“
   of the internal heating cost table and „Verbrauchsanteil“ keep „Berechnen“, „Vorschau“ and „Finalisieren“ disabled
   while a text is invalid, with the explanation line „Interne Heizkosten: gültige Angaben …“; the „Verbrauch (…)“ of a
-  unit refuses on the click, in the action refusal above the buttons. A stored quantity opens in German (`quantityInputValue`:
+  unit shows its refusal at the field and again above the buttons when one of them is clicked. A stored quantity opens in German (`quantityInputValue`:
   `75,50`, `1.234,5000`; a whole quantity without a thousands dot, `1000`, because the parser refuses `1.000`) and is sent back
   unchanged.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
