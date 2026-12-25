@@ -332,6 +332,18 @@ async def failed_load(browser_world, names):
             await page.unroute(pattern, fail)
 
 
+@then(parsers.parse('the property list with the long name passes the design checks "{names}"'))
+@browser_step
+async def property_list(browser_world, names):
+    """The property of the cost is a link in the list of properties, which holds the name in one cell like every other long name."""
+    page = browser_world.page
+    await browser_world.visit("/objekte")
+    # Every scenario of the session adds a property with this name (its own suffix), so the list holds several.
+    await expect(page.locator(".app-main td a", has_text=LONG_PROPERTY).first).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    assert not (issues := await audit(page, names)), (page.url, issues)
+
+
 @then("the end of a long file name stays in one piece at every width")
 @browser_step
 async def file_name_end(browser_world):
@@ -343,6 +355,9 @@ async def file_name_end(browser_world):
         await browser_world.visit(path)
         await expect(page.locator(".app-main " + selector).first).to_be_visible()
         await page.wait_for_load_state("networkidle")
+        # A heading hyphenates (`hyphens: auto`), but a hyphen the browser adds to a file name is no part of the name („Hausverwaltun-g_2026“).
+        modes = await page.locator(".app-main " + selector + " .file-name").evaluate_all("nodes => nodes.map(node => getComputedStyle(node).hyphens)")
+        assert modes and set(modes) == {"manual"}, (path, modes)
         for width in (*range(320, 481, 8), *range(1024, 1151, 18)):
             await page.set_viewport_size({"width": width, "height": 900})
             lines = await page.evaluate(END_LINES, [".app-main " + selector, end])

@@ -240,21 +240,35 @@ AUDIT = r"""names => {
     },
     lastrule() {
       // The rows of a list have a rule between neighbours, none after the last row: it would float above the edge of the card.
+      // A row with a rule above and below counts too; only a row that is boxed on every side (a tile) is not a ruled row.
       for (const list of all('ul, ol')) {
         const last = [...list.children].filter(visible).at(-1);
         if (!last) continue;
         const s = style(last);
-        if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderTopWidth) && !parseFloat(s.borderLeftWidth))
+        if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderLeftWidth))
           fail(last, 'rule after the last row', s.borderBottomWidth);
       }
     },
     cardinset() {
-      // The cards of one page that hold a section (they start with a heading) have one inset, whatever they hold. A tile of
-      // figures (the counts of a batch) has no heading and is smaller on purpose.
+      // The cards of one page that hold a section (they start with a heading, or with a header row that holds it) have one inset,
+      // whatever they hold. A tile of figures (the counts of a batch) has no heading and is smaller on purpose.
       const insets = new Map();
-      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3)')))
+      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3), :scope > .header-row > :is(h2, h3)')))
         insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
       if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
+    },
+    linkline() {
+      // A link in a sentence keeps its 44 px target with a hit area (`::after`, as in ui/table.css), not with a box taller than its
+      // lines: that box would push the line, and the visible text with it, further from its neighbours than their gap.
+      // A paragraph that holds nothing but the link (the back link, which is a target of its own) is no sentence.
+      for (const link of all('p a[href]:not(.btn)').filter(a => a.closest('p').innerText.trim() !== a.innerText.trim())) {
+        const s = style(link.closest('p')), line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.5;
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        const lines = new Set([...range.getClientRects()].map(box => Math.round(box.top / 4))).size || 1;
+        const tall = [...link.getClientRects()].find(box => box.height > lines * line + 1);
+        if (tall) fail(link, 'box taller than its lines ' + link.innerText.slice(0, 24), tall.height);
+      }
     },
     captions() {
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {

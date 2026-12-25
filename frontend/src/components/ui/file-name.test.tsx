@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { splitFileName } from "../../lib/fileName";
 import { FileName } from "./file-name";
+import styles from "./file-name.css?raw";
 
 afterEach(cleanup);
 
@@ -23,4 +24,10 @@ it("renders the whole name, with the end that may not break in its own box", () 
   const { container } = render(<p><FileName name="Beleg-20262027X.PDF" /></p>);
   expect(container).toHaveTextContent("Beleg-20262027X.PDF");
   expect(container.querySelector(".file-name-tail")).toHaveTextContent("27X.PDF");
+});
+
+it("is never hyphenated by the browser, also inside a heading, which hyphenates its words", () => {
+  const { container } = render(<h1><FileName name="Hausverwaltung_2026.pdf" /></h1>);
+  expect(container.querySelector("h1 > .file-name")).toHaveTextContent("Hausverwaltung_2026.pdf");
+  expect(styles).toMatch(/\.file-name\s*\{[^}]*hyphens:\s*manual/);
 });
