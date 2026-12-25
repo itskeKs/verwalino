@@ -97,7 +97,7 @@ it("shows the complete selected tenant option below the selector without changin
   expect(within(tenantSelect.closest("label")!.parentElement!).getByText(option.textContent!, { selector: "p" })).toBeVisible();
 });
 
-const openItems: OpenItemsContext = { sessionKey: "org:user:CLERK", leaseId: "lease", tenantId: "tenant", periodStart: "2026-04-01", periodEnd: "2026-04-30", scopeId: "scope", periodBalance: "100,00 €", focus: "draft" };
+const openItems: OpenItemsContext = { sessionKey: "org:user:CLERK", leaseId: "lease", tenantId: "tenant", periodStart: "2026-04-01", periodEnd: "2026-04-30", scopeId: "scope", periodBalance: "Offen 100,00 €", focus: "draft" };
 
 async function renderOpenItemsDraft(source: OpenItemsContext = openItems, tenantId = "tenant", scopeId: string | null = "scope") {
   const created = { ...notice, accounting_scope_id: scopeId, organization_id: "org", tenant_profile_id: tenantId, issue_date: "2026-04-15", due_date: "2026-04-30" };
@@ -411,7 +411,7 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
-  const row = (await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement;
+  const row = (await screen.findByText("Zeitraumsaldo: Offen 100,00 €")).closest(".card")! as HTMLElement;
   expect(row).toHaveTextContent("Einheit 1");
   const prepare = within(row).getByRole("link", { name: "Mahnentwurf vorbereiten" });
   fireEvent.click(prepare);
@@ -423,10 +423,10 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   expect(nativeSelect(screen.getByLabelText("Mietvertrag *"))).toHaveValue("lease");
   expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01");
   expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-04-30");
-  expect(screen.getByText(/Zeitraumsaldo.*100,00 €/)).toBeVisible();
+  expect(screen.getByText(/Zeitraumsaldo: Offen 100,00 €/)).toBeVisible();
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
-  const restored = async () => within((await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement).getByRole("link", { name: "Mahnentwurf vorbereiten" });
+  const restored = async () => within((await screen.findByText("Zeitraumsaldo: Offen 100,00 €")).closest(".card")! as HTMLElement).getByRole("link", { name: "Mahnentwurf vorbereiten" });
   const returnLink = await restored();
   await waitFor(() => expect(returnLink).toHaveFocus());
   expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01");

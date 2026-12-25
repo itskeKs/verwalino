@@ -46,7 +46,7 @@ def open_account(browser_world, width, tmp_path):
 def november_account(browser_world, tmp_path):
     async def run():
         page = browser_world.page
-        await browser_world.row('Saldo', '1.900,00 €')
+        await browser_world.row('Saldo', 'Offen 1.900,00 €')
         await browser_world.row('davon fällig', 'Rückstand 100,00 €')
         await browser_world.row('noch nicht fällig', '1.800,00 €')
         await rent_row(page, 'April 2026', 'Kaltmiete', '100,00 €', 'fällig')
@@ -80,7 +80,7 @@ def change_cutoff(browser_world):
 @then('the account keeps 1900 euros balance with 1000 euros due and 900 euros not yet due')
 def on_due_date(browser_world):
     async def run():
-        await browser_world.row('Saldo', '1.900,00 €')
+        await browser_world.row('Saldo', 'Offen 1.900,00 €')
         await browser_world.row('davon fällig', 'Rückstand 1.000,00 €')
         await browser_world.row('noch nicht fällig', '900,00 €')
         page = browser_world.page

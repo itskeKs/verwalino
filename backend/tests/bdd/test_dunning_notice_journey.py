@@ -461,7 +461,7 @@ async def review_april(browser_world, width):
 
 async def april_item(browser, *, returned=False):
     page = browser.page
-    await expect(page.get_by_text("Zeitraumsaldo: 100,00 €", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Zeitraumsaldo: Offen 100,00 €", exact=True)).to_be_visible()
     await expect(page.get_by_role("heading", name=re.compile("Anna Beispiel.*Musterhaus.*Wohnung 1"))).to_be_visible()
     await expect_date(field(page, "Zeitraum von *"), "2026-04-01")
     await expect_date(field(page, "Zeitraum bis *"), "2026-04-30")

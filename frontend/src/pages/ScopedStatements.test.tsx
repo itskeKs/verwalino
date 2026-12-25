@@ -125,7 +125,7 @@ it("names a credit of the open items by the word and the unsigned amount, in the
   await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
-  const card = (await screen.findByText("Zeitraumsaldo: 755,40 €")).closest(".card") as HTMLElement;
+  const card = (await screen.findByText("Zeitraumsaldo: Offen 755,40 €")).closest(".card") as HTMLElement;
   expect(card).toHaveTextContent("Guthaben 144,60 €");
   expect(card).not.toHaveTextContent("-144,60");
   vi.mocked(endpoints.allLeaseOpenItems).mockResolvedValue([{ lease_agreement_id: "lease", items: [

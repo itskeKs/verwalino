@@ -405,7 +405,7 @@ export function MietkontoPage() {
                   <strong>Saldo</strong>
                 </span></th>
                 <td>
-                  <span className="amount font-semibold">{formatBalance(centsFromDecimal(result.balance))}</span>
+                  <span className="amount font-semibold">{formatBalance(centsFromDecimal(result.balance), "Offen")}</span>
                 </td>
               </tr>
               {"due_balance" in result && <>

@@ -202,7 +202,7 @@ async def shortcut(browser_world):
     await browser_world.scope()
     await button(page, "Offene Posten laden").click()
     # 12 x 850,00 € owed, 100,00 € paid into the first scope's account and 900,00 € into the second one's.
-    await expect(page.get_by_text("Zeitraumsaldo: 9.200,00 €", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Zeitraumsaldo: Offen 9.200,00 €", exact=True)).to_be_visible()
     await page.get_by_role("link", name="Mahnentwurf vorbereiten", exact=True).click()
     await expect(page.get_by_role("heading", name="Neue Mahnung anlegen", exact=True)).to_be_visible()
 

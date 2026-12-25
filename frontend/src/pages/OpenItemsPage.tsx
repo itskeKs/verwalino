@@ -194,7 +194,7 @@ export function OpenItemsPage() {
 
   function rowContext(row: LeaseOpenItems, focus: OpenItemsContext["focus"]): OpenItemsContext {
     return { sessionKey, leaseId: row.lease.id, tenantId: row.lease.tenant_profile_id,
-      periodStart, periodEnd, scopeId, periodBalance: formatBalance(row.totalOpen), focus };
+      periodStart, periodEnd, scopeId, periodBalance: formatBalance(row.totalOpen, "Offen"), focus };
   }
 
   function rememberReturn(event: MouseEvent<HTMLAnchorElement>, context: OpenItemsContext) {
@@ -267,7 +267,7 @@ export function OpenItemsPage() {
               </span>
             </h2>
             <span className="amount font-semibold">
-              Zeitraumsaldo: {formatBalance(r.totalOpen)}
+              Zeitraumsaldo: {formatBalance(r.totalOpen, "Offen")}
             </span>
           </div>
 

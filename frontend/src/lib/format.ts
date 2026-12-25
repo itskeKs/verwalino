@@ -59,9 +59,11 @@ export function formatMoney(cents: bigint | number): string {
 
 /**
  * A balance or an open amount that has a direction: a credit reads as the word and the unsigned amount, `Guthaben 144,60 €`,
- * never `-144,60 €` (owner decision on #1401). `owedWord` names an amount that is owed (`Rückstand`, `Nachzahlung`); without
- * it that amount stays plain. Zero is plain. A neutral figure (a running balance, a booking whose sign is its direction,
- * a column summing both directions) keeps `formatMoney` and its sign.
+ * never `-144,60 €` (owner decision on #1401). `owedWord` is the word that is true of an amount that is owed: `Rückstand` for
+ * what is due and unpaid, `Offen` for a balance that also holds what is not yet due, `Nachzahlung` for a settlement. A figure
+ * whose label already names that direction (a column „Offen“, the row „noch nicht fällig“) gives no word and stays plain.
+ * Zero is plain. A neutral figure (a running balance, a booking whose sign is its direction, a column summing both
+ * directions) keeps `formatMoney` and its sign.
  */
 export function formatBalance(cents: bigint | number, owedWord?: string): string {
   const value = typeof cents === "bigint" ? cents : BigInt(Math.trunc(cents));
