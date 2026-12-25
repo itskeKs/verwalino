@@ -48,7 +48,7 @@ it.each([{ tasks: [] }, { tasks: [task] }])("hides pagination and retry on an un
   await queue.findByText(`${tasks.length} ${tasks.length === 1 ? "Vorgang" : "Vorgänge"}`);
   expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
   expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
-  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Erneut laden" })).toBeNull();
   expect(queue.getByRole("link", { name: "Alle Aufgaben" })).toHaveAttribute("href", "/aufgaben");
 });
 it("offers only available task pages, keeps the clicked button during loading and permits retry or going back after failure", async () => {
@@ -68,7 +68,7 @@ it("offers only available task pages, keeps the clicked button during loading an
   const next = await queue.findByRole("button", { name: "Weitere Aufgaben" });
   expect(next).toHaveClass("btn");
   expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
-  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Erneut laden" })).toBeNull();
   expect(screen.getByRole("button", { name: /^Erledigen/ })).toHaveClass("btn");
   fireEvent.click(next);
   expect(queue.getByRole("button", { name: "Weitere Aufgaben" })).toBe(next);
@@ -89,13 +89,13 @@ it("offers only available task pages, keeps the clicked button during loading an
   expect(error).toHaveTextContent("Aufgaben konnten nicht geladen werden.");
   expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
   expect(queue.getByRole("button", { name: "Vorherige Aufgaben" })).toBeEnabled();
-  const retry = within(error).getByRole("button", { name: "Aufgaben erneut laden" });
+  const retry = within(error).getByRole("button", { name: "Erneut laden" });
   expect(retry).toHaveClass("btn");
   retry.focus();
   fireEvent.click(retry);
   expect(queue.getByRole("heading", { name: "Fällig" })).toHaveFocus();
   await queue.findByRole("button", { name: "Akte öffnen: Letzte Aufgabe" });
-  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Erneut laden" })).toBeNull();
   fireEvent.click(queue.getByRole("button", { name: "Vorherige Aufgaben" }));
   await queue.findByRole("button", { name: "Akte öffnen: Morgen erledigen" });
   expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
@@ -139,7 +139,7 @@ it("retains authorized legacy unscoped financial overview", async () => {
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   show(); await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), undefined));
   // Tasks and the unscoped deadline monitor both loaded and nothing is due: the page says so, and counts zero.
-  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
   expect(screen.getByRole("link", { name: /^Fristen überfällig 0/ })).toBeVisible();
   expect(screen.queryByText("Finanzielle Fristen sind derzeit nicht verfügbar.")).toBeNull();
 });
@@ -172,10 +172,10 @@ it.each([
     expect(await screen.findByRole("button", row)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
     await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledTimes(3));
-    expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+    expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
   } else {
-    expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+    expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
     expect(screen.queryByRole("button", row)).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(message);
   }
@@ -197,15 +197,15 @@ it.each([false, true])("keeps the completion refusal when a fresh list selects a
   fireEvent.click(nextRow);
   expect(screen.getByRole("alert")).toHaveTextContent("Bereits erledigt");
   fireEvent.click(screen.getByRole("button", { name: `Erledigen: ${replacement.title}` }));
-  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 it("places the compact empty message and task link in the same pagination container", async () => {
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   show();
-  const message = await screen.findByText("Keine fälligen Vorgänge.");
+  const message = await screen.findByText("Keine fälligen Vorgänge vorhanden.");
   const link = screen.getByRole("link", { name: "Alle Aufgaben" });
-  expect(message).toHaveClass("today-empty-message");
+  expect(message).toHaveClass("empty-hint");
   expect(link.parentElement).toHaveClass("today-pagination");
   expect(message.parentElement).toBe(link.parentElement);
 });
@@ -419,9 +419,9 @@ it("keeps matches from completed pages if a later page fails and retries the sam
   fireEvent.change(search, { target: { value: "schlüssel" } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Seite offline");
   expect(screen.getByRole("button", { name: "Akte öffnen: Schlüssel abholen" })).toBeVisible();
-  expect(screen.queryByText("Keine passenden Vorgänge.")).toBeNull();
+  expect(screen.queryByText("Keine passenden Vorgänge vorhanden.")).toBeNull();
   fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Aufgaben erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByRole("button", { name: "Akte öffnen: Schlüssel prüfen" })).toBeVisible();
   expect(search).toHaveValue("schlüssel");
 });
@@ -442,9 +442,9 @@ it("says that deadlines are loading, not unavailable, while the monitor request 
   show();
   expect(await screen.findByText("Fristen werden geladen…")).toBeVisible();
   expect(screen.queryByText("Finanzielle Fristen sind derzeit nicht verfügbar.")).toBeNull();
-  expect(screen.queryByText("Keine fälligen Vorgänge.")).toBeNull();
+  expect(screen.queryByText("Keine fälligen Vorgänge vorhanden.")).toBeNull();
   await act(async () => resolve([]));
-  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
 });
 
 it("opens a deadline as a record whose only next step is the deadline monitor", async () => {
@@ -506,7 +506,7 @@ it("reports a statement without Hausgeld rows instead of a zero, and retries a f
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
   const failed = within(screen.getByRole("region", { name: "Vorgangsakte" }));
   expect(await failed.findByRole("alert")).toHaveTextContent("Hausgeld nicht verfügbar");
-  fireEvent.click(failed.getByRole("button", { name: "Hausgeld erneut laden" }));
+  fireEvent.click(failed.getByRole("button", { name: "Erneut laden" }));
   expect(await failed.findByRole("table", { name: /Hausgeld/ })).toBeVisible();
   expect(failed.queryByRole("alert")).toBeNull();
 });
@@ -524,7 +524,7 @@ it("returns a phone to the queue when the opened record is completed", async () 
   const queue = await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" });
   expect(screen.queryByRole("region", { name: "Vorgangsakte" })).toBeNull();
   expect(within(queue).queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull();
-  expect(await within(queue).findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(await within(queue).findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
 });
 
 function deferred<T>() {
@@ -607,7 +607,7 @@ it("counts nothing while the task page loads, so deadlines alone are not read as
   show();
   const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
   await queue.findByRole("button", { name: /Akte öffnen: Betriebskostenabrechnung/ });
-  expect(queue.getByText("Aufgaben werden geladen…")).toBeVisible();
+  expect(queue.getByText("Wird geladen …")).toBeVisible();
   expect(queue.queryByText(/\d+ Vorg/)).toBeNull();
   expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig$/);
   await act(async () => request.resolve({ items: [task], next_offset: null }));
@@ -685,7 +685,7 @@ it("does not count tasks as complete when a later search page failed", async () 
 it("offers no selection instruction for an empty list and says why a failed request has no record", async () => {
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   show();
-  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeVisible();
   expect(dossierOf().getByText("Kein Vorgang zum Anzeigen.")).toBeVisible();
   expect(screen.queryByText(/Wählen Sie einen Vorgang/)).toBeNull();
   cleanup();
@@ -761,7 +761,7 @@ it("searches the displayed lease date instead of the API's ISO label", async () 
   fireEvent.change(search, { target: { value: "01.01.2025" } });
   expect(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ })).toBeVisible();
   fireEvent.change(search, { target: { value: "2025-01-01" } });
-  expect(await screen.findByText("Keine passenden Vorgänge.")).toBeVisible();
+  expect(await screen.findByText("Keine passenden Vorgänge vorhanden.")).toBeVisible();
 });
 
 it("explains why a scoped mixed property needs its matching WEG scope", async () => {

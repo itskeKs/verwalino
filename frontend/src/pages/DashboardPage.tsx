@@ -1,3 +1,4 @@
+import { Notice } from "../components/ui/notice";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../api/client";
 import { formatDate } from "../lib/format";
@@ -192,16 +193,16 @@ function DashboardContent() {
           </details>
           {needsScope && <p>Finanzielle Fristen: Abrechnungskreis auswählen</p>}
           {error && !loading && (
-            <div className="today-error" role="alert">
+            <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0">
               <p>Fristen konnten nicht geladen werden. {error}</p>
               <button type="button" className="btn" onClick={retryDeadlines}>Fristen erneut laden</button>
-            </div>
+            </div></Notice>
           )}
         </>
       }
       notices={
         <>
-          {masterError && <p className="today-error" role="alert">Stammdaten konnten nicht vollständig geladen werden. {masterError}</p>}
+          {masterError && <Notice tone="error">Stammdaten konnten nicht vollständig geladen werden. {masterError}</Notice>}
           {session?.role === "READ_ONLY" && (
             <p className="today-muted">
               Hinweis: Sie sind als „{ROLE_LABELS.READ_ONLY}“ angemeldet und können Daten nur ansehen.
@@ -213,8 +214,8 @@ function DashboardContent() {
       <div className="today-supplement">
         <OrganizationQuotaCard />
         <DashboardKpis properties={properties} requiresScope={scopeRequired} sessionKey={`${session?.organization_id}:${session?.user_id}:${session?.role}`} />
-        <Card>
-          <CardHeader><CardTitle>Schnellzugriff</CardTitle></CardHeader>
+        <Card className="grid gap-4 [&>*]:!my-0">
+          <CardHeader className="pb-0 [&>*]:!my-0"><CardTitle>Schnellzugriff</CardTitle></CardHeader>
           <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {QUICK_ACTIONS.map(a => (
               <Link key={a.to} to={a.to} className="today-quick-action">

@@ -1,3 +1,4 @@
+import { ListState } from "../components/ui/list-state";
 import { Link } from "react-router-dom";
 import { Badge, type BadgeTone } from "../components/ui/badge";
 import { useMeldungen } from "../components/meldungen/useMeldungen";
@@ -19,22 +20,17 @@ const stageLabel = (stage: string | null) => stage !== null && Object.prototype.
 export function MeldungenPage() {
   const { items, failed, reload } = useMeldungen();
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-3xl grid gap-6 [&>*]:!my-0">
       <div className="page-heading">
         <h1>Meldungen</h1>
       </div>
-      {failed && (
-        <p className="error-text mb-3" role="alert">
-          Die Meldungen konnten nicht geladen werden. <button type="button" className="btn btn--small" onClick={reload}>Erneut laden</button>
-        </p>
-      )}
-      {items === null && !failed && <p role="status">Meldungen werden geladen…</p>}
-      {items?.length === 0 && <p className="empty-hint">Keine Meldungen vorhanden.</p>}
+      <ListState flush loading={!items && !failed} error={failed ? "Die Meldungen konnten nicht geladen werden." : null}
+        retry={reload} empty={items?.length === 0 ? "Keine Meldungen vorhanden." : null} />
       {items && items.length > 0 && (
-        <ul aria-label="Meldungen" className="grid gap-3 list-none p-0 m-0">
+        <ul aria-label="Meldungen" className="grid gap-4 list-none p-0 [&>*]:!my-0">
           {items.map((item) => (
             <li key={`${item.kind}:${item.id}`}>
-              <Link to={item.target} className="card meldung-row">
+              <Link to={item.target} className="card meldung-row !gap-2">
                 <span className="flex flex-wrap items-start justify-between gap-2">
                   <span className="font-semibold break-words min-w-0">{item.title}</span>
                   <Badge tone={TONES[item.state]}>{item.state_label}</Badge>

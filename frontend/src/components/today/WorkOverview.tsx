@@ -1,3 +1,5 @@
+import { ListState } from "../ui/list-state";
+import { Notice } from "../ui/notice";
 import { Select } from "../ui/select";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
@@ -110,7 +112,7 @@ function HausgeldScopeGate({ scopeId, propertyId, unitId, children }: {
   if (!scopeId) return children;
   if (!scope) return <p className="today-muted" role="status">Hausgeld wird geladen…</p>;
   if (scope === "failed") return (
-    <p className="today-error" role="alert">Hausgeld derzeit nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht geprüft werden. Laden Sie die Seite erneut.</p>
+    <Notice tone="error">Hausgeld derzeit nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht geprüft werden. Laden Sie die Seite erneut.</Notice>
   );
   const included = scope.id === scopeId && scope.property_id === propertyId && scope.scope_type === "WEG"
     && (scope.whole_property === true || scope.units?.some(unit => unit.unit_id === unitId));
@@ -202,7 +204,7 @@ export function WorkOverview({
     }))),
     ...matchingDeadlines.map((deadline, index) => ({
       id: JSON.stringify(["deadline", deadline.kind, deadline.property_id, deadline.reference, deadline.due_date, index]),
-      title: DEADLINE_LABELS[deadline.kind] ?? deadline.kind,
+      title: DEADLINE_LABELS[deadline.kind] ?? "Sonstige Frist",
       propertyName: deadline.property_id ? names.get(deadline.property_id) ?? deadline.reference : null,
       propertyId: deadline.property_id,
       dueDate: deadline.due_date,
@@ -238,7 +240,7 @@ export function WorkOverview({
   const showPrevious = offset > 0 || (waiting && pagingDirection === "previous");
   const showNext = next != null || (waiting && pagingDirection === "next");
   const emptyMessage = filtered.length === 0 && noRows
-    ? (paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge.")
+    ? (paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge vorhanden." : "Keine fälligen Vorgänge vorhanden.")
     : null;
   const compactEmpty = emptyMessage !== null && taskFilter && !paged;
   const dateLabel = new Intl.DateTimeFormat("de-DE", {
@@ -297,11 +299,11 @@ export function WorkOverview({
   const RecordHeading = showingDossier ? "h2" : "h3";
 
   return (
-    <div className="today" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
+    <div className="today grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
       {!showingDossier && <>
         <div className="today-context">
           {organizationName && <span className="today-org">{organizationName}</span>}
-          <label className="select-caption-row today-property">
+          <label className="select-caption-stack today-property">
             Objekt
             <Select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
               setPropertyId(event.target.value);
@@ -314,7 +316,7 @@ export function WorkOverview({
           <span className="today-muted">Aufgaben bis {formatDate(dueUntil)}</span>
         </div>
         <div className="today-heading">
-          <div>
+          <div className="grid gap-2 [&>*]:!my-0">
             <time className="today-muted today-long-date" dateTime={today}>{dateLabel}</time>
             <h1>Arbeitsübersicht</h1>
             <p className="today-muted today-subtitle">Fällige Aufgaben und finanzielle Fristen</p>
@@ -324,10 +326,10 @@ export function WorkOverview({
         {notices}
         <div className="today-financial">{financialContext}</div>
       </>}
-      {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
+      {actionError && <Notice tone="error">Aufgabe konnte nicht erledigt werden. {actionError}</Notice>}
       <div className="today-workspace">
         {!showingDossier && (
-          <section className="today-queue" aria-label="Fällige Aufgaben und Fristen">
+          <section className="today-queue grid content-start gap-2 [&>*]:!my-0" aria-label="Fällige Aufgaben und Fristen">
             <header className="today-list-heading">
               <h2 className="shrink-0 whitespace-nowrap" tabIndex={-1} ref={queueHeading}>Fällig</h2>
               {!waiting && (filtered.length > 0 || noRows) && (
@@ -352,16 +354,11 @@ export function WorkOverview({
                 }} />
               </label>
             </div>
-            {waiting && <p className="today-list-message" role="status">Aufgaben werden geladen…</p>}
-            {visibleTaskError && (
-              <div className="today-error" role="alert">
-                <p>Aufgaben konnten nicht geladen werden. {visibleTaskError}</p>
-                <button className="btn" type="button" disabled={pending} onClick={() => {
-                  queueHeading.current?.focus();
-                  setRevision(n => n + 1);
-                }}>Aufgaben erneut laden</button>
-              </div>
-            )}
+            <ListState flush loading={waiting} error={visibleTaskError && "Aufgaben konnten nicht geladen werden. " + visibleTaskError}
+              empty={null} retry={pending ? undefined : () => {
+                queueHeading.current?.focus();
+                setRevision(n => n + 1);
+              }} />
             {filtered.length > 0 && <>
               <div className="today-columns" aria-hidden="true">
                 <span>Frist</span><span>Objekt</span><span>Vorgang</span><span>Zuständig</span><span>Akte</span>
@@ -370,9 +367,9 @@ export function WorkOverview({
                 const group = filtered.filter(row => row.overdue === overdue);
                 if (group.length === 0) return null;
                 return (
-                  <div key={String(overdue)}>
+                  <div className="grid gap-2 [&>*]:!my-0" key={String(overdue)}>
                     <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}{deadlineNote}</span></>}</h3>
-                    <ul>
+                    <ul className="grid gap-2 [&>*]:!my-0">
                       {group.map(row => (
                         <li className="today-record" key={row.id}>
                           <button
@@ -403,14 +400,14 @@ export function WorkOverview({
                 );
               })}
             </>}
-            {emptyMessage !== null && !compactEmpty && <p className="today-list-message" role="status">{emptyMessage}</p>}
+            {emptyMessage !== null && !compactEmpty && <ListState flush loading={false} error={null} empty={emptyMessage} />}
             {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
               ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
               : <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>)}
             {filter !== "deadline" && (
               <div className="actions today-pagination">
                 {query && partial && <p>Weitere Aufgaben können durchsucht werden.</p>}
-                {compactEmpty && <p className="today-empty-message" role="status">{emptyMessage}</p>}
+                {compactEmpty && <ListState flush loading={false} error={null} empty={emptyMessage} />}
                 {showPrevious && <button className="btn" type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE * batchSize), "previous")} disabled={pending || waiting}>Vorherige Aufgaben</button>}
                 {showNext && (
                   <button className="btn" type="button" onClick={() => { if (next != null) changePage(next, "next"); }} disabled={pending || waiting}>{query ? "Weitere Aufgaben durchsuchen" : "Weitere Aufgaben"}</button>
@@ -421,7 +418,7 @@ export function WorkOverview({
           </section>
         )}
         {(!mobile || showingDossier) && (
-          <section className="today-dossier" aria-label="Vorgangsakte">
+          <section className="today-dossier grid content-start gap-4 [&>*]:!my-0" aria-label="Vorgangsakte">
             {showingDossier && (
               <button type="button" className="today-back" onClick={closeDossier} disabled={pending}>
                 <ArrowLeft size={18} aria-hidden="true" /> Zurück zur Arbeitsübersicht
@@ -430,7 +427,7 @@ export function WorkOverview({
             <DossierHeading tabIndex={-1} ref={dossierHeading}>Vorgangsakte</DossierHeading>
             {selected ? (
               <>
-                <header className="today-dossier-heading">
+                <header className="today-dossier-heading grid gap-2 [&>*]:!my-0">
                   <RecordHeading>{selectedProperty ? (
                     <Link to={`/objekte/${selectedProperty.id}`} className="today-property-link">{selected.propertyName ?? selectedProperty.name}</Link>
                   ) : selected.propertyName ?? selected.title}</RecordHeading>
@@ -453,10 +450,10 @@ export function WorkOverview({
                     {hausgeldContext === "loading" ? (
                       <p className="today-muted" role="status">Hausgeld wird geladen…</p>
                     ) : hausgeldContext === "failed" ? (
-                      <div className="today-error" role="alert">
+                      <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0">
                         <p>Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.</p>
                         <button type="button" className="btn" onClick={onRetryHausgeldContext}>Hausgeld erneut laden</button>
-                      </div>
+                      </div></Notice>
                     ) : canReadHausgeld ? (
                       <HausgeldSummary key={JSON.stringify([selectedProperty.id, unitId, scopeId, today])}
                         unitId={unitId} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />

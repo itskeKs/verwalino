@@ -37,7 +37,7 @@ async function configure() {
   await screen.findByLabelText("Bankkonto Objektbank *");
   chooseOption(screen.getByLabelText("Kontenrahmen *"), "SKR04");
   fireEvent.change(screen.getByLabelText("Wirtschaftsjahresbeginn *"), { target: { value: "2026-01-01" } });
-  for (const [label, value] of [["Beraternummer *", "00123"], ["Mandantennummer *", "00456"], ["Sachkontenlänge *", "4"], ["Bankkonto Objektbank *", "1234"], ["Zahlungstyp KALTMIETE *", "5678"], ["Kategorie Wasser (WASSER) Konto *", "2345"], ["Kategorie Wasser (WASSER) Gegenkonto *", "6789"]]) {
+  for (const [label, value] of [["Beraternummer *", "00123"], ["Mandantennummer *", "00456"], ["Sachkontenlänge *", "4"], ["Bankkonto Objektbank *", "1234"], ["Zahlungstyp Kaltmiete *", "5678"], ["Kategorie Wasser Konto *", "2345"], ["Kategorie Wasser Gegenkonto *", "6789"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
   await user.click(screen.getByRole("checkbox"));
@@ -73,8 +73,8 @@ describe("DATEV export", () => {
     render(<DatevExport properties={properties} />); await ready();
     chooseOption(screen.getByLabelText("Kontenrahmen *"), "SKR03");
     expect(screen.getByLabelText("Bankkonto Objektbank *")).toHaveValue("");
-    expect(screen.getByLabelText("Zahlungstyp KALTMIETE *")).toHaveValue("");
-    expect(screen.getByLabelText("Kategorie Wasser (WASSER) Konto *")).toHaveValue("");
+    expect(screen.getByLabelText("Zahlungstyp Kaltmiete *")).toHaveValue("");
+    expect(screen.getByLabelText("Kategorie Wasser Konto *")).toHaveValue("");
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.queryByRole("table")).toBeNull();
   });
@@ -86,7 +86,7 @@ describe("DATEV export", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("button", { name: "DATEV-Datei herunterladen" })).toBeNull();
   });
-  it.each(["Beraternummer *", "Mandantennummer *", "Sachkontenlänge *", "Wirtschaftsjahresbeginn *", "Bankkonto Objektbank *", "Zahlungstyp KALTMIETE *", "Kategorie Wasser (WASSER) Konto *", "Kategorie Wasser (WASSER) Gegenkonto *"])("invalidates preview after %s changes", async label => {
+  it.each(["Beraternummer *", "Mandantennummer *", "Sachkontenlänge *", "Wirtschaftsjahresbeginn *", "Bankkonto Objektbank *", "Zahlungstyp Kaltmiete *", "Kategorie Wasser Konto *", "Kategorie Wasser Gegenkonto *"])("invalidates preview after %s changes", async label => {
     render(<DatevExport properties={properties} />); await ready();
     fireEvent.change(screen.getByLabelText(label), { target: { value: label.includes("beginn") ? "2025-01-01" : "5" } });
     expect(screen.queryByRole("table")).toBeNull();

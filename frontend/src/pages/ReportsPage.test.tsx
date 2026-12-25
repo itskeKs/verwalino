@@ -51,13 +51,13 @@ async function choose() {
 async function load() { const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" }); return user; }
 
 describe("Objekt-Jahresübersicht", () => {
-  it("keeps the property label and field in a wrapping baseline row", async () => {
+  it("keeps the property label and field in a caption stack", async () => {
     render(<ReportsPage />);
     await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
     const field = screen.getByRole("combobox", { name: "Objekt *" }) as HTMLButtonElement;
     const row = field.closest(".ui-select")?.parentElement;
-    expect(row).toHaveClass("select-caption-row");
-    expect(screen.getByLabelText("Jahr *").parentElement).toHaveClass("select-caption-row");
+    expect(row).toHaveClass("select-caption-stack");
+    expect(screen.getByLabelText("Jahr *").parentElement).toHaveClass("select-caption-stack");
     expect(field.labels?.[0].parentElement).toBe(row);
   });
   it("names reserve payouts as pass-through and retains the server totals", async () => {
@@ -144,14 +144,14 @@ describe("Objekt-Jahresübersicht", () => {
     render(<ReportsPage />); const user = await load();
     expect(await screen.findByRole("alert")).toHaveTextContent("Zuordnung nicht erreichbar");
     expect(screen.getByRole("table", { name: "Einnahmen" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Anlage V erneut laden" }));
+    await user.click(screen.getByRole("button", { name: "Erneut laden" }));
     expect(await screen.findByRole("link", { name: "Anlage V als CSV herunterladen" })).toBeVisible();
   });
   it("clears a pending Anlage V response and its download when the year changes", async () => {
     const pending = deferred<AnlageVSummary>();
     vi.mocked(endpoints.getAnlageVSummary).mockReturnValueOnce(pending.promise);
     render(<ReportsPage />); await load();
-    expect(await screen.findByRole("status")).toHaveTextContent("Anlage V wird geladen");
+    expect(await screen.findByRole("status")).toHaveTextContent("Wird geladen");
     fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
     await act(async () => pending.resolve(anlageV));
     expect(screen.queryByRole("region", { name: "Anlage V" })).toBeNull();
@@ -207,7 +207,7 @@ describe("Objekt-Jahresübersicht", () => {
     expect(screen.getByText(report.footnote)).toBeVisible();
     expect(endpoints.getPropertyYearReport).toHaveBeenCalledWith({ property_id: "p1", year: 2026 });
   });
-  it("names tenant backpayments and keeps unknown historical payment types identifiable", async () => {
+  it("names tenant backpayments and labels unknown historical payment types without codes", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
       income: [{ payment_type: "NACHZAHLUNG", amount: "10.00" },
         { payment_type: "ALT_ERSTATTUNG", amount: "-2.00" }],
@@ -215,7 +215,7 @@ describe("Objekt-Jahresübersicht", () => {
     render(<ReportsPage />); await load();
     const income = screen.getByRole("table", { name: "Einnahmen" });
     expect(within(income).getByText("Nachzahlung (Mieter)")).toBeVisible();
-    expect(within(income).getByText("Unbekannter Zahlungstyp (ALT_ERSTATTUNG)")).toBeVisible();
+    expect(within(income).getByText("Unbekannter Zahlungstyp")).toBeVisible();
   });
   it("preserves large amounts, signed cents and server totals without client arithmetic", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report, income: [{ payment_type: "KAUTION", amount: "123456789012345678901234.91" }], expenses: [], income_total: "123456789012345678901234.91", expense_total: "0.01", balance: "-0.09" });

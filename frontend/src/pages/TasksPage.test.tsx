@@ -6,12 +6,14 @@ import { Link, MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { TasksPage } from "./TasksPage";
 import type { Task } from "../api/types";
 
 const task: Task = { id: "task-1", organization_id: "org", created_by: "user", assigned_user_id: "user", property_id: null, unit_id: null, lease_agreement_id: null, title: "Heizung prüfen", note: "<b>Nur Text</b>", due_date: "2026-10-22", completed: false, created_at: "2026-10-21", updated_at: "2026-10-21", property_name: null, unit_number: null, lease_label: null, assigned_user_name: "Anna" };
 function show(role = "CLERK", path = "/aufgaben") {
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><TasksPage /></MemoryRouter></AuthCtx.Provider>);
+  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><ConfirmProvider><TasksPage /></ConfirmProvider></MemoryRouter></AuthCtx.Provider>);
 }
 beforeEach(() => {
   vi.spyOn(endpoints, "listTasks").mockResolvedValue({ items: [task], next_offset: null });
@@ -70,9 +72,9 @@ it("renders notes as plaintext, completes, reopens and confirms deletion", async
   fireEvent.click(await screen.findByRole("button", { name: "Wiederöffnen" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false }));
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
-  const dialog = screen.getByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).toHaveTextContent(task.title);
   expect(endpoints.deleteTask).not.toHaveBeenCalled();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Aufgabe löschen" }));
+  await confirmInApp("Aufgabe löschen");
   await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledWith(task.id));
 });
 it("does not post on a context create link and refuses an unobserved parent", async () => {
@@ -111,7 +113,7 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
 it.each([{ items: [] }, { items: [task] }])("does not render paging controls on an unpaged task list ($items.length rows)", async ({ items }) => {
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items, next_offset: null });
   show();
-  await screen.findByText(items.length ? task.title : "Keine Aufgaben gefunden.");
+  await screen.findByText(items.length ? task.title : "Keine Aufgaben vorhanden.");
   expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
 });
@@ -173,7 +175,7 @@ it("offers a way back when completing the final task on a later page", async () 
   fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
   await screen.findByText(last.title);
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
-  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible();
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible();
   expect(screen.queryByText(last.title)).toBeNull();
   expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
@@ -207,13 +209,13 @@ it("replaces private rows immediately when link context changes and ignores an o
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name: "Haus" }, { id: "other", name: "Neues Haus" }] as never);
   let finish!: (task: Task) => void;
   vi.mocked(endpoints.updateTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/aufgaben?property_id=p"]}><Link to="/aufgaben?property_id=other">Kontext wechseln</Link><TasksPage /></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/aufgaben?property_id=p"]}><Link to="/aufgaben?property_id=other">Kontext wechseln</Link><ConfirmProvider><TasksPage /></ConfirmProvider></MemoryRouter></AuthCtx.Provider>);
   await screen.findByText(task.title); fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   fireEvent.click(screen.getByRole("link", { name: "Kontext wechseln" }));
   expect(screen.queryByText(task.title)).toBeNull();
   await act(async () => finish({ ...task, completed: true }));
-  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
 });
 it("keeps pending forms open for Escape and close, and retains contents after network failure", async () => {
   let fail!: (error: Error) => void;

@@ -4,7 +4,7 @@
 .today-context {
   display: flex;
   align-items: center;
-  gap: 12px 20px;
+  gap: 8px;
   min-height: 48px;
   border-bottom: 1px solid hsl(var(--ui-border));
   color: hsl(var(--muted-foreground));
@@ -17,11 +17,9 @@
 .today-heading {
   display: grid;
   grid-template-columns: minmax(0, .85fr) minmax(0, 1fr);
-  gap: 12px 24px;
+  gap: 8px;
   align-items: end;
-  margin-block: 12px;
 }
-.today-heading h1 { margin-block: 1px; }
 .today-totals {
   display: grid;
   gap: 8px;
@@ -32,7 +30,7 @@
 /* The link fills its tile, so hover and focus mark the whole cell whatever its neighbours hold. */
 .today-totals > div, .today-totals dd { display: grid; }
 .today-totals a { display: grid; align-content: start; padding: 6px 12px; color: hsl(var(--muted-foreground)); }
-.today-totals a:hover { background: hsl(var(--accent)); }
+.today-totals a:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); }
 .today-totals strong { font-size: 1.65rem; line-height: 1.1; color: hsl(var(--primary)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .today-totals small { font-size: 14px; }
 
@@ -41,32 +39,31 @@
   color: hsl(var(--muted-foreground));
   align-items: start;
   flex-wrap: wrap;
-  gap: 5px 14px;
-  margin-block: 4px 10px;
+  gap: 8px;
 }
 .today-scope { width: min(100%, 560px); }
 .today-scope summary { color: hsl(var(--primary)); cursor: pointer; align-content: center; }
-.today-scope > div { padding-block-start: 4px; width: 100%; }
+.today-scope > div { padding-block-start: 8px; width: 100%; }
 .today-scope fieldset { grid-template-columns: minmax(0, 1fr); }
 
 .today-workspace {
   display: grid;
   grid-template-columns: minmax(0, 2.55fr) minmax(305px, 1fr);
   align-items: start;
-  gap: clamp(16px, 2.25vw, 32px);
+  gap: 24px;
   min-height: 320px;
 }
 .today-queue { min-width: 0; border-top: 2px solid hsl(var(--foreground)); }
-.today-list-heading { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding-block: 5px; }
+.today-list-heading { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; padding-block: 5px; }
 .today-list-heading h2 { margin: 0; font-size: 1.5rem; font-weight: 600; }
-.today-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
+.today-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .today-filters { display: flex; gap: 8px; min-width: 0; }
 .today-filter {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid hsl(var(--ui-input));
 }
-.today-filter[aria-pressed="true"], .today-filter:hover { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.today-filter[aria-pressed="true"], .today-filter:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); color: hsl(var(--primary)); }
 .today-filter[aria-pressed="true"] { border-color: hsl(var(--primary)); z-index: 1; }
 .today-search { position: relative; flex: 1; min-width: min(100%, 200px); }
 .today-search svg { position: absolute; inset: 50% auto auto 12px; transform: translateY(-50%); pointer-events: none; }
@@ -75,7 +72,7 @@
   display: grid;
   grid-template-columns: var(--work-row-grid);
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .today-columns {
   min-height: 43px;
@@ -92,7 +89,6 @@
   font-weight: 600;
 }
 .today-group span { color: hsl(var(--muted-foreground)); font-weight: 400; }
-.today-queue li + li { margin-block-start: 8px; }
 .today-record { position: relative; }
 /* Let free-form record values wrap independently of the full-row action. */
 .today-row { position: absolute; inset: 0; width: 100%; }
@@ -103,9 +99,9 @@
   min-height: 53px;
   text-align: left;
   border-bottom: 1px solid hsl(var(--ui-border));
-  padding: 4px 5px 4px 12px;
+  padding: 4px 12px;
 }
-.today-row[aria-current="true"] + .today-record-fields, .today-row:hover + .today-record-fields { background: hsl(var(--accent)); }
+.today-row[aria-current="true"] + .today-record-fields, .today-row:is(:hover, :focus-visible, :active) + .today-record-fields { background: hsl(var(--accent)); }
 .today-row[aria-current="true"] + .today-record-fields { box-shadow: inset 3px 0 hsl(var(--primary)); }
 .today-record-fields small { display: block; color: hsl(var(--muted-foreground)); font-size: 14px; }
 .today-row-assignee { color: hsl(var(--muted-foreground)); }
@@ -114,11 +110,9 @@
 .today-row[aria-current="true"] + .today-record-fields .today-row-arrow { color: white; background: hsl(var(--primary)); }
 .today-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 9px; }
 .today-pagination p { flex-basis: 100%; color: hsl(var(--muted-foreground)); }
-.today-pagination p.today-empty-message { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.today-pagination p.empty-hint { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .today-pagination > .link { display: inline-flex; align-items: center; min-height: 44px; }
 .today-list-message { padding: 12px; color: hsl(var(--muted-foreground)); }
-.today-error { overflow-wrap: anywhere; padding: 8px 12px; margin-block: 5px; border: 1px solid hsl(var(--ui-border)); color: hsl(var(--destructive)); }
-.today-error .btn { margin-block-start: 4px; }
 
 .today-dossier {
   min-width: 0;
@@ -127,7 +121,7 @@
   background: hsl(var(--muted));
 }
 .app-page .today-dossier > h1, .today-dossier > :is(h1, h2) {
-  margin: 0 0 7px;
+
   padding-bottom: 8px;
   border-bottom: 1px solid hsl(var(--ui-border));
   color: hsl(var(--primary));
@@ -138,8 +132,8 @@
 }
 .today-property-link:hover { text-decoration: underline; }
 .today-dossier-heading :is(h2, h3) { margin: 0; font-size: 1.45rem; line-height: 1.15; font-weight: 600; }
-.today-dossier-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-block: 10px; }
-.today-dossier-fields > div { min-width: 0; }
+.today-dossier-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.today-dossier-fields > div { display: grid; gap: 8px; min-width: 0; }
 .today-dossier-fields dt { color: hsl(var(--muted-foreground)); }
 .today-dossier-note { flex-basis: 100%; }
 .today-dossier-note dd { white-space: pre-wrap; }
@@ -151,16 +145,6 @@
   font-weight: 600;
 }
 
-.today-amounts { max-width: 100%; overflow-x: auto; }
-.today-amounts table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.today-amounts caption { text-align: left; font-weight: 600; margin-bottom: 4px; }
-.today-amounts caption small { display: block; font-size: 14px; color: hsl(var(--muted-foreground)); font-weight: 400; }
-.today-amounts td, .today-amounts th { border-top: 1px solid hsl(var(--ui-border)); padding: 3px 4px; white-space: nowrap; text-align: right; }
-.today-amounts th { font-weight: 400; }
-.today-amounts th:first-child { padding-left: 0; text-align: left; }
-.today-amounts :is(th, td):last-child { padding-right: 0; }
-.today-amounts tfoot :is(th, td) { font-weight: 600; }
-.today-amounts tfoot th { white-space: normal; }
 
 .today-action {
   position: sticky;
@@ -170,7 +154,7 @@
   gap: 8px 16px;
   justify-content: space-between;
   align-items: center;
-  margin-top: 12px;
+
   padding-block: 9px;
   border-top: 1px solid hsl(var(--primary));
   background: hsl(var(--background));
@@ -180,24 +164,23 @@
 .today-action strong { color: hsl(var(--primary)); }
 .today-action .btn { flex: 0 0 auto; }
 
-.today-supplement { display: grid; gap: 15px; margin-top: 24px; padding-bottom: 30px; }
+.today-supplement { display: grid; gap: 24px; padding-bottom: 30px; }
 .today-quick-action { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid hsl(var(--ui-border)); min-height: 44px; }
 .today-quick-action span { flex: 1; }
 .today-quick-action svg { flex: none; color: hsl(var(--primary)); }
-.today-quick-action:hover { background: hsl(var(--accent)); }
+.today-quick-action:is(:hover, :focus-visible, :active) { background: hsl(var(--accent)); }
 
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
 [data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 8px; padding-block: 4px; }
 [data-layout="mobile"] .today-org { flex-basis: 100%; }
 [data-layout="mobile"] .today-property { flex-basis: 100%; }
 [data-layout="mobile"] .today-long-date, [data-layout="mobile"] .today-subtitle { display: none; }
-[data-layout="mobile"] .today-heading { grid-template-columns: minmax(0, 1fr); margin-block: 10px; gap: 9px; }
+[data-layout="mobile"] .today-heading { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 [data-layout="mobile"] .today-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 [data-layout="mobile"] .today-totals > div:nth-child(odd) { border-inline-start: 0; }
 [data-layout="mobile"] .today-totals > div:nth-child(n + 3) { border-top: 1px solid hsl(var(--ui-border)); }
 [data-layout="mobile"] .today-totals a { padding-inline: 8px; }
 [data-layout="mobile"] .today-totals strong { font-size: 1.35rem; }
-[data-layout="mobile"] .today-financial { margin-block: 3px 8px; }
 [data-layout="mobile"] .today-workspace { display: block; min-height: 0; }
 .today[data-layout="mobile"][data-dossier="true"] { display: flex; flex-direction: column; min-height: calc(100dvh - 62px); }
 .today[data-layout="mobile"][data-dossier="true"] .today-workspace { flex: 1; }
@@ -207,13 +190,12 @@
 [data-layout="mobile"] .today-group { padding-inline: 8px; }
 [data-layout="mobile"] .today-record-fields {
   grid-template-columns: minmax(0, 1fr) 44px;
-  gap: 1px 5px;
+  gap: 8px;
   min-height: 96px;
-  padding: 6px 0 6px 8px;
+  padding: 6px 8px;
 }
 [data-layout="mobile"] .today-record-fields > :not(:last-child) { grid-column: 1; }
 [data-layout="mobile"] .today-row-arrow { grid-column: 2; grid-row: 1 / span 4; }
 [data-layout="mobile"] .today-row-assignee > span { display: inline; }
-[data-layout="mobile"] .today-dossier { margin-top: 10px; }
 [data-layout="mobile"] .today-action { flex-wrap: wrap; justify-content: flex-start; }
 [data-layout="mobile"] .today-action .btn { width: 100%; }
