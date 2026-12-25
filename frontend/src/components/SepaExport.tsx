@@ -29,12 +29,12 @@ export function SepaExport({ bankAccounts, properties }: { bankAccounts: BankAcc
   const [scopeValid, setScopeValid] = useState(true);
   const bank = bankAccounts.find(item => item.id === bankId);
   const onValidity = useCallback((valid: boolean) => setScopeValid(valid), []);
-  return <section aria-label="SEPA-Lastschrift" className="grid gap-4 [&>*]:!my-0">
+  return <section aria-label="SEPA-Lastschrift" className="grid grid-cols-[minmax(0,1fr)] gap-4 [overflow-wrap:anywhere] [&>*]:!my-0">
     <h2>SEPA-CORE-Lastschrift · Monatsmiete</h2>
     <p>Nur eine pain.008.001.08-Datei zum manuellen Upload: Die App übermittelt niemals an die Bank. Prüfung und Freigabe erfolgen außerhalb der App; die Bankannahme wird nicht zugesichert.</p>
     <p>Der Download erstellt keine Zahlung, bucht nichts und markiert keinen Einzug als ausgeführt. Wiederholte Monatsdownloads ändern weder Sequenz noch letztes Einzugsdatum.</p>
     <p>Vollständiger Export des ganzen Bankobjekts mit allen im Monat überlappenden Mietverhältnissen. Fehlende oder veraltete Mandate blockieren den gesamten Export; niemand wird stillschweigend ausgelassen. Vollständiger Lesezugriff auf Bank und Mieterkontakte sowie Exportberechtigung sind erforderlich und werden serverseitig geprüft.</p>
-    <div className="select-caption-stack"><label htmlFor="sepa-bank">SEPA-Bankkonto *</label><Select id="sepa-bank" value={bankId} onChange={event => { setBankId(event.target.value); setScopeId(null); setScopeValid(true); }}><option value="">Bitte ausdrücklich wählen</option>{bankAccounts.map(item => <option key={item.id} value={item.id}>{item.label} · {properties.find(property => property.id === item.property_id)?.name ?? item.property_name ?? "Objekt nicht verfügbar"}</option>)}</Select></div>
+    <div className="select-caption-stack"><label htmlFor="sepa-bank">SEPA-Bankkonto *</label><Select className="w-full min-w-0" id="sepa-bank" value={bankId} onChange={event => { setBankId(event.target.value); setScopeId(null); setScopeValid(true); }}><option value="">Bitte ausdrücklich wählen</option>{bankAccounts.map(item => <option key={item.id} value={item.id}>{item.label} · {properties.find(property => property.id === item.property_id)?.name ?? item.property_name ?? "Objekt nicht verfügbar"}</option>)}</Select></div>
     {bank && <>
       <AccountingScopeSelector key={bank.id} propertyId={bank.property_id} capability="export" explainNone value={scopeId} onChange={setScopeId} onValidityChange={onValidity} />
       <SepaWorkspace key={`${auth?.session?.organization_id}:${auth?.session?.user_id}:${auth?.session?.role}:${bank.id}:${bank.property_id}:${scopeId ?? ""}:${scopeValid}`} bankId={bank.id} propertyId={bank.property_id} scopeId={scopeId} scopeValid={scopeValid} canWrite={canWrite} />
@@ -102,13 +102,13 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
       } finally { anchor.remove(); URL.revokeObjectURL(url); }
     });
   }
-  return <div className="grid gap-4 [&>*]:!my-0">
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0">
     <button type="button" className="btn" disabled={!!busy || !scopeValid} onClick={load}>{busy === "load" ? "SEPA-Konfiguration wird geladen…" : "SEPA-Konfiguration laden"}</button>
     {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Export-Abrechnungskreis wählen.</Notice>}
     {error && <Notice tone="error">{error}</Notice>}
     {account && <>
       <p>Bankkonto: {account.bank.label} · IBAN {account.bank.iban ? formatIban(account.bank.iban) : "fehlt – bestehendes Bankkonto separat bearbeiten"} · BIC {account.bank.bic || "nicht hinterlegt"}. Die Bank-IBAN wird hier nicht bearbeitet.</p>
-      <fieldset disabled={!!busy} className="grid gap-4 min-w-0 border-0 p-0 [&>*]:!my-0" key={revision} onChange={invalidate}>
+      <fieldset disabled={!!busy} className="grid grid-cols-[minmax(0,1fr)] gap-4 min-w-0 border-0 p-0 [&>*]:!my-0" key={revision} onChange={invalidate}>
         {canWrite ? <CreditorForm creditor={account.creditor} onSave={value => mutate(() => saveSepaCreditor(bankId, value))} /> : <p>Gläubiger: {account.creditor ? `${account.creditor.name} · ${account.creditor.creditor_id} · ${account.creditor.country} · ${account.creditor.town} · Bankvereinbarung ${account.creditor.bank_authorized ? "bestätigt" : "nicht bestätigt"}` : "Noch nicht konfiguriert"}. Nur Schreibberechtigte dürfen Gläubiger und Mandate konfigurieren.</p>}
         <h3>Registrierte Mandate</h3>
         <p>Eine Checkbox erzeugt kein unterschriebenes Mandat und ersetzt keine rechtliche Prüfung. Das vollständige unterschriebene Original muss beim Gläubiger aufbewahrt werden; die externe Aufbewahrungsreferenz dient nur dem Wiederauffinden. Identitätsdaten können nicht überschrieben werden: bei Änderungen widerrufen und mit neuer Referenz registrieren.</p>
@@ -120,7 +120,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
         <ExportForm key={`export:${revision}`} bankId={bankId} scopeId={scopeId} configured={!!account.creditor?.bank_authorized && !!account.bank.iban} busy={!!busy} onChange={invalidate} onPreview={request => void showPreview(request)} />
       </fieldset>
     </>}
-    {result && <section aria-label="Geprüfte SEPA-Datei" className="grid gap-4 [&>*]:!my-0">
+    {result && <section aria-label="Geprüfte SEPA-Datei" className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0">
       <h3>SEPA-Vorschau</h3><p>Gesamt: {formatMoney(centsFromDecimal(result.preview.total))}</p>
       <DataTable wide aria-label="SEPA-Vorschau"><thead><tr><th>Mieter</th><th>Mandatsreferenz</th><th>Sequenz</th><th className="numeric">Betrag (EUR)</th><th>Mietverträge</th></tr></thead><tbody>{result.preview.rows.map(row => <tr key={`${row.tenant_profile_id}:${row.mandate_id}`}><td><span className="cell-name">{row.name}</span></td><td><span className="cell-name">{row.reference}</span></td><td>{row.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"}</td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.amount))}</span></td><td>{row.lease_ids.length}</td></tr>)}</tbody></DataTable>
       <button type="button" className="btn" disabled={!!busy || !account} onClick={() => void download()}>{busy === "download" ? "SEPA-XML wird geladen…" : "SEPA-XML herunterladen"}</button>
@@ -132,7 +132,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
 function CreditorForm({ creditor, onSave }: { creditor: SepaCreditor | null; onSave: (value: SepaCreditor & { bank_authorized: true }) => void }) {
   const [value, setValue] = useState<SepaCreditor>(creditor ?? { creditor_id: "", name: "", country: "", town: "", bank_authorized: false });
   const valid = !!value.creditor_id.trim() && !!value.name.trim() && countryValid(value.country) && !!value.town.trim() && value.bank_authorized;
-  return <form noValidate className="grid gap-4 [&>*]:!my-0" onSubmit={event => { event.preventDefault(); if (valid) onSave({ ...value, bank_authorized: true }); }}>
+  return <form noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0" onSubmit={event => { event.preventDefault(); if (valid) onSave({ ...value, bank_authorized: true }); }}>
     <h3>Gläubiger und Bankvereinbarung</h3>
     {([ ["creditor_id", "Gläubiger-ID *"], ["name", "Gläubigername *"], ["country", "Gläubiger-Land (ISO) *"], ["town", "Gläubigerort *"] ] as const).map(([key, label]) => <div className="select-caption-stack" key={key}><label htmlFor={`sepa-creditor-${key}`}>{label}</label><input id={`sepa-creditor-${key}`} value={value[key]} maxLength={key === "country" ? 2 : undefined} onChange={event => setValue({ ...value, [key]: event.target.value, bank_authorized: false })} /></div>)}
     <label><input type="checkbox" checked={value.bank_authorized} onChange={event => setValue({ ...value, bank_authorized: event.target.checked })} /> Gläubigerangaben und bestehende Lastschriftvereinbarung mit der Bank sind geprüft.</label>
@@ -149,13 +149,13 @@ function MandateForm({ tenants, onSave }: { tenants: SepaAccount["tenants"]; onS
   const tenant = tenants.find(item => item.tenant_profile_id === tenantId);
   const valid = !!tenant?.iban && normalizedIban(iban) === normalizedIban(tenant.iban) && !!reference.trim() && reference.length <= 35 && validDate(signedOn) && !!sequence && countryValid(country) && !!original.trim() && confirmed
     && (sequence === "FRST" ? !lastUsed : validDate(lastUsed) && lastUsed >= signedOn);
-  return <form noValidate className="grid gap-4 [&>*]:!my-0" onSubmit={event => {
+  return <form noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0" onSubmit={event => {
     event.preventDefault(); if (!valid || !sequence) return;
     onSave({ tenant_profile_id: tenantId, reference, signed_on: signedOn, sequence_type: sequence, last_used_on: lastUsed || null, debtor_country: country, ...(bic.trim() ? { debtor_bic: bic.trim() } : {}), confirmed_iban: normalizedIban(iban), original_reference: original, mandate_confirmed: true });
   }}>
     <h3>Vorhandenes unterschriebenes Mandat registrieren</h3>
     <p>Eine bestehende Personen-IBAN ist erforderlich. Fehlende oder geänderte IBAN zuerst im Kontakt separat bearbeiten. Name und aktuelle IBAN werden serverseitig per Hash an die Zustimmung gebunden, nicht als zweite Rohdatenkopie gespeichert.</p>
-    <div className="select-caption-stack"><label htmlFor="sepa-tenant">Mieter für neues Mandat *</label><Select id="sepa-tenant" value={tenantId} onChange={event => { setTenantId(event.target.value); setIban(""); setConfirmed(false); }}><option value="">Bitte ausdrücklich wählen</option>{tenants.map(item => <option key={item.tenant_profile_id} value={item.tenant_profile_id}>{item.name}</option>)}</Select></div>
+    <div className="select-caption-stack"><label htmlFor="sepa-tenant">Mieter für neues Mandat *</label><Select className="w-full min-w-0" id="sepa-tenant" value={tenantId} onChange={event => { setTenantId(event.target.value); setIban(""); setConfirmed(false); }}><option value="">Bitte ausdrücklich wählen</option>{tenants.map(item => <option key={item.tenant_profile_id} value={item.tenant_profile_id}>{item.name}</option>)}</Select></div>
     {tenant && <p>Aktueller Kontakt: {tenant.name} · {tenant.iban ? formatIban(tenant.iban) : "Keine Personen-IBAN hinterlegt"} · {tenant.city || "Ort fehlt"}</p>}
     <div className="select-caption-stack"><label htmlFor="sepa-reference">Mandatsreferenz *</label><input id="sepa-reference" maxLength={35} value={reference} onChange={event => { setReference(event.target.value); setConfirmed(false); }} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-signed">Unterschrieben am *</label><DateField id="sepa-signed" value={signedOn} onChange={event => { setSignedOn(event.target.value); setConfirmed(false); }} /></div>
@@ -175,11 +175,11 @@ function MandateHistory({ mandate, tenantName, canWrite, onSave, onRevoke }: { m
   const [lastUsed, setLastUsed] = useState(mandate.last_used_on ?? "");
   const [confirmed, setConfirmed] = useState(false); const [revokeConfirmed, setRevokeConfirmed] = useState(false);
   const valid = confirmed && (sequence === "FRST" ? !lastUsed : validDate(lastUsed) && lastUsed >= mandate.signed_on);
-  return <section aria-label={`Mandat ${mandate.reference}`} className="grid gap-4 [&>*]:!my-0">
+  return <section aria-label={`Mandat ${mandate.reference}`} className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0">
     <p>{tenantName} · {mandate.reference} · unterschrieben {formatDate(mandate.signed_on)} · {mandate.debtor_country} · Original: {mandate.original_reference} · {mandate.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"} · letzter Einzug: {mandate.last_used_on ? formatDate(mandate.last_used_on) : "nicht erfasst"}</p>
     <p>{mandate.revoked_at ? `Widerrufen am ${formatDateTime(mandate.revoked_at)}` : mandate.source_current ? "Kontaktdaten entsprechen der registrierten Zustimmung; keine rechtliche Gültigkeitszusage." : "Kontaktdaten geändert: Mandat nicht mehr aktuell. Widerrufen und neues unterschriebenes Mandat registrieren."}</p>
     {canWrite && !mandate.revoked_at && <>
-      <form noValidate className="grid gap-4 [&>*]:!my-0" onSubmit={event => { event.preventDefault(); if (valid) onSave({ sequence_type: sequence, last_used_on: lastUsed || null }); }}>
+      <form noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0" onSubmit={event => { event.preventDefault(); if (valid) onSave({ sequence_type: sequence, last_used_on: lastUsed || null }); }}>
         <div className="select-caption-stack"><label htmlFor={`sepa-sequence-${mandate.id}`}>Sequenz {mandate.reference}</label><Select id={`sepa-sequence-${mandate.id}`} value={sequence} onChange={event => { setSequence(event.target.value as SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
         <div className="select-caption-stack"><label htmlFor={`sepa-last-${mandate.id}`}>Tatsächlicher vorheriger Einzug {mandate.reference}</label><DateField id={`sepa-last-${mandate.id}`} value={lastUsed} disabled={sequence !== "RCUR"} onChange={event => { setLastUsed(event.target.value); setConfirmed(false); }} /></div>
         <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Historie manuell anhand tatsächlich bei der Bank vorgelegter Einzüge geprüft (auch zurückgewiesen, zurückgegeben oder erstattet), nicht anhand eines Downloads.</label>
@@ -198,7 +198,7 @@ function ExportForm({ bankId, scopeId, configured, busy, onChange, onPreview }: 
   const validPeriod = /^(?:[1-9]|1[0-4])$/.test(days) && (days === "14" || shorter);
   const validTiming = validDate(noticeOn) && validDate(collection) && new Date(`${noticeOn}T00:00:00Z`).getTime() + Number(days) * 86400000 <= new Date(`${collection}T00:00:00Z`).getTime();
   const valid = configured && /^[1-9]\d{3}$/.test(year) && /^(?:[1-9]|1[0-2])$/.test(month) && !!messageId.trim() && messageId.length <= 35 && validPeriod && validTiming && noticeConfirmed && bankConfirmed;
-  return <form noValidate className="grid gap-4 [&>*]:!my-0" onChange={onChange} onSubmit={event => {
+  return <form noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4 [&>*]:!my-0" onChange={onChange} onSubmit={event => {
     event.preventDefault(); if (!valid || busy) return;
     onPreview({ bank_account_id: bankId, accounting_scope_id: scopeId, year: Number(year), month: Number(month), collection_date: collection, message_id: messageId, pre_notification_on: noticeOn, notice_period_days: Number(days), shorter_period_agreed: shorter, pre_notification_confirmed: true, bank_profile_confirmed: true });
   }}>
