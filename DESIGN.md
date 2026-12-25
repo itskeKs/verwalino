@@ -3966,7 +3966,8 @@ calculation or status change focuses its heading. A refused action preserves
 the statement and selection, focuses the alert and scrolls it into view.
 The alert and resolution section have 8 px scroll margins for the focus ring.
 „Zum Beschluss“ and „Zu den Versammlungen“ are underlined on their own lines
-with 44 px targets. A 1 rem gap separates the review and correction cards from
+with 44 px targets, each in a paragraph of its own 8 px below its sentence (a link inside a sentence keeps a hit area
+instead of a box; the `linkline` check fails a 44 px box there). A 1 rem gap separates the review and correction cards from
 the following controls and surrounds the data confirmation card and its checkbox row.
 A 401 clears the selection and prompts the user to sign in again. A denied run load clears the selection. Transport
 failures use the German fallback. A finalized statement without a resolution

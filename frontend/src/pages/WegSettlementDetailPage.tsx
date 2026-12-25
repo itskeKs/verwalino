@@ -209,7 +209,10 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
         <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
         {canWrite && <>
         {loadError && <Notice tone="error">{loadError} Bitte laden Sie die Abrechnung erneut.</Notice>}
-        {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link underline" to="/versammlungen">Zu den Versammlungen</Link></p>}
+        {choices?.length === 0 && !loadError && <div className="grid gap-2">
+          <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung.</p>
+          <p><Link className="link underline" to="/versammlungen">Zu den Versammlungen</Link></p>
+        </div>}
         <label className="select-caption-stack">Beschluss einmalig zuordnen
           <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
@@ -521,8 +524,9 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
 
       <WegSettlementContext context={context} status={wegStatus(run)} />
       {isDraft && <p className="settlement-state">{run.lines.length > 0 ? "Die gespeicherte Berechnung steht zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
-      {isFinalized && !run.resolution_date && <section className="settlement-state" aria-label="Beschlussstatus">
-        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig. {canWrite && <a className="link underline" href="#weg-resolution">Zum Beschluss</a>}</p>
+      {isFinalized && !run.resolution_date && <section className="settlement-state grid gap-2" aria-label="Beschlussstatus">
+        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
+        {canWrite && <p><a className="link underline" href="#weg-resolution">Zum Beschluss</a></p>}
       </section>}
       <p>Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.</p>
       {actionError && (
