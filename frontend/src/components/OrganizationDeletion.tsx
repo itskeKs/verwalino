@@ -82,7 +82,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
     <div className="actions"><Button type="button" variant="destructive" disabled={busy} onClick={() => void request()}>Organisation löschen</Button></div>
     {error && !preview && <Notice tone="error">{error}</Notice>}
     <Dialog open={preview !== null} onOpenChange={open => { if (!open && !busy) setPreview(null); }}>
-      <DialogContent className="max-h-[90dvh] !max-w-[calc(100vw-2rem)] overflow-y-auto transition-none sm:!max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto transition-none">
         <DialogHeader><DialogTitle>Organisation löschen</DialogTitle><DialogDescription>Prüfen Sie die Aufbewahrung und sichern Sie Ihre Daten vor der Bestätigung.</DialogDescription></DialogHeader>
         {preview && <div className="grid gap-4 [&>*]:!my-0">
           <p>{preview.notice}</p>
@@ -108,7 +108,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
             <p className="muted break-words">Bitte geben Sie „<BreakableText>{preview.organization_name}</BreakableText>“ exakt ein.</p>
           </div>
           {error && <Notice tone="error">{error}</Notice>}
-          <div className="actions"><Button type="button" variant="destructive" disabled={busy || exporting || name !== preview.organization_name} onClick={() => void confirm()}>Löschung bestätigen</Button></div>
+          <div className="actions"><Button type="button" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</Button><Button type="button" variant="destructive" disabled={busy || exporting || name !== preview.organization_name} onClick={() => void confirm()}>Löschung bestätigen</Button></div>
         </div>}
       </DialogContent>
     </Dialog>
