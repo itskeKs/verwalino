@@ -6,7 +6,7 @@
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { refusalMessage } from "../api/client";
 import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -39,11 +39,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
         setRecoveryCodesRemaining(null);
       }
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError("Anmeldung fehlgeschlagen");
-      }
+      setError(refusalMessage(err, "Anmeldung fehlgeschlagen"));
     } finally {
       setLoading(false);
     }
@@ -61,11 +57,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       setRecoveryCodesRemaining(answer.recovery_codes_remaining ?? null);
     } catch (err) {
       // A wrong code or recovery code is refused exactly like a wrong password.
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError("Anmeldung fehlgeschlagen");
-      }
+      setError(refusalMessage(err, "Anmeldung fehlgeschlagen"));
     } finally {
       setLoading(false);
     }

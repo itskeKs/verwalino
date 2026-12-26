@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, refusalMessage } from "../api/client";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 import { Button } from "../components/ui/button";
 import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
@@ -56,7 +56,7 @@ export function SignupPage() {
         const payload = failure.payload as { field?: string } | undefined;
         setAssentError({ field: payload?.field === "av_version" ? "av" : "terms", message: failure.message });
       } else {
-        setError(failure instanceof ApiError ? failure.message : "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut.");
+        setError(refusalMessage(failure, "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut."));
       }
     } finally {
       inFlight.current = false;
@@ -142,7 +142,7 @@ export function SignupConfirmPage({ onComplete = () => window.location.replace("
         sessionStorage.removeItem(CONFIRM_TOKEN_KEY);
         setToken("");
       }
-      setError(failure instanceof ApiError ? failure.message : "Bestätigung derzeit nicht verfügbar. Bitte versuchen Sie es erneut.");
+      setError(refusalMessage(failure, "Bestätigung derzeit nicht verfügbar. Bitte versuchen Sie es erneut."));
     } finally {
       inFlight.current = false;
       setBusy(false);

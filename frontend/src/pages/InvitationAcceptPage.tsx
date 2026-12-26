@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, refusalMessage } from "../api/client";
 import { PasswordRecoveryCard } from "../components/PasswordRecoveryCard";
 import { PublicAuthMessage } from "../components/PublicAuthLayout";
 import { Button } from "../components/ui/button";
@@ -43,7 +43,7 @@ export function InvitationAcceptPage() {
       if (failure instanceof ApiError && failure.status === 403) {
         sessionStorage.removeItem(TOKEN_KEY); setToken("");
       }
-      setError(failure instanceof ApiError ? failure.message : "Ihr Zugang kann derzeit nicht eingerichtet werden. Bitte versuchen Sie es erneut.");
+      setError(refusalMessage(failure, "Ihr Zugang kann derzeit nicht eingerichtet werden. Bitte versuchen Sie es erneut."));
     } finally {
       inFlight.current = false; setBusy(false);
     }

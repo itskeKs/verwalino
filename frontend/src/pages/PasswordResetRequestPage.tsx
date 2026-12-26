@@ -1,6 +1,6 @@
 import { type FormEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, refusalMessage } from "../api/client";
 import { PasswordRecoveryCard } from "../components/PasswordRecoveryCard";
 import { PublicAuthMessage } from "../components/PublicAuthLayout";
 import { Button } from "../components/ui/button";
@@ -24,7 +24,7 @@ export function PasswordResetRequestPage() {
       const answer = await api.post<{ message: string }>("/api/auth/password-reset", { email, website });
       setReceipt(answer.message);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Anfrage derzeit nicht verfügbar. Bitte versuchen Sie es erneut.");
+      setError(refusalMessage(failure, "Anfrage derzeit nicht verfügbar. Bitte versuchen Sie es erneut."));
     } finally {
       inFlight.current = false; setBusy(false);
     }

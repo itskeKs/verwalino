@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, errorMessage, uploadFormData } from "./client";
+import { ApiError, api, errorMessage, refusalMessage, uploadFormData } from "./client";
 
 function response(body: unknown, status = 200): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -35,6 +35,16 @@ describe("api client", () => {
 
   it("keeps the text of a lost reply that no request produced as it is", () => {
     expect(errorMessage(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
+  });
+
+  it("words a refused public form: the server's refusal, the unreachable hint, else the page's own fallback", async () => {
+    expect(refusalMessage(new ApiError(401, "Ungültige Zugangsdaten."), "Anmeldung fehlgeschlagen")).toBe("Ungültige Zugangsdaten.");
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await api.post("/api/auth/login", {}).catch(() => undefined);
+    expect(refusalMessage(offline, "Anmeldung fehlgeschlagen")).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(refusalMessage(new Error("render failed"), "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
+    expect(refusalMessage("boom", "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
   });
 
   it("preserves cancellation", async () => {

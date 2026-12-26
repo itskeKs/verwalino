@@ -39,6 +39,13 @@ export function errorMessage(error: unknown, serverFallback?: string): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The text of a refused form on a public page: the server's own refusal, the hint when the server could not be reached, otherwise
+ *  the page's own wording for a failure it cannot name. The browser's text of a lost request ("Failed to fetch") is never shown. */
+export function refusalMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error && networkFailures.has(error) ? SERVER_UNREACHABLE : fallback;
+}
+
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
   const items = Array.isArray(detail.missing_dependencies) ? detail.missing_dependencies : detail.entity ? [detail] : [];
   return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "—"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "—"}`).join("\n\n") || undefined;

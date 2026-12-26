@@ -94,6 +94,39 @@ describe("LoginPage", () => {
     // A wrong code is refused exactly like a wrong password, with the same message.
   });
 
+  it("says that the server cannot be reached when the password request is lost, and keeps what was typed", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch")));
+    const user = userEvent.setup();
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+    await user.type(screen.getByLabelText("E-Mail"), "alpha@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "not-the-right-password");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(alert).not.toHaveTextContent("Anmeldung fehlgeschlagen");
+    expect(screen.getByLabelText("E-Mail")).toHaveValue("alpha@example.test");
+    expect(screen.getByRole("button", { name: "Anmelden" })).toBeEnabled();
+  });
+
+  it("says that the server cannot be reached when the code request is lost", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ user_id: "u1", organization_id: "o1", role: "CLERK", second_factor_required: true,
+        second_factor_enrolment_required: false, pending_token: "pending-token" }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch")));
+    const user = userEvent.setup();
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+    await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    await user.type(await screen.findByLabelText("6-stelliger Code"), "123456");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(screen.getByLabelText("6-stelliger Code")).toHaveValue("123456");
+  });
+
   it("offers the one-time recovery code when the authenticator app is not at hand", async () => {
     vi.stubGlobal(
       "fetch",

@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, refusalMessage } from "../api/client";
 import { useSetupStatus } from "../auth/useSetupStatus";
 import { Button } from "../components/ui/button";
 import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
@@ -49,7 +49,7 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
         onClosed?.();
         navigate("/login", { replace: true });
       } else {
-        setError(failure instanceof ApiError ? failure.message : "Einrichtung fehlgeschlagen. Bitte versuchen Sie es erneut.");
+        setError(refusalMessage(failure, "Einrichtung fehlgeschlagen. Bitte versuchen Sie es erneut."));
       }
     } finally {
       setBusy(false);

@@ -463,7 +463,8 @@ are one grid with 16 px between the parts and 8 px between the heading and its d
 the caption group. A refusal or a receipt is a `Notice` (`PublicAuthMessage`: `tone="error"` is `role="alert"`, a success
 is `role="status"`), which takes the focus when it appears; a page that reports a state of its own (the ended session on
 the login) uses a `Notice` too. The footer links sit in a row 16 px under the form; the footer button of the second factor
-fills the row at 360 px. No public page draws its own message box, margin or hint.
+fills the row at 360 px. No public page draws its own message box, margin or hint. When the server cannot be reached, every public
+page shows the same refusal („Der Server ist nicht erreichbar. …“) at its form, not the page's generic failure line.
 
 ### Hosted registration
 
@@ -1945,6 +1946,12 @@ setting is a sticky notice with „Schließen“. The failed „Design speichern
 The tabs of the permission area (**Übersicht**, **Teamrechte**, **Bestand prüfen**, **Offene Prüfungen**) are links with the
 button look, 44 px high, and wrap at 360 px. The scope lists and headings, and the visual-disclosure list and its page, show the
 management word („WEG“, „Mietobjekt“, „SEV“) of `managementLabel`, never the raw scope code.
+
+A failure that reaches the screen is worded by the shared client, never by the browser: a request that got no answer (offline, server
+down) reads „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“ (`errorMessage`; the
+public pages use `refusalMessage`, which also keeps the server's own German refusal and falls back to the page's wording for any
+other failure), and a refused request reads the server's German text. „Failed to fetch“ and its siblings are never shown; a source
+scan in `lib/groupButtons.test.ts` fails when a file of the group renders a caught error's `.message`, `String(error)` or `${error}`.
 
 The „Klar“ and „Warm“ choices of the personal design stay as they are: their retirement is a later step (R). Only their
 spacing follows the scale, and the decorative previews are exempt from the `rhythm` check (`.theme-option`).

@@ -7,7 +7,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import * as endpoints from "../api/endpoints";
-import { ApiError } from "../api/client";
+import { refusalMessage } from "../api/client";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -37,7 +37,7 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
       const qrDataUrl = await QRCode.toDataURL(enrolment.otpauth_uri, { width: 220, margin: 1 });
       setPhase({ kind: "pending", secret: enrolment.secret, otpauthUri: enrolment.otpauth_uri, qrDataUrl });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Einrichtung fehlgeschlagen");
+      setError(refusalMessage(err, "Einrichtung fehlgeschlagen"));
     } finally {
       setBusy(false);
     }
@@ -52,7 +52,7 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
       const answer = await endpoints.confirmSecondFactorEnrolment(code.replace(/\s/g, ""));
       setPhase({ kind: "confirmed", recoveryCodes: answer.recovery_codes });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Bestätigung fehlgeschlagen");
+      setError(refusalMessage(err, "Bestätigung fehlgeschlagen"));
     } finally {
       setBusy(false);
     }

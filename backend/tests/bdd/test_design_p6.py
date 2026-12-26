@@ -394,7 +394,7 @@ async def public_states(browser_world, names):
         await page.unroute("**/api/auth/login")
         await page.route("**/api/auth/login", lambda route: route.abort())
         await page.get_by_role("button", name="Anmelden", exact=True).click()
-        await check("login, server unreachable", page.get_by_role("alert").filter(has_text="Anmeldung fehlgeschlagen"))
+        await check("login, server unreachable", page.get_by_role("alert").filter(has_text="Der Server ist nicht erreichbar."))
         await page.unroute("**/api/auth/login")
 
         # Password reset: two passwords that differ are refused before anything is sent.
