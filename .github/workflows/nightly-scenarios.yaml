@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       file_issues:
-        description: File scenario failures as issues
+        description: Update the collected scenario issue
         type: boolean
         default: false
 
@@ -32,7 +32,8 @@ jobs:
       group: scenario-issues-${{ github.repository }}
       cancel-in-progress: false
     timeout-minutes: 45
-    # The legs share the issue-filing concurrency group above, so they run one after the other.
+    # The legs share the issue-update concurrency group above, so they run one after the other:
+    # each rewrites the one collected issue.
     strategy:
       fail-fast: false
       matrix:
@@ -192,7 +193,7 @@ jobs:
           path: report/
           retention-days: 90
 
-      - name: File scenario failure issues
+      - name: Update the collected scenario issue
         if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.file_issues == true) }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -203,5 +204,5 @@ jobs:
               --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
               --mode "${{ matrix.mode }}"
           else
-            echo "Scenario execution did not produce scenarios.json; no failures to file."
+            echo "Scenario execution did not produce scenarios.json; the collected issue stays as it is."
           fi

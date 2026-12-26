@@ -4,7 +4,8 @@ about: A scenario, eval or install check failed — filed by a runner or by hand
 labels: bug, scenario
 ---
 
-<!-- Runners fill this in automatically. Keep the fingerprint line: it deduplicates reports. -->
+<!-- The canary runner fills this in automatically (scripts/scenario_issues.py); failing nightly scenarios
+     are listed in one collected issue and need no template. Keep the fingerprint line: it deduplicates reports. -->
 
 Fingerprint: `<feature>::<scenario>::<step>::<error kind>`
 

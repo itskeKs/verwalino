@@ -32,12 +32,12 @@ help: ## List the documented targets
 
 # ---- tests -----------------------------------------------------------------
 
-test: test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-acceptance-handoff test-installer test-backend test-frontend typecheck ## Whole suite before a merge: agent rules + scenario filing + record-finding + review-worktree + acceptance hand-off + installer contracts + backend pytest (incl. BDD) + frontend vitest + typecheck
+test: test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-acceptance-handoff test-installer test-backend test-frontend typecheck ## Whole suite before a merge: agent rules + scenario issues + record-finding + review-worktree + acceptance hand-off + installer contracts + backend pytest (incl. BDD) + frontend vitest + typecheck
 
 test-agent-rules: ## Paired agent rules, CLAUDE.md symlink and Codex hook contracts (stdlib only; no DB)
 	python3 -B scripts/test_agent_rules.py
 
-test-scenario-issues: ## Scenario failure filing contracts (stdlib only; GitHub is faked, no DB)
+test-scenario-issues: ## Collected nightly scenario issue and canary issue contracts (stdlib only; GitHub is faked, no DB)
 	python3 -B scripts/test-scenario-issues.py
 
 test-record-finding: ## Record-finding contracts (stdlib only; GitHub is faked, no DB)
