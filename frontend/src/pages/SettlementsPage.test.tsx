@@ -415,3 +415,14 @@ it("lists only leases of the selected property and resets the tenant context whe
   const context = screen.getByRole("region", { name: "Abrechnungskontext" });
   expect(context).toHaveTextContent("Gartenhof"); expect(context).toHaveTextContent("Bernd Mieter");
 });
+
+// The „Ergebnis“ column names the direction like the statement's own result row does: a word and an amount without a sign.
+it.each([["-144.60", "Guthaben 144,60 €"], ["144.60", "Nachzahlung 144,60 €"], ["0.00", "Saldo 0,00 €"], ["-0.01", "Guthaben 0,01 €"], [null, "—"]])(
+  "shows the result %s of a statement as %s", async (balance, shown) => {
+    rows = [{ ...created[0], status: "finalized", balance } as unknown as SettlementRun];
+    show();
+    const table = await screen.findByRole("table");
+    const cell = within(table).getAllByRole("cell").find(item => item.getAttribute("data-label") === "Ergebnis")!;
+    expect(cell.textContent?.replace(/\s/g, " ")).toBe(shown);
+    expect(cell).toHaveClass("numeric");
+  });

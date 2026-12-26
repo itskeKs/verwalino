@@ -357,7 +357,8 @@ let browser;
     assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function loadKpis(month, received, arrears) {
-    const ui = kpis(); assert.equal(await carrier(field(ui, 'Mietmonat')).inputValue(), String(month));
+    const ui = kpis();
+    const changingMonth = await carrier(field(ui, 'Mietmonat')).inputValue() !== String(month);
     assert.equal(await field(ui, 'Mietjahr').inputValue(), '2026');
     assert.equal(await carrier(field(ui, 'Objekt für Mietkennzahlen')).inputValue(), property.id);
     assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
@@ -370,7 +371,7 @@ let browser;
         const url = new URL(response.url());
         return isApi('GET', '/api/reports/dashboard-kpis')(response)
           && JSON.stringify([...url.searchParams].sort()) === JSON.stringify(query);
-      }), button(ui, 'Mietkennzahlen laden').click()]);
+      }), changingMonth ? choose(field(ui, 'Mietmonat'), String(month)) : button(ui, 'Mietkennzahlen laden').click()]);
       assert.equal(permit.seen, true); value = await successfulJson(response);
     } finally { kpiPermit = null; }
     const end = month === 10 ? '2026-10-31' : '2026-11-30';
@@ -400,13 +401,8 @@ let browser;
   await configureDashboard(10);
   const october = await loadKpis(10, '800.00', '50.00');
   const countBeforeMonthChange = kpiRequests.length;
-  await choose(field(kpis(), 'Mietmonat'), '11');
-  await eventually(async () => assert.equal(await kpis().getByRole('group', { name: 'Ist-Miete', exact: true }).count(), 0,
-    'Month changes must clear stale KPI cards before explicit load'));
-  assert.equal(kpiRequests.length, countBeforeMonthChange, 'Month selection alone must not issue a report');
   await loadKpis(11, '0.00', '900.00');
-  await choose(field(kpis(), 'Mietmonat'), '10');
-  await eventually(async () => assert.equal(await kpis().getByRole('group', { name: 'Ist-Miete', exact: true }).count(), 0));
+  assert.equal(kpiRequests.length, countBeforeMonthChange + 1);
   assert.deepEqual(await loadKpis(10, '800.00', '50.00'), october);
   await page.reload(); // Real document reload, select the property/scope again.
   await configureDashboard(10);

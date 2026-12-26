@@ -56,6 +56,19 @@ it("compares the two replacements with their originals and invalidates the previ
   ] });
 });
 
+// The balance of a comparison names its direction and has no sign; the costs keep their form (#1401, 2026-12-25).
+it("names the direction of the balance in the comparison instead of a minus", async () => {
+  await open();
+  vi.mocked(api.previewSettlementCorrectionGroup).mockResolvedValue({ preview_digest: "a".repeat(64), members: [
+    { run_id: "a", total_cost: "2015.40", balance: "-144.60" }, { run_id: "b", total_cost: "0.00", balance: "0.00" },
+  ] });
+  check();
+  expect(await screen.findByText("2.015,40 € / Guthaben 144,60 €")).toBeVisible();
+  expect(screen.getByText("0,00 € / 0,00 €")).toBeVisible();
+  expect(screen.getByText("49,59 € / Nachzahlung 49,59 €")).toBeVisible();
+  expect(screen.queryByText(/-144,60/)).toBeNull();
+});
+
 it("marks the refused member and summarizes a refusal without displaying its raw message", async () => {
   await open();
   vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "Betrag prüfen", undefined, undefined, { settlement_run_id: "b", cost_entry_id: "c" }));

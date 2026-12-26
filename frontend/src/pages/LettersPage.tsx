@@ -1,3 +1,7 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
+import { Notice } from "../components/ui/notice";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { formatDate, formatDateTime } from "../lib/format";
@@ -78,7 +82,7 @@ export function LettersPage() {
   }
   function openEditor(id: string | null) {
     if (!canWrite || lock.current) return;
-    setConfirming(false); setSaveError(null);
+    setResult(null); setConfirming(false); setSaveError(null);
     setEditor({ id, form: id && template ? { name: template.name, subject: template.subject, body: template.body } : emptyTemplate() });
   }
   async function saveTemplate(event: React.FormEvent) {
@@ -104,7 +108,7 @@ export function LettersPage() {
       const documents = await issueLetters({ request_id: requestId.current, property_id: propertyId, template_id: templateId, as_of: asOf });
       if (!alive.current) return;
       requestId.current = null; setConfirming(false);
-      setResult(documents.length ? `${documents.length} Briefe erstellt. Die PDFs bleiben unverändert gespeichert.` : "Keine aktuellen Mieter am gewählten Stichtag; keine Briefe erstellt.");
+      setResult(documents.length ? `${documents.length === 1 ? "Ein Brief" : documents.length + " Briefe"} erstellt. Die PDFs bleiben unverändert gespeichert.` : "Keine aktuellen Mieter am gewählten Stichtag. Es wurden keine Briefe erstellt.");
       setHistory(previous => ({ propertyId, documents: [...documents, ...previous.documents.filter(item => !documents.some(next => next.id === item.id))], loading: false, error: null }));
       setHistoryReload(value => value + 1);
     } catch (error) {
@@ -119,70 +123,70 @@ export function LettersPage() {
     }
   }
 
-  return <div>
+  return <div className="grid gap-6 [&>*]:!my-0">
     <h1>Briefe</h1>
-    <p>Vorlagen verwalten und Serienbriefe als PDF für alle am Stichtag aktuellen Mieter eines Objekts erstellen. Jede Person erhält genau einen Brief, auch bei mehreren Mietverhältnissen. Kein E-Mail-Versand.</p>
-    {loading && <p role="status">Vorlagen und Objekte werden geladen…</p>}
-    {loadError && <div role="alert"><p className="error-text">{loadError}</p><button className="btn" disabled={!!busy || loading} onClick={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}>Erneut laden</button></div>}
-    <section className="card" style={{ marginBottom: "1rem" }} aria-label="Briefauswahl">
+    {result && <Notice tone="success" sticky onClose={() => setResult(null)}>{result}</Notice>}
+    <p>Erstellen Sie für jeden Mieter am Stichtag ein PDF. Die Briefe werden nicht versendet.</p>
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefauswahl">
+      <ListState flush loading={loading} error={loadError} retry={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}
+        empty={!templates.length ? "Keine Vorlagen vorhanden." : null} />
+      {!loading && !loadError && !properties.length && <Notice tone="info">Keine Objekte vorhanden. Legen Sie unter „Objekte“ ein Objekt an.</Notice>}
       <div className="select-caption-grid form-grid">
-        <label>Objekt *<Select aria-label="Objekt *" value={propertyId} disabled={!!busy || loading || !!loadError} onChange={event => changeProperty(event.target.value)}>
-          <option value="">-- Objekt wählen --</option>{properties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <label>Objekt *<Select aria-label="Objekt *" value={propertyId} disabled={!properties.length || !!busy || loading || !!loadError} onChange={event => changeProperty(event.target.value)}>
+          <option value="">Objekt wählen</option>{properties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></label>
-        <label>Vorlage *<Select aria-label="Vorlage *" value={templateId} disabled={!!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
-          <option value="">-- Vorlage wählen --</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <label>Vorlage *<Select aria-label="Vorlage *" value={editor ? "" : templateId} disabled={!templates.length || !!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
+          <option value="">Vorlage wählen</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></label>
         <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
-      {!loading && !loadError && templates.length === 0 && <p className="mt-4">Noch keine Vorlagen vorhanden.</p>}
-      {canWrite ? <div className="actions" style={{ marginTop: "1rem" }}>
+      {canWrite ? <div className="actions">
         <button className="btn" disabled={!!busy || !!editor || loading || !!loadError} onClick={() => openEditor(null)}>Neue Vorlage</button>
         <button className="btn" disabled={!template || !!busy || !!editor || loading || !!loadError} onClick={() => openEditor(templateId)}>Vorlage bearbeiten</button>
         <button className="btn btn--primary" disabled={!ready} onClick={() => { if (ready && !lock.current) setConfirming(true); }}>Briefe erstellen</button>
       </div> : <p>Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden.</p>}
     </section>
 
-    <section className="card" style={{ marginBottom: "1rem" }} aria-label="Platzhalterhilfe">
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Platzhalterhilfe">
       <h2>Platzhalter und Klartext</h2>
       <p>Diese Platzhalter exakt einschließlich der doppelten geschweiften Klammern in Betreff oder Brieftext verwenden:</p>
-      <ul>{placeholders.map(value => <li key={value}><code>{value}</code></li>)}</ul>
+      <ul className="flex flex-wrap gap-2 [&>*]:!my-0">{placeholders.map(value => <li className="min-w-0 rounded border p-2" key={value}>{value}</li>)}</ul>
       <p>Das Datum ist der gewählte Stichtag. Kein HTML und keine Skripte: Alle Inhalte werden ausschließlich als Klartext behandelt. Andere Platzhalter werden nicht unterstützt.</p>
-      <p>Vertragsdaten beziehen sich auf den ausgewählten Mietvertrag des Empfängers. Mietbeträge gelten zum gewählten Stichtag. Bei mehreren Verträgen wird nur einer verwendet. Übergabedatum und Vereinbarungen werden über „Mietvertrag erstellen“ in der Einheit ergänzt. Vorlage; rechtliche Prüfung erforderlich.</p>
+      <p>Vertragsdaten beziehen sich auf den ausgewählten Mietvertrag des Empfängers. Mietbeträge gelten zum gewählten Stichtag. Bei mehreren Verträgen wird nur einer verwendet. Übergabedatum und Vereinbarungen werden über „Mietvertrag erstellen“ in der Einheit ergänzt. Bitte lassen Sie die Vorlage rechtlich prüfen.</p>
       <p>„vertrag.mietaufstellung“ enthält die Kaltmiete und Vorauszahlungen. Bei Heizkosten-Vorauszahlung über 0 erscheinen Betriebskosten-Vorauszahlung, Heizkosten-Vorauszahlung und Gesamtmiete als eigene Zeilen; auch „vertrag.vorauszahlung“ enthält dann diese Aufstellung. Bei Heizkosten-Vorauszahlung 0 bleibt „vertrag.vorauszahlung“ ein einzelner Betrag.</p>
       <p>Änderungen an einer gespeicherten Vorlage gelten nur für neue Briefe. Bereits erstellte PDFs bleiben unverändert.</p>
     </section>
 
-    {canWrite && editor && <section className="card" style={{ marginBottom: "1rem" }}>
+    {canWrite && editor && <section className="card grid gap-4 [&>*]:!my-0">
       <h2>{editor.id ? "Gespeicherte Vorlage bearbeiten" : "Vorlage anlegen"}</h2>
-      <form onSubmit={saveTemplate}>
+      <form className="grid gap-4 [&>*]:!my-0" onSubmit={saveTemplate}>
         <fieldset disabled={!!busy} style={{ border: 0, padding: 0 }} className="form-grid">
           <label>Vorlagenname *<input required value={editor.form.name} onChange={event => setEditor({ ...editor, form: { ...editor.form, name: event.target.value } })} /></label>
           <label>Betreff *<input required value={editor.form.subject} onChange={event => setEditor({ ...editor, form: { ...editor.form, subject: event.target.value } })} /></label>
           <label style={{ gridColumn: "1 / -1" }}>Brieftext *<textarea required rows={10} value={editor.form.body} onChange={event => setEditor({ ...editor, form: { ...editor.form, body: event.target.value } })} /></label>
         </fieldset>
-        {saveError && <p className="error-text" role="alert">{saveError}</p>}
-        <div className="actions" style={{ marginTop: "1rem" }}>
+        {saveError && <Notice tone="error">{saveError}</Notice>}
+        <div className="actions">
           <button className="btn btn--primary" disabled={!!busy || !editor.form.name.trim() || !editor.form.subject.trim() || !editor.form.body.trim()} type="submit">{busy === "save" ? "Speichert…" : "Vorlage speichern"}</button>
           <button className="btn" type="button" disabled={!!busy} onClick={() => { if (!lock.current) { setEditor(null); setSaveError(null); } }}>Abbrechen</button>
         </div>
       </form>
     </section>}
-    {template && !editor && <section className="card" style={{ marginBottom: "1rem" }} aria-label="Gespeicherte Vorlage">
-      <h2>Gespeicherte Vorlage: {template.name}</h2>
-      <p>Betreff: {template.subject}</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "inherit" }}>{template.body}</pre>
+    {template && !editor && <section className="card grid gap-4 [&>*]:!my-0" aria-label="Gespeicherte Vorlage">
+      <h2><BreakableText>{`Gespeicherte Vorlage: ${template.name}`}</BreakableText></h2>
+      <p><BreakableText>{`Betreff: ${template.subject}`}</BreakableText></p><p className="whitespace-pre-wrap"><BreakableText>{template.body}</BreakableText></p>
     </section>}
-    {issueError && <p className="error-text" role="alert">{issueError}</p>}
-    {result && <p role="status">{result}</p>}
+    {issueError && <Notice tone="error">{issueError}</Notice>}
 
-    <section className="card" aria-label="Briefhistorie">
+
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefhistorie">
       <h2>Erstellte Briefe</h2>
       {!propertyId ? <p>Bitte ein Objekt wählen, um die gespeicherten Briefe zu sehen.</p> : history.propertyId === propertyId && <>
-        {history.loading && <p role="status">Historie wird geladen…</p>}
-        {history.error && <div role="alert"><p className="error-text">{history.error}</p><button className="btn" disabled={!!busy} onClick={() => { setHistory({ propertyId, documents: [], loading: true, error: null }); setHistoryReload(value => value + 1); }}>Historie erneut laden</button></div>}
-        {!history.loading && !history.error && history.documents.length === 0 && <p>Noch keine Briefe für dieses Objekt.</p>}
-        {history.documents.length > 0 && <div style={{ overflowX: "auto" }}><table className="data-table"><thead><tr><th>Empfänger</th><th>Betreff</th><th>Stichtag</th><th>Erstellt</th><th>Dokument</th></tr></thead><tbody>
-          {history.documents.map(item => <tr key={item.id}><td>{item.recipient_name}</td><td>{item.subject}</td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
-        </tbody></table></div>}
+        <ListState flush loading={history.loading} error={history.error} empty={!history.documents.length ? "Keine Briefe vorhanden." : null}
+          retry={busy ? undefined : () => { setHistory({ propertyId, documents: [], loading: true, error: null }); setHistoryReload(value => value + 1); }} />
+        {history.documents.length > 0 && <DataTable wide><thead><tr><th>Empfänger</th><th>Betreff</th><th>Stichtag</th><th>Erstellt</th><th>Dokument</th></tr></thead><tbody>
+          {history.documents.map(item => <tr key={item.id}><td><BreakableText>{item.recipient_name}</BreakableText></td><td><BreakableText>{item.subject}</BreakableText></td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a className="link underline" href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
+        </tbody></DataTable>}
       </>}
     </section>
 
@@ -190,7 +194,7 @@ export function LettersPage() {
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogHeader><DialogTitle>Briefe verbindlich erstellen?</DialogTitle><DialogDescription>Für alle am Stichtag aktuellen Mieter wird je Person ein unveränderliches PDF gespeichert. Es wird nichts versendet.</DialogDescription></DialogHeader>
         <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {formatDate(asOf)}</p>
-        <DialogFooter><button className="btn" disabled={!!busy} onClick={() => { if (!lock.current) setConfirming(false); }}>Abbrechen</button><button className="btn btn--primary" disabled={!ready} onClick={() => void issue()}>{busy === "issue" ? "Erstellt…" : "Jetzt erstellen"}</button></DialogFooter>
+        <DialogFooter><button className="btn btn--primary" disabled={!ready} onClick={() => void issue()}>{busy === "issue" ? "Erstellt…" : "Jetzt erstellen"}</button><button className="btn" disabled={!!busy} onClick={() => { if (!lock.current) setConfirming(false); }}>Abbrechen</button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;

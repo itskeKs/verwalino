@@ -31,6 +31,13 @@ it("requires explicit property and renders exact period-based amounts and invent
   expect(screen.getByText(/Einheiten: 3.*Belegt: 2.*Leer: 1/)).toBeVisible(); expect(screen.getByText(/Belegungsstichtag: 31\.10\.2026/)).toBeVisible();
   expect(screen.getByText(result.footnote)).toBeVisible();
 });
+it("lets the name of the property break in the line above the figures", async () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  vi.mocked(getDashboardKpis).mockResolvedValue({ ...result, property_name: name });
+  show(); select(); load();
+  const line = await screen.findByText(`${name} · Mietzeitraum 01.10.2026 – 31.10.2026`);
+  expect(line.querySelectorAll("wbr").length).toBe(name.length - 1);
+});
 it.each([null, true])("does not request without known policy / required scope (%s)", async policy => {
   show(policy); select(); load(); expect(getDashboardKpis).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Mietkennzahlen laden" })).toBeDisabled();
@@ -51,15 +58,39 @@ it.each(["Mietmonat", "Mietjahr", "Objekt für Mietkennzahlen", "KPI-Abrechnungs
   else fireEvent.change(screen.getByLabelText(label), { target: { value } });
   expect(screen.queryByText(/^850,00 €$/)).toBeNull();
 });
+it("refreshes loaded figures when the month changes", async () => {
+  show(); select(); load();
+  await screen.findByText(/^850,00 €$/);
+  vi.mocked(getDashboardKpis).mockResolvedValueOnce({ ...result, month: 11, expected_rent: "900.00" });
+  chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
+  expect(await screen.findByText(/^900,00 €$/)).toBeVisible();
+  expect(getDashboardKpis).toHaveBeenLastCalledWith(expect.objectContaining({ month: 11 }), expect.any(AbortSignal));
+});
+it("requests the new month after a failed load instead of leaving the cleared error and nothing", async () => {
+  vi.mocked(getDashboardKpis).mockRejectedValueOnce(new ApiError(500, "Server nicht erreichbar"));
+  show(); select(); load();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Server nicht erreichbar");
+  vi.mocked(getDashboardKpis).mockResolvedValueOnce({ ...result, month: 11, expected_rent: "900.00" });
+  chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
+  expect(await screen.findByText(/^900,00 €$/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(getDashboardKpis).toHaveBeenCalledTimes(2);
+  expect(getDashboardKpis).toHaveBeenLastCalledWith(expect.objectContaining({ month: 11 }), expect.any(AbortSignal));
+});
+it("does not request anything when the month changes before the first load", async () => {
+  show(); select(); chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
+  expect(getDashboardKpis).not.toHaveBeenCalled();
+});
 it("aborts obsolete work, discards a late reply, and guards duplicate loading", async () => {
   let resolve!: (value: DashboardKpiResult) => void;
   vi.mocked(getDashboardKpis).mockReturnValueOnce(new Promise(r => { resolve = r; }));
   show(); select(); load(); load(); expect(getDashboardKpis).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status")).toHaveTextContent(/geladen/);
   const signal = vi.mocked(getDashboardKpis).mock.calls[0][1];
+  vi.mocked(getDashboardKpis).mockResolvedValue({ ...result, month: 11, expected_rent: "900.00" });
   chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
   expect(signal?.aborted).toBe(true);
-  vi.mocked(getDashboardKpis).mockResolvedValue({ ...result, month: 11, expected_rent: "900.00" }); load();
+  expect(getDashboardKpis).toHaveBeenCalledTimes(2);
   await screen.findByText(/900,00/); await act(async () => resolve(result));
   expect(screen.queryByText(/^850,00 €$/)).toBeNull(); expect(screen.getByText(/900,00/)).toBeVisible();
 });

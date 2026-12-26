@@ -47,6 +47,7 @@ import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
 import { directedAmount } from "../lib/directedAmount";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 const eur = (value: string) => formatMoney(centsFromDecimal(value));
@@ -623,11 +624,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                     return (
                       <tr key={l.id} className={isSummary ? (isSpitze ? "font-bold" : "font-semibold") : undefined}>
                         <td data-label="Position">
-                          <span className="cell-text">{LINE_LABELS[l.line_type] ?? l.label}</span>
-                          {l.note ? <div className="cell-text text-sm text-muted-foreground italic">{l.note.replace(
+                          <span><BreakableText>{LINE_LABELS[l.line_type] ?? l.label}</BreakableText></span>
+                          {l.note ? <div className="text-sm text-muted-foreground italic"><BreakableText>{l.note.replace(
                             /^nicht umlagef(?:ae|ä)hig \(Eigent(?:ue|ü)merkosten\)(?= · |$)/,
                             "nicht umlagefähig (Eigentümerkosten)",
-                          )}</div> : null}
+                          )}</BreakableText></div> : null}
                         </td>
                         <td data-label="Schlüssel">{distributionLabel(l.distribution_key)}</td>
                         <td data-label="Gesamt" className="numeric">{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>

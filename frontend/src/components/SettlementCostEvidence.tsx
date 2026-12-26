@@ -1,3 +1,4 @@
+import { ListState } from "./ui/list-state";
 import { useEffect, useRef, useState } from "react";
 import { getCostEntry, listInvoiceDocuments } from "../api/endpoints";
 import type { CostEntry, InvoiceDocument, SettlementLine } from "../api/types";
@@ -21,18 +22,19 @@ export function SettlementCostEvidence({ entryId, line, context, onClose }: { en
     <p><strong>{context.tenant} · {context.unit}</strong><br />{context.property}<br />{context.period}</p>
     <p><strong>{line.label}</strong></p>
     <dl>
-      <dt>Gesamtkosten der Abrechnung</dt><dd className="settlement-money">{line.total_amount != null ? formatMoney(centsFromDecimal(line.total_amount)) : "—"}</dd>
+      <dt>Gesamtkosten der Abrechnung</dt><dd className="tabular-nums">{line.total_amount != null ? formatMoney(centsFromDecimal(line.total_amount)) : "—"}</dd>
       <dt>Zeitanteil</dt><dd>{line.time_share_days != null && line.time_share_total_days != null ? `${line.time_share_days} / ${line.time_share_total_days} Tage` : "—"}</dd>
-      <dt>Mieteranteil</dt><dd className="settlement-money">{formatMoney(centsFromDecimal(line.amount))}</dd>
+      <dt>Mieteranteil</dt><dd className="tabular-nums">{formatMoney(centsFromDecimal(line.amount))}</dd>
       {evidence && <>
-        <dt>Bruttobetrag der Kostenposition</dt><dd className="settlement-money">{formatMoney(centsFromDecimal(evidence.entry.gross_amount))}</dd>
+        <dt>Bruttobetrag der Kostenposition</dt><dd className="tabular-nums">{formatMoney(centsFromDecimal(evidence.entry.gross_amount))}</dd>
         <dt>Leistungszeitraum</dt><dd>{formatDate(evidence.entry.service_period_from)} bis {formatDate(evidence.entry.service_period_to)}</dd>
         {evidence.entry.document_number && <><dt>Belegnummer</dt><dd className="settlement-receipt-number">{evidence.entry.document_number}</dd></>}
       </>}
     </dl>
-    {failed ? <p role="alert" className="error-text">Kostenposition und Belege konnten nicht geladen werden.</p> : !evidence ? <p role="status">Lade Kostenposition und Belege…</p> : <>
+    <ListState loading={!failed && !evidence} error={failed ? "Kostenposition und Belege konnten nicht geladen werden." : null} empty={null} />
+    {evidence && <>
       <h4>Verknüpfte Belege</h4>
-      {evidence.documents.length === 0 ? <p>Keine Belege verknüpft.</p> : <ul>{evidence.documents.map(doc => <li key={doc.id}>
+      {evidence.documents.length === 0 ? <ListState loading={false} error={null} empty="Keine Belege verknüpft." /> : <ul className="grid gap-2">{evidence.documents.map(doc => <li key={doc.id}>
         <a className="link" href={`/belege/${doc.id}`} target="_blank" rel="noreferrer">{doc.original_filename ?? "Beleg"}</a> · Version {doc.version}
       </li>)}</ul>}
       <a className="link" href={`/kosten/${entryId}`} target="_blank" rel="noreferrer">Kostenposition öffnen (neuer Tab)</a>

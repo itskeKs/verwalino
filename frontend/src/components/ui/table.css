@@ -3,7 +3,7 @@
 .table-wrap .numeric { text-align: right; }
 .table-wrap td.numeric { white-space: nowrap; }
 .table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
-.table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
+.table-wrap tbody tr:active { background: var(--row-pressed); }
 /* A link that is the only link of its cell shows the keyboard focus on the whole cell, like the choice cell: the ring
    sits inside the cell, not around the words of the link (#1401: the focus area of a control fills its visual cell). */
 .table-wrap td:has(> a:not(.btn):only-of-type:focus-visible) { outline: 3px solid currentColor; outline-offset: -3px; }
@@ -31,9 +31,6 @@
    word that alone is longer wraps inside the column instead of widening the table past its card. */
 .table-wrap--wide .cell-name { overflow-wrap: anywhere; }
 @media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
-/* Running text in a cell of a wide table (a resolution's wording, a note): it wraps anywhere like a name, but takes the width
-   its column gets instead of the 10rem of a name. */
-.table-wrap--wide .cell-text { overflow-wrap: anywhere; }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */
@@ -54,6 +51,8 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* A caption inside a stacked table is no table box any more: it takes the full width instead of shrinking to its widest word. */
+  .table-wrap > table > caption { display: block; width: 100%; text-align: start; }
   :is(.table-wrap > table, .info-table) > tbody > tr {
     padding-block: 12px;
     border-bottom: 1px solid hsl(var(--ui-border));
@@ -104,6 +103,7 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .table-wrap--wide > table > caption { display: block; width: 100%; text-align: start; }
   .table-wrap--wide > table > tbody > tr {
     padding-block: 12px;
     border-bottom: 1px solid hsl(var(--ui-border));

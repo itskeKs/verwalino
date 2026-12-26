@@ -123,8 +123,8 @@ def open_pages(browser_world, width, tmp_path):
             await complete.click()
         assert (await refresh.value).ok
         await expect(region).to_be_visible()
-        await expect(region.get_by_text("Keine passenden Vorgänge.", exact=True)).to_be_visible()
-        await expect(region.get_by_role("button", name="Aufgaben erneut laden")).to_have_count(0)
+        await expect(region.get_by_text("Keine passenden Vorgänge vorhanden.", exact=True)).to_be_visible()
+        await expect(region.get_by_role("button", name="Erneut laden")).to_have_count(0)
         await expect(task_row).to_have_count(0)
     b.run(run())
     d["responsive_failures"] = failures

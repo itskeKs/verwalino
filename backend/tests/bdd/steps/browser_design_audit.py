@@ -15,8 +15,12 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
+# The pages of group P4 (#1517): their free text goes through `BreakableText`, so the `words` check skips no `.cell-name` there.
+P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
+
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
+  const p4Page = P4_PAGE_PATHS.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -337,6 +341,12 @@ AUDIT = r"""names => {
       }
     },
     captions() {
+      // The caption of a table spans the table, stacked or not: a caption that shrinks to its widest word is one letter per line.
+      for (const caption of all('caption')) {
+        const table = caption.closest('table');
+        if (table && rect(caption).width < rect(table).width - 1)
+          fail(caption, 'table caption ' + caption.innerText.slice(0,40), [rect(caption).width, rect(table).width]);
+      }
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
         const label = field.parentElement, box = rect(field);
         const range = document.createRange();
@@ -390,22 +400,45 @@ AUDIT = r"""names => {
       }
     },
     words() {
-      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link')) {
+      // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
+      // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
+      // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
+      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of group P4 nothing is skipped (`P4_PAGES`).
+      const canvas = document.createElement('canvas').getContext('2d');
+      const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
+      const seen = new Set();
+      for (const e of all(controls + ',td,dt,dd,li,p')) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
+          if (seen.has(node)) continue;
+          seen.add(node);
+          const parent = node.parentElement;
+          // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
+          if (parent.closest(p4Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          const control = parent.closest(controls);
+          const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
+          const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
+          const f = style(parent);
+          canvas.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
           for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
             if (!lines.some(r => r.top > lines[0].top + 1)) continue;
+            // An amount keeps its own rules (a number may wrap between its digits in a narrow column).
+            if (!control && /^\p{N}+$/u.test(token[0])) continue;
             // A button that carries a record's own text (`.btn--data`) breaks a token only when that token, in one piece, is wider
             // than the line the button can offer: the pieces on the lines add up to its width.
-            const holder = e.parentElement, box = style(holder), own = style(e);
-            const room = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
-              - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
-            if (e.matches('.btn--data') && lines.reduce((sum, r) => sum + r.width, 0) > room + .5) continue;
-            fail(e,'split',token[0]);
+            const data = parent.closest('.btn--data');
+            if (data) {
+              const holder = data.parentElement, box = style(holder), own = style(data);
+              const line = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
+                - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
+              if (lines.reduce((sum, r) => sum + r.width, 0) > line + .5) continue;
+            }
+            if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
           }
         }
       }
@@ -595,6 +628,9 @@ AUDIT = r"""names => {
       // Inline links may occupy several disjoint line fragments.
       // For targets in different panes only the painted portions can touch.
       // Within a pane keep testing even the rows below the fold.
+      // A sticky bar is measured where the flow puts it, not where scrolling has pinned it over the content below the fold.
+      const pinned = all('*').filter(e => style(e).position === 'sticky').map(e => [e, e.style.position]);
+      for (const [e] of pinned) e.style.position = 'static';
       const boxes = interactive.map(e => {
         let pane = e.parentElement;
         while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
@@ -604,6 +640,7 @@ AUDIT = r"""names => {
         })).filter(r => r.bottom > r.top) : full;
         return {pane,full,clipped};
       });
+      for (const [e, before] of pinned) e.style.position = before;
       interactive.forEach((e,i) => {
         for (let j=0;j<i;j++) {
           const other=interactive[j];
@@ -618,6 +655,74 @@ AUDIT = r"""names => {
           }
         }
       });
+    },
+    columns() {
+      // The rows of one list start every column at the same x, and a header label stands over its values. A row is a grid whose cells
+      // stand side by side. The rows of a list are consecutive rows of one kind (the same tag and classes) with one box and one number
+      // of cells; the row just before them with that box and number is their header. A row that sizes its columns from its own longest
+      // word (a grid of its own, not a subgrid of the list's) zig-zags.
+      const sets = new Map();
+      for (const row of all('*')) {
+        if (!/grid/.test(style(row).display)) continue;
+        const cells = [...row.children].filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
+        if (cells.length < 2) continue;
+        const first = rect(cells[0]);
+        if (cells.some(c => rect(c).top >= first.bottom || rect(c).bottom <= first.top)) continue;
+        const box = rect(row);
+        const key = [cells.length, Math.round(box.left), Math.round(box.right)].join();
+        if (!sets.has(key)) sets.set(key, []);
+        sets.get(key).push({row, cells, kind: row.localName + '.' + [...row.classList].sort().join('.')});
+      }
+      // A cell that is centred or pushed to the end of its track has no start to compare.
+      const atStart = (row, cell) => /^(?:normal|stretch|start|left|self-start|flex-start)$/.test(style(cell).justifySelf === 'auto' ? style(row).justifyItems : style(cell).justifySelf);
+      for (const rows of sets.values()) {
+        for (let from = 0, to; from < rows.length; from = to) {
+          for (to = from + 1; to < rows.length && rows[to].kind === rows[from].kind; to++);
+          if (to - from < 2) continue;
+          const list = rows.slice(Math.max(from - 1, 0), to);
+          list[0].cells.forEach((_, index) => {
+            const starts = list.filter(r => atStart(r.row, r.cells[index])).map(r => ({row: r.row, x: rect(r.cells[index]).left}));
+            for (const {row, x} of starts.slice(1)) {
+              if (Math.abs(x - starts[0].x) > 1)
+                fail(row, 'column ' + (index + 1) + ' starts at', x.toFixed(1) + ' but at ' + starts[0].x.toFixed(1) + ' in ' + starts[0].row.innerText.replace(/\s+/g, ' ').slice(0, 30));
+            }
+          });
+        }
+      }
+    },
+    direction() {
+      // A direction is a word and the amount has no sign: no minus beside „Guthaben“, no „(Guthaben)“ behind an amount.
+      const word = /\b(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\b/;
+      const signed = /(?:^|[^\d.,])[-\u2212\u2013]\s?\d[\d.]*,\d{2}\s*€/;
+      const bracket = /\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
+      const both = e => word.test(e.innerText) && signed.test(e.innerText);
+      for (const e of all('tr,li,td,th,dt,dd,p,span,a,strong,small,label,h1,h2,h3,h4,dl > div,.badge')) {
+        if (bracket.test(e.innerText) && ![...e.children].some(child => bracket.test(child.innerText)))
+          fail(e,'direction in brackets',e.innerText.slice(0,60));
+        if (both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
+      }
+    },
+    sticky() {
+      // A bar that sticks to the bottom of its page never covers the control the keyboard has just focused: the focus
+      // scrolls it clear (scroll-margin on the control, scroll-padding on the page).
+      // Behind a modal dialog the page is inert: focus does not scroll it, and nobody reaches it.
+      if (document.querySelector('dialog[open],[role=dialog]')) return;
+      const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
+      for (const bar of bars) {
+        let pane = bar.parentElement;
+        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        pane ??= document.scrollingElement;
+        const top = pane.scrollTop;
+        for (const e of interactive) {
+          if (bar.contains(e) || !pane.contains(e) || e.matches(':disabled')) continue;
+          e.focus();
+          const a = rect(e), b = rect(bar);
+          if (a.bottom > b.top + .5 && a.top < b.bottom - .5 && a.right > b.left && a.left < b.right)
+            fail(e,'under the sticky bar ' + (e.getAttribute('aria-label') || e.innerText).slice(0,40),[a.top,a.bottom,b.top,'margin '+style(e).scrollMarginBottom,'bar '+b.height]);
+        }
+        pane.scrollTop = top;
+        document.activeElement?.blur();
+      }
     },
     textsize() {
       for (const e of elements) if ((text(e) || e.matches('input,textarea,select')) && parseFloat(style(e).fontSize)<14)
@@ -638,7 +743,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES))
 
 
 async def audit(page, names):
@@ -925,6 +1030,7 @@ OTHER_CONTROLS = {
     "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
     "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
     "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/fristen": ["Erneut laden"],
     "/freigaben-vorbereiten": [
         "Zugriffsmodus erneut laden",
         "Bestand aktualisieren",
@@ -1118,6 +1224,8 @@ async def route_checks(browser_world, family, names):
     elif family == "declaration draft":
         draft = "/teilungserklaerung/import/:importId"
         paths = {draft: FAMILIES["sources"][draft]}
+    elif family == "overview":
+        paths = dict.fromkeys(("/", "/berichte", "/fristen", "/aufgaben", "/meldungen", "/briefe"))
     elif family == "ownership":
         paths = {}
     else:

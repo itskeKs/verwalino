@@ -1,3 +1,6 @@
+import { DataTable } from "./ui/table";
+import { BreakableText } from "./ui/BreakableText";
+import { Notice } from "./ui/notice";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
@@ -5,8 +8,9 @@ import { finalizeSettlementCorrectionGroup, listSettlements, previewSettlementCo
 import type { CorrectionGroupPreview, CorrectionGroupRequest, CostEntry, ExternalAmountIn, LeaseRecord, ManualAmountIn, SettlementRun } from "../api/types";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { settlementDirected } from "../lib/settlementContext";
 import { needsExternalInput, needsManualInput } from "../lib/settlementInputNeeds";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./ui/dialog";
 
 type Props = {
   run: SettlementRun;
@@ -95,8 +99,7 @@ function connectedCorrections(run: SettlementRun, runs: SettlementRun[], origina
 }
 
 function totals(item: { total_cost: string | null; balance: string | null }) {
-  const money = (value: string | null) => value === null ? "—" : formatMoney(centsFromDecimal(value));
-  return `${money(item.total_cost)} / ${money(item.balance)}`;
+  return `${item.total_cost === null ? "—" : formatMoney(centsFromDecimal(item.total_cost))} / ${settlementDirected(item.balance)}`;
 }
 
 function groupRefusalMessage(error: unknown): string {
@@ -134,11 +137,13 @@ function groupRefusalMessage(error: unknown): string {
 }
 
 export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
-  return <section className="card" role="status">
+  const [closed, setClosed] = useState(false);
+  if (closed) return null;
+  return <Notice tone="success" sticky onClose={() => setClosed(true)}><section className="grid gap-2 [&>*]:!my-0">
     <strong>{runs.length} Korrekturen finalisiert.</strong>
     {runs.map(item => <p key={item.id}>{label(item)}{" "}
-      <Link className="link" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}
-  </section>;
+      <Link className="link underline" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}
+  </section></Notice>;
 }
 
 export function SettlementCorrectionGroup(props: Props) {
@@ -164,11 +169,11 @@ export function SettlementCorrectionGroup(props: Props) {
     .map(item => [item.superseded_by_id, item]));
   const { candidates, standing } = connectedCorrections(run, runs, originals, props.costs);
   if (failed) return run.delete_restriction?.code === "SETTLEMENT_DELETE_CORRECTION"
-    ? <p role="alert" className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p> : null;
+    ? <Notice tone="error">Weitere Korrekturen konnten nicht geladen werden.</Notice> : null;
   if (!originals.has(run.id)) return null;
   if (!candidates.length) return <>{standing.map(item => <p key={item.id} className="settlement-correction-hint muted">
     Wenn Sie den gemeinsamen manuellen Betrag ändern, erstellen Sie auch eine Korrektur für{" "}
-    <Link className="link" to={`/abrechnungen/${item.id}`}>{label(item)}</Link>.
+    <Link className="link underline" to={`/abrechnungen/${item.id}`}>{label(item)}</Link>.
   </p>)}</>;
 
   function edit(next: Row[]) {
@@ -268,22 +273,22 @@ export function SettlementCorrectionGroup(props: Props) {
             edit([...rows, row]);
           }}>Rückgängig</button>
         </div>)}
-        {preview && <table>
+        {preview && <DataTable wide>
           <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
           <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
-            <td data-label="Abrechnung">{label(draft)}</td>
+            <td data-label="Abrechnung"><BreakableText>{label(draft)}</BreakableText></td>
             <td data-label="Bisher: Kosten / Saldo">{totals(original)}</td>
             <td data-label="Neu: Kosten / Saldo">{totals(preview.members.find(item => item.run_id === draft.id)!)}</td>
           </tr>)}</tbody>
-        </table>}
-        <div className="form-actions">
-          <button className="btn" disabled={!!busy || rows.length < 2} onClick={() => submit(false)}>
-            {busy === "preview" ? "Prüfung läuft…" : "Gemeinsam prüfen"}
-          </button>
+        </DataTable>}
+        <DialogFooter>
           <button className="btn btn--primary" disabled={!!busy || !preview} onClick={() => submit(true)}>
             {busy === "finalize" ? "Wird finalisiert…" : "Gemeinsam finalisieren"}
           </button>
-        </div>
+          <button className="btn" disabled={!!busy || rows.length < 2} onClick={() => submit(false)}>
+            {busy === "preview" ? "Prüfung läuft…" : "Gemeinsam prüfen"}
+          </button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </>;

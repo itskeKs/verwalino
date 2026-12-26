@@ -71,15 +71,52 @@ it("renders notes as plaintext, completes, reopens and confirms deletion", async
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false }));
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(dialog).toHaveTextContent(task.title);
   expect(endpoints.deleteTask).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Aufgabe löschen" }));
   await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledWith(task.id));
+});
+it("keeps the delete dialog open with the refusal inside it, retries and forgets the refusal on „Abbrechen“", async () => {
+  vi.mocked(endpoints.deleteTask).mockRejectedValueOnce(new ApiError(409, "Die Aufgabe ist gesperrt."));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(1));
+  const dialog = await screen.findByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Die Aufgabe ist gesperrt.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(dialog).toContainElement(document.querySelector('[role="alert"]') as HTMLElement);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+  expect(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).queryByRole("alert")).toBeNull();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("keeps the delete dialog open for Escape and close while the request runs", async () => {
+  let finish!: () => void;
+  vi.mocked(endpoints.deleteTask).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).toBeVisible();
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 it("does not post on a context create link and refuses an unobserved parent", async () => {
   show("CLERK", "/aufgaben?property_id=foreign&unit_id=foreign-unit&create=1");
   expect(await screen.findByRole("alert")).toHaveTextContent(/Kontext/);
   expect(endpoints.createTask).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Speichern" })).toBeNull();
+});
+
+it("lets the name of the property of a fixed context break in the sentence above the list", async () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name }] as never);
+  show("CLERK", "/aufgaben?property_id=p");
+  const sentence = await screen.findByText(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
+  expect(sentence.querySelectorAll("wbr").length).toBeGreaterThan(name.length - 2);
 });
 
 it("opens observed property/unit context with human names and no POST until explicit save", async () => {
@@ -111,7 +148,7 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
 it.each([{ items: [] }, { items: [task] }])("does not render paging controls on an unpaged task list ($items.length rows)", async ({ items }) => {
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items, next_offset: null });
   show();
-  await screen.findByText(items.length ? task.title : "Keine Aufgaben gefunden.");
+  await screen.findByText(items.length ? task.title : "Keine Aufgaben vorhanden.");
   expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
 });
@@ -173,7 +210,7 @@ it("offers a way back when completing the final task on a later page", async () 
   fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
   await screen.findByText(last.title);
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
-  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible();
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible();
   expect(screen.queryByText(last.title)).toBeNull();
   expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
@@ -213,7 +250,7 @@ it("replaces private rows immediately when link context changes and ignores an o
   fireEvent.click(screen.getByRole("link", { name: "Kontext wechseln" }));
   expect(screen.queryByText(task.title)).toBeNull();
   await act(async () => finish({ ...task, completed: true }));
-  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
 });
 it("keeps pending forms open for Escape and close, and retains contents after network failure", async () => {
   let fail!: (error: Error) => void;

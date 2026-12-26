@@ -101,6 +101,11 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     # A title that sits in a header row (beside its action) starts a section like a title that stands alone.
     ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><div class="header-row"><h2>B</h2><button>Aktion</button></div></div></main>'),
     ("linkline", '<main><p>Objekt <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a> · Kreis</p></main>'),
+    # Every row of a list is a grid of its own that sizes its columns from its own longest word: the second column starts at
+    # a different x in each row, and under the header label of the first.
+    ("columns", '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
+                '<div class="r"><span>Frist</span><span>Vorgang</span></div><div class="r"><span>Schwarzenberger</span><span>Zählerstand</span></div>'
+                '<div class="r"><span>Kurz</span><span>Prüfen</span></div></main>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -162,6 +167,48 @@ def test_rhythm_accepts_the_scale(browser_world, markup):
 async def accepts_rhythm(page, markup):
     await page.set_content("<!doctype html><style>body {margin:0} button, input {height:44px} p, h1, h2 {margin:0}</style>" + markup)
     assert (await page.evaluate(AUDIT, ["rhythm"]))["failures"] == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("markup", [
+    # The header and the rows are subgrids of one grid: its columns are the same in all of them.
+    '<main><style>.l {display:grid;grid-template-columns:max-content max-content;gap:8px} .l > div {display:grid;grid-column:1 / -1;grid-template-columns:subgrid}</style>'
+    '<div class="l"><div><span>Frist</span><span>Vorgang</span></div><div><span>Schwarzenberger</span><span>Zählerstand</span></div><div><span>Kurz</span><span>Prüfen</span></div></div></main>',
+    # Rows of different widths are no list; a cell that is pushed to the end of its track or centred has no start to compare.
+    '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
+    '<div class="r"><span>Frist</span><span>Vorgang</span></div><div class="r" style="width:300px"><span>Schwarzenberger</span><span>Zählerstand</span></div>'
+    '<div class="r" style="justify-items:end"><span>Kurz</span><span>Prüfen</span></div></main>',
+    # One row has nothing to line up with.
+    '<main><div style="display:grid;grid-template-columns:max-content max-content;gap:8px"><span>Schwarzenberger</span><span>Zählerstand</span></div></main>',
+])
+def test_columns_accept_the_tracks_of_one_list(browser_world, markup):
+    browser_world.run(accepts_columns(browser_world.page, markup))
+
+
+async def accepts_columns(page, markup):
+    await page.set_content("<!doctype html><style>body {margin:0}</style>" + markup)
+    assert (await page.evaluate(AUDIT, ["columns"]))["failures"] == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("path", "failing"), [
+    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/kosten", False), ("/objekte/7", False),
+])
+def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
+    browser_world.run(check_cell_name_words(browser_world.page, path, failing))
+
+
+async def check_cell_name_words(page, path, failing):
+    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 and a skipped legacy cap elsewhere."""
+    markup = ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
+              '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
+    await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
+    try:
+        await page.goto(path)
+        result = await page.evaluate(AUDIT, ["words"])
+    finally:
+        await page.unroute("**" + path)
+    assert bool(result["failures"]) is failing, (path, result)
 
 
 @pytest.mark.browser
