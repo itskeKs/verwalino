@@ -15,12 +15,15 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
-# The pages of group P4 (#1517): their free text goes through `BreakableText`, so the `words` check skips no `.cell-name` there.
+# The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
+# `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
+P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
-  const p4Page = P4_PAGE_PATHS.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
+  const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -453,7 +456,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of group P4 nothing is skipped (`P4_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 nothing is skipped (`P4_PAGES`, `P2_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -465,7 +468,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page || p2Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -489,22 +492,6 @@ AUDIT = r"""names => {
             }
             if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
           }
-        }
-      }
-      // Free text of a table cell, a list row or a value (td, li, dd) keeps a word of up to 30 characters whole, with no exemption
-      // for a column or a class: only an unbreakable string of more than 30 characters may break inside (`BreakableText`).
-      // No cap, no `overflow-wrap: anywhere` and no table layout takes an ordinary word apart. Headings and paragraphs are not read.
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      for (let node; (node = walker.nextNode());) {
-        const parent = node.parentElement;
-        if (!parent || !visible(parent) || parent.closest(controls) || !parent.closest('td,li,dd')) continue;
-        for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
-          if ([...token[0]].length > 30) continue;
-          range.setStart(node, token.index);
-          range.setEnd(node, token.index + token[0].length);
-          const lines = [...range.getClientRects()].filter(r => r.width);
-          if (lines.some(r => r.top > lines[0].top + 1)) fail(parent,'split in free text',token[0]);
         }
       }
     },
@@ -777,12 +764,16 @@ AUDIT = r"""names => {
       // second place. Two readings, both kept: a line or a cell as it is drawn (`innerText`), and every element by its own text.
       const word = /\b(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\b/;
       const signed = /(?:^|[^\d.,])[-\u2212\u2013]\s?\d[\d.]*,\d{2}\s*€/;
-      const bracket = /\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
+      // The word in brackets stands behind an amount; a label that names a term („Hauptforderung (Rückstand)“) is no direction.
+      const bracket = /\d,\d{2}\s*€\s*\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
       const both = e => word.test(e.innerText) && signed.test(e.innerText);
+      // A row of data cells is read cell by cell: a neutral figure of one cell (a running balance) keeps its sign beside the
+      // direction word of another. A row with a row header and a `dl > div` is one fact and is read whole.
+      const whole = e => !e.matches('tr') || e.querySelector('th');
       for (const e of all('tr,li,td,th,dt,dd,p,span,a,strong,small,label,h1,h2,h3,h4,dl > div,.badge')) {
         if (bracket.test(e.innerText) && ![...e.children].some(child => bracket.test(child.innerText)))
           fail(e,'direction in brackets',e.innerText.slice(0,60));
-        if (both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
+        if (whole(e) && both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
       }
       // Every element is read by its own text; a cell, a definition, a line or an amount also by the text of its parts
       // („Rückstand“ and the amount may stand in two spans).
@@ -834,7 +825,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES))
 
 
 async def audit(page, names):

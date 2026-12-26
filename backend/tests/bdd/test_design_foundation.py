@@ -244,14 +244,15 @@ async def accepts_columns(page, markup):
 
 @pytest.mark.browser
 @pytest.mark.parametrize(("path", "failing"), [
-    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/kosten", False), ("/objekte/7", False),
+    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/zahlungen/3", True), ("/mahnungen", True),
+    ("/kosten", False), ("/objekte/7", False),
 ])
 def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
     browser_world.run(check_cell_name_words(browser_world.page, path, failing))
 
 
 async def check_cell_name_words(page, path, failing):
-    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 and a skipped legacy cap elsewhere."""
+    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2 and a skipped legacy cap elsewhere."""
     markup = ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
               '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
     await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
