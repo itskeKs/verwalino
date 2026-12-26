@@ -57,7 +57,7 @@ class VisualDisclosureService(IntakeService):
                 if before_time.tzinfo is None:
                     raise ValueError()
             except (BadData, ValueError, TypeError, KeyError):
-                raise HTTPException(422, 'Invalid or expired disclosure cursor') from None
+                raise HTTPException(422, 'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         query = ('SELECT visual_disclosure_outgoing(:org,:before_time,:before_id,:take)' if destination is None and artifact is None
                  else 'SELECT visual_disclosure_list(:org,:destination,:artifact,:before_time,:before_id,:take)')
         rows = await self.call(query,

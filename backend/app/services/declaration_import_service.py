@@ -59,11 +59,11 @@ class DeclarationImportService:
     ) -> DeclarationImport:
         await require_declaration_import_enabled(self._session, self._org_id)
         if mode not in {"NEW_PROPERTY", "EXISTING_PROPERTY"}:
-            raise HTTPException(status_code=422, detail="Invalid import mode")
+            raise HTTPException(status_code=422, detail="Die Importart ist ungültig. Bitte starten Sie den Import erneut.")
         if mode == "EXISTING_PROPERTY" and target_property_id is None:
-            raise HTTPException(status_code=422, detail="target_property_id is required")
+            raise HTTPException(status_code=422, detail="Bitte wählen Sie das Objekt aus, für das importiert werden soll.")
         if mode == "NEW_PROPERTY" and target_property_id is not None:
-            raise HTTPException(status_code=422, detail="target_property_id is not allowed")
+            raise HTTPException(status_code=422, detail="Beim Import eines neuen Objekts darf kein bestehendes Objekt angegeben werden.")
         await self._imports.lock_acl()
         draft_id = uuid.uuid4()
         if not await self._session.scalar(text("SELECT property_import_row_access(:org,jsonb_build_object("
@@ -71,7 +71,7 @@ class DeclarationImportService:
                 "'initiated_by',CAST(:actor AS uuid),'status','DRAFT','target_property_id',CAST(:target AS uuid)),"
                 "'prepare',true)"),
                 {'org': self._org_id, 'id': draft_id, 'mode': mode, 'actor': self._user_id, 'target': target_property_id}):
-            raise HTTPException(status_code=404, detail="Declaration import not accessible")
+            raise HTTPException(status_code=404, detail="Der Import kann nicht gestartet werden, weil das Objekt nicht zugänglich ist, Ihnen das Recht „Bearbeiten“ fehlt oder Quellen- und Finanzaktionen derzeit pausiert sind.")
         if target_property_id is not None and await PropertyRepository(
             self._session, self._org_id
         ).get_by_id(target_property_id) is None:
@@ -157,7 +157,7 @@ class DeclarationImportService:
         link = await self._imports.get_document_link(import_id, document_id)
         document = await self._documents.get_by_id(document_id)
         if link is None or document is None:
-            raise HTTPException(status_code=404, detail="Import document not found")
+            raise HTTPException(status_code=404, detail="Dokument dieses Imports nicht gefunden.")
         if document_role is not None:
             from app.services.property_document_service import DOCUMENT_ROLES
 
@@ -194,7 +194,7 @@ class DeclarationImportService:
             raise HTTPException(status_code=403, detail="Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.")
         if not await self._session.scalar(text("SELECT property_source_permitted(:org,'declaration_import',:job,'prepare')"),
             {"org":self._org_id,"job":import_id}):
-            raise HTTPException(status_code=404,detail="Import inaccessible")
+            raise HTTPException(status_code=404,detail="Import nicht gefunden oder nicht zugänglich.")
         item = await self._get_for_update(import_id)
         receipt = (await self._session.execute(text("SELECT id,actor_user_id,operation FROM declaration_queue_request WHERE organization_id=:org AND import_id=:job AND request_key=:key"),
             {"org": self._org_id, "job": import_id, "key": key})).mappings().first()
