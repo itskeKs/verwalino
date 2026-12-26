@@ -922,7 +922,7 @@ async def foundation_screen(browser_world, screen):
             await page.locator("#login-email").fill("foundation@example.invalid")
             await page.locator("#login-password").fill("Wrong-password-1493!")
             await page.locator('button[type="submit"]').click()
-            await page.locator(".public-auth-message--alert").wait_for()
+            await page.locator(".public-auth [role=alert]").wait_for()
     await capture(page, re.sub(r"[^\w-]+", "-", screen.lower()).strip("-") or "heute")
 
 
