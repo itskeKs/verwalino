@@ -290,14 +290,16 @@ async def test_full_denominator_numerator_fits_storage(
 async def test_fractional_mea_is_rejected(client_a_admin, confirmed_property) -> None:
     response = await _create_unit(client_a_admin, confirmed_property.id, "1.5")
     assert response.status_code == 422
-    assert response.json()["detail"] == "MEA_MUST_BE_INTEGER"
+    assert response.json()["detail"] == {"code": "MEA_MUST_BE_INTEGER",
+        "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250."}
 
 
 @pytest.mark.asyncio
 async def test_unit_mea_cannot_exceed_denominator(client_a_admin, confirmed_property) -> None:
     response = await _create_unit(client_a_admin, confirmed_property.id, "1001")
     assert response.status_code == 422
-    assert response.json()["detail"] == "MEA_EXCEEDS_DENOMINATOR"
+    assert response.json()["detail"] == {"code": "MEA_EXCEEDS_DENOMINATOR", "message": (
+        "Der MEA-Anteil ist größer als der Nenner der MEA-Skala des Objekts. Bitte geben Sie einen kleineren Anteil ein.")}
 
 
 @pytest.mark.asyncio
@@ -305,7 +307,8 @@ async def test_create_rejects_aggregate_mea_overflow(client_a_admin, confirmed_p
     assert (await _create_unit(client_a_admin, confirmed_property.id, "600")).status_code == 201
     response = await _create_unit(client_a_admin, confirmed_property.id, "401", number="2")
     assert response.status_code == 409
-    assert response.json()["detail"] == "MEA_TOTAL_EXCEEDS_DENOMINATOR"
+    assert response.json()["detail"] == {"code": "MEA_TOTAL_EXCEEDS_DENOMINATOR", "message": (
+        "Die MEA-Anteile aller Einheiten wären zusammen größer als der Nenner der MEA-Skala. Bitte prüfen Sie die Anteile.")}
 
 
 @pytest.mark.asyncio
@@ -346,10 +349,47 @@ async def test_legacy_confirmation_rejects_fractional_existing_mea(
         },
     )
     assert response.status_code == 409
-    assert response.json()["detail"] == "LEGACY_MEA_NOT_INTEGER"
+    assert response.json()["detail"] == {"code": "LEGACY_MEA_NOT_INTEGER", "message": (
+        "Bei mindestens einer Einheit ist der MEA-Anteil keine ganze Zahl ab 0. Die MEA-Skala kann deshalb nicht bestätigt werden.")}
     property_response = await client_a_admin.get(f"/api/properties/{property_id}")
     assert property_response.json()["mea_scale_status"] == "LEGACY_UNCONFIRMED"
     assert not _audit_event_exists("property.mea_scale_confirmed", str(property_id))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meas", [["1001"], ["600", "600"]], ids=["one-share", "the-sum"])
+async def test_legacy_confirmation_rejects_existing_mea_above_the_denominator(client_a_admin, seed_data, meas) -> None:
+    property_id = _insert_legacy_property(seed_data, suffix=f"above-{len(meas)}")
+    with psycopg2.connect(SYNC_URL) as conn:
+        with conn.cursor() as cur:
+            for number, mea in enumerate(meas, 1):
+                cur.execute(
+                    "INSERT INTO unit (id, organization_id, property_id, number, usage_type, mea) "
+                    "VALUES (%s,%s,%s,%s,%s,%s)",
+                    (str(uuid.uuid4()), str(seed_data["org_a_id"]), str(property_id), str(number), "WOHNUNG", mea),
+                )
+    response = await client_a_admin.post(
+        f"/api/properties/{property_id}/mea-scale/confirm",
+        json={"denominator": 1_000, "expected_scale_status": "LEGACY_UNCONFIRMED",
+              "confirm_existing_values_as_numerators": True},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "LEGACY_MEA_EXCEEDS_DENOMINATOR", "message": (
+        "Mindestens ein vorhandener MEA-Anteil oder die Summe der vorhandenen MEA-Anteile ist größer als der "
+        "eingegebene Nenner. Bitte prüfen Sie den Nenner.")}
+
+
+@pytest.mark.asyncio
+async def test_confirming_a_scale_that_is_confirmed_already_is_refused(client_a_admin) -> None:
+    prop = await _create_confirmed_property(client_a_admin)
+    response = await client_a_admin.post(
+        f"/api/properties/{prop.id}/mea-scale/confirm",
+        json={"denominator": 1_000, "expected_scale_status": "LEGACY_UNCONFIRMED",
+              "confirm_existing_values_as_numerators": True},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "MEA_SCALE_STATUS_CHANGED", "message": (
+        "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.")}
 
 
 @pytest.mark.asyncio

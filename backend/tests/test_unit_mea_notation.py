@@ -40,7 +40,8 @@ def test_a_thousands_notation_is_refused_with_the_sentence_that_names_the_whole_
     " ", "NaN", "Infinity", ".5", "5.",
 ])
 def test_a_text_that_is_not_plain_digits_is_refused(typed):
-    assert refusal(typed) == "MEA_MUST_BE_INTEGER"
+    assert refusal(typed) == {"code": "MEA_MUST_BE_INTEGER",
+                              "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250."}
 
 
 @pytest.mark.parametrize("typed,mea", [
