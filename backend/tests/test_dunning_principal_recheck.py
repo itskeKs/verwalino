@@ -808,5 +808,5 @@ async def test_both_rental_scopes_notices_and_monitors_count_a_repaid_refund_as_
                 'tenant_profile_id': str(ids['profile']), 'lease_agreement_id': str(ids['lease']),
                 'accounting_scope_id': str(ids[scope]), 'period_start': '2026-01-01', 'period_end': reference,
                 'reference_date': reference})
-            assert (notice.status_code, notice.json().get('detail')) == (422, 'No overdue items found for this tenant in the given period')
+            assert (notice.status_code, notice.json().get('detail')) == (422, 'Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
         assert [await monitor(scope) for scope in scopes] == baseline

@@ -27,8 +27,8 @@ pytestmark = pytest.mark.asyncio
 PERIOD = {'period_start': '2025-01-01', 'period_end': '2025-12-31'}
 SCOPE_REQUIRED = ('Wählen Sie einen eindeutigen Abrechnungskreis und prüfen Sie noch nicht zugeordnete Daten, '
                   'bevor Sie die Zahlungen berechnen.')
-MONITOR_SCOPE_REQUIRED = ('The organization-wide deadline monitor is unavailable for classified financial data; '
-                          'a scoped view is required')
+MONITOR_SCOPE_REQUIRED = ('Der Fristenmonitor über alle Objekte ist für Finanzdaten mit Abrechnungskreis nicht verfügbar. '
+                          'Bitte wählen Sie einen Abrechnungskreis.')
 READS = ('context', 'fristen', 'open_items', 'mietkonto_lease', 'open_items_lease', 'mietkonto_unit',
          'mietkonto_unit_plan', 'dunning_owner', 'dunning_tenant')
 SCOPE_REQUIRED_READS = tuple(name for name in READS if name not in ('context', 'fristen'))
