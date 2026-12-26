@@ -19,11 +19,15 @@ PREVIEW = json.loads(DEBT.read_text())["preview"]
 # `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
 P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
+# The pages of master data, the declaration import, costs, receipts and the inbox (#1543): the same holds there.
+MASTER_PAGES = (
+    "/objekte", "/personen", "/mandate", "/kautionen", "/teilungserklaerung", "/kosten", "/belege", "/posteingang", "/klaerungsfaelle", "/zuordnungen",
+)
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
   const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS);
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), masterPage = onPages(MASTER_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -456,7 +460,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 nothing is skipped (`P4_PAGES`, `P2_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 and of master data nothing is skipped (`P4_PAGES`, `P2_PAGES`, `MASTER_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -468,7 +472,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page || p2Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page || p2Page || masterPage ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -825,7 +829,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("MASTER_PAGE_PATHS", json.dumps(MASTER_PAGES))
 
 
 async def audit(page, names):

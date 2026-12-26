@@ -54,3 +54,50 @@ Feature: Master data and declaration imports
       | width |
       | 1280  |
       | 360   |
+
+  Scenario Outline: Long free text on the master data pages
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG mandate with a scoped clerk grant exists
+    And a rental agreement with an expected deposit of 1800 EUR and a deposit bank account
+    And the rental unit and tenant are selected for the design walk
+    And the records of the master data pages carry long unbreakable texts
+    And the browser has no hyphenation dictionary
+    When the foundation is opened at <width> pixels
+    Then the long texts of the master data pages pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
+      | 360   |
+
+  Scenario Outline: Long free text on the declaration pages
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And declaration imports are configured for the design records
+    And a property with a reviewed original and a financial account
+    And the document of the draft carries a long title
+    And the browser has no hyphenation dictionary
+    When the foundation is opened at <width> pixels
+    Then the long texts of the declaration pages pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
+      | 360   |
+
+  @engine_m4_19
+  Scenario Outline: Long free text on the ownership page
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG whose annual statement for 2025 is finalized
+    And the WEG has a previous owner and a correction draft
+    And the owners of the WEG carry long names
+    And the browser has no hyphenation dictionary
+    When the foundation is opened at <width> pixels
+    Then the long texts of the ownership page pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
+      | 360   |

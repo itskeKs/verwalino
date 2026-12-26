@@ -27,10 +27,11 @@ LONG_NAME = "VERSICHERUNGSBEITRAGSRECHNUNGGEBAEUDEHAFTPFLICHT20262027X.PDF"
 assert len(LONG_NAME) == 61
 
 # Free text without a place to break, as long as a careless name gets: the name of a property (95 characters), the number a cost
-# item carries as its purpose (80), and the supplier an extraction proposes (90). No cell of a table may grow with them.
-LONG_PROPERTY = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
-LONG_PURPOSE = "VERWENDUNGSZWECKGRUNDSTEUERBESCHEIDERSTESHALBJAHR2026ZAHLUNGSAUFFORDERUNGMITLANGERKENNUNG"[:80]
-LONG_SUPPLIER = "STADTWERKEBEISPIELSTADTVERSORGUNGSUNDENTSORGUNGSBETRIEBEGESELLSCHAFTMITBESCHRAENKTERHAFTUNGUNDCOKG"[:90]
+# item carries as its purpose (80), and the supplier an extraction proposes (90). No cell of a table may grow with them. Each ends in an
+# ordinary long word, which no column may take apart (`BreakableText` keeps a word of up to 30 characters whole).
+LONG_PROPERTY = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:77] + " Mietkautionskonto"
+LONG_PURPOSE = "VERWENDUNGSZWECKGRUNDSTEUERBESCHEIDERSTESHALBJAHR2026ZAHLUNGSAUFFORDERUNGMITLANGERKENNUNG"[:64] + " Schwarzenberger"
+LONG_SUPPLIER = "STADTWERKEBEISPIELSTADTVERSORGUNGSUNDENTSORGUNGSBETRIEBEGESELLSCHAFTMITBESCHRAENKTERHAFTUNGUNDCOKG"[:64] + " Betriebskostennachzahlung"
 assert (len(LONG_PROPERTY), len(LONG_PURPOSE), len(LONG_SUPPLIER)) == (95, 80, 90)
 
 # What an extraction attempt proposes for a receipt: every row of the card „Extrahierte Felder“, one of them not recognised.
@@ -351,7 +352,7 @@ async def file_name_end(browser_world):
     page = browser_world.page
     receipt = browser_world.world.data["receipt"]["id"]
     end = LONG_NAME[-7:]
-    for path, selector in (("/belege", ".cell-name"), (f"/belege/{receipt}", "h1")):
+    for path, selector in (("/belege", 'td[data-label="Dateiname"]'), (f"/belege/{receipt}", "h1")):
         await browser_world.visit(path)
         await expect(page.locator(".app-main " + selector).first).to_be_visible()
         await page.wait_for_load_state("networkidle")
