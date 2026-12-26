@@ -22,7 +22,7 @@ function ExportFeedback({ outcome, onClose }: { outcome: ExportOutcome | null; o
       ? <Notice tone="success" sticky onClose={onClose}>Das Archiv wurde zum Download an Ihren Browser übergeben.</Notice>
       : <Notice tone="success">Das Archiv wurde zum Download an Ihren Browser übergeben.</Notice>)
       : <p role={preparing ? "status" : undefined} aria-live="polite" aria-atomic="true" className="sr-only">{preparing && "Export wird vorbereitet …"}</p>}
-    {outcome?.status === "failed" && <Notice tone="error">{outcome.message}</Notice>}
+    {outcome?.status === "failed" && <Notice tone="error" inView>{outcome.message}</Notice>}
   </>;
 }
 
@@ -138,7 +138,7 @@ export function OrganizationDataCard() {
         {importBlocked && <p id="import-disabled-reason" className="muted">{blockedReason}</p>}
       </div>
       {result && resultShown && <Notice tone="success" sticky onClose={() => setResultShown(false)}>{result}</Notice>}
-      {importError && <Notice tone="error">
+      {importError && <Notice tone="error" inView>
         <div className="grid gap-2 [&>*]:!my-0">
           <p>{importError.message}</p>
           {importError.code === "IMPORT_INTEGRITY_REFUSAL" && <>

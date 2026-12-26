@@ -47,14 +47,14 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
       if (!alive.current) return;
       if (failure instanceof ApiError && [401, 403, 404, 409, 422, 428].includes(failure.status)) {
         setPending(null); setSelected(null); setItems([]); setError('Widerruf nicht bestätigt. Bitte den aktuellen Freigabestand erneut laden.');
-      } else setError('Keine bestätigte Antwort erhalten. Denselben Widerruf erneut senden.');
+      }
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabeverlauf">
     <div className="actions">
       <button className="btn" disabled={loading || sending} onClick={() => { setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
     </div>
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     {loading ? <ListState flush loading error={null} empty={null} /> : items.length === 0 ? <ListState flush loading={false} error={null} empty="Keine Freigaben auf dieser Ergebnisseite." /> : <ul className="grid gap-4 [&>*]:!my-0">{items.map(item => <li key={item.receipt.id} className="card grid gap-2 [&>*]:!my-0">
       <p>{item.destination ? <><BreakableText>{item.destination.label}</BreakableText> · {managementLabel(item.destination.scope_type)}</> : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
       <p>{formatDateTime(item.receipt.created_at)} · {item.current.available ? 'Freigegeben' : 'Widerrufen'}</p>
@@ -75,6 +75,7 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
         <label className="select-caption-stack">Grund des Widerrufs<input maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
       </fieldset>
+      {pending && !sending && <Notice tone="error" inView>Keine bestätigte Antwort erhalten. Denselben Widerruf erneut senden.</Notice>}
       <div className="actions">
         <button className="btn" disabled={sending || !enabled || mutationDisabled || (!pending && (!ack || !reason.trim()))} onClick={() => void withdraw()}>{pending ? 'Denselben Widerruf erneut senden' : 'Widerruf bestätigen'}</button>
         {!pending && <button className="btn" disabled={sending} onClick={() => setSelected(null)}>Abbrechen</button>}

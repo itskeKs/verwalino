@@ -69,7 +69,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
     <details><summary>Prüfkennung</summary><code className="block break-all">{snapshot.manifest_digest}</code></details>
     <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Einträge erneut laden</button></div>
     {page.loading && <ListState flush loading error={null} empty={null} />}
-    {page.error && <Notice tone="error">Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
+    {page.error && !page.items.length && <Notice tone="error">Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
     <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => {
       const next = proposal(item.kind);
       const projected = strictAudience(item.references.strict_audience);
@@ -88,7 +88,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         {next && <p><Link className="link" to={next[0]}>{next[1]}</Link></p>}
       </article>;
     })}</div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Prüfeinträge nicht verfügbar. Bitte erneut laden." : null} />
     {reviewed ? <Notice tone="success">Prüfvermerk gespeichert · {formatDateTime(reviewed.reviewed_at)} · Offene Punkte bleiben bestehen.</Notice>
       : <div className="grid gap-4 [&>*]:!my-0">
         <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
@@ -96,7 +96,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         <div className="actions"><button className="btn" type="button" disabled={!acknowledged || busy || page.loading || !!page.error || !!page.nextCursor} onClick={()=>void review()}>Stand als geprüft vermerken</button></div>
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}
       </div>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     <AccessDispositionPanel snapshotId={snapshot.id} onDecisionSelected={onDecisionSelected} />
     <AccessGrantProposalPanel snapshotId={snapshot.id} digest={snapshot.manifest_digest} items={page.items} complete={!page.loading && !page.error && !page.nextCursor} reviewed={!!reviewed} />
   </section>;
@@ -128,14 +128,14 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
     </div>
     <div className="actions"><button className="btn" type="button" disabled={busy} onClick={()=>void capture()}>Neuen Prüfstand erfassen</button>
       <button className="btn" type="button" disabled={history.loading} onClick={history.reload}>Gespeicherte Prüfstände laden</button></div>
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     {history.loading && <ListState flush loading error={null} empty={null} />}
-    {history.error && <Notice tone="error">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
+    {history.error && !history.items.length && <Notice tone="error">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
     {history.items.length>0 && <label className="select-caption-stack">Gespeicherten Stand auswählen
       <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
         <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}
       </Select></label>}
-    <MoreResults available={!!history.nextCursor} loading={history.loading} onMore={()=>void history.loadMore()} />
+    <MoreResults available={!!history.nextCursor} loading={history.loading} onMore={()=>void history.loadMore()} error={history.items.length && history.error ? "Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden." : null} />
     {active && <SnapshotDetail key={active.id} snapshot={active} onDecisionSelected={onDecisionSelected} onReviewed={history.reload} />}
   </section>;
 }

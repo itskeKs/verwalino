@@ -69,7 +69,6 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
   return (
     <form onSubmit={handleSubmit} className="card grid gap-4 [&>*]:!my-0">
       <h3>Neuen Benutzer anlegen</h3>
-      {error && <Notice tone="error">{error}</Notice>}
       <fieldset disabled={creating} className="m-0 min-w-0 border-0 p-0">
         <div className="select-caption-grid form-grid [&>*]:!my-0">
           <label className="select-caption-stack">E-Mail *
@@ -86,6 +85,7 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select>
           </label>
+          {error && <div className="form-full-width"><Notice tone="error" inView>{error}</Notice></div>}
           <div className="form-actions form-full-width">
             <Button type="submit" disabled={creating}>
               {creating ? "Erstelle…" : "Benutzer anlegen"}
@@ -134,7 +134,6 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
         <h3>Benutzer einladen</h3>
         <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
       </div>
-      {error && <Notice tone="error">{error}</Notice>}
       {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
       <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
         <div className="select-caption-grid form-grid [&>*]:!my-0">
@@ -146,6 +145,7 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select>
           </label>
+          {error && <div className="form-full-width"><Notice tone="error" inView>{error}</Notice></div>}
           <div className="form-actions form-full-width">
             <Button type="submit" disabled={inviting}>
               {inviting ? "Lade…" : "Einladung senden"}
@@ -159,7 +159,8 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
 
 function PendingInvitations({ reloadToken }: { reloadToken: number }) {
   const [invitations, setInvitations] = React.useState<UserInvitation[]>([]);
-  const [error, setError] = React.useState("");
+  // A refused row action says so in its row: the top of the list is out of sight from the lower rows.
+  const [refused, setRefused] = React.useState<{ id: string; text: string } | null>(null);
   const [notice, setNotice] = React.useState("");
   const { mountedRef, busyRef } = useMutationGuard();
 
@@ -174,14 +175,14 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
 
   async function resend(invitation: UserInvitation) {
     if (busyRef.current || !mountedRef.current) return;
-    busyRef.current = true; setError(""); setNotice("");
+    busyRef.current = true; setRefused(null); setNotice("");
     try {
       await resendUserInvitation(invitation.id);
       if (!mountedRef.current) return;
       setNotice(`Einladung an ${invitation.email} erneut gesendet.`);
       await reload();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(errorMessage(err));
+      if (mountedRef.current) setRefused({ id: invitation.id, text: errorMessage(err) });
     } finally {
       busyRef.current = false;
     }
@@ -189,14 +190,14 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
 
   async function revoke(invitation: UserInvitation) {
     if (busyRef.current || !mountedRef.current) return;
-    busyRef.current = true; setError(""); setNotice("");
+    busyRef.current = true; setRefused(null); setNotice("");
     try {
       await revokeUserInvitation(invitation.id);
       if (!mountedRef.current) return;
       setNotice(`Einladung an ${invitation.email} widerrufen.`);
       await reload();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(errorMessage(err));
+      if (mountedRef.current) setRefused({ id: invitation.id, text: errorMessage(err) });
     } finally {
       busyRef.current = false;
     }
@@ -204,7 +205,6 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
 
   return <div className="card grid gap-4 [&>*]:!my-0">
     <h3>Offene Einladungen</h3>
-    {error && <Notice tone="error">{error}</Notice>}
     {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     {invitations.length === 0 ? <ListState flush loading={false} error={null} empty="Keine offenen Einladungen." /> : <DataTable wide="xl">
       <thead><tr><th>E-Mail</th><th>Rolle</th><th>Link gültig bis</th><th>Aktion</th></tr></thead>
@@ -212,7 +212,7 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
         <td><BreakableText>{invitation.email}</BreakableText></td>
         <td>{roles.find(option => option.value === invitation.role)?.label ?? invitation.role}</td>
         <td>{formatDateTime(invitation.expires_at)}</td>
-        <td><div className="actions [&>*]:!my-0">
+        <td>{refused?.id === invitation.id && <div className="pb-2"><Notice tone="error" inView>{refused.text}</Notice></div>}<div className="actions [&>*]:!my-0">
           <button type="button" className="btn" onClick={() => void resend(invitation)}>Erneut senden</button>
           <button type="button" className="btn" onClick={() => void revoke(invitation)}>Widerrufen</button>
         </div></td>
@@ -289,7 +289,7 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
       <DialogTitle>{title}</DialogTitle>
       <DialogDescription className="break-words"><BreakableText>{user.display_name || "Ohne Namen"}</BreakableText> · <BreakableText>{user.email}</BreakableText></DialogDescription>
       <form onSubmit={submit} className="grid gap-4 [&>*]:!my-0">
-        {error && <Notice tone="error">{error}</Notice>}
+        {error && <Notice tone="error" inView>{error}</Notice>}
         <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           {mode === "edit" ? <>
             <label className="select-caption-stack">Rolle<Select value={role} disabled={self} onChange={event => {
@@ -359,7 +359,7 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
         Die Aktion wird im Prüfprotokoll festgehalten.
         {!user.is_active && <> Das Konto von <BreakableText>{user.display_name || user.email}</BreakableText> ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</>}
       </DialogDescription>
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error" inView>{error}</Notice> : null}
       <DialogFooter>
         <Button disabled={saving} onClick={close}>Abbrechen</Button>
         <Button variant="destructive" disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
@@ -431,8 +431,8 @@ function ProblemReportDialog({ onClose }: { onClose: () => void }) {
         <p className="muted">Die Fehlerangaben stammen aus den laufenden API-Prozessen dieses Servers und Ihrer Organisation. Nach dem Neustart eines API-Prozesses können dessen Fehlerangaben fehlen. Containerzustände sind nur im Paket des Installers enthalten.</p>
         {requestId && <p>Letzter Fehler – Request-ID: <code><BreakableText>{requestId}</BreakableText></code></p>}
         {supportUrl && <p><a className="link" href={supportUrl} target="_blank" rel="noreferrer">Problem im Issue-Tracker melden</a></p>}
-        {linkError && <Notice tone="error">{linkError}</Notice>}
-        {error && <Notice tone="error">{error}</Notice>}
+        {linkError && <Notice tone="error" inView>{linkError}</Notice>}
+        {error && <Notice tone="error" inView>{error}</Notice>}
         {downloaded && <Notice tone="success">Der Download wurde gestartet. Senden Sie das Paket bei Bedarf manuell.</Notice>}
         <div className="actions"><Button disabled={busy} onClick={() => void download()}>{busy ? "Diagnosepaket wird erstellt…" : "Diagnosepaket herunterladen"}</Button></div>
       </div>
@@ -451,7 +451,7 @@ function UserAdministration({ actorId }: { actorId: string }) {
     <ListSearch label="Benutzer suchen" onSearch={page.setQuery} />
     {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     <div className="card grid gap-4 [&>*]:!my-0">
-      {(page.error || page.items.length === 0) && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Benutzer gefunden." />}
+      {page.items.length === 0 && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Benutzer gefunden." />}
       {page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
           <td>{user.display_name ? <BreakableText>{user.display_name}</BreakableText> : "—"}</td><td><BreakableText>{user.email}</BreakableText></td>
@@ -465,7 +465,7 @@ function UserAdministration({ actorId }: { actorId: string }) {
         </tr>)}</tbody>
       </DataTable>}
     </div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
     {action?.mode === "reset-second-factor"
       ? <ResetSecondFactorDialog user={action.user} onClose={() => setAction(null)}
           onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. ${user.is_active

@@ -18,6 +18,10 @@ export function RuntimeBudgetPanel() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [verified, setVerified] = useState(false);
+  // The reload button stands at the top of the card, the review at its end: each refuses where it is.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The load also runs when the card opens: only a failure the button asked for moves the page.
+  const [asked, setAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Review | null>(null);
   const request = useRef<{ body: string; key: string } | null>(null);
@@ -28,16 +32,16 @@ export function RuntimeBudgetPanel() {
     api.get<Status>(path).then(value => {
       if (!cancelled) { setState(value); setVerified(true); }
     }).catch(() => {
-      if (!cancelled) setError("Budgetregel nicht verfügbar. Bitte erneut laden.");
+      if (!cancelled) setLoadError("Budgetregel nicht verfügbar. Bitte erneut laden.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
   async function reload() {
     if (inFlight.current || loading) return;
-    inFlight.current = true; setLoading(true); setError(null); setVerified(false); setAcknowledged(false);
+    inFlight.current = true; setAsked(true); setLoading(true); setError(null); setLoadError(null); setVerified(false); setAcknowledged(false);
     try { setState(await api.get<Status>(path)); setVerified(true); }
-    catch { setError("Budgetregel nicht verfügbar. Bitte erneut laden."); }
+    catch { setLoadError("Budgetregel nicht verfügbar. Bitte erneut laden."); }
     finally { inFlight.current = false; setLoading(false); }
   }
 
@@ -46,7 +50,7 @@ export function RuntimeBudgetPanel() {
     const body = { expected_review_id: state.review?.id ?? null, policy_digest: state.policy_digest, reason: reason.trim(), acknowledged: true };
     const serialized = JSON.stringify(body);
     if (request.current?.body !== serialized) request.current = { body: serialized, key: crypto.randomUUID() };
-    inFlight.current = true; setBusy(true); setError(null);
+    inFlight.current = true; setBusy(true); setError(null); setLoadError(null);
     try {
       const saved = await api.post<Review>(`${path}/review`, body, { headers: { "Idempotency-Key": request.current.key } });
       setReceipt(saved); setVerified(false); setAcknowledged(false);
@@ -65,6 +69,7 @@ export function RuntimeBudgetPanel() {
       <h2>Budget für Wissensauskünfte</h2>
       <p>Prüfen Sie die im laufenden System konfigurierte Budgetregel. Die Bestätigung speichert diese Grenze für Wissensauskünfte und einen Prüfvermerk.</p>
     </div>
+    {loadError && <Notice tone="error" inView={asked}>{loadError}</Notice>}
     <div className="actions">
       <button type="button" className="btn" disabled={busy || loading} onClick={() => void reload()}>Budgetregel erneut laden</button>
     </div>
@@ -93,6 +98,6 @@ export function RuntimeBudgetPanel() {
       </>}
     </>}
     {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

@@ -102,3 +102,63 @@ it("finds raw error text in a catch clause and a catch callback, and leaves a na
   expect(catches("setError(e instanceof ApiError ? 'x' : e.message);")).toEqual(["x.tsx:1"]);
   expect(rawErrorText("x.tsx", "const a = answer.message; try { g(); } catch (e) { setError(errorMessage(e)); }")).toEqual([]);
 });
+
+// „Weitere laden“ stands below its list: a further page that does not arrive is refused there, so each use hands in the failure.
+function silentMoreResults(file: string, source: string) {
+  const found: string[] = [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  (function visit(node: ts.Node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === "MoreResults"
+      && !node.attributes.properties.some(attribute => !ts.isJsxSpreadAttribute(attribute) && attribute.name.getText() === "error")) {
+      found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+    }
+    ts.forEachChild(node, visit);
+  })(tree);
+  return found;
+}
+
+it("refuses a failed further page at its button in every list of the group", () => {
+  expect(files.flatMap(file => silentMoreResults(file, sources[`../${file}.tsx`]))).toEqual([]);
+});
+
+it("finds a further page whose failure is not handed in", () => {
+  expect(silentMoreResults("x.tsx", "const a = <MoreResults available loading={false} onMore={f} />;")).toEqual(["x.tsx:1"]);
+  expect(silentMoreResults("x.tsx", "const a = <MoreResults available loading={false} onMore={f} error={e} />;")).toEqual([]);
+});
+
+// An error notice appears where an action was refused, so it comes into view (`inView`, or `autoFocus` on the public pages).
+// The others report a list or card that failed to load and stand in place of its content; their number per file is fixed here,
+// so a new notice has to pick one of the two.
+const failedLoads: Record<string, number> = {
+  "pages/SettingsPage": 1, "components/OrganizationDataCard": 1, "pages/PermissionsPage": 2, "pages/AccountingScopesPage": 1,
+  "pages/AccessPreparationPage": 1, "pages/SourceAdmissionReviewsPage": 1, "components/AccessDispositionPanel": 1,
+  "components/AccessCoveragePanel": 2, "components/ScopePaymentReconciliation": 1, "pages/PersonDataDomainsPage": 1,
+  "pages/PropertyDataDomainsPage": 1, "pages/SourceClassificationsPage": 1, "components/SourceSecurityNotice": 1, "pages/SetupPage": 1,
+};
+
+function unseenRefusals(file: string, source: string) {
+  const found: string[] = [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  (function visit(node: ts.Node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === "Notice") {
+      const attributes = node.attributes.properties.filter(ts.isJsxAttribute);
+      const names = attributes.map(attribute => attribute.name.getText());
+      const tone = attributes.find(attribute => attribute.name.getText() === "tone")?.initializer?.getText() ?? "";
+      if (/["']error["']/.test(tone) && !names.includes("inView") && !names.includes("autoFocus")) {
+        found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  })(tree);
+  return found;
+}
+
+it("brings every refused action of the group into view", () => {
+  const counted = Object.fromEntries(files.map(file => [file, unseenRefusals(file, sources[`../${file}.tsx`]).length]).filter(([, count]) => count));
+  expect(counted).toEqual(failedLoads);
+});
+
+it("finds an error notice that stays where it is", () => {
+  expect(unseenRefusals("x.tsx", 'const a = <Notice tone="error">{e}</Notice>;')).toEqual(["x.tsx:1"]);
+  expect(unseenRefusals("x.tsx", 'const a = <><Notice tone="error" inView>{e}</Notice><Notice tone="info">{i}</Notice></>;')).toEqual([]);
+});

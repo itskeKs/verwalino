@@ -28,6 +28,8 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [ack, setAck] = useState(false);
+  // What could not be read stands at the reload button at the top, the refusal of a change below its button at the end.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [revision, setRevision] = useState(0);
@@ -48,11 +50,11 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
               const valid = evidence.current && evidence.reviewed && evidence.blocker_count === 0 && evidence.active_work_count === 0
                 && evidence.acceptance?.id === decision.id && evidence.manifest_digest === decision.manifest_digest && evidence.assessment_digest === decision.assessment_digest;
               setEligible(valid);
-              if (!valid) setError("Die ausgewählte Grundlage ist nicht mehr aktuell. Bitte einen neuen Prüfstand erfassen, prüfen und annehmen.");
+              if (!valid) setLoadError("Die ausgewählte Grundlage ist nicht mehr aktuell. Bitte einen neuen Prüfstand erfassen, prüfen und annehmen.");
             }
-          } catch { if (!cancelled) setError("Aktivierungsgrundlage nicht verfügbar. Bitte erneut laden."); }
+          } catch { if (!cancelled) setLoadError("Aktivierungsgrundlage nicht verfügbar. Bitte erneut laden."); }
         }
-      } catch { if (!cancelled) setError("Aktueller Zugriffsmodus nicht verfügbar. Bitte erneut laden."); }
+      } catch { if (!cancelled) setLoadError("Aktueller Zugriffsmodus nicht verfügbar. Bitte erneut laden."); }
       finally { if (!cancelled) setLoading(false); }
     }
     void read();
@@ -60,7 +62,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
   }, [decision, revision]);
   function reload() {
     if (inFlight.current || loading) return;
-    setVerified(false); setEligible(false); setAck(false); setLoading(true); setError(null); setRevision(value => value + 1);
+    setVerified(false); setEligible(false); setAck(false); setLoading(true); setError(null); setLoadError(null); setRevision(value => value + 1);
   }
   const pause = state?.mode === "ENFORCED";
   const allowed = verified && (pause || eligible);
@@ -73,7 +75,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
       reason: reason.trim(), acknowledged: true };
     const serialized = JSON.stringify(body);
     if (request.current?.serialized !== serialized) request.current = { serialized, key: crypto.randomUUID() };
-    inFlight.current = true; setBusy(true); setError(null);
+    inFlight.current = true; setBusy(true); setError(null); setLoadError(null);
     try {
       setReceipt(await api.post<Receipt>(`${path}/transitions`, body, { headers: { "Idempotency-Key": request.current.key } }));
       setVerified(false); setEligible(false); setAck(false);
@@ -93,6 +95,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
       <p>Die Aktivierung setzt die geprüften Daten- und Quellenrechte durch. Eine Rückkehr zum bisherigen Zugriff ist danach ausgeschlossen. Pausieren stoppt Aktionen und behält die eingeschränkten Leserechte bei.</p>
     </div>
     {loading && <ListState flush loading error={null} empty={null} />}
+    {loadError && <Notice tone="error" inView={revision > 0}>{loadError}</Notice>}
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={reload}>Zugriffsmodus erneut laden</button>
     </div>
@@ -107,6 +110,6 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
       <button className="btn" type="button" disabled={busy || loading || !allowed || !ack || !reason.trim()} onClick={() => void submit()}>{action}</button>
     </div>
     {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · <BreakableText>{receipt.reason}</BreakableText>. Der aktuelle Modus wird gesondert angezeigt.</Notice>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

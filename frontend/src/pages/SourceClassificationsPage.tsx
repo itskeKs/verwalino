@@ -68,7 +68,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></label>
     <label><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
       {decision === "ADMITTED" ? "Ich habe mein Original und das Zielobjekt geprüft und bestätige die Freigabe für die spätere Aktivierung." : "Ich bestätige die Sperre dieser Quelle für die spätere Aktivierung. Ihre Herkunft bleibt unverändert."}</label>
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     <div className="actions"><button className="btn btn--primary" disabled={busy || !confirmed || !reason.trim() || !source.quiescent} type="submit">{busy ? "Speichere…" : submitted ? "Denselben Auftrag wiederholen" : "Einstufung speichern"}</button></div>
   </form>;
 }
@@ -81,9 +81,9 @@ function PendingReviews() {
     <p>Hier erscheinen bereits zugeordnete Originale in den Datenbereichen, für die Sie ausdrückliche Prüf- und Freigaberechte haben.</p>
     <ListSearch label="Nach Dokument-ID suchen" onSearch={page.setQuery} />
     <div className="actions"><button className="btn" disabled={page.loading} onClick={refresh}>Liste neu laden</button></div>
-    <ListState flush loading={page.loading} error={page.error} empty={page.items.length ? null : "Keine offenen Altquellen verfügbar."} />
+    <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length ? null : "Keine offenen Altquellen verfügbar."} />
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(source => <ReviewForm key={`${generation}:${source.id}`} source={source} />)}</div>}
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
 

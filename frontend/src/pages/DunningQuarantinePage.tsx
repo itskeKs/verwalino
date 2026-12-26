@@ -61,7 +61,7 @@ function ObservationCard({ row }: { row: Observation }) {
           <div className="actions"><button className="btn" type="submit" disabled={busy || !confirmed}>Quarantäne als geprüft vermerken</button></div>
         </fieldset>
       </form>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }
 
@@ -76,9 +76,9 @@ function Inventory() {
     <p>Die Liste enthält auch bereits geprüfte Einträge.</p>
     {!page.error && !page.loading && <p>Mahnungen: {page.items.length.toLocaleString("de-DE")} geladen{page.nextCursor ? " · weitere verfügbar" : ""}</p>}
     <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Quarantäne neu laden</button></div>
-    <ListState flush loading={page.loading} error={page.error} empty={page.items.length === 0 ? "Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung." : null} />
+    <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length === 0 ? "Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung." : null} />
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(row => <ObservationCard key={row.id} row={row} />)}</div>}
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </div>;
 }
 

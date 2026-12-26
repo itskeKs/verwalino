@@ -51,7 +51,7 @@ function PersonalDesign() {
           <div className="theme-option-caption"><input type="radio" name="design-theme" value={option} checked={selected === option} onChange={() => { setDraft(option); setSaved(false); }} /><div><strong>{option === "klar" ? "Klar" : "Warm"}</strong><p>{option === "klar" ? "Klare Struktur, blaue Akzente und seitliche Navigation." : "Ruhige Flächen, Petrol und horizontale Navigation."}</p></div>{selected === option && <Check className="text-primary" size={18} aria-hidden="true" />}</div>
         </label>)}
       </fieldset>
-      <div className="theme-save-row">{error && loaded && <div className="basis-full"><Notice tone="error">{error}</Notice></div>}<Button onClick={() => void submit()} disabled={!loaded || !changed || saving}>{saving ? "Wird gespeichert …" : "Design speichern"}</Button><p role="status">{saved ? "" : changed ? "Noch nicht gespeichert." : loaded ? "Das gespeicherte Design ist aktiv." : ""}</p></div>
+      <div className="theme-save-row">{error && loaded && <div className="basis-full"><Notice tone="error" inView>{error}</Notice></div>}<Button onClick={() => void submit()} disabled={!loaded || !changed || saving}>{saving ? "Wird gespeichert …" : "Design speichern"}</Button><p role="status">{saved ? "" : changed ? "Noch nicht gespeichert." : loaded ? "Das gespeicherte Design ist aktiv." : ""}</p></div>
     </section>
     {session?.role === 'OWNER_ADMIN' && <OrganizationAiSettingsSection key={session.organization_id} organizationId={session.organization_id} />}
     {session?.role === 'OWNER_ADMIN' && <LegalAssentsSection />}

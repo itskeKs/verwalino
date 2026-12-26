@@ -620,9 +620,9 @@ Faktor ist eingerichtet.” until the status reloads, never the set-up intro aga
 The user administration adds “Zweiten Faktor zurücksetzen” per row, opening a
 kit confirm dialog that names the person and states that the factor and the recovery
 codes are removed, the person enrols again at the next sign-in, hosted sessions
-end immediately and the action is recorded in the audit log. “Abbrechen” (outline)
-and “Zweiten Faktor zurücksetzen” (primary) sit in the dialog footer; a failure shows
-`role="alert"` inside the open dialog. After success the page shows a `role="status"`
+end immediately and the action is recorded in the audit log. The dialog footer puts the
+primary “Abbrechen” before the destructive “Zweiten Faktor zurücksetzen”, like every
+destructive decision; a failure shows `role="alert"` inside the open dialog. After success the page shows a `role="status"`
 line above the list (“Der zweite Faktor von … wurde zurückgesetzt. Die Person richtet
 ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too:
 its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich erst nach einer
@@ -1957,6 +1957,17 @@ a dot decimal before „USD“ as it does one before „€“, „%“ and „m
 
 The „Klar“ and „Warm“ choices of the personal design stay as they are: their retirement is a later step (R). Only their
 spacing follows the scale, and the decorative previews are exempt from the `rhythm` check (`.theme-option`).
+
+A refusal stands where the action was pressed, inside the screen without scrolling: directly above the button of a long
+form („Benutzer anlegen“, „Einladung senden“, „Modelle laden“, „KI-Einstellungen speichern“, the second-factor steps), at
+the button of a card whose work is far from it (reload of the budget rule, the access mode, the retention decision and the
+grant proposal), in the row of a row action (invitations, grants), inside the open withdrawal of a visual disclosure, and
+above „Weitere laden“ when a further page does not arrive (`MoreResults` with `error`; the top of a list keeps the failed
+first page). The refusal of an unconfirmed AI key stands at its confirmation box and takes the focus, which brings it into
+view. Every such notice carries `inView` (`ui/notice.tsx`): it scrolls the nearest amount that shows it, so a button at the lower
+edge of the screen does not keep its message outside. A list or card that failed to load stands in place of its content and does
+not move the page. The refusal scenario of `features/design/p6.feature` checks this at 1280 and 360 px on a lost connection with the button at
+the lower and at the upper edge, and `lib/groupButtons.test.ts` fails for a new error notice of the group that does neither.
 
 Guards: `features/design/p6.feature` walks every route of the group at 1280, 1024 and 360 px with the long values above and the
 whole check set; the public routes (`/login`, `/signup`, `/signup/confirm`, `/setup`, `/zweiter-faktor`,

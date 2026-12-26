@@ -47,7 +47,7 @@ export function OrganizationDeletionBanner() {
       <DialogContent onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
         <DialogHeader><DialogTitle>Löschung widerrufen</DialogTitle>
           <DialogDescription>Die vorgemerkte Löschung wird nicht durchgeführt. Ihre Organisation ist danach wieder bearbeitbar.</DialogDescription></DialogHeader>
-        {error && <Notice tone="error">{error}</Notice>}
+        {error && <Notice tone="error" inView>{error}</Notice>}
         <DialogFooter>
           <Button type="button" disabled={busy} onClick={() => void cancel()}>{busy ? "Wird widerrufen …" : "Löschung widerrufen"}</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>Abbrechen</Button>

@@ -136,7 +136,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
             </DialogDescription>
           </DialogHeader>
 
-          {error ? <Notice tone="error">{error}</Notice> : null}
+          {error ? <Notice tone="error" inView>{error}</Notice> : null}
 
           {success ? <Notice tone="success">Passwort erfolgreich geändert. Sie werden abgemeldet.</Notice> : null}
 

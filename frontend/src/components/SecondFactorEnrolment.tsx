@@ -80,7 +80,6 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
   if (phase.kind === "pending") {
     return (
       <form onSubmit={confirm} aria-busy={busy} className="grid gap-4 [&>*]:!my-0">
-        {error && <Notice tone="error">{error}</Notice>}
         <p>Scannen Sie den QR-Code mit Ihrer Authenticator-App, oder geben Sie den Schlüssel manuell ein. Bestätigen Sie danach mit dem aktuellen 6-stelligen Code.</p>
         <div className="second-factor-enrolment">
           <img src={phase.qrDataUrl} width={220} height={220} alt="QR-Code für die Authenticator-App" />
@@ -94,6 +93,7 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
             <Label htmlFor="second-factor-confirm-code">Aktueller 6-stelliger Code</Label>
             <Input id="second-factor-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
           </div>
+          {error && <Notice tone="error" inView>{error}</Notice>}
           <div className="actions"><Button type="submit" disabled={busy}>{busy ? "Wird geprüft …" : "Zweiten Faktor bestätigen"}</Button></div>
         </fieldset>
       </form>
@@ -102,8 +102,8 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
 
   return (
     <div className="grid gap-4 [&>*]:!my-0">
-      {error && <Notice tone="error">{error}</Notice>}
       <p>Schützt Ihr Benutzerkonto mit einem Code aus einer Authenticator-App zusätzlich zum Passwort.</p>
+      {error && <Notice tone="error" inView>{error}</Notice>}
       <div className="actions"><Button onClick={() => void start()} disabled={busy}>{busy ? "Wird vorbereitet …" : "Zweiten Faktor einrichten"}</Button></div>
     </div>
   );

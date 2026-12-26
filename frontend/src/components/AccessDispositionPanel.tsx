@@ -28,6 +28,10 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
   const [reason, setReason] = useState("");
   const [team, setTeam] = useState(false);
   const [retention, setRetention] = useState(false);
+  // The reload button stands at the top of a long card, the decision at its end: each refuses where it is.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The load also runs when the card opens: only a failure the button asked for moves the page.
+  const [asked, setAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const request = useRef<{ body: string; key: string } | null>(null);
@@ -35,15 +39,15 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
   useEffect(() => {
     let cancelled = false;
     api.get<Status>(path).then(value => { if (!cancelled) { setState(value); setVerified(true); } })
-      .catch(() => { if (!cancelled) setError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); })
+      .catch(() => { if (!cancelled) setLoadError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [path]);
   async function reload() {
     if (inFlight.current || loading) return;
-    inFlight.current = true; setLoading(true); setVerified(false); setError(null); setTeam(false); setRetention(false);
+    inFlight.current = true; setAsked(true); setLoading(true); setVerified(false); setError(null); setLoadError(null); setTeam(false); setRetention(false);
     try { setState(await api.get<Status>(path)); setVerified(true); }
-    catch { setError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); }
+    catch { setLoadError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); }
     finally { inFlight.current = false; setLoading(false); }
   }
   const allLoaded = state && !page.loading && !page.error && !page.nextCursor
@@ -53,7 +57,7 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     const body = { manifest_digest: state.manifest_digest, assessment_digest: state.assessment_digest, reason: reason.trim(), team_acknowledged: true, retention_acknowledged: true };
     const serialized = JSON.stringify(body);
     if (request.current?.body !== serialized) request.current = { body: serialized, key: crypto.randomUUID() };
-    inFlight.current = true; setBusy(true); setError(null);
+    inFlight.current = true; setBusy(true); setError(null); setLoadError(null);
     try {
       setReceipt(await api.post<Receipt>(`${path}/accept`, body, { headers: { "Idempotency-Key": request.current.key } }));
       setVerified(false); setTeam(false); setRetention(false);
@@ -72,6 +76,7 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       <h3>Entscheidung über Altbestände und Teamzuordnung</h3>
       <p>Diese Entscheidung dokumentiert ausdrücklich beibehaltene Sperren nach einer späteren Umstellung. Sie erteilt keine Freigaben und aktiviert keine Zugriffsregeln. Bereits vorgesehene administrative Quarantäneprüfungen bleiben möglich.</p>
     </div>
+    {loadError && <Notice tone="error" inView={asked}>{loadError}</Notice>}
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
     </div>
@@ -82,13 +87,13 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
     </div>}
-    {page.error && <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
+    {page.error && !page.items.length && <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
       <h4>{coverageKinds[item.kind] ?? "Quellenbezug"} · {labels[item.disposition]}</h4>
       <p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
       {item.findings.length > 0 && <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{coverageFindings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>}
     </article>)}</div>}
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Entscheidungseinträge nicht verfügbar." : null} />
     {saved ? <Notice tone="success">Entscheidung gespeichert · {formatDateTime(saved.accepted_at)} · <BreakableText>{saved.reason}</BreakableText>. Diese Entscheidung erteilt keine Freigaben.</Notice> : <>
       <label className="select-caption-stack">Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
@@ -102,6 +107,6 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       <button className="btn" type="button" disabled={busy || loading || !verified || !state?.current || !allLoaded || !!state.blocker_count || !!state.active_work_count}
         onClick={() => { onDecisionSelected(saved); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>
     </div>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

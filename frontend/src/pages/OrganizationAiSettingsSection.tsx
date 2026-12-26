@@ -45,8 +45,10 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
   const [removeKey, setRemoveKey] = useState(false);
   const [limit, setLimit] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<{ text: string; saved: boolean } | null>(null);
+  // A refusal stands where its action is: `load` at the top of the card, `models` and `save` above the button of that action.
+  const [error, setError] = useState<{ at: 'load' | 'models' | 'save'; text: string } | null>(null);
+  const refusal = (at: 'load' | 'models' | 'save') => error?.at === at && <Notice tone="error" inView={at !== 'load'}>{error.text}</Notice>;
+  const [note, setNote] = useState<{ text: string; saved: boolean; models?: boolean } | null>(null);
   // An empty text clears the note; `saved` marks the confirmation of a save, which stays at the top edge until it is closed.
   const setMessage = (text: string, saved = false) => setNote(text ? { text, saved } : null);
   const [reload, setReload] = useState(0);
@@ -56,7 +58,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     let current = true;
     getAiSettings(organizationId).then(value => {
       if (current) { setSettings(value); setLimit(value.monthly_limit_usd ?? ''); setError(null); }
-    }).catch(() => { if (current) setError('Die KI-Einstellungen konnten nicht geladen werden.'); });
+    }).catch(() => { if (current) setError({ at: 'load', text: 'Die KI-Einstellungen konnten nicht geladen werden.' }); });
     return () => { current = false; };
   }, [organizationId, reload]);
   async function loadModels() {
@@ -64,14 +66,15 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     try {
       const result = await listAiModels(organizationId, key.trim() || undefined, settings?.provider, settings?.base_url);
       setModels(result.models);
-      if (!result.models.length) setMessage('Der Anbieter hat für diesen Schlüssel keine Modelle zurückgegeben.');
-    } catch (error) { setError(errorMessage(error)); }
+      if (!result.models.length) setNote({ text: 'Der Anbieter hat für diesen Schlüssel keine Modelle zurückgegeben.', saved: false, models: true });
+    } catch (error) { setError({ at: 'models', text: errorMessage(error) }); }
     finally { setBusy(false); }
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!settings) return;
-    setBusy(true); setError(null); setMessage('');
+    // A repeated refusal of the confirmation mounts anew and comes into view again.
+    setBusy(true); setError(null); setMessage(''); setConfirmationError(null);
     const body: OrganizationAiSettingsBody = {
       provider:settings.provider, base_url:settings.base_url ?? null, model:settings.model, document_model:settings.document_model ?? null, import_enabled:settings.import_enabled,
       qa_enabled:settings.qa_enabled, monthly_limit_usd:limit.trim() || null, request_timeout_seconds:settings.request_timeout_seconds ?? null,
@@ -84,7 +87,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
       setMessage('KI-Einstellungen gespeichert. Sie gelten ab dem nächsten Auftrag oder der nächsten Frage.', true);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ORGANIZATION_AI_CONFIRMATION_REQUIRED') setConfirmationError(error.message);
-      else setError(errorMessage(error));
+      else setError({ at: 'save', text: errorMessage(error) });
     }
     finally { setBusy(false); }
   }
@@ -112,10 +115,10 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
       <p className="muted">Ihre Organisation verwendet ihren eigenen API-Schlüssel beim gewählten Anbieter. Sie wählen zwei Modelle des Anbieters: eines zum Einlesen Ihrer Dokumente und eines zum Extrahieren der Informationen. Dasselbe Modell darf für beide Aufgaben gewählt werden.</p>
       <p className="muted">Bei aktivierten Funktionen werden die benötigten Dokumentinhalte an den gewählten Anbieter bzw. die konfigurierte Basis-URL übermittelt.{sent.length > 0 && ` Das gilt auch für ${sent.join(' und für ')}: Hochgeladene ${invoices && inbox ? 'Rechnungen und Dokumente' : invoices ? 'Rechnungen' : 'Dokumente'} (PDF, PNG oder JPEG) ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans und gewöhnliche PDF-Dateien) werden zum Auswerten an den Anbieter übermittelt. E-Rechnungen im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt.`} Verwalino stellt keinen API-Schlüssel bereit.</p>
     </div>
-    {error && <Notice tone="error">{error}</Notice>}
+    {refusal('load')}
     {!settings ? error ? <div className="actions"><Button variant="outline" onClick={() => setReload(value => value + 1)}>Erneut laden</Button></div> : <ListState loading error={null} empty={null} /> :
       <form onSubmit={event => void submit(event)} className="grid gap-4 [&>*]:!my-0">
-        {note && (note.saved
+        {note && !note.models && (note.saved
           ? <Notice tone="success" sticky onClose={() => setNote(null)}>{note.text}</Notice>
           : <Notice tone="info">{note.text}</Notice>)}
         <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
@@ -157,9 +160,12 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
                   <input type="checkbox" checked={confirmation} onChange={event => { setConfirmation(event.target.checked); setConfirmationError(null); setMessage(''); }} />
                   <span>Wir haben den Anbieter selbst gewählt und mit ihm einen Vertrag geschlossen, der die Datenverarbeitung, den Speicherort und den Verzicht auf eine Trainingsnutzung abdeckt. Wir weisen den Betreiber dieser Installation an, {documents} und extrahierte Texte an den gewählten Anbieter zu übermitteln.</span>
                 </label>
-                {confirmationError && <Notice tone="error">{confirmationError}</Notice>}
+                {/* The box it is about stands far above the save button: the sentence comes into view beside it. */}
+                {confirmationError && <Notice tone="error" autoFocus>{confirmationError}</Notice>}
               </div>}
           </div>
+          {refusal('models')}
+          {note?.models && <Notice tone="info" inView>{note.text}</Notice>}
           <div className="actions"><Button type="button" variant="outline" disabled={removeKey || (!key.trim() && !settings.key_set)} onClick={() => void loadModels()}>{busy ? 'Bitte warten …' : 'Modelle laden'}</Button></div>
           <ModelSelect id="ai-document-model" label="Dokumente einlesen" value={settings.document_model} models={models}
             hint="Dieses Modell liest die Seiten Ihrer Dokumente und überträgt, was dort zu sehen ist. Es muss Bilder lesen können."
@@ -181,6 +187,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
             {settings.document_model && !documentKnown && <p>Für das Modell „Dokumente einlesen“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
             {settings.model && !known && <p>Für das Modell „Informationen extrahieren“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
           </div>
+          {refusal('save')}
           <div className="actions"><Button type="submit" disabled={busy}>{busy ? 'Wird gespeichert …' : 'KI-Einstellungen speichern'}</Button></div>
         </fieldset>
       </form>}

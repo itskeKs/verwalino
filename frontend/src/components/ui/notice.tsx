@@ -12,7 +12,10 @@ const tones = {
 
 type Props = { tone: keyof typeof tones; children: ReactNode; id?: string;
   // The message of a public form takes the focus when it appears and when its text changes, so a refused submission is read first.
-  autoFocus?: boolean } & (
+  autoFocus?: boolean;
+  // The refusal of an action: it comes into view when it appears, so a button at the lower edge of the screen (or one far
+  // from the message) does not leave it unread.
+  inView?: boolean } & (
   // `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page. It sits over
   // the content below it, so it always has the way out: the „Schließen“ button, and the next edit of any field closes it too.
   // Every save confirmation of a page is `sticky` with `onClose` (DESIGN.md "Notices"). The button leaves with the notice: when
@@ -20,7 +23,7 @@ type Props = { tone: keyof typeof tones; children: ReactNode; id?: string;
   { sticky: true; onClose: () => void } | { sticky?: false; onClose?: () => void }
 );
 
-export function Notice({ tone, sticky, onClose, children, id, autoFocus }: Props) {
+export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView }: Props) {
   const { role, icon: Icon } = tones[tone];
   const notice = useRef<HTMLDivElement>(null);
   const close = useEffectEvent(() => onClose?.());
@@ -44,6 +47,11 @@ export function Notice({ tone, sticky, onClose, children, id, autoFocus }: Props
   useEffect(() => {
     if (autoFocus) notice.current?.focus();
   }, [autoFocus, children]);
+  // Only a text can be compared between renders; other content counts as the same message, so a re-render never scrolls.
+  const message = typeof children === "string" ? children : null;
+  useEffect(() => {
+    if (inView) notice.current?.scrollIntoView?.({ block: "nearest" });
+  }, [inView, message]);
   return <div ref={notice} id={id} role={role} tabIndex={autoFocus ? -1 : undefined} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined} data-closable={onClose ? true : undefined}>
     <Icon aria-hidden="true" size={20} />
     <div>{children}</div>

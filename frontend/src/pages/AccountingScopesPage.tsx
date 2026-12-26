@@ -94,7 +94,7 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
       {!whole && property && <UnitSelection key={property + kind} propertyId={property} selections={units} onChange={setUnits} sev={kind === "SEV"} />}
       <div className="actions form-full-width"><button className="btn btn--primary" type="submit" disabled={!property || (!whole && !units.length)}>{busy ? "Speichert…" : "Bereich verbindlich anlegen"}</button></div>
     </fieldset>
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </form>;
 }
 
@@ -105,12 +105,12 @@ function ScopeList() {
     <CreateScope onCreated={page.reload} />
     <ListSearch label="Bereiche suchen" initialValue={page.query} onSearch={page.setQuery} />
     <div className="card grid gap-4 [&>*]:!my-0">
-      {(page.error || page.items.length === 0) && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Bereiche vorhanden." />}
+      {page.items.length === 0 && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Bereiche vorhanden." />}
       {page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Bereich</th><th>Art</th><th>Gültigkeit</th></tr></thead><tbody>
         {page.items.map(item => <tr key={item.id}><td><Link to={`/berechtigungen/teamrechte/${item.id}`} state={listReturnState}><BreakableText>{item.label}</BreakableText></Link></td><td>{managementLabel(item.scope_type)}</td><td>{formatDate(item.valid_from)} – {item.valid_to ? formatDate(item.valid_to) : "offen"}</td></tr>)}
       </tbody></DataTable>}
     </div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
 
@@ -131,17 +131,19 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
   const [expiry, setExpiry] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A refused withdrawal says so in its row: the top of the list is out of sight from the lower rows.
+  const [refused, setRefused] = useState<{ id: string; text: string } | null>(null);
   const key = useCommandKey();
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (!user) return; setBusy(true); setError(null);
+    event.preventDefault(); if (!user) return; setBusy(true); setError(null); setRefused(null);
     const body = { user_id: user.id, capabilities: [...selected].sort(), reason, expires_at: expiry ? new Date(expiry).toISOString() : null };
     try { await api.post(`/api/accounting-scopes/${scopeId}/grants`, body, { headers: key.headers(body) }); page.reload(); key.reset(); setUser(null); setReason(""); }
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   async function revoke(grant: Grant) {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setRefused(null);
     try { await api.post(`/api/accounting-scopes/${scopeId}/grants/${grant.id}/revoke`); page.reload(); }
-    catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+    catch (e) { setRefused({ id: grant.id, text: errorMessage(e) }); } finally { setBusy(false); }
   }
   return <>
     <ListBackLink to="/berechtigungen/teamrechte">Alle Teamrechte</ListBackLink>
@@ -156,13 +158,13 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
         <div className="actions form-full-width"><button className="btn btn--primary" type="submit">Freigabe erteilen</button></div>
       </fieldset>
     </form>
-    {(error || page.error) && <Notice tone="error">{error || page.error}</Notice>}
+    {(error || (!page.items.length && page.error)) && <Notice tone="error" inView={!!error}>{error || page.error}</Notice>}
     <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 && !page.error ? <ListState flush loading={page.loading} error={null} empty="Noch keine Teamfreigaben erteilt." /> : page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
-        {page.items.map(grant => <tr key={grant.id}><td><BreakableText>{grant.user_display_name}</BreakableText></td><td>{grant.capabilities.map(value => caps[value as keyof typeof caps]).join(", ")}</td><td><BreakableText>{grant.reason}</BreakableText></td><td>{grant.revoked_at ? "Widerrufen" : grant.expires_at ? `Erteilt bis ${formatDateTime(grant.expires_at)}` : "Erteilt ohne Ablauf"}</td><td data-label="">{!grant.revoked_at && <div className="actions"><button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button></div>}</td></tr>)}
+        {page.items.map(grant => <tr key={grant.id}><td><BreakableText>{grant.user_display_name}</BreakableText></td><td>{grant.capabilities.map(value => caps[value as keyof typeof caps]).join(", ")}</td><td><BreakableText>{grant.reason}</BreakableText></td><td>{grant.revoked_at ? "Widerrufen" : grant.expires_at ? `Erteilt bis ${formatDateTime(grant.expires_at)}` : "Erteilt ohne Ablauf"}</td><td data-label="">{refused?.id === grant.id && <div className="pb-2"><Notice tone="error" inView>{refused.text}</Notice></div>}{!grant.revoked_at && <div className="actions"><button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button></div>}</td></tr>)}
       </tbody></DataTable>}
     </div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
     {scope && <ScopePaymentReconciliation scopeId={scopeId} />}
   </>;
 }

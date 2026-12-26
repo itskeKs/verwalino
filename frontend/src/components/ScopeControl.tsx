@@ -61,7 +61,7 @@ export function ScopeControl() {
         </fieldset>
       </form>
     </>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     <div className="actions"><button className="btn" type="button" disabled={busy || loading} onClick={reload}>Betriebsstatus neu laden</button></div>
   </section>;
 }

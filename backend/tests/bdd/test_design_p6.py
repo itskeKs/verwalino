@@ -9,7 +9,7 @@ from uuid import uuid4
 from playwright.async_api import Error as PlaywrightError, expect
 from pytest_bdd import given, parsers, scenarios, then
 
-from tests.bdd.steps.browser_common import browser_step, button, sign_in_context
+from tests.bdd.steps.browser_common import browser_step, button, choose, sign_in_context
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_setup import create
 
@@ -79,6 +79,29 @@ def access_records(world, seed_data, request, monkeypatch):
         "provider": "openai", "api_key": "synthetic-design-walk-key", "model": long_word("modell-", 76), "document_model": long_word("lesemodell-", 76),
         "import_enabled": True, "qa_enabled": True, "monthly_limit_usd": "12.50", "confirmation": True})
     assert response.status_code == 200, world.describe_response()
+
+
+@given("five more colleagues hold grants and five invitations wait for an answer")
+def more_colleagues(world, request):
+    """Lists that are long enough that the row of an action and the top of its list are not on one screen at 360 px: grants of an
+    accounting scope, of a contact's and of a property's data domain, and the open invitations."""
+    from tests.bdd.steps.user_invitation import discard_invitation
+
+    data = world.data
+    suffix = uuid4().hex[:8]
+    for index in range(5):
+        member = create(world, "/api/users", {
+            "email": f"team{index}-{suffix}@example.test", "password": CLERK_PASSWORD, "display_name": f"Teammitglied {index}", "role": "CLERK"})
+        create(world, f"/api/accounting-scopes/{data['scope']['id']}/grants", {
+            "user_id": member["id"], "capabilities": ["read"], "reason": f"Zusätzliche Freigabe {index}"}, keyed=True)
+        create(world, f"/api/person-data-domains/{data['domain']['id']}/grants", {
+            "user_id": member["id"], "capabilities": ["read"], "reason_code": "TEAM_ACCESS"}, keyed=True)
+        create(world, f"/api/property-data-domains/{data['source_domain']['id']}/grants", {
+            "user_id": member["id"], "capabilities": ["read"], "reason": f"Zusätzliche Freigabe {index}"}, keyed=True)
+        invited = f"einladung{index}-{suffix}@example.test"
+        request.addfinalizer(lambda email=invited: discard_invitation(email))
+        response = world.act("POST", "/api/users/invitations", json={"email": invited, "role": "READ_ONLY"})
+        assert response.status_code == 201, world.describe_response()
 
 
 @given("two legacy originals wait for their classification and one is classified")
@@ -412,6 +435,227 @@ async def public_states(browser_world, names):
         await page.get_by_label("Passwort wiederholen", exact=True).fill("synthetic-design-new-pass")
         await page.get_by_role("button", name="Passwort festlegen").click()
         await check("invitation, refused link", page.get_by_role("alert"))
+    finally:
+        await page.unroute_all(behavior="ignoreErrors")
+    assert not failures, "\n".join(failures)
+
+
+# Where a refusal stands: the box of the message lies inside the scrolling area of the page (or the dialog) and inside the window, and
+# the pixel at its centre belongs to the message, so neither the top bar nor a sticky notice nor anything else covers it.
+IN_VIEW = """notice => {
+  const box = notice.getBoundingClientRect();
+  const holder = notice.closest('[role="dialog"]') ?? document.querySelector('.app-main');
+  const area = holder ? holder.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+  const top = Math.max(area.top, 0), bottom = Math.min(area.bottom, innerHeight);
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return { top: Math.round(box.top), bottom: Math.round(box.bottom), areaTop: Math.round(top), areaBottom: Math.round(bottom),
+    inside: box.top >= top - 1 && box.bottom <= bottom + 1 && box.left >= -1 && box.right <= innerWidth + 1,
+    uncovered: !!hit && notice.contains(hit), text: notice.textContent.slice(0, 60) };
+}"""
+UNREACHABLE = "Der Server ist nicht erreichbar."
+
+
+async def stands_in_view(page, notice):
+    """None when the message is inside the screen and uncovered (the page may still be scrolling to it), else what was seen."""
+    await expect(notice).to_have_count(1)
+    seen = None
+    for _ in range(25):
+        seen = await notice.evaluate(IN_VIEW)
+        if seen["inside"] and seen["uncovered"]:
+            return None
+        await page.wait_for_timeout(80)
+    return f"„{seen['text']}“ is at {seen['top']}–{seen['bottom']} px, the screen shows {seen['areaTop']}–{seen['areaBottom']} px, uncovered: {seen['uncovered']}"
+
+
+def answered(body):
+    async def reply(route):
+        await route.fulfill(json=body)
+    return reply
+
+
+@then("every refusal of a failed action stands inside the screen next to the action that caused it")
+@browser_step
+async def refusals_in_view(browser_world):
+    """An action that is refused says so where the user looks: at 1280 and 360 px no message of a lost connection or a refusal stands
+    above or below the screen of the button, also on long forms, lists and lists with a further page."""
+    page = browser_world.page
+    data = browser_world.world.data
+    failures = []
+    width = page.viewport_size["width"]
+
+    def refused(text=UNREACHABLE):
+        return page.get_by_role("alert").filter(has_text=text)
+
+    async def in_view(state, notice):
+        try:
+            problem = await stands_in_view(page, notice)
+        except AssertionError:
+            problem = f"{await notice.count()} such messages"
+        if problem:
+            failures.append(f"{width} px, {state}: {problem}")
+
+    async def opened(path, ready=None):
+        await browser_world.visit(path)
+        await expect(ready or page.get_by_role("heading", level=1).first).to_be_visible()
+        await page.wait_for_load_state("networkidle")
+
+    async def pressed(action, edge="end"):
+        """Press the button at an edge of the screen: the worst place for a message below it (end) or above it (start)."""
+        await action.evaluate("(element, block) => element.scrollIntoView({ block })", edge)
+        await action.click()
+
+    async def lost(state, action, text=UNREACHABLE):
+        """Lose the connection and press the button at the lower and at the upper edge: the refusal stands in view both times."""
+        await page.context.set_offline(True)
+        try:
+            for edge, where in (("end", "lower"), ("start", "upper")):
+                await pressed(action, edge)
+                await in_view(f"{state}, button at the {where} edge", refused(text))
+        finally:
+            await page.context.set_offline(False)
+
+    async def with_mail(route):
+        answer = await (await route.fetch()).json()
+        await route.fulfill(json={**answer, "mail_available": True})
+
+    await page.route("**/api/meta", with_mail)
+    try:
+        # The AI settings: a long form with two actions and a confirmation that the server asks for.
+        for state in ("Modelle laden", "KI-Einstellungen speichern"):
+            await opened("/einstellungen", button(page, state))
+            await lost(state, button(page, state))
+
+        await opened("/einstellungen", button(page, "KI-Einstellungen speichern"))
+        await page.get_by_label("API-Schlüssel", exact=True).fill("synthetic-design-other-key")
+        for attempt in ("first", "second"):
+            await pressed(button(page, "KI-Einstellungen speichern"))
+            await page.wait_for_load_state("networkidle")
+            await in_view(f"unconfirmed key, {attempt} attempt", refused("Bitte bestätigen Sie vor dem Speichern"))
+
+        await page.route("**/ai-settings/models", answered({"models": []}))
+        await opened("/einstellungen", button(page, "Modelle laden"))
+        await pressed(button(page, "Modelle laden"))
+        await in_view("no model listed", page.locator(".ui-notice").filter(has_text="keine Modelle zurückgegeben"))
+        await page.unroute("**/ai-settings/models")
+
+        await opened("/einstellungen", button(page, "Design speichern"))
+        await page.locator('input[name="design-theme"]:not(:checked)').check()
+        await lost("Design speichern", button(page, "Design speichern"), "Design konnte nicht gespeichert werden.")
+
+        # The second factor: the wrong code is refused below the QR code and the key.
+        await page.route("**/api/auth/second-factor", answered({"enrolled": False}))
+        await page.route("**/api/auth/second-factor/enrolment", answered({
+            "secret": "JBSWY3DPEHPK3PXP" * 3, "otpauth_uri": "otpauth://totp/Verwalino:design%40example.test?secret=JBSWY3DPEHPK3PXP"}))
+        await opened("/einstellungen", button(page, "Zweiten Faktor einrichten"))
+        await button(page, "Zweiten Faktor einrichten").click()
+        await page.get_by_label("Aktueller 6-stelliger Code", exact=True).fill("123456")
+        await lost("Zweiten Faktor bestätigen", button(page, "Zweiten Faktor bestätigen"))
+
+        # The users page: two forms, the rows of the open invitations and the further page of a long list.
+        await opened("/users")
+        form = page.locator("form").filter(has=page.get_by_role("heading", name="Neuen Benutzer anlegen"))
+        await form.get_by_label("E-Mail *").fill("neu@example.test")
+        await form.get_by_label("Startpasswort *").fill("synthetic-design-walk-pass")
+        await lost("Benutzer anlegen", button(form, "Benutzer anlegen"))
+
+        await opened("/users")
+        form = page.locator("form").filter(has=page.get_by_role("heading", name="Benutzer einladen"))
+        await form.get_by_label("E-Mail *").fill("neu@example.test")
+        await lost("Einladung senden", button(form, "Einladung senden"))
+
+        invitations = page.locator("div.card").filter(has=page.get_by_role("heading", name="Offene Einladungen"))
+        for name in ("Widerrufen", "Erneut senden"):
+            await opened("/users", button(invitations, name).last)
+            await lost(f"Einladung, {name}", button(invitations, name).last)
+
+        async def long_list(route):
+            """Twenty rows and a further page that the connection does not deliver."""
+            if "cursor=" in route.request.url:
+                await route.abort()
+                return
+            row = (await (await route.fetch()).json())["items"][0]
+            rows = [{**row, "id": str(uuid4()), "email": f"zeile{index}@example.test"} for index in range(20)]
+            await route.fulfill(json={"items": rows, "next_cursor": "further"})
+
+        await page.route("**/api/users/page*", long_list)
+        await opened("/users", button(page, "Weitere laden"))
+        await pressed(button(page, "Weitere laden"))
+        await in_view("Weitere laden", refused())
+        await page.unroute("**/api/users/page*")
+
+        # A revoked grant of the last row: the row is far from the top of its list.
+        for state, path in (
+            ("Teamfreigabe widerrufen", f"/berechtigungen/teamrechte/{data['scope']['id']}"),
+            ("Kontaktdaten-Freigabe widerrufen", f"/kontaktdaten-rechte/{data['domain']['id']}"),
+            ("Gebäudedaten-Freigabe widerrufen", f"/gebaeudedaten-rechte/{data['source_domain']['id']}"),
+        ):
+            await opened(path, button(page, "Widerrufen").last)
+            await lost(state, button(page, "Widerrufen").last)
+
+        # Stock and access mode: cards whose reload button stands at the top and whose work is far below it.
+        for name, text in (("Budgetregel erneut laden", "Budgetregel nicht verfügbar."),
+                           ("Zugriffsmodus erneut laden", "Aktueller Zugriffsmodus nicht verfügbar.")):
+            await opened("/berechtigungen/bestand", button(page, name))
+            await lost(name, button(page, name), text)
+
+        await opened("/berechtigungen/bestand", button(page, "Neuen Prüfstand erfassen"))
+        await lost("Neuen Prüfstand erfassen", button(page, "Neuen Prüfstand erfassen"), "Prüfstand nicht bestätigt.")
+        await button(page, "Neuen Prüfstand erfassen").click()
+        await expect(button(page, "Entscheidungsgrundlage erneut laden")).to_be_enabled(timeout=30000)
+        await page.wait_for_load_state("networkidle")
+        await lost("Entscheidungsgrundlage erneut laden", button(page, "Entscheidungsgrundlage erneut laden"),
+                   "Entscheidungsgrundlage nicht verfügbar.")
+        await page.get_by_role("checkbox", name=re.compile("^Ich habe diesen Stand")).check()
+        # The records that earlier scenarios of this module left make the snapshot longer than one page: it is reviewed as a whole.
+        confirm = button(page, "Stand als geprüft vermerken")
+        more = button(page.get_by_role("region", name="Gespeicherter Prüfstand"), "Weitere laden").first
+        for _ in range(300):
+            if await confirm.is_enabled():
+                break
+            if await more.is_visible() and await more.is_enabled():
+                await more.click()
+            await page.wait_for_timeout(100)
+        await confirm.click()
+        proposal = page.get_by_role("region", name="Freigabevorschlag")
+        add = button(proposal, "Änderung vormerken")
+        await expect(proposal.get_by_role("combobox", name="Datenbereich")).to_be_enabled()
+        await choose(proposal.get_by_role("combobox", name="Datenbereich"), index=1)
+        # Three members get an entry, then the first one again: the list of entries stands below the button.
+        for index in (1, 2, 3, 1):
+            await choose(proposal.get_by_role("combobox", name="Teammitglied"), index=index)
+            await pressed(add)
+        await in_view("Änderung vormerken", refused("bereits eine Änderung vorgemerkt"))
+        await lost("Gespeicherten Vorschlag laden", button(proposal, "Gespeicherten Vorschlag laden"),
+                   "Gespeicherter Vorschlag nicht verfügbar.")
+
+        # Visual disclosures: the withdrawal stands below the list, the list's notice at its top.
+        disclosure = lambda: {
+            "destination": {"id": str(uuid4()), "label": long_word("Zielbereich", 76), "scope_type": "WEG"},
+            "receipt": {"id": str(uuid4()), "kind": "published", "scope_id": None, "created_at": "2026-12-01T10:00:00Z",
+                        "content_sha256": "0" * 64, "content_byte_size": 1, "output_page_count": 1},
+            "current": {"id": str(uuid4()), "kind": "published", "available": True, "can_download": False, "can_withdraw": True}}
+        await page.route("**/api/visual-disclosures/outgoing*", answered({"items": [disclosure() for _ in range(8)], "next_cursor": None}))
+        outgoing = page.get_by_role("radio", name="Meine ausgehenden Freigaben")
+        await opened("/seitenauszuege", outgoing)
+        await outgoing.check()
+        await button(page, "Freigabe widerrufen").last.click()
+        await page.get_by_label("Grund des Widerrufs").fill("Synthetischer Grund")
+        await page.get_by_label("Weitere Abrufe dieser Freigabe ausdrücklich sperren.").check()
+        # The button is renamed by the failure: it is the first one of the withdrawal before and after.
+        await lost("Widerruf bestätigen", page.get_by_role("group", name="Widerruf prüfen").get_by_role("button").first,
+                   "Keine bestätigte Antwort erhalten.")
+
+        # A public form refuses above its fields, on the first and on a second attempt from the button.
+        await page.route("**/api/auth/session", lambda route: route.fulfill(status=401, json={}))
+        await page.route("**/api/setup", answered({"required": True}))
+        await opened("/setup")
+        for label, value in (("Organisation", "Verwaltung Beispiel"), ("Name", "Beispiel"), ("E-Mail", "neu@example.test"),
+                             ("Passwort", "synthetic-design-new-pass"), ("Passwort wiederholen", "synthetic-design-other-pass"),
+                             ("Einrichtungs-Token", "synthetic-design-token")):
+            await page.get_by_label(label, exact=True).fill(value)
+        for attempt in ("first", "second"):
+            await pressed(button(page, "Einrichtung abschließen"))
+            await in_view(f"setup passwords differ, {attempt} attempt", refused("Die Passwörter stimmen nicht überein."))
     finally:
         await page.unroute_all(behavior="ignoreErrors")
     assert not failures, "\n".join(failures)

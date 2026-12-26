@@ -80,7 +80,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
   }
   return <>
     <div className="actions"><Button type="button" variant="destructive" disabled={busy} onClick={() => void request()}>Organisation löschen</Button></div>
-    {error && !preview && <Notice tone="error">{error}</Notice>}
+    {error && !preview && <Notice tone="error" inView>{error}</Notice>}
     <Dialog open={preview !== null} onOpenChange={open => { if (!open && !busy) setPreview(null); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto transition-none">
         <DialogHeader><DialogTitle>Organisation löschen</DialogTitle><DialogDescription>Prüfen Sie die Aufbewahrung und sichern Sie Ihre Daten vor der Bestätigung.</DialogDescription></DialogHeader>
@@ -107,7 +107,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
             <label className="select-caption-stack">Organisationsname zur Bestätigung<Input value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></label>
             <p className="muted break-words">Bitte geben Sie „<BreakableText>{preview.organization_name}</BreakableText>“ exakt ein.</p>
           </div>
-          {error && <Notice tone="error">{error}</Notice>}
+          {error && <Notice tone="error" inView>{error}</Notice>}
           <div className="actions"><Button type="button" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</Button><Button type="button" variant="destructive" disabled={busy || exporting || name !== preview.organization_name} onClick={() => void confirm()}>Löschung bestätigen</Button></div>
         </div>}
       </DialogContent>

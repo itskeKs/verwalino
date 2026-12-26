@@ -59,3 +59,19 @@ Feature: Settings, users, permissions, sources and the public sign-in pages
       | 1280  |
       | 1024  |
       | 360   |
+
+  Scenario Outline: A refusal stands in view where the action that caused it stands
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the names, labels and texts of the records are 70 characters long without a space
+    And a rental bank account ready for a statement
+    And declaration imports are configured for the design records
+    And a property with a reviewed original and a financial account
+    And the access records of the design walk carry long unbreakable texts
+    And five more colleagues hold grants and five invitations wait for an answer
+    When the foundation is opened at <width> pixels
+    Then every refusal of a failed action stands inside the screen next to the action that caused it
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

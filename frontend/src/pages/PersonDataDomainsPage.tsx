@@ -68,14 +68,14 @@ function DomainList() {
           <div className="actions form-full-width"><button className="btn btn--primary" disabled={!person || busy} type="submit">Datenbereich vorbereiten</button></div>
         </fieldset>
       </form>}
-    {(error || page.error) && <Notice tone="error">{error || page.error}</Notice>}
+    {(error || (!page.items.length && page.error)) && <Notice tone="error" inView={!!error}>{error || page.error}</Notice>}
     <ListSearch label="Datenbereiche suchen" initialValue={page.query} onSearch={page.setQuery} />
     <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 ? <ListState flush loading={page.loading} error={null} empty="Noch keine Datenbereiche vorbereitet." /> : <ul className="grid gap-2 [&>*]:!my-0">
         {page.items.map(domain => <li key={domain.id}><Link to={`/kontaktdaten-rechte/${domain.id}`} state={listReturnState}><BreakableText>{domain.label}</BreakableText></Link> · Vorbereitet</li>)}
       </ul>}
     </div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
 
@@ -88,6 +88,8 @@ function DomainGrants({ domainId }: { domainId: string }) {
   const [reason, setReason] = useState<ReasonCode>("TEAM_ACCESS");
   const [expiry, setExpiry] = useState("");
   const [busy, setBusy] = useState(false);
+  // A refused withdrawal says so in its row: the top of the list is out of sight from the lower rows.
+  const [refused, setRefused] = useState<{ id: string; text: string } | null>(null);
   const key = useRequestKey();
   const path = `/api/person-data-domains/${domainId}`;
   const page = usePagedList<Grant>(path + "/grants/page");
@@ -99,15 +101,15 @@ function DomainGrants({ domainId }: { domainId: string }) {
   }, [path]);
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!member) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setRefused(null);
     const body = { user_id: member.id, capabilities: [...selected].sort(), reason_code: reason, expires_at: expiry ? new Date(expiry).toISOString() : null };
     try { await api.post(path + "/grants", body, { headers: key.headers(body) }); key.reset(); setMember(null); setReason("TEAM_ACCESS"); page.reload(); }
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   async function revoke(grant: Grant) {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setRefused(null);
     try { await api.post(path + `/grants/${grant.id}/revoke`); page.reload(); }
-    catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+    catch (e) { setRefused({ id: grant.id, text: errorMessage(e) }); } finally { setBusy(false); }
   }
   return <>
     <ListBackLink to="/kontaktdaten-rechte">Zurück zu den Datenbereichen</ListBackLink>
@@ -124,15 +126,15 @@ function DomainGrants({ domainId }: { domainId: string }) {
         <div className="actions form-full-width"><button className="btn btn--primary" disabled={!member || busy} type="submit">Teamfreigabe vorbereiten</button></div>
       </fieldset>
     </form>
-    {(error || page.error) && <Notice tone="error">{error || page.error}</Notice>}
+    {(error || (!page.items.length && page.error)) && <Notice tone="error" inView={!!error}>{error || page.error}</Notice>}
     <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 && !page.error ? <ListState flush loading={page.loading} error={null} empty="Noch keine Teamfreigaben vorbereitet." /> : page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
       {page.items.map(grant => <tr key={grant.id}><td><BreakableText>{grant.user_display_name}</BreakableText></td><td>{grant.capabilities.map(cap => capabilities[cap as keyof typeof capabilities]).join(", ")}</td><td>{reasons[grant.reason_code]}</td>
         <td>{grant.revoked_at ? "Widerrufen" : grant.expires_at ? `Vorbereitet bis ${formatDateTime(grant.expires_at)}` : "Vorbereitet ohne Ablauf"}</td>
-        <td data-label="">{!grant.revoked_at && <div className="actions"><button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button></div>}</td></tr>)}
+        <td data-label="">{refused?.id === grant.id && <div className="pb-2"><Notice tone="error" inView>{refused.text}</Notice></div>}{!grant.revoked_at && <div className="actions"><button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button></div>}</td></tr>)}
     </tbody></DataTable>}
     </div>
-    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
+    <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
 
