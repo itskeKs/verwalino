@@ -1,10 +1,11 @@
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { PersonDetailPage } from "./PersonDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { installValidation } from "../components/ui/form-control";
 import type { OwnershipRecord, Person, Property, Unit } from "../api/types";
 
 vi.mock("../components/AttachmentsPanel", () => ({
@@ -208,4 +209,106 @@ it("reports in German that the units could not be loaded and keeps the rest of t
   expect(await within(card).findByRole("alert")).toHaveTextContent("Die Einheiten und das Eigentum konnten nicht geladen werden.");
   expect(within(card).queryByRole("combobox")).not.toBeInTheDocument();
   expect(screen.getByText("private@example.test")).toBeVisible();
+});
+
+// „Bearbeiten“ on the person page (#1544): the list's form, opened from the header row of the page.
+const anna: Person = { ...person, first_name: "Anna", last_name: "Beispiel", street: "Hauptstraße 1", zip_code: "12345", city: "Beispielstadt", can_prepare: true };
+const header = () => screen.getByRole("heading", { level: 1 }).parentElement!;
+
+it("offers „Bearbeiten“ in the header row, before „Person löschen“, to a user who may edit the person", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna); show();
+  await screen.findByRole("heading", { name: "Anna Beispiel" });
+  expect(within(header()).getAllByRole("button").map(button => button.textContent)).toEqual(["Bearbeiten", "Person löschen"]);
+});
+
+it.each([
+  ["without the preparation right on the contact", "CLERK", false],
+  ["to a read-only role", "READ_ONLY", true],
+])("does not offer „Bearbeiten“ %s", async (_case, role, canPrepare) => {
+  authRole.value = role; profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...anna, can_prepare: canPrepare }); show();
+  await screen.findByRole("heading", { name: "Anna Beispiel" });
+  expect(screen.queryByRole("button", { name: "Bearbeiten" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Person bearbeiten" })).not.toBeInTheDocument();
+});
+
+it("opens the list's form with the saved values of the person and closes it again with „Abbrechen“", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...anna, email: "anna@example.test", iban: "DE89370400440532013000" }); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  expect(screen.getByRole("heading", { name: "Person bearbeiten" })).toBeVisible();
+  expect(screen.getByLabelText("Vorname")).toHaveValue("Anna");
+  expect(screen.getByLabelText("Nachname *")).toHaveValue("Beispiel");
+  expect(screen.getByLabelText("E-Mail")).toHaveValue("anna@example.test");
+  expect(screen.getByLabelText("Straße")).toHaveValue("Hauptstraße 1");
+  expect(screen.getByLabelText("PLZ")).toHaveValue("12345");
+  expect(screen.getByLabelText("Stadt")).toHaveValue("Beispielstadt");
+  expect(screen.getByLabelText("IBAN")).toHaveValue("DE89370400440532013000");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(screen.queryByRole("heading", { name: "Person bearbeiten" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Anna Beispiel" })).toBeVisible();
+});
+
+it("shows the saved street at once, before the refresh answers, and confirms with „Schließen“", async () => {
+  profiles();
+  const get = vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
+  const update = vi.spyOn(endpoints, "updatePerson").mockResolvedValue({ ...anna, street: "Lindenweg 12" });
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  let finish!: (value: Person) => void;
+  get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Lindenweg 12" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const confirmation = await screen.findByRole("status");
+  expect(confirmation).toHaveTextContent("Person gespeichert.");
+  expect(within(confirmation).getByRole("button", { name: "Schließen" })).toBeVisible();
+  expect(update).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledWith("one", expect.objectContaining({ first_name: "Anna", last_name: "Beispiel", street: "Lindenweg 12" }));
+  expect(screen.getByRole("cell", { name: "Lindenweg 12" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Person bearbeiten" })).not.toBeInTheDocument();
+  await act(async () => finish({ ...anna, street: "Lindenweg 12" }));
+  expect(screen.getByRole("cell", { name: "Lindenweg 12" })).toBeVisible();
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Schließen" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("brings the top of the page back into view after the save, so that the sticky confirmation does not cover the saved row", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
+  vi.spyOn(endpoints, "updatePerson").mockResolvedValue({ ...anna, street: "Lindenweg 12" });
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByRole("status");
+    await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    expect(scroll.mock.contexts[0]).toBe(screen.getByRole("link", { name: /Alle Personen/ }).closest("p")!.parentElement);
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});
+
+it("refuses an empty last name at its field and saves nothing", async () => {
+  const remove = installValidation();
+  try {
+    profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
+    const update = vi.spyOn(endpoints, "updatePerson").mockResolvedValue(anna);
+    show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    const lastName = screen.getByLabelText("Nachname *");
+    fireEvent.change(lastName, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(lastName).toHaveAttribute("data-refusal", "Bitte füllen Sie dieses Feld aus.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte füllen Sie dieses Feld aus.");
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Straße")).toHaveValue("Hauptstraße 1");
+    expect(screen.getByRole("heading", { name: "Anna Beispiel" })).toBeVisible();
+  } finally { remove(); }
+});
+
+it("keeps the typed values and names the refusal of the API when saving fails", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
+  vi.spyOn(endpoints, "updatePerson").mockRejectedValue(new ApiError(409, "Kontakt wurde geändert; bitte neu laden"));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Lindenweg 12" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Kontakt wurde geändert; bitte neu laden");
+  expect(screen.getByLabelText("Straße")).toHaveValue("Lindenweg 12");
+  expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "Hauptstraße 1" })).toBeVisible();
 });
