@@ -146,7 +146,7 @@ async def get_my_org(
     repo = OrganizationRepository(db)
     org = await repo.get_by_id(auth.organization_id)
     if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
+        raise HTTPException(status_code=404, detail="Organisation nicht gefunden.")
     from app.services.organization_deletion_service import deletion_status
     # Availability describes the action, not admission. Only an actual import
     # acquires the ACL lock and checks whether domain tables are empty.

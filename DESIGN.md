@@ -563,7 +563,8 @@ App nicht zur Hand?” switches to a “Wiederherstellungscode” input under th
 “Wiederherstellungscode eingeben”; “Zum Authenticator-Code” switches back. “Zurück zur
 Anmeldung” (link in the card footer) returns to the password form with the address kept
 and the password cleared. A wrong code or recovery code shows the same generic
-“Invalid credentials” alert as a wrong password. After a recovery-code sign-in the
+“Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später
+erneut.” alert as a wrong password. After a recovery-code sign-in the
 card becomes “Angemeldet” with a `role="status"` receipt (“Angemeldet. Es verbleiben N
 Wiederherstellungscodes.”, singular “Es verbleibt 1 Wiederherstellungscode.”) and the
 full-width primary “Weiter”; the session is loaded, and the application opens, only
@@ -577,8 +578,8 @@ Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es
 niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.” The
 step is reached only after the password was accepted for an account that has a
 factor, so the note tells nobody anything the sign-in did not already show; the
-password form, its generic “Invalid credentials” alert and the lockout answer carry
-no such text.
+password form, its generic “Anmeldung fehlgeschlagen. …” alert and the lockout answer
+carry no such text.
 
 When a browser tab that held a session is refused on its next load (reload, new
 probe after “Fertig” or “Weiter”) with a 401, the password form opens with a

@@ -18,6 +18,8 @@ from tests.conftest import MIGRATOR_SYNC_URL, _api_test_client
 from tests.test_auth_hardening import temporary_auth_rows
 
 PASSWORD = "testpass1234"
+ENROLMENT_REQUIRED = {"code": "second_factor_enrolment_required", "message": "Bitte richten Sie zuerst den zweiten Faktor ein."}
+WRONG_ENROLMENT_CODE = "Der Code ist ungültig. Bitte geben Sie den aktuellen Code aus Ihrer Authenticator-App ein."
 
 
 @pytest_asyncio.fixture
@@ -53,6 +55,7 @@ async def test_enrolment_confirms_with_current_code(second_factor_identity):
     wrong = "000000" if totp_code(secret) != "000000" else "000001"
     refused = await client.post("/api/auth/second-factor/enrolment/confirm", json={"code": wrong})
     assert refused.status_code == 401, refused.text
+    assert refused.json()["detail"] == WRONG_ENROLMENT_CODE
 
     confirm = await client.post(
         "/api/auth/second-factor/enrolment/confirm", json={"code": totp_code(secret)}
@@ -67,6 +70,13 @@ async def test_enrolment_confirms_with_current_code(second_factor_identity):
     # An enrolled factor is not silently replaced: the admin reset is the path back.
     again = await client.post("/api/auth/second-factor/enrolment")
     assert again.status_code == 409, again.text
+    assert again.json()["detail"] == {"code": "second_factor_already_enrolled", "message": (
+        "Der zweite Faktor ist bereits eingerichtet. Um ihn neu einzurichten, muss er zuerst von der Administration "
+        "zurückgesetzt werden.")}
+    late = await client.post("/api/auth/second-factor/enrolment/confirm", json={"code": totp_code(secret)})
+    assert late.status_code == 409, late.text
+    assert late.json()["detail"] == {"code": "second_factor_no_pending_enrolment", "message": (
+        "Es gibt keine offene Einrichtung des zweiten Faktors. Bitte laden Sie die Seite neu.")}
     rows = _db(
         'SELECT secret_encrypted, confirmed FROM public.user_second_factor WHERE user_id = %s',
         (str(identity["user_id"]),),
@@ -138,7 +148,7 @@ async def test_wrong_code_counts_toward_the_password_lockout(second_factor_ident
             "/api/auth/login/second-factor", json={"pending_token": pending, "code": wrong}
         )
         assert answer.status_code == 401, answer.text
-        assert answer.json()["detail"] == "Invalid credentials"
+        assert answer.json()["detail"] == "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."
 
     locked = await client.post(
         "/api/auth/login/second-factor", json={"pending_token": pending, "code": _next_step_code(secret)}
@@ -251,7 +261,7 @@ async def test_hosted_login_without_factor_is_restricted_until_enrolment(
 
     blocked = await client.get("/api/auth/preferences")
     assert blocked.status_code == 403, blocked.text
-    assert blocked.json()["detail"]["code"] == "second_factor_enrolment_required"
+    assert blocked.json()["detail"] == ENROLMENT_REQUIRED
 
     answer = await client.post("/api/auth/second-factor/enrolment")
     assert answer.status_code == 200, answer.text
@@ -380,7 +390,7 @@ async def test_hosted_gate_holds_for_any_session_cookie(second_factor_identity, 
     async with _api_test_client(cookies={settings.session_cookie_name: foreign_issued}) as other:
         blocked = await other.get("/api/auth/preferences")
         assert blocked.status_code == 403, blocked.text
-        assert blocked.json()["detail"]["code"] == "second_factor_enrolment_required"
+        assert blocked.json()["detail"] == ENROLMENT_REQUIRED
         enrol = await other.post("/api/auth/second-factor/enrolment")
         assert enrol.status_code == 200, enrol.text
 
@@ -397,7 +407,22 @@ async def test_unreadable_totp_secret_is_refused_not_a_server_error(second_facto
         json={"pending_token": login.json()["pending_token"], "code": "123456"},
     )
     assert answer.status_code == 401, answer.text
-    assert answer.json()["detail"] == "Invalid credentials"
+    assert answer.json()["detail"] == "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."
+
+
+@pytest.mark.anyio
+async def test_unreadable_pending_secret_asks_to_start_the_enrolment_again(second_factor_identity, monkeypatch):
+    """Starting again writes a new secret, so the refusal names that way out."""
+    client, _ = second_factor_identity
+    started = await client.post("/api/auth/second-factor/enrolment")
+    assert started.status_code == 200, started.text
+    monkeypatch.setattr(settings, "session_secret", "rotated-secret-material")
+    refused = await client.post("/api/auth/second-factor/enrolment/confirm", json={"code": "123456"})
+    assert refused.status_code == 401, refused.text
+    assert refused.json()["detail"] == (
+        "Die Einrichtung des zweiten Faktors kann nicht abgeschlossen werden. Bitte laden Sie die Seite neu und "
+        "starten Sie die Einrichtung erneut.")
+    await _enrol(client)
 
 
 @pytest.mark.anyio
@@ -738,7 +763,7 @@ async def test_hosted_cooling_off_leaves_an_account_without_a_factor_only_its_en
         ):
             gated = await client.request(method, path)
             assert gated.status_code == 403, (method, path, gated.text)
-            assert gated.json()["detail"]["code"] == "second_factor_enrolment_required"
+            assert gated.json()["detail"] == ENROLMENT_REQUIRED
 
         started = await client.post("/api/auth/second-factor/enrolment")
         assert started.status_code == 200, started.text
@@ -747,6 +772,7 @@ async def test_hosted_cooling_off_leaves_an_account_without_a_factor_only_its_en
             "/api/auth/second-factor/enrolment/confirm", json={"code": _wrong_code(secret)}
         )
         assert wrong.status_code == 401, wrong.text
+        assert wrong.json()["detail"] == WRONG_ENROLMENT_CODE
         confirmed = await client.post(
             "/api/auth/second-factor/enrolment/confirm", json={"code": totp_code(secret)}
         )
@@ -976,7 +1002,7 @@ async def test_operator_reset_ends_open_sessions_and_the_account_signs_in_again(
         # The hosted account must enrol again before it reaches the application.
         assert login.json()["second_factor_enrolment_required"] is True
         assert preferences.status_code == 403, preferences.text
-        assert preferences.json()["detail"]["code"] == "second_factor_enrolment_required"
+        assert preferences.json()["detail"] == ENROLMENT_REQUIRED
         await _enrol(client)
         assert (await client.get("/api/auth/preferences")).status_code == 200
     else:
@@ -1146,7 +1172,7 @@ async def test_a_second_step_token_issued_before_the_reset_is_refused_afterwards
     for answer in ({"code": _next_step_code(secret)}, {"recovery_code": codes[0]}):
         refused = await client.post("/api/auth/login/second-factor", json={"pending_token": pending, **answer})
         assert refused.status_code == 401, refused.text
-        assert refused.json()["detail"] == "Invalid credentials"
+        assert refused.json()["detail"] == "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."
     assert (await client.get("/api/auth/session")).status_code == 401
 
 

@@ -113,7 +113,7 @@ class PasswordChangeRequest(BaseModel):
 
 
 def _invalid_credentials() -> HTTPException:
-    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.")
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -492,7 +492,8 @@ async def start_second_factor_enrolment(
     await require_live_principal(db, auth, writer=False, exclusive=True)
     factor = await _own_factor(db, auth)
     if factor is not None and factor.confirmed:
-        raise HTTPException(409, {"code": "second_factor_already_enrolled"})
+        raise HTTPException(409, {"code": "second_factor_already_enrolled",
+            "message": "Der zweite Faktor ist bereits eingerichtet. Um ihn neu einzurichten, muss er zuerst von der Administration zurückgesetzt werden."})
     secret = second_factor_service.generate_secret()
     if factor is None:
         factor = UserSecondFactor(
@@ -536,14 +537,15 @@ async def confirm_second_factor_enrolment(
     await require_live_principal(db, auth, writer=False, exclusive=True)
     factor = await _own_factor(db, auth)
     if factor is None or factor.confirmed:
-        raise HTTPException(409, {"code": "second_factor_no_pending_enrolment"})
+        raise HTTPException(409, {"code": "second_factor_no_pending_enrolment",
+            "message": "Es gibt keine offene Einrichtung des zweiten Faktors. Bitte laden Sie die Seite neu."})
 
     secret = second_factor_service.decrypt_secret(auth.organization_id, factor.secret_encrypted)
     if secret is None:
-        raise _invalid_credentials()
+        raise HTTPException(401, "Die Einrichtung des zweiten Faktors kann nicht abgeschlossen werden. Bitte laden Sie die Seite neu und starten Sie die Einrichtung erneut.")
     accepted, used_step = second_factor_service.verify_totp(secret, body.code, time.time(), None)
     if not accepted:
-        raise _invalid_credentials()
+        raise HTTPException(401, "Der Code ist ungültig. Bitte geben Sie den aktuellen Code aus Ihrer Authenticator-App ein.")
 
     codes = second_factor_service.generate_recovery_codes()
     await db.execute(

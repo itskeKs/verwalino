@@ -1281,8 +1281,9 @@ and cleanup: the count resets when the last lockout is strictly older than
 boundary history is retained. Each new lockout records its start time.
 
 Unknown email, wrong password and lockout all return the identical
-`401 {"detail":"Invalid credentials"}` body and headers, without `Retry-After`
-or a session cookie. The German login UI is unchanged. Every attempt runs one
+`401 {"detail":"Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."}`
+body and headers, without `Retry-After`
+or a session cookie. The login page shows that sentence. Every attempt runs one
 Argon2 verification outside database transactions. Unknown and locked identities
 use the dummy hash; an active lockout still skips the principal lookup. A WARNING
 records only scope, key kind, HMAC key hash and a server-generated request id
