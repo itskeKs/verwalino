@@ -1,3 +1,8 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
 /**
  * Bank accounts list page -- manage bank accounts per property.
@@ -87,7 +92,7 @@ function BankAccounts() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setError(err instanceof ApiError ? err.message : String(err));
         }
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
@@ -155,42 +160,26 @@ function BankAccounts() {
   }
 
   return (
-    <div className="paged-list" style={{ overflowAnchor: "none" }}>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Bankkonten</h1>
+    <div className="paged-list grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+      <div className={headerRow}>
+        <h1>Bankkonten</h1>
         {canImport && <button className="btn btn--primary" onClick={openCreate}>
           + Neues Bankkonto
         </button>}
       </div>
 
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+      <div className="flex flex-wrap items-end gap-2 [&>*]:!my-0 [&>.property-selector]:w-full min-[900px]:[&>.property-selector]:w-80">
         <PropertySelector label="Nach Objekt filtern" value={propertyFilter} onChange={value => setFilter("property_id", value)} />
         <label><input type="checkbox" checked={withoutScope} onChange={e => setFilter("ohne_abrechnungskreis", e.target.checked ? "1" : "")} /> Nur Konten ohne Abrechnungskreis</label>
       </div>
 
-      {error && <p role="alert" className="error-text">{error} <button className="btn" onClick={reload}>Neu laden</button></p>}
+      {error && <ListState loading={false} error={error} retry={reload} empty={null} />}
 
       {canImport && showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neues Bankkonto anlegen</h2>
-          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0">
             <PropertySelector label="Objekt *" required value={form.property_id} emptyLabel="Objekt wählen" onChange={value => setForm({ ...form, accounting_scope_id: null, property_id: value })} />
             <label>
               Kontotyp *
@@ -236,7 +225,7 @@ function BankAccounts() {
                   placeholder="DE89 3704 0044 0532 0130 00"
                 />
               </label>
-              {ibanError && <p id="bank-account-iban-error" role="alert" className="error-text mt-1">{ibanError}</p>}
+              {ibanError && <p id="bank-account-iban-error" role="alert" className="error-text">{ibanError}</p>}
             </div>
             <label>
               BIC
@@ -260,8 +249,8 @@ function BankAccounts() {
                 placeholder="Commerzbank"
               />
             </label>
-            <AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
-            <div className="form-actions">
+            <div className="form-full-width empty:hidden"><AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} explainNone value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} /></div>
+            <div className="form-actions [&>*]:!my-0">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -282,14 +271,14 @@ function BankAccounts() {
         </div>
       )}
 
-      {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
-      {loading && !loaded ? (
-        <p>Lade…</p>
-      ) : shown.length === 0 ? (
-        !error && <p className="empty-hint">{accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."}</p>
-      ) : (
-        <div className="card paged-table">
-          <table className="data-table action-table">
+      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      {(!error || shown.length > 0) && <div className="card grid gap-4 [&>*]:!my-0">
+        {loading && !loaded ? (
+          <ListState loading error={null} empty={null} />
+        ) : shown.length === 0 ? (
+          <ListState loading={false} error={null} empty={accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."} flush />
+        ) : (
+          <DataTable wide="xl">
             <thead>
               <tr>
                 <th>Bezeichnung</th>
@@ -304,20 +293,20 @@ function BankAccounts() {
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td data-label="Bezeichnung"><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
-                  <td data-label="Objekt">{a.property_name ?? "Objekt nicht verfügbar"}</td>
+                  <td data-label="Bezeichnung"><strong><BreakableText>{a.label}</BreakableText></strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
+                  <td data-label="Objekt"><BreakableText>{a.property_name ?? "Objekt nicht verfügbar"}</BreakableText></td>
                   <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
-                      {bankAccountTypeLabels[a.account_type] ?? a.account_type}
+                      {bankAccountTypeLabels[a.account_type] ?? "—"}
                     </span>
                   </td>
-                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
-                  <td data-label="IBAN" style={{ fontFamily: "var(--mono)", fontSize: "14px" }}>
+                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ? <BreakableText>{a.accounting_scope_label}</BreakableText> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>
+                  <td data-label="IBAN">
                     {a.iban ? formatIban(a.iban) : "—"}
                   </td>
-                  <td data-label="Bank">{a.bank_name ?? "—"}</td>
+                  <td data-label="Bank">{a.bank_name ? <BreakableText>{a.bank_name}</BreakableText> : "—"}</td>
                   <td>
-                    <div className="actions">
+                    <div className="actions [&>*]:!my-0 [&_a]:whitespace-nowrap [&_button]:whitespace-nowrap">
                       <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>
                       {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"
                         initial={{ label: a.label, iban: a.iban, bic: a.bic, bank_name: a.bank_name }}
@@ -334,9 +323,9 @@ function BankAccounts() {
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
-      )}
+          </DataTable>
+        )}
+      </div>}
     </div>
   );
 }

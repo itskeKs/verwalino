@@ -45,7 +45,8 @@ export function parseGermanQuantity(input: string, decimals: number | null = QUA
 }
 
 /** The German refusal of a money field, naming the field the way its label does. */
-export function amountMessage(label: string, nonNegative = false): string {
+export function amountMessage(label: string, nonNegative = false, positive = false): string {
+  if (positive) return `${label}: Bitte einen positiven Betrag wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.`;
   return `${label}: Bitte eine ${nonNegative ? "nichtnegative " : ""}Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.`;
 }
 
@@ -67,20 +68,21 @@ export function quantityInputValue(stored: string | null | undefined): string {
 
 /** The first money field of a request that is no amount: its label and the German message that names it. */
 export type AmountRefusal = { field: string; message: string };
-type Sign = { nonNegative?: boolean };
+type Sign = { nonNegative?: boolean; positive?: boolean };
 
 /**
  * Reads the number fields of one request. `required` and `optional` return the API decimal of a valid text;
  * `optional` returns `blank` for an empty text (nothing entered is not zero: a typed `0,00` stays `0.00`).
- * A negative amount is valid unless the field says `nonNegative`. An invalid text comes back unchanged, so the
+ * A negative amount is valid unless the field says `nonNegative`; a field that says `positive` (a payment: the
+ * direction carries the sign, the database refuses 0 and below) takes no zero either. An invalid text comes back unchanged, so the
  * request can still be shown; `refusal` is then set: the caller shows its message, marks the field and sends nothing.
  */
 export function amountReader() {
   let refusal: AmountRefusal | null = null;
-  const read = (label: string, text: string, { nonNegative = false }: Sign = {}) => {
+  const read = (label: string, text: string, { nonNegative = false, positive = false }: Sign = {}) => {
     const amount = parseGermanAmount(text);
-    if (amount !== null && !(nonNegative && amount.startsWith("-"))) return amount;
-    refusal ??= { field: label, message: amountMessage(label, nonNegative) };
+    if (amount !== null && !(nonNegative && amount.startsWith("-")) && !(positive && (amount.startsWith("-") || amount === "0.00"))) return amount;
+    refusal ??= { field: label, message: amountMessage(label, nonNegative, positive) };
     return text;
   };
   return {

@@ -109,7 +109,8 @@ def statement_outside(browser_world):
         page = browser_world.page
         await expect(page.get_by_role("heading", name="Kontoauszug", exact=True)).to_have_count(0)
         await button(page, "Abrufen").click()
-        await expect(page.locator(".error-text").filter(has_text="outside accounting scope")).to_be_visible()
+        # The refusal is a notice under the „Abrechnungskreis“ choice (#1515), no longer a plain error line.
+        await expect(page.get_by_role("alert").filter(has_text="outside accounting scope")).to_be_visible()
     browser_world.run(run())
 
 
@@ -138,7 +139,7 @@ def open_open_items(browser_world):
 @then("the open items show 6.200,00 € outstanding")
 def open_items_amount(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_text(f"Zeitraumsaldo: {euro('6200.00')}", exact=True)).to_be_visible()
+        await expect(browser_world.page.get_by_text(f"Zeitraumsaldo: Offen {euro('6200.00')}", exact=True)).to_be_visible()
     browser_world.run(run())
 
 
@@ -164,7 +165,7 @@ def open_items_blocked(browser_world):
 def no_false_empty(browser_world):
     async def run():
         page = browser_world.page
-        await expect(page.get_by_text(f"Zeitraumsaldo: {euro('6200.00')}", exact=True)).to_have_count(0)
+        await expect(page.get_by_text(f"Zeitraumsaldo: Offen {euro('6200.00')}", exact=True)).to_have_count(0)
         await expect(page.get_by_text("Keine offenen Posten", exact=False)).to_have_count(0)
     browser_world.run(run())
 

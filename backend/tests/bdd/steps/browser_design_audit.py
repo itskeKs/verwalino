@@ -15,12 +15,15 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
-# The pages of group P4 (#1517): their free text goes through `BreakableText`, so the `words` check skips no `.cell-name` there.
+# The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
+# `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
+P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
-  const p4Page = P4_PAGE_PATHS.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
+  const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -136,8 +139,10 @@ AUDIT = r"""names => {
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
         if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
-        // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
-        if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
+        // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css): a table is stacked
+        // below 900 px, a `wide` one below 1024 px and a `wide="xl"` one below 1280 px.
+        const cell = e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))');
+        if (cell && style(cell).display === 'block') continue;
         // A button with a record's own text (`.btn--data`) that wraps stands as wide as the row it is limited by: the lines of its
         // label end short of the box by less than one character.
         const holder = e.parentElement, box = style(holder);
@@ -177,8 +182,12 @@ AUDIT = r"""names => {
       // (`.numeric`), with its heading. A table without a heading row is a list of facts: its values stand at the start.
       // An amount with a direction reads as the word and the unsigned amount („Guthaben 144,60 €“), never with a minus (#1401):
       // in a cell, a list item or a paragraph, beside the words of a balance and the words of a payment („Zahlung vom …“, „Rückzahlung vom …“).
+      // The old form, the word in brackets after the amount („-600,00 € (Guthaben)“), says the direction in a second place and fails
+      // wherever it stands.
       const token = /-?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/gu;
-      const owedWords = /Guthaben|Nachzahlung|Rückstand|(?<!\p{L})(?:Zahlung|Rückzahlung)(?!\p{L})/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Zahlung/gu;
+      const owedWords = /Guthaben|Nachzahlung|Rückstand|(?<!\p{L})(?:Zahlung|Rückzahlung)(?!\p{L})/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Offen|Zahlung/gu;
+      for (const e of all('td, th, dd, .amount, output'))
+        if (/\d,\d{2}\s*€\s*\((?:Guthaben|Rückstand|Nachzahlung|Offen)\)/.test(e.textContent)) fail(e, 'direction word in brackets', e.textContent.trim().slice(0, 40));
       for (const cell of all('td, th, dd, li, p')) {
         // A paragraph or an item inside a cell is part of that cell's text, which is checked as a whole.
         if (cell.matches('li, p') && cell.parentElement.closest('td, th, dd')) continue;
@@ -196,8 +205,9 @@ AUDIT = r"""names => {
           fail(cell, 'signed amount with a direction word', row.textContent.trim().slice(0, 60));
         const table = cell.closest('table');
         if (!cell.matches('td') || style(cell).display !== 'table-cell' || !table?.tHead) continue;
-        const rest = cell.textContent.replace(token, '').replace(directionWords, '');
-        if (rest === cell.textContent || rest.replace(/[\s()\d]/gu, '')) continue;
+        // A cell without an amount (a status „Offen“) is no number column.
+        const unsigned = cell.textContent.replace(token, ''), rest = unsigned.replace(directionWords, '');
+        if (unsigned === cell.textContent || rest.replace(/[\s()\d]/gu, '')) continue;
         const align = style(cell).textAlign;
         if (!/^(right|end)$/.test(align)) fail(cell, 'amount alignment', align);
         const head = table.tHead.rows[table.tHead.rows.length - 1];
@@ -278,9 +288,51 @@ AUDIT = r"""names => {
       // The popover of an open calendar is bounded on purpose (`max-height`) and scrolls itself: the walk up from its day grid
       // ends there, so the grid still has to fit its popover.
       for (const e of all('table')) {
-        if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
+        if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',[rect(e).width, e.parentElement.clientWidth]);
         for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
+      }
+    },
+    reach() {
+      // The action of a table row is where its button is drawn: the centre of the button hits the button (or something inside
+      // it). A panel, a card or a neighbouring cell lying over it would take the click.
+      // Bringing an action to the centre scrolls the page and the app's own scroller; both go back where they were, or a check
+      // after this one measures a form that sits above the viewport and scroll anchoring moves it when the check edits the DOM.
+      const offsets = e => e.scrollTop || e.scrollLeft;
+      const scrolled = new Map([...document.querySelectorAll('*')].filter(offsets).map(e => [e, [e.scrollLeft, e.scrollTop]]));
+      const page = [scrollX, scrollY];
+      // A modal dialog covers the page on purpose: only the actions of a table inside the dialog are checked then.
+      const modals = all('dialog:modal, [role=dialog]');
+      for (const action of all('table tbody tr :is(button, a.btn, [role=button])').filter(e => !modals.length || modals.some(m => m.contains(e)))) {
+        action.scrollIntoView({block: 'center', inline: 'center'});
+        const box = rect(action), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        if (!hit) fail(action, 'action off screen', [box.left, box.top]);
+        else if (hit !== action && !action.contains(hit))
+          fail(action, 'action covered', hit.localName + [...hit.classList].map(c => '.' + c).join(''));
+      }
+      for (const e of document.querySelectorAll('*')) if (offsets(e) && !scrolled.has(e)) e.scrollTo({left: 0, top: 0, behavior: 'instant'});
+      for (const [e, [left, top]] of scrolled) e.scrollTo({left, top, behavior: 'instant'});
+      scrollTo({left: page[0], top: page[1], behavior: 'instant'});
+    },
+    headings() {
+      // A line under the title of a heading (a property and unit, a contract date: smaller type in the heading) is a line of its
+      // own at a step of the scale from the title. Inline, it runs into the title's last word.
+      const scale = [6, 8, 16, 24];
+      for (const heading of all('h1,h2,h3,h4,h5,h6')) {
+        const parts = [...heading.children].filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
+          parseFloat(style(part).fontSize) < parseFloat(style(heading).fontSize));
+        for (const part of parts) {
+          if (/^inline/.test(style(part).display)) { fail(part, 'inline sub-line', part.innerText.slice(0, 30)); continue; }
+          const title = document.createRange();
+          title.selectNodeContents(heading);
+          title.setEndBefore(part);
+          // The title's line box, not its glyphs: the half-leading of the line height belongs to the title (rounded to a pixel).
+          // A title that wraps (a long name) has its line box under its last line.
+          const lines = title.getClientRects(), glyphs = lines[lines.length - 1] || title.getBoundingClientRect();
+          const line = parseFloat(style(heading).lineHeight) || parseFloat(style(heading).fontSize) * 1.2;
+          const gap = rect(part).top - (glyphs.bottom + (line - glyphs.height) / 2);
+          if (!scale.some(step => Math.abs(step - gap) < 1)) fail(part, 'gap to the title', gap);
+        }
       }
     },
     keyvalue() {
@@ -404,7 +456,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of group P4 nothing is skipped (`P4_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 nothing is skipped (`P4_PAGES`, `P2_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -416,7 +468,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page || p2Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -655,6 +707,21 @@ AUDIT = r"""names => {
           }
         }
       });
+      // The heading of a stacked cell is its ::before (ui/table.css): no element holds its box, so the pair test above never
+      // sees a control that lies over it. Nothing inside the cell may reach into the heading's box.
+      for (const cell of all('td')) {
+        const heading = getComputedStyle(cell, '::before');
+        if (heading.content === 'none' || heading.display !== 'block') continue;
+        const box = rect(cell), own = style(cell);
+        const left = box.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft);
+        const top = box.top + parseFloat(own.borderTopWidth) + parseFloat(own.paddingTop);
+        const right = left + parseFloat(heading.width), bottom = top + parseFloat(heading.height);
+        for (const inner of cell.querySelectorAll('*')) {
+          const r = rect(inner);
+          if (visible(inner) && r.left < right - 1 && r.right > left + 1 && r.top < bottom - 1 && r.bottom > top + 1)
+            fail(inner, 'covers the heading', heading.content);
+        }
+      }
     },
     columns() {
       // The rows of one list start every column at the same x, and a header label stands over its values. A row is a grid whose cells
@@ -691,15 +758,30 @@ AUDIT = r"""names => {
       }
     },
     direction() {
-      // A direction is a word and the amount has no sign: no minus beside „Guthaben“, no „(Guthaben)“ behind an amount.
+      // An amount with a direction is the word and the unsigned amount (owner decision on #1401): „Guthaben 144,60 €“, „Rückstand
+      // 100,00 €“, „Nachzahlung 2.730,00 €“, „Offen 1.900,00 €“. A minus beside such a word says the direction twice, and the
+      // amount may no longer be read as a credit; the word in brackets behind the amount („-600,00 € (Guthaben)“) says it in a
+      // second place. Two readings, both kept: a line or a cell as it is drawn (`innerText`), and every element by its own text.
       const word = /\b(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\b/;
       const signed = /(?:^|[^\d.,])[-\u2212\u2013]\s?\d[\d.]*,\d{2}\s*€/;
-      const bracket = /\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
+      // The word in brackets stands behind an amount; a label that names a term („Hauptforderung (Rückstand)“) is no direction.
+      const bracket = /\d,\d{2}\s*€\s*\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
       const both = e => word.test(e.innerText) && signed.test(e.innerText);
+      // A row of data cells is read cell by cell: a neutral figure of one cell (a running balance) keeps its sign beside the
+      // direction word of another. A row with a row header and a `dl > div` is one fact and is read whole.
+      const whole = e => !e.matches('tr') || e.querySelector('th');
       for (const e of all('tr,li,td,th,dt,dd,p,span,a,strong,small,label,h1,h2,h3,h4,dl > div,.badge')) {
         if (bracket.test(e.innerText) && ![...e.children].some(child => bracket.test(child.innerText)))
           fail(e,'direction in brackets',e.innerText.slice(0,60));
-        if (both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
+        if (whole(e) && both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
+      }
+      // Every element is read by its own text; a cell, a definition, a line or an amount also by the text of its parts
+      // („Rückstand“ and the amount may stand in two spans).
+      const signedAmount = /[-\u2212\u2013]\s?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/;
+      const beside = /(?:Offen|Guthaben|Rückstand|Nachzahlung)[:\s]*[-\u2212\u2013]\s?\d/;
+      for (const e of elements) {
+        const own = e.matches('td, th, dd, li, p, .amount, output') ? e.textContent : text(e);
+        if ((signedAmount.test(own) && /Guthaben|Rückstand|Nachzahlung/.test(own)) || beside.test(own)) fail(e, 'minus beside a direction word', own.trim().slice(0, 40));
       }
     },
     sticky() {
@@ -743,7 +825,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES))
 
 
 async def audit(page, names):
@@ -879,6 +961,7 @@ FAMILIES = {
     "p5": {
         "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
     },
+    "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
     "settlement": {"/abrechnungen/:runId": "draft"},
     "weg": {"/weg-abrechnungen/:runId": "original"},
@@ -897,7 +980,6 @@ FAMILIES = {
 EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
-    "/mahnungen/:dunningId": "P2",
 }
 
 
@@ -950,7 +1032,7 @@ OPENERS = {
     "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
     "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
     "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
-    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
     "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
@@ -1010,8 +1092,8 @@ OTHER_CONTROLS = {
     "/altquellen": ["Liste neu laden"],
     "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
     # "Abrechnungskreis zuordnen" shows for every account without a scope, which earlier scenarios of a run leave behind.
-    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
-    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren"],
+    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen", "Aufteilen", "Ignorieren", "Vorschlag übernehmen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
     "/belege/:docId": ["Dokument ansehen", "Version erstellen"],
     "/berechtigungen": ["Status und Bestand neu laden"],
@@ -1047,7 +1129,7 @@ OTHER_CONTROLS = {
     "/kosten/:entryId": ["Ansehen", "Bestätigen", "Verwerfen"],
     "/mahnquarantaene": ["Quarantäne neu laden"],
     "/mahnungen": ["Details"],
-    "/mahnungen/:dunningId": ["Erneut laden"],
+    "/mahnungen/:dunningId": ["Erneut laden", "Entwurf verwerfen", "Mahnung ausgeben"],
     "/mandate": ["Öffnen"],
     "/mandate/:mandateId": ["Öffnen", "Unterlagen neu laden"],
     "/mandatsquarantaene": ["Quarantäne neu laden"],
@@ -1160,6 +1242,8 @@ async def opened_checks(page, pattern, checks):
             "Abmelden", "Navigation umschalten",
         }:
             continue
+        elif pattern == "/bankkonten/:id/umsaetze" and name.startswith("Umsatz prüfen: "):
+            continue  # The bank review scenario opens the transaction and its split dialog.
         elif pattern == "/objekte/:propertyId" and name.startswith("Eigentümer zuweisen, Einheit "):
             continue
         elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
@@ -1217,7 +1301,13 @@ async def route_checks(browser_world, family, names):
         "/signup": ("meta", {"deployment_mode": "hosted"}),
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
-    if family == "master data":
+    if family == "payments":
+        paths = {path: key for path, key in FAMILIES["work"].items() if key in {"account", "payment"}}
+        paths.update(dict.fromkeys(("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten")))
+    elif family == "reminders":
+        data["notice"] = data["notice_url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+        paths = {"/mahnungen": None, **FAMILIES[family]}
+    elif family == "master data":
         paths = {path: key for path, key in FAMILIES["work"].items()
                  if path.startswith(("/mandate/", "/personen/", "/objekte/"))}
         paths.update(dict.fromkeys(("/mandate", "/personen", "/objekte", "/kautionen", "/teilungserklaerung/import")))
@@ -1305,6 +1395,8 @@ async def route_checks(browser_world, family, names):
             if pattern == unit:
                 await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
+            if family in {"payments", "reminders"}:
+                await capture(page, "p2-" + pattern.strip("/").replace("/", "-").replace(":", ""))
             route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern
             failures.extend(f"{pattern}: {item}" for item in await opened_checks(page, route, checks))
         finally:

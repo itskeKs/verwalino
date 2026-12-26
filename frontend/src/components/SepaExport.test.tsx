@@ -45,6 +45,9 @@ it("loads nothing automatically and starts all new fields blank", async () => {
   expect(await screen.findByLabelText("Gläubiger-Land (ISO) *")).toHaveValue("");
   for (const label of ["Gläubiger-ID *", "Gläubigername *", "Gläubigerort *", "Schuldner-Land (ISO) *", "Mandatsreferenz *", "Original-Aufbewahrungsreferenz *", "IBAN ausdrücklich bestätigen *"]) expect(screen.getByLabelText(label)).toHaveValue("");
   expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(nativeSelect(screen.getByLabelText("Monat *"))).toHaveValue("");
+  // The month is chosen from the shared month list, before the year, and starts at the explicit empty choice.
+  expect(within(nativeSelect(screen.getByLabelText("Monat *"))).getAllByRole("option", { hidden: true }).slice(0, 2).map(option => option.textContent)).toEqual(["Bitte ausdrücklich wählen", "Januar"]);
+  expect(screen.getByRole("combobox", { name: "Monat *" }).compareDocumentPosition(screen.getByLabelText("Jahr *"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" })).toBeDisabled();
 });
 it("uses October, exact amounts and reviewed digest; download never mutates mandate history", async () => {
@@ -116,12 +119,15 @@ it("saves creditor edits only after renewed bank confirmation and reloads", asyn
 });
 it("changes only manually confirmed history and explicitly confirmed revocation", async () => {
   show(); await load(); change("Sequenz SIGNED-1", "RCUR"); change("Tatsächlicher vorheriger Einzug SIGNED-1", "2026-09-20");
-  expect(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" }));
+  // The reference belongs to the accessible name, not to the visible label: a 35-character reference would run off a phone.
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toHaveTextContent(/^Historie speichern$/);
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie speichern SIGNED-1" }));
   await waitFor(() => expect(sepa.updateSepaMandate).toHaveBeenCalledWith("m1", { sequence_type: "RCUR", last_used_on: "2026-09-20" }));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" }));
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toHaveTextContent(/^Mandat widerrufen$/);
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" }));
   await waitFor(() => expect(sepa.revokeSepaMandate).toHaveBeenCalledWith("m1"));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(3));
   expect(sepa.downloadSepaXml).not.toHaveBeenCalled();
@@ -133,6 +139,24 @@ it("fails closed with the server's missing-mandate error, not a partial download
   fireEvent.click(screen.getByLabelText(/Die tatsächliche Vorabankündigung/)); fireEvent.click(screen.getByLabelText(/Bankprofil pain/));
   fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("vollständiger Monatsexport blockiert"); expect(screen.queryByRole("table")).toBeNull(); expect(sepa.downloadSepaXml).not.toHaveBeenCalled();
+});
+it("brings a refusal of the preview into view, since the button that caused it sits far below", async () => {
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    vi.mocked(sepa.previewSepa).mockRejectedValue(new ApiError(422, "Collection cannot precede the selected rent month"));
+    show(); await load();
+    change("Jahr *", "2026"); change("Monat *", "12"); change("Einzugsdatum *", "2026-01-30"); change("Nachrichten-ID *", "MONTH"); change("Vorabankündigung erfolgt am *", "2026-01-15"); change("Ankündigungsfrist in Tagen *", "14");
+    fireEvent.click(screen.getByLabelText(/Die tatsächliche Vorabankündigung/)); fireEvent.click(screen.getByLabelText(/Bankprofil pain/));
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Collection cannot precede the selected rent month");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts).toEqual([alert.parentElement]);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(alert.parentElement).toHaveClass("scroll-mt-2");
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
 it.each(["Jahr *", "Monat *", "Einzugsdatum *", "Nachrichten-ID *", "Vorabankündigung erfolgt am *", "Ankündigungsfrist in Tagen *"])("invalidates the reviewed digest when %s changes", async label => {
   show(); await ready(); change(label, label === "Jahr *" ? "2027" : label === "Monat *" ? "11" : label === "Nachrichten-ID *" ? "NEW-ID" : label === "Ankündigungsfrist in Tagen *" ? "13" : "2026-10-21");

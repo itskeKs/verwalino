@@ -76,7 +76,7 @@ it("never turns a blocked open-items query into an empty success and can retry t
   expect(screen.queryByText(/Keine offenen Posten/)).toBeNull();
   expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
-  await screen.findByText("Keine offenen Posten im abgefragten Bereich und Zeitraum.");
+  await screen.findByText("Keine offenen Posten vorhanden.");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2025-12-31" } });
   await waitFor(() => expect(screen.queryByText(/Keine offenen Posten/)).toBeNull());
@@ -114,4 +114,23 @@ it.each(["READ_ONLY", "CLERK"])("offers %s with only read access the selected re
   await waitFor(() => expect(link).toHaveFocus());
   expect(screen.queryByRole("link", { name: "Mahnentwurf vorbereiten" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Mahnung erstellen" })).toBeNull();
+});
+
+it("names a credit of the open items by the word and the unsigned amount, in the period balance and in the list", async () => {
+  vi.mocked(endpoints.allLeaseOpenItems).mockResolvedValue([{ lease_agreement_id: "lease", items: [
+    { period_year: 2026, period_month: 4, payment_type: "KALTMIETE", soll: "900.00", ist: "1044.60", open_amount: "-144.60", is_due: true },
+    { period_year: 2026, period_month: 5, payment_type: "KALTMIETE", soll: "900.00", ist: "0.00", open_amount: "900.00", is_due: true },
+  ] }] as never);
+  render(<MemoryRouter><OpenItemsPage /></MemoryRouter>);
+  await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  const card = (await screen.findByText("Zeitraumsaldo: Offen 755,40 €")).closest(".card") as HTMLElement;
+  expect(card).toHaveTextContent("Guthaben 144,60 €");
+  expect(card).not.toHaveTextContent("-144,60");
+  vi.mocked(endpoints.allLeaseOpenItems).mockResolvedValue([{ lease_agreement_id: "lease", items: [
+    { period_year: 2026, period_month: 4, payment_type: "KALTMIETE", soll: "900.00", ist: "1044.60", open_amount: "-144.60", is_due: true },
+  ] }] as never);
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  expect(await screen.findByText("Zeitraumsaldo: Guthaben 144,60 €")).toBeVisible();
 });

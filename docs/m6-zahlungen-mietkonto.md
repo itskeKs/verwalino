@@ -596,11 +596,15 @@ their value/booking date is later than the cutoff. This is a due-date view of
 the current statement, not a reconstruction of the historical ledger.
 
 In **Mietkonto**, select the lease and reporting period, choose **“Fällig am”**
-(today by default) and click **“Abrufen”**. “Saldo” remains the period balance;
-“davon fällig” alone carries “Rückstand” when positive, and “noch nicht fällig”
-shows the remaining signed part. Detail rows identify nonzero amounts as “fällig”
+(today by default) and click **“Abrufen”**. “Saldo” remains the period balance and,
+because it also holds what is not yet due, reads “Offen 1.900,00 €” when positive, never
+“Rückstand”; “davon fällig” alone carries “Rückstand 100,00 €” when positive, and
+“noch nicht fällig” shows the remaining part (plain when positive, its label names the
+direction). Detail rows identify nonzero amounts as “fällig”
 or “noch nicht fällig” and zero amounts as “ausgeglichen”, including on narrow
-screens. Credits retain their sign without an arrears label. For 2026 with 900 EUR
+screens. A credit reads as the word and the unsigned amount (“Guthaben 50,00 €”), never
+with a minus, in “Saldo”, both parts and the “Offen” column, and carries no arrears
+label. For 2026 with 900 EUR
 monthly rent, January–October paid except 100 EUR in April, the 01.11.2026 cutoff shows 1,900 EUR Saldo,
 100 EUR due and 1,800 EUR not yet due. On 04.11.2026 November is due:
 1,000 EUR due and 900 EUR not yet due, with the same 1,900 EUR Saldo.

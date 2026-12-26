@@ -49,7 +49,7 @@ def save_named_pages(browser_world, width, request):
     async def check_position(scroll):
         if scroll is None:
             confirmation = b.page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')
-            await expect(confirmation).to_be_focused()
+            await expect(confirmation.locator('[tabindex="-1"]')).to_be_focused()
             await expect(confirmation).to_be_in_viewport()
             return
         current = await b.page.evaluate('({page: window.scrollY, main: document.querySelector("main").scrollTop})')
@@ -190,8 +190,8 @@ def assign_imported_statement(browser_world, width, request):
         await expect(page.get_by_role('status').filter(has_text='60 neue Umsätze importiert.')).to_be_visible()
         rows = page.get_by_role('row').filter(has_text='Langer Auszug')
         await expect(rows.nth(35)).to_be_visible()
-        purpose = await rows.nth(35).get_by_role('cell', name=re.compile('^Langer Auszug')).inner_text()
-        row = page.get_by_role('row').filter(has=page.get_by_role('cell', name=purpose, exact=True))
+        purpose = await rows.nth(35).get_by_role('cell').filter(has_text=re.compile('^Langer Auszug')).inner_text()
+        row = page.get_by_role('row').filter(has=value_cell(page, purpose))
         action = row.get_by_role('button', name='Umsatz prüfen', exact=False)
         await action.scroll_into_view_if_needed()
         before = await page.locator('main').evaluate('(element) => element.scrollTop')
@@ -219,7 +219,7 @@ def assign_imported_statement(browser_world, width, request):
         await expect(page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')).to_be_visible()
         await expect(row).to_have_count(0)
         confirmation = page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')
-        await expect(confirmation).to_be_focused()
+        await expect(confirmation.locator('[tabindex="-1"]')).to_be_focused()
         await expect(confirmation).to_contain_text('05.03.2026 · Synthetischer Absender · 700,00 €')
         await expect(confirmation.get_by_role('link', name='Kaltmiete · 700,00 €')).to_be_visible()
         await expect(await native(field(page, 'Status'))).to_have_value('NEU')
@@ -340,7 +340,7 @@ def followup_editors(browser_world, width, request):
         await field(page, 'Bank').fill('Neue Testbank')
         await button(page, 'Änderungen speichern').click()
         await expect(page.get_by_role('dialog', name='Bankkonto bearbeiten', exact=True)).to_have_count(0)
-        await expect(bank_row.get_by_role('cell', name='Neue Testbank', exact=True)).to_be_visible()
+        await expect(value_cell(bank_row, 'Neue Testbank')).to_be_visible()
         results['canonical_name_retained'] = await bank_row.get_by_text('Bestätigtes Konto Gartenflügel', exact=True).count() == 1
         await capture('accounts-followup')
     b.run(run())

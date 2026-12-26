@@ -79,6 +79,20 @@ export function formatBalance(cents: bigint): string {
   return formatDirectedMoney(cents, { positive: "Rückstand", negative: "Guthaben", zero: "" });
 }
 
+/**
+ * The direction words of an amount whose label already names the direction, so an owed amount stays plain: the column „Offen“ and
+ * the row „noch nicht fällig“ of a rent account read `144,60 €` while it is owed and `Guthaben 144,60 €` when it is a credit.
+ * Zero is plain. Use it with `formatDirectedMoney`.
+ */
+export const OWED_PLAIN_WORDS = { positive: "", negative: "Guthaben", zero: "" };
+
+/**
+ * The direction words of a balance that holds what is not yet due as well, so a positive amount is no arrears: `Offen 1.900,00 €`,
+ * a credit `Guthaben 600,00 €`, zero plain (the „Saldo“ of a rent account, the period balance of the open items). Use it with
+ * `formatDirectedMoney`; `formatBalance` is for what is due and unpaid („Rückstand“).
+ */
+export const OPEN_BALANCE_WORDS = { positive: "Offen", negative: "Guthaben", zero: "" };
+
 /** Date contract `TT.MM.JJJJ`: a plain ISO date renders as stored; a timestamp renders its Europe/Berlin calendar date. */
 export function formatDate(iso: string): string {
   const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -166,4 +180,10 @@ export function formatFileSize(bytes: number): string {
   const kilobytes = Math.round(bytes / 1024);
   if (kilobytes < 1024) return `${formatDecimal(String(kilobytes))}\u00a0KB`;
   return `${formatDecimal((bytes / 1024 / 1024).toFixed(1))}\u00a0MB`;
+}
+
+const monthName = new Intl.DateTimeFormat("de-DE", { month: "long", timeZone: "UTC" });
+
+export function formatMonthYear(month: number | null | undefined, year: number): string {
+  return month ? `${monthName.format(new Date(Date.UTC(2026, month - 1, 1)))} ${year}` : String(year);
 }

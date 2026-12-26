@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -15,7 +17,6 @@ const draft = {
 };
 
 beforeEach(() => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.spyOn(api, "get").mockImplementation(async url => {
     if (url === "/api/dunning/notice") return draft;
     if (url.startsWith("/api/dunning")) return [];
@@ -35,7 +36,7 @@ function show() {
   return render(
     <MemoryRouter initialEntries={["/mahnungen/notice"]}>
       <Routes>
-        <Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} />
+        <Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -62,11 +63,13 @@ it("requires an explicit account selection when several accounts are eligible", 
   });
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  await confirmInApp("Mahnung ausgeben");
   const select = await screen.findByLabelText("Zielkonto für die Zahlung");
   expect(screen.getByRole("option", { hidden: true, name: /Mietkonto/ })).toBeTruthy();
   expect(screen.getByRole("option", { hidden: true, name: /Zweitkonto/ })).toBeTruthy();
   chooseOption(select, "b");
   fireEvent.click(screen.getByRole("button", { name: "Mahnung ausgeben" }));
+  await confirmInApp("Mahnung ausgeben");
   await waitFor(() =>
     expect(api.post).toHaveBeenLastCalledWith("/api/dunning/notice/issue", { bank_account_id: "b" }),
   );
@@ -83,6 +86,7 @@ it("shows only the guidance when the selection refusal carries no accounts", asy
     }));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  await confirmInApp("Mahnung ausgeben");
   expect(await screen.findByText(/mehrere laufende Konten/)).toBeVisible();
   expect(screen.queryByLabelText("Zielkonto für die Zahlung")).toBeNull();
 });
@@ -96,6 +100,7 @@ it("shows the actionable guidance when no eligible account exists", async () => 
     }));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  await confirmInApp("Mahnung ausgeben");
   expect(await screen.findByText(/kein aktives laufendes Konto/)).toBeVisible();
   expect(screen.queryByLabelText("Zielkonto für die Zahlung")).toBeNull();
   expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
@@ -113,6 +118,7 @@ it("shows the sentence of a draft that is refused because its level moved, not t
   try {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+    await confirmInApp("Mahnung ausgeben");
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
     expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
@@ -130,31 +136,31 @@ it.each([
   [
     "dunning_principal_changed",
     "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
-      "Sie fordert für Kaltmiete 01/2026 700,00 €, im Mietkonto sind dafür 400,00 € offen. " +
+      "Sie fordert für Kaltmiete Januar 2026 700,00 €, im Mietkonto sind dafür 400,00 € offen. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [
     "dunning_principal_changed",
     "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
-      "Sie fordert für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür 300,00 € offen. " +
+      "Sie fordert für Hausgeldvorschuss März 2026 400,00 €, im Eigentümerkonto sind dafür 300,00 € offen. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [
     "dunning_principal_changed",
     "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
-      "Sie fordert für Sonderzahlung 06/2026 (fällig am 05.06.2026) 3.000,00 €, im Eigentümerkonto sind dafür 0,00 € offen. " +
+      "Sie fordert für Sonderzahlung Juni 2026 (fällig am 05.06.2026) 3.000,00 €, im Eigentümerkonto sind dafür 0,00 € offen. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [
     "dunning_item_missing",
     "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
-      "Sie fordert für Ruecklagenanteil 04/2025 50,00 €, dafür gibt es im Eigentümerkonto keine eindeutige Position. " +
+      "Sie fordert für Ruecklagenanteil April 2025 50,00 €, dafür gibt es im Eigentümerkonto keine eindeutige Position. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [
     "dunning_item_missing",
     "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
-      "Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im Mietkonto keine eindeutige Position. " +
+      "Sie fordert für Kaltmiete Februar 2026 700,00 €, dafür gibt es im Mietkonto keine eindeutige Position. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu. Wählen Sie dabei als Zeitraum ganze Monate.",
   ],
   [
@@ -182,6 +188,7 @@ it.each([
   vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, code, undefined, { code, message }));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  await confirmInApp("Mahnung ausgeben");
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
   expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();

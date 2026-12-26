@@ -197,7 +197,7 @@ it("zeigt Lade-, Fehler- und Leerzustände der Liste", async () => {
     if (attempts++ === 0) return new Promise<Response>(r => { resolve = r; });
     return Promise.resolve(json({ items: [], next_offset: null }));
   });
-  expect(screen.getByText("Lade Umsätze…")).toBeInTheDocument();
+  expect(screen.getByText("Wird geladen …")).toBeInTheDocument();
   await act(async () => resolve(json({ detail: "Liste nicht verfügbar" }, 503)));
   await screen.findByText("Liste nicht verfügbar");
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
@@ -257,7 +257,7 @@ it("beschriftet den Statusfilter eindeutig ohne Optionstexte im Label", async ()
   const select = screen.getByRole("combobox") as HTMLButtonElement;
   expect(select.labels?.[0].textContent).toBe("Status");
   const row = select.closest(".ui-select")?.parentElement;
-  expect(row).toHaveClass("select-caption-row");
+  expect(row).toHaveClass("select-caption-stack");
   expect(select.labels?.[0].parentElement).toBe(row);
 });
 
@@ -365,9 +365,9 @@ it("lays out split rows as full-width form grids with shared actions at the bott
   }
   const submit = within(dialog).getByRole("button", { name: "Zuordnung buchen" });
   const cancel = within(dialog).getByRole("button", { name: "Abbrechen" });
-  expect(submit.parentElement).toHaveClass("form-actions");
+  expect(submit.parentElement).toHaveClass("dialog-footer");
   expect(cancel.parentElement).toBe(submit.parentElement);
-  expect(form.lastElementChild).toBe(submit.parentElement);
+  expect((submit as HTMLButtonElement).form).toBe(form);
 });
 
 it("shows a structured rent counterparty refusal in the split form and allows retry", async () => {
@@ -459,8 +459,8 @@ const twoUnits = { "/api/units": [{ id: "unit", property_id: "property", number:
 
 it("nennt die Einheit jedes vorgeschlagenen Postens und übernimmt den Vorschlag mit seinen Einheiten", async () => {
   const fetchMock = assignmentSetup({ ...warm, amount: "60.00", suggestions: [ownerSuggestion] }, "OWNER_ADMIN", undefined, twoUnits);
-  expect(await screen.findByText(/Hausgeld-Vorschuss · 3\/2026 · Einheit 2 · 40,00 € \(offen: 40,00 €\)/)).toBeInTheDocument();
-  expect(screen.getByText(/Hausgeld-Vorschuss · 3\/2026 · Einheit 3 · 20,00 € \(offen: 20,00 €\)/)).toBeInTheDocument();
+  expect(await screen.findByText(/Hausgeld-Vorschuss · März 2026 · Einheit 2 · 40,00 € \(offen: 40,00 €\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Hausgeld-Vorschuss · März 2026 · Einheit 3 · 20,00 € \(offen: 20,00 €\)/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
   await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [
@@ -643,11 +643,12 @@ it("entfernt Splitzeilen ohne versteckte Restbuchung und prüft Perioden", async
   fireEvent.click(screen.getAllByRole("button", { name: "Zeile entfernen" })[1]);
   expect(screen.getAllByLabelText("Betrag (EUR)")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Betrag (EUR)"), { target: { value: "850,00" } });
-  fireEvent.change(screen.getByLabelText("Periode Monat"), { target: { value: "13" } });
+  fireEvent.change(screen.getByLabelText("Periode Jahr"), { target: { value: "10000" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/Periode/);
   expect(posts(fetchMock)).toHaveLength(0);
-  fireEvent.change(screen.getByLabelText("Periode Monat"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Periode Jahr"), { target: { value: "2026" } });
+  chooseOption(screen.getByRole("combobox", { name: "Periode Monat" }), "Februar");
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
   await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string).lines).toEqual([{ payment_type: "KALTMIETE", amount: "850.00", period_year: 2026, period_month: 2, lease_agreement_id: "lease", tenant_profile_id: "tenant" }]);
@@ -665,7 +666,7 @@ it("meldet Zielladefehler und erlaubt Wiederholung ohne rohe UUID-Eingabe", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Ziele nicht verfügbar");
   expect(screen.getByRole("button", { name: "Zuordnung buchen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Ziele erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await screen.findAllByRole("option", { hidden: true, name: /Anna Muster.*01\.01\.2025/ });
   expect(screen.getByRole("button", { name: "Zuordnung buchen" })).toBeEnabled();
   expect(posts(fetchMock)).toHaveLength(0);
@@ -1157,8 +1158,9 @@ it.each([
   const receipt = screen.getByRole("status");
   expect(receipt).toHaveTextContent(action === "Ignorieren" ? "Umsatz ignoriert." : "Umsatz zugeordnet.");
   expect(posts(fetchMock)).toHaveLength(1);
-  expect(receipt).toHaveAttribute("tabindex", "-1");
-  await waitFor(() => expect(receipt).toHaveFocus());
+  const focused = receipt.querySelector("[tabindex='-1']");
+  expect(focused).toBeInTheDocument();
+  await waitFor(() => expect(focused).toHaveFocus());
 });
 
 it.each([

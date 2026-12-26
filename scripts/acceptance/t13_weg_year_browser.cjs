@@ -124,8 +124,8 @@ let context;
   for (const [owner, amount, months] of [[ada, '300.00', 12], [bruno, '200.00', 11]]) {
     for (let m = 1; m <= months; m++) {
       await go('/zahlungen'); await click('+ Neue Zahlung'); await select('Bankkonto *', { label: `${account} (${property})` }); await select('Zahlungstyp *', 'HAUSGELD_VORSCHUSS');
-      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentümer', { label: owner }); await fill('Periode Jahr', '2025'); await fill('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
-      await click('Anlegen'); await click('Buchen'); await page.getByRole('heading', { name: 'Zahlung Gebucht', exact: true }).waitFor();
+      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentümer', { label: owner }); await fill('Periode Jahr', '2025'); await select('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
+      await click('Anlegen'); await click('Buchen'); await page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true }).getByRole('button', { name: 'Buchen', exact: true }).click(); await page.getByRole('heading', { name: 'Zahlung Gebucht', exact: true }).waitFor();
     }
     console.log('UI booked monthly Hausgeld:', owner, months, amount);
   }

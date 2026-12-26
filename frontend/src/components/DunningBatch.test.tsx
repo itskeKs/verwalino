@@ -47,7 +47,7 @@ it("loads nothing while closed, requires explicit input and creates only the sel
   expect(screen.getAllByRole("checkbox").every(c => !(c as HTMLInputElement).checked)).toBe(true);
   expect(screen.getByRole("button", { name: "Auswahl bestätigen" })).toBeDisabled();
   await submitThree();
-  await screen.findByRole("link", { name: "Entwurf notice0 öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", {
     period_start: "2026-01-01", period_end: "2026-12-31", reference_date: "2026-10-01", threshold: "0.01", grace_days: 0,
     lease_agreement_ids: candidates.slice(0, 3).map(c => c.lease_agreement_id), expected_source_digest: "digest", request_id: expect.any(String),
@@ -121,7 +121,7 @@ it("preserves the exact request UUID and body after an uncertain result, even ac
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf schließen" }));
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Identischen Auftrag erneut versuchen" }));
-  await screen.findByRole("link", { name: "Entwurf notice0 öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", body);
 });
 it("offers explicit select-all and hides all controls for read-only sessions", async () => {
@@ -141,8 +141,8 @@ it("requires a preparation scope when the session policy demands one and retries
   fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
   fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: "0" } });
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
-  await screen.findByText(/Für diesen Mahnlauf einen MIET-Abrechnungskreis/);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByText(/Für diesen Mahnlauf einen Mietobjekt-Abrechnungskreis mit Vorbereitungsrecht auswählen\./)).not.toHaveTextContent("MIET");
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
   chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
   fireEvent.click(screen.getByRole("button", { name: "Vorbereitungskreis wählen" }));
@@ -178,7 +178,7 @@ it("retries server failures with the same immutable body and prevents double sub
   expect(api.post).toHaveBeenCalledTimes(3);
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", body);
   await act(async () => resolve([{ id: "done", status: "draft" }]));
-  await screen.findByRole("link", { name: "Entwurf done öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
 });
 
 it("does not resurrect a preview after changing the period away and back", async () => {

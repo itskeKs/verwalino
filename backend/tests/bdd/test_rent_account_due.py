@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, expect_date, field, fill_date, ledger
+from tests.bdd.steps.browser_common import button, expect_date, field, fill_date, ledger, value_cell
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/journeys/rent_account_due.feature'))
@@ -46,14 +46,14 @@ def open_account(browser_world, width, tmp_path):
 def november_account(browser_world, tmp_path):
     async def run():
         page = browser_world.page
-        await browser_world.row('Saldo', '1.900,00 €')
-        await browser_world.row('davon fällig', '100,00 € (Rückstand)')
+        await browser_world.row('Saldo', 'Offen 1.900,00 €')
+        await browser_world.row('davon fällig', 'Rückstand 100,00 €')
         await browser_world.row('noch nicht fällig', '1.800,00 €')
-        await rent_row(page, '2026/04', 'Kaltmiete', '100,00 €', 'fällig')
-        for month in ['11', '12']:
-            await rent_row(page, f'2026/{month}', 'Kaltmiete', '750,00 €', 'noch nicht fällig')
-            await rent_row(page, f'2026/{month}', 'Betriebskosten-Vorauszahlung', '150,00 €', 'noch nicht fällig')
-        saldo = page.get_by_role('row').filter(has=page.get_by_role('cell', name='Saldo', exact=True))
+        await rent_row(page, 'April 2026', 'Kaltmiete', '100,00 €', 'fällig')
+        for month in ['November', 'Dezember']:
+            await rent_row(page, f'{month} 2026', 'Kaltmiete', '750,00 €', 'noch nicht fällig')
+            await rent_row(page, f'{month} 2026', 'Betriebskosten-Vorauszahlung', '150,00 €', 'noch nicht fällig')
+        saldo = page.get_by_role('row').filter(has=page.get_by_role('rowheader', name='Saldo', exact=True))
         await expect(saldo).not_to_contain_text('Rückstand')
         await expect_date(field(page, 'Zeitraum bis *'), '2026-12-31')
         assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
@@ -62,7 +62,7 @@ def november_account(browser_world, tmp_path):
         directory.mkdir(parents=True, exist_ok=True)
         await field(page, 'Fällig am *').evaluate("e => e.scrollIntoView({block: 'start'})")
         await page.screenshot(path=str(directory / f'after-{page.viewport_size["width"]}.png'), full_page=True)
-        await page.get_by_text('2026/11', exact=True).first.evaluate("e => e.scrollIntoView({block: 'center'})")
+        await page.get_by_text('November 2026', exact=True).first.evaluate("e => e.scrollIntoView({block: 'center'})")
         await page.screenshot(path=str(directory / f'future-{page.viewport_size["width"]}.png'), full_page=True)
     browser_world.run(run())
 
@@ -72,7 +72,7 @@ def change_cutoff(browser_world):
     async def run():
         page = browser_world.page
         await fill_date(field(page, 'Fällig am *'), '2026-11-04')
-        await expect(page.get_by_role('cell', name='Saldo', exact=True)).to_have_count(0)
+        await expect(page.get_by_role('rowheader', name='Saldo', exact=True)).to_have_count(0)
         await button(page, 'Abrufen').click()
     browser_world.run(run())
 
@@ -80,19 +80,19 @@ def change_cutoff(browser_world):
 @then('the account keeps 1900 euros balance with 1000 euros due and 900 euros not yet due')
 def on_due_date(browser_world):
     async def run():
-        await browser_world.row('Saldo', '1.900,00 €')
-        await browser_world.row('davon fällig', '1.000,00 € (Rückstand)')
+        await browser_world.row('Saldo', 'Offen 1.900,00 €')
+        await browser_world.row('davon fällig', 'Rückstand 1.000,00 €')
         await browser_world.row('noch nicht fällig', '900,00 €')
         page = browser_world.page
-        await rent_row(page, '2026/04', 'Kaltmiete', '100,00 €', 'fällig')
+        await rent_row(page, 'April 2026', 'Kaltmiete', '100,00 €', 'fällig')
         for kind, amount in [('Kaltmiete', '750,00 €'), ('Betriebskosten-Vorauszahlung', '150,00 €')]:
-            await rent_row(page, '2026/11', kind, amount, 'fällig')
-            await rent_row(page, '2026/12', kind, amount, 'noch nicht fällig')
+            await rent_row(page, 'November 2026', kind, amount, 'fällig')
+            await rent_row(page, 'Dezember 2026', kind, amount, 'noch nicht fällig')
     browser_world.run(run())
 
 
 async def rent_row(page, period, kind, amount, status):
     row = page.get_by_role('row').filter(has=page.get_by_text(period, exact=True)).filter(
-        has=page.get_by_role('cell', name=kind, exact=True))
+        has=value_cell(page, kind))
     await expect(row.get_by_role('cell').nth(4)).to_contain_text(amount)
     await expect(row.get_by_text(status, exact=True)).to_be_visible()

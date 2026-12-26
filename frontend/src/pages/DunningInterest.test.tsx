@@ -103,7 +103,7 @@ it("names an item without a year by its due date, so that two refunds of one typ
   const table = screen.getAllByRole("table").find(candidate => within(candidate).queryByRole("columnheader", { name: "Periode" }))!;
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows.map(row => within(row).getAllByRole("cell").map(cell => cell.textContent))).toEqual([
-    ["400,00 €", "400,00 €", "0,00 €", "2026/03", "Hausgeld-Vorschuss"],
+    ["400,00 €", "400,00 €", "0,00 €", "März 2026", "Hausgeld-Vorschuss"],
     ["50,00 €", "0,00 €", "-50,00 €", "Fällig am 10.03.2026", "Hausgeld-Vorschuss"],
     ["30,00 €", "0,00 €", "-30,00 €", "Fällig am 25.03.2026", "Hausgeld-Vorschuss"],
     ["20,00 €", "0,00 €", "-20,00 €", "—", "Hausgeld-Vorschuss"],

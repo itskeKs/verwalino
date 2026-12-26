@@ -31,6 +31,29 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("words", '<main style="overflow-wrap:anywhere"><button style="width:28px;overflow-wrap:inherit">Details</button></main>'),
     ("words", '<span class="badge" style="display:block;width:24px;overflow-wrap:anywhere">Entwurf</span>'),
     ("words", '<table style="width:24px;table-layout:fixed"><th style="overflow-wrap:anywhere">Ergebnis</th></table>'),
+    # Free text keeps a word of up to 30 characters whole, in a cell, a list row, a value: no exemption for a class or a column.
+    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>Mietkautionskonto</td></tr></table></main>'),
+    ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">Instandhaltungsrücklage</li></ul></main>'),
+    ("words", '<main style="width:90px"><dl><dd style="overflow-wrap:anywhere">Wohngebäudeversicherungsprämie</dd></dl></main>'),
+    # A number column of a data table: right-aligned under a right-aligned header, and one line.
+    ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td>850,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td style="text-align:right">850,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right">-1.234.567,89 €</td></tr></tbody></table></main>'),
+    # The old form, the direction as a word in brackets after the amount, fails in a data table and in a key/value table alike.
+    ("amounts", '<main><table><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right">-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><tbody><tr><th scope="row">Saldo</th><td>600,00 € (Rückstand)</td></tr></tbody></table></main>'),
+    ("amounts", '<main><p><span class="amount">1.900,00 € (Offen)</span></p></main>'),
+    # The click on a row's action lands on the action, not on a panel lying over it.
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><section style="position:absolute;top:0;left:0;width:100%;height:100%;background:white">Umsatzakte</section></main>'),
+    # An amount with a direction is the word and the unsigned amount, in a number column.
+    ("direction", '<main><table><tbody><tr><td>-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
+    ("direction", '<main><table><tbody><tr><td>Guthaben -144,60 €</td></tr></tbody></table></main>'),
+    ("direction", '<main><p>Zeitraumsaldo: Offen -1.900,00 €</p></main>'),
+    ("direction", '<main><p><span class="amount">Rückstand</span> <span class="amount">-100,00 €</span></p></main>'),
+    ("amounts", '<main><table><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td>Guthaben 144,60 €</td></tr></tbody></table></main>'),
+    # The line under a heading's title is a line of its own, at a step of the scale from the title.
+    ("headings", '<main><h2 style="font-size:20px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    ("headings", '<main><h2 style="font-size:20px;display:grid;gap:3px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("captions", '<label style="display:grid;gap:4px">Comment<textarea></textarea></label>'),
     ("captions", '<fieldset><label style="display:grid"><input type="checkbox">Interest</label></fieldset>'),
     ("bounds", '<main style="width:100px;overflow:auto"><div style="padding-left:120px"><button>Edit</button></div></main>'),
@@ -132,6 +155,34 @@ async def probe(page, name, markup):
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(("name", "markup"), [
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><section>Umsatzakte</section></main>'),
+    # Data tables read their amounts in a number column; a key/value table has no header row and no column.
+    ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">-1.234.567,89 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><tbody><tr><th scope="row">Betrag</th><td>850,00 €</td></tr></tbody></table></main>'),
+    ("headings", '<main><h2 style="font-size:20px;display:grid;gap:8px;margin:0">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    ("headings", '<main><h1 style="font-size:24px">Zahlung <span class="badge" style="font-size:14px">Entwurf</span></h1></main>'),
+    # A direction is the word and the unsigned amount; a neutral amount keeps its sign.
+    ("direction", '<main><table><tbody><tr><td>Guthaben 144,60 €</td><td>Rückstand 100,00 €</td><td>Offen 1.900,00 €</td><td>-50,00 €</td></tr></tbody></table><p>Zeitraumsaldo: Offen 1.900,00 €</p></main>'),
+    ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">Guthaben 144,60 €</td></tr></tbody></table></main>'),
+    # An open dialog lies over the table behind it on purpose.
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
+    # A name that wraps over several lines keeps the same gap under its last line.
+    ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    # A string of more than 30 characters may break inside (one `<wbr>` after every character, as `BreakableText` writes it); a word of
+    # 30 characters and a line of ordinary words wrap between the words.
+    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>' + "<wbr>".join("W" * 40) + '</td></tr></table></main>'),
+    ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
+    ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
+])
+def test_data_checks_accept_the_layout(browser_world, name, markup):
+    async def accepts():
+        await browser_world.page.set_content("<!doctype html><style>body {margin:0; font:16px 'Source Sans 3'} h1, h2 {margin:0}</style>" + markup)
+        assert (await browser_world.page.evaluate(AUDIT, [name]))["failures"] == []
+    browser_world.run(accepts())
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("markup", [
     '<main><label style="display:grid;gap:6px">Name<input></label></main>',
     '<main style="display:grid;gap:8px"><p>A</p><p>B</p></main>',
@@ -192,16 +243,28 @@ async def accepts_columns(page, markup):
 
 @pytest.mark.browser
 @pytest.mark.parametrize(("path", "failing"), [
-    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/kosten", False), ("/objekte/7", False),
+    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/zahlungen/3", True), ("/mahnungen", True),
+    ("/kosten", False), ("/objekte/7", False),
 ])
 def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
     browser_world.run(check_cell_name_words(browser_world.page, path, failing))
 
 
-async def check_cell_name_words(page, path, failing):
-    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 and a skipped legacy cap elsewhere."""
-    markup = ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
-              '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
+# A `.cell-name` of 5 rem that takes an ordinary word apart (the cap of the shared table at its narrowest).
+CAPPED_NAME = ('<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style>'
+               '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("path", ["/bankkonten", "/mietkonto", "/offene-posten"])
+def test_words_flag_a_capped_cell_name_on_the_p2_pages(browser_world, path):
+    browser_world.run(check_cell_name_words(browser_world.page, path, True, "<!doctype html>" + CAPPED_NAME))
+
+
+async def check_cell_name_words(page, path, failing, markup=None):
+    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2 and a skipped legacy cap elsewhere."""
+    markup = markup or ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
+                        '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
     await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
     try:
         await page.goto(path)
