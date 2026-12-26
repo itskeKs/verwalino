@@ -361,8 +361,8 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
       </DialogDescription>
       {error ? <Notice tone="error">{error}</Notice> : null}
       <DialogFooter>
-        <Button disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
-        <Button variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
+        <Button disabled={saving} onClick={close}>Abbrechen</Button>
+        <Button variant="destructive" disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
