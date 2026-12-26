@@ -280,7 +280,7 @@ async def test_sepa_dormant_mandate_requires_new_consent(sepa_world):
         assert response.status_code==201,response.text
         preview=await api.post('/api/payments/sepa/preview',json=export_body(w))
         assert preview.status_code==422,preview.text
-        assert '36 months' in preview.text
+        assert preview.json()['detail']=='Für ein Mandat ist in den 36 Monaten vor dem Einzugsdatum kein Einzug erfasst. Bitte ergänzen Sie den letzten tatsächlichen Einzug. Wurde das Mandat in dieser Zeit nicht genutzt, widerrufen Sie es und registrieren Sie ein neu unterschriebenes Mandat.'
 
 
 @pytest.mark.asyncio

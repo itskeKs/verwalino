@@ -446,7 +446,7 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
         if await repository(db, auth.organization_id).get_by_id(profile_id) is None or not await db.scalar(text(
             "SELECT profile_source_access(:org,:kind,:profile,'export')"),
             {'org': auth.organization_id, 'kind': kind, 'profile': profile_id}):
-            raise HTTPException(404, 'Payment contact not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil ein Mieter oder Eigentümer nicht gefunden wurde oder von Ihnen nicht exportiert werden darf.')
 
     async def lease(lease_id):
         if lease_id is None:
@@ -455,16 +455,16 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
             "SELECT property_history_row_access(l.organization_id,'lease_agreement',to_jsonb(l),'export') "
             "FROM lease_agreement l WHERE l.organization_id=:org AND l.id=:lease"),
             {'org': auth.organization_id, 'lease': lease_id}):
-            raise HTTPException(404, 'Payment lease not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil ein Mietvertrag nicht gefunden wurde oder von Ihnen nicht exportiert werden darf.')
 
     if bank_account_id is not None:
         bank = await BankAccountRepository(db, auth.organization_id).get_by_id(bank_account_id)
         if bank is None:
-            raise HTTPException(404, 'Payment account not accessible')
+            raise HTTPException(404, 'Bankkonto nicht gefunden oder nicht zugänglich.')
         if not await db.scalar(text(
             "SELECT financial_scope_access(:org,'bank_account',:id,'export')"),
             {'org': auth.organization_id, 'id': bank.id}):
-            raise HTTPException(404, 'Payment account not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie das Bankkonto nicht exportieren dürfen.')
         async with scopes.using(bank, capability=ScopeCapability.EXPORT) as scope_id:
             if scope_id is None:
                 await scopes.require_export(bank)
