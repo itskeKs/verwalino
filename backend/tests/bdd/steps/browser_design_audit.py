@@ -822,7 +822,9 @@ AUDIT = r"""names => {
         fail(e,'code',e.innerText);
     },
     decimals() {
-      for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e))) fail(e,'decimal',text(e));
+      // A dot decimal before its unit (`0.05 USD`, `0.000001 USD`); a dot followed by exactly three digits is German grouping (`1.234 USD`).
+      for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e)) || /(?<![\d.])\d+\.(?!\d{3}\b)\d+\s+USD/.test(text(e)))
+        fail(e,'decimal',text(e));
     },
     footer() {
       // A button group inside a notice is the notice's own action (the export offered by the deletion dialog), not the footer.

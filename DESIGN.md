@@ -1952,6 +1952,8 @@ down) reads „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung
 public pages use `refusalMessage`, which also keeps the server's own German refusal and falls back to the page's wording for any
 other failure), and a refused request reads the server's German text. „Failed to fetch“ and its siblings are never shown; a source
 scan in `lib/groupButtons.test.ts` fails when a file of the group renders a caught error's `.message`, `String(error)` or `${error}`.
+The USD limit of the budget table is a decimal with a comma (`formatDecimal`, „0,05 USD“); the `decimals` check of the walk reads
+a dot decimal before „USD“ as it does one before „€“, „%“ and „m²“.
 
 The „Klar“ and „Warm“ choices of the personal design stay as they are: their retirement is a later step (R). Only their
 spacing follows the scale, and the decorative previews are exempt from the `rhythm` check (`.theme-option`).

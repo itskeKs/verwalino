@@ -1,4 +1,4 @@
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, formatDecimal } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { BreakableText } from "./ui/BreakableText";
@@ -73,7 +73,7 @@ export function RuntimeBudgetPanel() {
       <DataTable staticRows aria-label="Budgetregel">
         <tbody>
           <tr><th scope="row">Wissensauskünfte konfiguriert</th><td>{state.policy.enabled ? "Ein" : "Aus"}</td></tr>
-          <tr><th scope="row">Budgetgrenze pro Organisation</th><td><BreakableText>{`${state.policy.max_cost_usd} USD`}</BreakableText></td></tr>
+          <tr><th scope="row">Budgetgrenze pro Organisation</th><td><BreakableText>{`${formatDecimal(state.policy.max_cost_usd)} USD`}</BreakableText></td></tr>
           <tr><th scope="row">Budgetzeitraum</th><td>{state.policy.window_minutes} Minuten</td></tr>
           <tr><th scope="row">Reservierungsdauer</th><td>{state.policy.reservation_seconds} Sekunden</td></tr>
         </tbody>
