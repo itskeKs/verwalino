@@ -2250,7 +2250,7 @@ single-line stacked rows, whether or not the first one ends in a link); `table.t
 The `bounds` check measures every stacked cell (`td[data-label], td[data-header]`); the
 „Versand-PDF öffnen“ link in the dispatch history of a meeting is its case at 360 px, and the
 design scenario seeds one mail attempt for it. A stacked cell that holds a choice (`.choice-cell`, the months
-of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it, and shows no caption: its
+of „Hausgeld buchen“) is at least 44 px tall, as tall as its label, and shows no caption: its
 cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
 its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
 reserve ledger takes the labels of its cells from the table header.

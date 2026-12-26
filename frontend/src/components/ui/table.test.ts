@@ -33,9 +33,9 @@ it("keeps the stacked rules of an xl table equal to those of every table", () =>
 // would lie over that heading: every stacked block puts the cell back into the flow, under the heading.
 it("lays the choice cell of a stacked row under the heading of its cell", () => {
   const stacked = [
-    stackedDeclarations(/^\(max-width: 899\.98px\)$/, ".choice-cell"),
-    stackedDeclarations(/^\(min-width: 900px\) and \(max-width: 1023\.98px\)$/, ".choice-cell"),
-    stackedDeclarations(/^\(min-width: 1024px\) and \(max-width: 1279\.98px\)$/, ".choice-cell", xlCss),
+    stackedDeclarations(/^\(max-width: 899\.98px\)$/, "td > .choice-cell"),
+    stackedDeclarations(/^\(min-width: 900px\) and \(max-width: 1023\.98px\)$/, "td > .choice-cell"),
+    stackedDeclarations(/^\(min-width: 1024px\) and \(max-width: 1279\.98px\)$/, "td > .choice-cell", xlCss),
   ];
   for (const found of stacked) expect(found).toEqual(["position: static;margin-inline: -12px"]);
 });
