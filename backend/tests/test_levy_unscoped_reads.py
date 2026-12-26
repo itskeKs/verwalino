@@ -914,7 +914,7 @@ SEPA = '/api/payments/sepa'
 SEPA_ROUTES = ('GET /api/payments/sepa/accounts/{bank_id}', 'PUT /api/payments/sepa/accounts/{bank_id}/creditor',
                'POST /api/payments/sepa/accounts/{bank_id}/mandates', 'PUT /api/payments/sepa/mandates/{mandate_id}',
                'POST /api/payments/sepa/mandates/{mandate_id}/revoke', 'POST /api/payments/sepa/preview', 'POST /api/payments/sepa.xml')
-SEPA_REFUSED = (404, {'detail': 'Complete rent sources not accessible'})
+SEPA_REFUSED = (404, {'detail': 'Die Mietdaten dieses Objekts sind nicht vollständig zugänglich.'})
 BANK_IBAN = 'DE02200505501015871393'
 GENERATED = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}')
 
@@ -1102,7 +1102,7 @@ async def test_caller_without_access_to_the_levy_scope_uses_the_sepa_routes_of_t
         assert refused == dict.fromkeys(SEPA_ROUTES, SEPA_REFUSED)
         # The account that is bound to the levy's scope is as hidden from the caller as the scope is: it is not found.
         hidden = await blind.get(f"{SEPA}/accounts/{ids['bank']}")
-        assert (hidden.status_code, hidden.json()) == (404, {'detail': 'Bank account not accessible'})
+        assert (hidden.status_code, hidden.json()) == (404, {'detail': 'Bankkonto nicht gefunden oder nicht zugänglich.'})
 
 
 async def test_foreign_organization_reaches_no_sepa_route_of_the_account_without_a_scope(levy_db, levy_fixture, client_b_admin):
@@ -1113,7 +1113,7 @@ async def test_foreign_organization_reaches_no_sepa_route_of_the_account_without
         mandate_id = await configure_sepa_account(api, ids, 'm', 'BEFORE-LEVY')
         await create(api, ids)
     answers = await sepa_routes(client_b_admin, ids, 'm', 'FOREIGN', mandate_id=mandate_id)
-    bank, unknown_mandate = {'detail': 'Bank account not accessible'}, {'detail': 'Mandate not accessible'}
+    bank, unknown_mandate = {'detail': 'Bankkonto nicht gefunden oder nicht zugänglich.'}, {'detail': 'Mandat nicht gefunden oder nicht zugänglich.'}
     assert answers == {
         'PUT /api/payments/sepa/accounts/{bank_id}/creditor': (404, bank),
         'POST /api/payments/sepa/accounts/{bank_id}/mandates': (404, bank),

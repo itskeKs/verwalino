@@ -188,7 +188,7 @@ async def create_bank_account(
     if body.account_type not in valid_types:
         raise HTTPException(
             status_code=422,
-            detail=f"account_type must be one of {sorted(valid_types)}",
+            detail="Der Kontotyp ist ungültig. Bitte wählen Sie einen der angebotenen Kontotypen.",
         )
 
     iban = clean_iban(body.iban, account_type=body.account_type)
@@ -224,7 +224,7 @@ async def update_bank_account(
     await context.enter(account, capability=ScopeCapability.PREPARE)
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
-        raise HTTPException(404, "Bank source preparation access unavailable")
+        raise HTTPException(404, "Bankkonto nicht gefunden oder nicht zur Bearbeitung zugänglich.")
     # A request that names the IBAN is judged like create, with the type the account has (it cannot be edited); one that
     # does not name it leaves an account saved before the rule of #618 as it is.
     if "iban" in updates:
@@ -235,7 +235,7 @@ async def update_bank_account(
         await db.flush()
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) == "23514":
-            raise HTTPException(409, "Used bank account details cannot be rewritten; create a new account instead") from exc
+            raise HTTPException(409, "IBAN und BIC eines bereits verwendeten Bankkontos können nicht geändert werden. Bitte legen Sie stattdessen ein neues Bankkonto an.") from exc
         raise
     return _to_out(account, scope_label=await repo.scope_label(account.id))
 
