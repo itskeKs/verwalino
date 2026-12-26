@@ -6,7 +6,7 @@ import io
 from pytest_bdd import given, parsers, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, field
+from tests.bdd.steps.browser_common import browser_step, button, field, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create, rental
 from tests.bdd.steps.records import PROPERTY, record_of, create_person
 
@@ -280,11 +280,11 @@ async def readable_mapping(browser_world):
     for width in (1280, 360):
         await page.set_viewport_size({'width': width, 'height': 900})
         await expect(panel.get_by_role('heading', name='Anlage V', exact=True)).to_be_visible()
-        await expect(panel.get_by_role('table', name='Anlage V Einnahmen').get_by_role('cell', name='1.234,56 €', exact=True)).to_be_visible()
-        await expect(panel.get_by_role('table', name='Anlage V Werbungskosten').get_by_role('cell', name='100,03 €', exact=True)).to_be_visible()
+        await expect(value_cell(panel.get_by_role('table', name='Anlage V Einnahmen'), '1.234,56 €')).to_be_visible()
+        await expect(value_cell(panel.get_by_role('table', name='Anlage V Werbungskosten'), '100,03 €')).to_be_visible()
         await expect(panel.get_by_text('Keine nicht zugeordneten Beträge vorhanden.', exact=True)).to_be_visible()
         reconciliation = panel.get_by_role('table', name='Abgleich mit der Jahresübersicht')
-        assert await reconciliation.get_by_role('cell', name='0,00 €', exact=True).count() == 4
+        assert await value_cell(reconciliation, '0,00 €').count() == 4
         bounds = await panel.evaluate('(node) => ({left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right})')
         assert bounds['left'] >= 0 and bounds['right'] <= width
 
@@ -431,8 +431,8 @@ async def journey_five_expense_table(browser_world):
     table = overview.get_by_role('table', name='Ausgaben', exact=True)
     headers = table.get_by_role('columnheader')
     await expect(headers).to_have_text(['Kategorie', 'Code', 'Umlagefähigkeit', 'Betrag (EUR)'])
-    electricity = table.get_by_role('row').filter(has=page.get_by_role('cell', name='ALLGEMEINSTROM', exact=True))
-    insurance = table.get_by_role('row').filter(has=page.get_by_role('cell', name='GEBAEUDEVERSICHERUNG', exact=True))
+    electricity = table.get_by_role('row').filter(has=value_cell(page, 'ALLGEMEINSTROM'))
+    insurance = table.get_by_role('row').filter(has=value_cell(page, 'GEBAEUDEVERSICHERUNG'))
     await expect(table.locator('tbody tr')).to_have_count(2)
     await expect(electricity.get_by_role('cell')).to_have_text([
         'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefähig', '600,00 €',
@@ -456,23 +456,22 @@ async def journey_five_expense_table(browser_world):
         controls_left = (await controls.bounding_box())['x']
         container = table.locator('..')
         scroll_range = await container.evaluate('el => el.scrollWidth - el.clientWidth')
-        assert (scroll_range > 0) == (width == 360), (width, scroll_range)
-        if width == 360:
-            # Centre the table first: a wheel event near the viewport's bottom edge does not scroll it.
-            await container.evaluate("el => el.scrollIntoView({block: 'center'})")
-            await container.hover()
-            await page.mouse.wheel(scroll_range, 0)
-            await expect(headers.last).to_be_in_viewport(ratio=0.99)
-
+        # Every table stacks below 900 px (one block per row, the column heading in front of each value) and keeps its
+        # columns in a row above: neither needs to scroll sideways.
+        assert scroll_range <= 0, (width, scroll_range)
+        columns = ['Kategorie', 'Code', 'Umlagefähigkeit', 'Betrag (EUR)']
         for column in range(4):
-            header = headers.nth(column)
-            await header.scroll_into_view_if_needed()
-            await expect(header).to_be_in_viewport(ratio=0.99)
-            await expect(electricity.get_by_role('cell').nth(column)).to_be_in_viewport(ratio=0.99)
-            await expect(insurance.get_by_role('cell').nth(column)).to_be_in_viewport(ratio=0.99)
+            if width != 360:
+                header = headers.nth(column)
+                await header.scroll_into_view_if_needed()
+                await expect(header).to_be_in_viewport(ratio=0.99)
+            for cells in (electricity.get_by_role('cell'), insurance.get_by_role('cell')):
+                cell = cells.nth(column)
+                await cell.scroll_into_view_if_needed()
+                await expect(cell).to_be_in_viewport(ratio=0.99)
+                if width == 360:
+                    await expect(cell).to_have_attribute('data-header', columns[column])
 
-        if width == 360:
-            assert await container.evaluate('el => el.scrollLeft') > 0
         assert (await heading.bounding_box())['x'] == heading_left
         assert (await controls.bounding_box())['x'] == controls_left
         assert await main.evaluate('el => el.scrollLeft') == 0

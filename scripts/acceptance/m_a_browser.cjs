@@ -70,7 +70,10 @@ async function viewportChecks(url) {
     console.log(JSON.stringify({ status: 'passed', viewport }));
     return;
   }
-  page.on('dialog', dialog => dialog.accept());
+  async function finalizeStatement() {
+    await page.getByRole('button', { name: 'Finalisieren', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Finalisieren', exact: true }).click();
+  }
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('console', msg => { if (['warning', 'error'].includes(msg.type())) report.console.push(msg.text().slice(0, 500)); });
   const categories = await (await context.request.get(base + '/api/cost-categories')).json();
@@ -149,14 +152,14 @@ async function viewportChecks(url) {
   const unknownRun = await createRun(fixture, null);
   for (const action of ['compute', 'preview', 'finalize']) {
     const label = { compute: 'Berechnen', preview: 'Vorschau', finalize: 'Finalisieren' }[action];
-    const blocked = await responseAfter('/api/settlements/' + unknownRun + '/' + action, () => page.getByRole('button', { name: label, exact: true }).click());
+    const blocked = await responseAfter('/api/settlements/' + unknownRun + '/' + action, action === 'finalize' ? finalizeStatement : () => page.getByRole('button', { name: label, exact: true }).click());
     assert.equal(blocked.status(), 422); assert.equal((await blocked.json()).detail.code, 'financial_inputs_incomplete');
   }
   await shot('unknown-blocked');
   const finals = [];
   for (const amount of ['0.00', '1200.00']) {
     const runId = await createRun(fixture, amount);
-    const before = await responseAfter('/api/settlements/' + runId + '/finalize', () => page.getByRole('button', { name: 'Finalisieren', exact: true }).click());
+    const before = await responseAfter('/api/settlements/' + runId + '/finalize', finalizeStatement);
     assert.equal(before.status(), 422);
     await page.getByLabel('Grundlage der Prüfung').fill('Synthetic complete bank records for 2025 checked; explicit amount ' + amount);
     await page.getByRole('checkbox').check();
@@ -166,7 +169,7 @@ async function viewportChecks(url) {
     assert.equal(computed.status(), 200, await computed.text());
     const draftPdf = await context.request.get(base + '/api/settlements/' + runId + '/pdf');
     assert.equal(draftPdf.status(), 409);
-    const finalized = await responseAfter('/api/settlements/' + runId + '/finalize', () => page.getByRole('button', { name: 'Finalisieren', exact: true }).click());
+    const finalized = await responseAfter('/api/settlements/' + runId + '/finalize', finalizeStatement);
     assert.equal(finalized.status(), 200, await finalized.text());
     const result = await finalized.json();
     assert.equal(result.total_cost, '2033.00'); // seed 1200 + 119 + 119 + 119 + 476

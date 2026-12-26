@@ -20,6 +20,7 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .table-wrap--xl > table > caption { display: block; width: 100%; text-align: start; }
   .table-wrap--xl > table > tbody > tr {
     padding-block: 12px;
     border-bottom: 1px solid hsl(var(--ui-border));

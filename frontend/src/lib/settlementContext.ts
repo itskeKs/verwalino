@@ -1,5 +1,5 @@
 import type { LeaseRecord, Person, Property, TenantProfile, Unit } from "../api/types";
-import { formatDate } from "../lib/format";
+import { centsFromDecimal, directedMoney, formatDate, formatDirectedMoney } from "../lib/format";
 
 interface ContextRecords {
   properties: Property[];
@@ -7,6 +7,27 @@ interface ContextRecords {
   units: Unit[];
   tenantProfiles: TenantProfile[];
   persons: Person[];
+}
+
+const RESULT_WORDS = { positive: "Nachzahlung", negative: "Guthaben", zero: "Saldo" };
+
+/**
+ * The result of a statement as its list and its detail show it: the direction as a word and the amount without a sign
+ * (`Guthaben 144,60 €`). One reading for every place, so a credit never reads „-144,60 €“ in one and „Guthaben“ in another.
+ */
+export function settlementResult(balance: string | null): { word: string; amount: string; text: string } {
+  if (balance == null) return { word: RESULT_WORDS.zero, amount: "—", text: "—" };
+  const cents = centsFromDecimal(balance);
+  return { ...directedMoney(cents, RESULT_WORDS), text: formatDirectedMoney(cents, RESULT_WORDS) };
+}
+
+/**
+ * A figure of a statement that has a direction but is no result of its own (a subtotal „abzüglich Vorauszahlungen“, the balance
+ * in a preview of corrections): word and amount without a sign, „Nachzahlung 120,00 €“ or „Guthaben 30,00 €“. Zero has no
+ * direction and reads „0,00 €“, a missing figure „—“.
+ */
+export function settlementDirected(amount: string | null): string {
+  return amount == null ? "—" : formatDirectedMoney(centsFromDecimal(amount), { ...RESULT_WORDS, zero: "" });
 }
 
 export function settlementUnitLabel(unit: Pick<Unit, "number" | "location">): string {

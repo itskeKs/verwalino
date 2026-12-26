@@ -1,4 +1,4 @@
-import { centsFromDecimal, formatBalance, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { centsFromDecimal, formatBalance, formatDate, formatDirectedMoney, formatMoney, formatMonthYear, OPEN_BALANCE_WORDS, OWED_PLAIN_WORDS } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { keyTerm } from "../lib/utils";
@@ -405,19 +405,19 @@ export function MietkontoPage() {
                   <strong>Saldo</strong>
                 </span></th>
                 <td>
-                  <span className="amount font-semibold">{formatBalance(centsFromDecimal(result.balance), "Offen")}</span>
+                  <span className="amount font-semibold">{formatDirectedMoney(centsFromDecimal(result.balance), OPEN_BALANCE_WORDS)}</span>
                 </td>
               </tr>
               {"due_balance" in result && <>
                 <tr>
                   <th scope="row"><span className={keyTerm}>davon fällig</span></th>
                   <td>
-                    <span className="amount">{formatBalance(centsFromDecimal(result.due_balance), "Rückstand")}</span>
+                    <span className="amount">{formatBalance(centsFromDecimal(result.due_balance))}</span>
                   </td>
                 </tr>
                 <tr>
                   <th scope="row"><span className={keyTerm}>noch nicht fällig</span></th>
-                  <td><span className="amount">{formatBalance(centsFromDecimal(result.not_yet_due_balance))}</span></td>
+                  <td><span className="amount">{formatDirectedMoney(centsFromDecimal(result.not_yet_due_balance), OWED_PLAIN_WORDS)}</span></td>
                 </tr>
               </>}
             </tbody>
@@ -468,7 +468,7 @@ export function MietkontoPage() {
                         <span className="amount">{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td className="numeric">
-                        <span className="amount">{formatBalance(centsFromDecimal(item.open_amount))}</span>
+                        <span className="amount">{formatDirectedMoney(centsFromDecimal(item.open_amount), OWED_PLAIN_WORDS)}</span>
                       </td>
                     </tr>
                   ))}

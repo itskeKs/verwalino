@@ -58,18 +58,40 @@ export function formatMoney(cents: bigint | number): string {
 }
 
 /**
- * A balance or an open amount that has a direction: a credit reads as the word and the unsigned amount, `Guthaben 144,60 €`,
- * never `-144,60 €` (owner decision on #1401). `owedWord` is the word that is true of an amount that is owed: `Rückstand` for
- * what is due and unpaid, `Offen` for a balance that also holds what is not yet due, `Nachzahlung` for a settlement. A figure
- * whose label already names that direction (a column „Offen“, the row „noch nicht fällig“) gives no word and stays plain.
- * Zero is plain. A neutral figure (a running balance, a booking whose sign is its direction, a column summing both
- * directions) keeps `formatMoney` and its sign.
+ * A balance named by its direction instead of a sign (DESIGN.md "Money contract"): the word carries what the sign meant, so the
+ * amount has none (`{ word: "Guthaben", amount: "144,60 €" }`). A direction with no word (`""`) leaves the amount alone.
  */
-export function formatBalance(cents: bigint | number, owedWord?: string): string {
-  const value = typeof cents === "bigint" ? cents : BigInt(Math.trunc(cents));
-  if (value < 0n) return `Guthaben ${formatMoney(-value)}`;
-  return value > 0n && owedWord ? `${owedWord} ${formatMoney(value)}` : formatMoney(value);
+export function directedMoney(cents: bigint, words: { positive: string; negative: string; zero: string }): { word: string; amount: string } {
+  return { word: cents > 0n ? words.positive : cents < 0n ? words.negative : words.zero, amount: formatMoney(cents < 0n ? -cents : cents) };
 }
+
+/** `directedMoney` in one text, word and amount on one line: `Guthaben 144,60 €`. */
+export function formatDirectedMoney(cents: bigint, words: Parameters<typeof directedMoney>[1]): string {
+  const { word, amount } = directedMoney(cents, words);
+  return word ? `${word} ${amount}` : amount;
+}
+
+/**
+ * A balance of a rent account or of the Hausgeld of a unit: what is owed reads „Rückstand 500,00 €“, a credit „Guthaben 500,00 €“.
+ * Zero has no direction and reads „0,00 €“.
+ */
+export function formatBalance(cents: bigint): string {
+  return formatDirectedMoney(cents, { positive: "Rückstand", negative: "Guthaben", zero: "" });
+}
+
+/**
+ * The direction words of an amount whose label already names the direction, so an owed amount stays plain: the column „Offen“ and
+ * the row „noch nicht fällig“ of a rent account read `144,60 €` while it is owed and `Guthaben 144,60 €` when it is a credit.
+ * Zero is plain. Use it with `formatDirectedMoney`.
+ */
+export const OWED_PLAIN_WORDS = { positive: "", negative: "Guthaben", zero: "" };
+
+/**
+ * The direction words of a balance that holds what is not yet due as well, so a positive amount is no arrears: `Offen 1.900,00 €`,
+ * a credit `Guthaben 600,00 €`, zero plain (the „Saldo“ of a rent account, the period balance of the open items). Use it with
+ * `formatDirectedMoney`; `formatBalance` is for what is due and unpaid („Rückstand“).
+ */
+export const OPEN_BALANCE_WORDS = { positive: "Offen", negative: "Guthaben", zero: "" };
 
 /** Date contract `TT.MM.JJJJ`: a plain ISO date renders as stored; a timestamp renders its Europe/Berlin calendar date. */
 export function formatDate(iso: string): string {

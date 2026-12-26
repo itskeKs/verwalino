@@ -1,6 +1,11 @@
+import { DataTable } from "../ui/table";
+import { ListState } from "../ui/list-state";
 import { useEffect, useState } from "react";
 import { listEconomicPlans, unitStatement } from "../../api/endpoints";
-import { centsFromDecimal, formatDate, formatMoney } from "../../lib/format";
+import { centsFromDecimal, formatBalance, formatDate, formatDirectedMoney, formatMoney } from "../../lib/format";
+
+// The heading „Offen“ already says that a positive amount is owed; an overpaid month is a credit and says so.
+const OFFEN = { positive: "", negative: "Guthaben", zero: "" };
 
 interface AmountRow {
   month: string;
@@ -37,7 +42,7 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
       // The server checks the read grant, unit, plan, scope and report period together.
       const statement = await unitStatement(unitId, plan.period_start, today, plan.id, scopeId ?? undefined, today);
       const rows = statement.open_items.filter(item => item.payment_type === "HAUSGELD_VORSCHUSS").map(item => ({
-        month: item.period_month && item.period_year ? `${String(item.period_month).padStart(2, "0")}.${item.period_year}` : "—",
+        month: item.period_month && item.period_year ? new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(new Date(item.period_year, item.period_month - 1, 1)) : "—",
         expected: centsFromDecimal(item.soll),
         paid: centsFromDecimal(item.ist),
         open: centsFromDecimal(item.open_amount),
@@ -49,30 +54,26 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
     return () => { current = false; };
   }, [unitId, propertyId, scopeId, today, revision]);
 
-  if (!account) return <p className="today-muted" role="status">Hausgeld wird geladen…</p>;
-  if (account.kind === "error") return (
-    <div className="today-error" role="alert">
-      <p>Hausgeld nicht verfügbar. Prüfen Sie den Abrechnungskreis oder Ihre Berechtigung.</p>
-      <button type="button" className="btn" onClick={() => { setAccount(null); setRevision(n => n + 1); }}>Hausgeld erneut laden</button>
-    </div>
-  );
+  if (!account || account.kind === "error") return <ListState flush loading={!account} empty={null}
+    error={account ? "Hausgeld nicht verfügbar. Prüfen Sie den Abrechnungskreis oder Ihre Berechtigung." : null}
+    retry={() => { setAccount(null); setRevision(n => n + 1); }} />;
   if (account.kind === "unavailable") return <p className="today-muted">Hausgeld nicht verfügbar. {account.message}</p>;
-  if (account.rows.length === 0) return <p className="today-muted">Kein Hausgeld im ausgewerteten Zeitraum ausgewiesen.</p>;
+  if (account.rows.length === 0) return <ListState flush loading={false} error={null} empty="Kein Hausgeld im ausgewerteten Zeitraum ausgewiesen." />;
 
   return (
-    <div className="today-amounts" role="region" aria-label="Hausgeldbeträge" tabIndex={0}>
-      <table>
+    <div role="region" aria-label="Hausgeldbeträge">
+      <DataTable staticRows>
         <caption>Hausgeld <small>{formatDate(account.from)}–{formatDate(account.through)}</small></caption>
         <thead><tr><th scope="col">Monat</th><th scope="col">Soll</th><th scope="col">Gezahlt</th><th scope="col">Offen</th></tr></thead>
         <tbody>
           {account.rows.map((row, index) => (
             <tr key={`${row.month}:${index}`}>
-              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td>{formatMoney(row.open)}</td>
+              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td><span className="hausgeld-direction">{formatDirectedMoney(row.open, OFFEN)}</span></td>
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatMoney(account.balance)}{account.balance < 0n && " (Guthaben)"}</td></tr></tfoot>
-      </table>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td><span className="hausgeld-direction">{formatBalance(account.balance)}</span></td></tr></tfoot>
+      </DataTable>
     </div>
   );
 }

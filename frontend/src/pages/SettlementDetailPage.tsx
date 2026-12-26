@@ -1,17 +1,22 @@
-import { originLabel, runLabel, categoryLabel } from "../lib/domainLabels";
+import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { useConfirm } from "../components/ui/useConfirm";
+import { originLabel, runLabel, categoryLabel, distributionLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
 import { SettlementCorrectionGroup, CorrectionGroupSuccess } from "../components/SettlementCorrectionGroup";
 import { SettlementContext } from "../components/SettlementContext";
-import { settlementContext, settlementUnitLabel } from "../lib/settlementContext";
+import { settlementContext, settlementDirected, settlementResult, settlementUnitLabel } from "../lib/settlementContext";
 import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
 import { HeatingInputs } from "../components/HeatingInputs";
 import { CommercialPreallocationInputs } from "../components/CommercialPreallocationInputs";
 import { commercialRulesPayload } from "../lib/commercialPreallocation";
-import { heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
+import { heatingConfigsForInput, heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
-import { amountInputValue, amountReader, parseGermanAmount, type AmountReader } from "../lib/germanAmount";
+import { ANY_DECIMALS, amountInputValue, amountReader, parseGermanAmount, parseGermanQuantity, quantityInputValue, quantityMessage, type AmountReader } from "../lib/germanAmount";
 /**
  * Settlement detail page -- view, compute, preview, finalize, PDF download, correction.
  *
@@ -30,7 +35,7 @@ import { amountInputValue, amountReader, parseGermanAmount, type AmountReader } 
  */
 
 import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDate, formatDateTime, formatMoney, formatDecimal } from "../lib/format";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getSettlement,
@@ -74,7 +79,7 @@ import type {
   CostCategory,
 } from "../api/types";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { fromDbDistributionKey } from "../lib/costVocabulary";
 import { formatMeaFraction } from "../lib/mea";
@@ -95,17 +100,6 @@ const STATUS_LABELS: Record<string, string> = {
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
   finalized: "badge--confirmed",
-};
-
-const DISTRIBUTION_KEY_LABELS: Record<string, string> = {
-  MEA: "MEA",
-  AREA: "Fläche",
-  HEATED_AREA: "Beheizte Fläche",
-  UNIT_COUNT: "Einheiten",
-  PERSON_COUNT: "Personen",
-  CONSUMPTION: "Verbrauch",
-  EXTERNAL: "Extern",
-  MANUAL: "Manuell",
 };
 
 function formatProposalMoney(value: string): string {
@@ -135,6 +129,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
   const [validFrom, setValidFrom] = useState(() => nextProposalDate(periodEnd));
   const [saving, setSaving] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+  const [receiptClosed, setReceiptClosed] = useState(false);
   const [result, setResult] = useState<LeaseRentChange | null>(null);
   const busy = useRef(false);
   const mounted = useRef(false);
@@ -193,25 +188,21 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
   }
 
   return (
-    <section className="card" aria-labelledby="advance-proposal-heading" style={{ marginBottom: "1.5rem" }}>
+    <section className="card" aria-labelledby="advance-proposal-heading">
       <h2 id="advance-proposal-heading">Vorauszahlungsvorschlag</h2>
-      {loading && <p role="status">Lade Vorauszahlungsvorschlag…</p>}
-      {loadError && <>
-        <p role="alert">{loadError}</p>
-        <button className="btn" onClick={() => setRetry((value) => value + 1)} disabled={loading}>Erneut versuchen</button>
-      </>}
+      <ListState loading={loading} error={loadError} retry={() => setRetry((value) => value + 1)} empty={null} />
       {proposal && <>
         <p>Betriebskosten-Vorauszahlung{combinedProposal ? " inkl. Heizkosten" : ""}: <strong>{formatProposalMoney(proposal.monthly_amount)}</strong> monatlich (bisher {formatProposalMoney(proposal.current_monthly_amount)})</p>
         {!singleAdvanceBlock && <p>Heizkosten-Vorauszahlung: <strong>{formatProposalMoney(proposal.heating_monthly_amount)}</strong> monatlich (bisher {formatProposalMoney(proposal.current_heating_monthly_amount)})</p>}
-        <p>Grundlage Betriebskosten{combinedProposal ? " inkl. Heizkosten" : ""}: {formatProposalMoney(proposal.tenant_cost)} Mieteranteil / {proposal.months.replace(".", ",")} Monate
+        <p>Grundlage Betriebskosten{combinedProposal ? " inkl. Heizkosten" : ""}: {formatProposalMoney(proposal.tenant_cost)} Mieteranteil / {formatDecimal(proposal.months)} Monate
           {" "}({formatDate(proposal.period_start)} bis {formatDate(proposal.period_end)}).</p>
-        {!singleAdvanceBlock && <p>Grundlage Heizkosten: {formatProposalMoney(proposal.heating_tenant_cost)} Mieteranteil / {proposal.months.replace(".", ",")} Monate.</p>}
+        {!singleAdvanceBlock && <p>Grundlage Heizkosten: {formatProposalMoney(proposal.heating_tenant_cost)} Mieteranteil / {formatDecimal(proposal.months)} Monate.</p>}
         <p>{combinedProposal ? "Die gemeinsame Vorauszahlung wird geändert." : singleAdvanceBlock ? "Nur die Betriebskosten-Vorauszahlung wird geändert." : "Beide Vorauszahlungen werden geändert."} Die Kaltmiete bleibt die am gewählten Tag gültige Rate.
           Der ursprüngliche Mietvertrag und die finalisierte Abrechnung bleiben unverändert.</p>
-        {applyError && <p role="alert">{applyError}</p>}
-        {result && <p role="status">Miethistorie ergänzt: ab {formatDate(result.valid_from)}, Kaltmiete {formatProposalMoney(result.base_rent)},
+        {applyError && <Notice tone="error">{applyError}</Notice>}
+        {result && !receiptClosed && <Notice tone="success" sticky onClose={() => setReceiptClosed(true)}>Miethistorie ergänzt: ab {formatDate(result.valid_from)}, Kaltmiete {formatProposalMoney(result.base_rent)},
           {" "}Betriebskosten-Vorauszahlung{result.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ""} {formatProposalMoney(result.advance_payment)}
-          {result.advance_mode !== "COMBINED" && `, Heizkosten-Vorauszahlung ${formatProposalMoney(result.heating_advance_payment)}`} monatlich.</p>}
+          {result.advance_mode !== "COMBINED" && `, Heizkosten-Vorauszahlung ${formatProposalMoney(result.heating_advance_payment)}`} monatlich.</Notice>}
       </>}
       {canApply && !result && (proposal || !isProposalDate(validFrom)) && <form onSubmit={handleApply} noValidate>
         <label>Übernehmen ab
@@ -232,8 +223,17 @@ export function SettlementDetailPage() {
   return <SettlementDetail key={JSON.stringify([runId, session?.user_id, session?.organization_id, session?.role])} runId={runId} />;
 }
 
+function commercialInputs(run: SettlementRun) {
+  return (run.extra_inputs?.commercial_preallocations ?? []).map(rule => ({
+    ...rule,
+    commercial_amount: rule.commercial_amount == null ? null : amountInputValue(rule.commercial_amount),
+    commercial_share_percent: rule.commercial_share_percent == null ? null : amountInputValue(rule.commercial_share_percent),
+  }));
+}
+
 function SettlementDetail({ runId }: { runId?: string }) {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const { session } = useAuth();
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
 
@@ -252,7 +252,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionErrorCode, setActionErrorCode] = useState<string>();
   function recordActionError(err: unknown) {
-    setActionError(err instanceof ApiError ? err.message : String(err));
+    setActionError(errorMessage(err));
     setActionErrorCode(err instanceof ApiError ? err.code : undefined);
   }
   function clearActionError() {
@@ -346,8 +346,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
   }
 
   function initStructuredInputs(entries: CostEntry[], r: SettlementRun) {
-    setHeatingConfigs(r.extra_inputs?.heating_inputs ?? []);
-    setCommercialRules(r.extra_inputs?.commercial_preallocations ?? []);
+    setHeatingConfigs(heatingConfigsForInput(r.extra_inputs?.heating_inputs ?? []));
+    setCommercialRules(commercialInputs(r));
     setCommercialCommands([]);
     setCommercialAttempted(false);
     setManualConsumptionIds(new Set());
@@ -388,7 +388,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
     const hasConsumption = needsConsumption(entries);
     const hasPersons = r.status !== "draft" && needsPersonCount(entries);
     if (hasConsumption || hasPersons) {
-      setUnitMetrics(r.extra_inputs?.unit_metrics?.length ? r.extra_inputs.unit_metrics.map(row => ({ ...row, person_count: hasPersons ? row.person_count : null })) : [
+      setUnitMetrics(r.extra_inputs?.unit_metrics?.length ? r.extra_inputs.unit_metrics.map(row => ({ ...row,
+        consumption: row.consumption == null ? row.consumption : quantityInputValue(row.consumption), person_count: hasPersons ? row.person_count : null })) : [
         {
           unit_id: unitId,
           consumption: hasConsumption ? "" : null,
@@ -417,12 +418,12 @@ function SettlementDetail({ runId }: { runId?: string }) {
       const saved = r.extra_inputs?.unit_metrics ?? [];
       setManualConsumptionIds(new Set(saved.filter(row => row.consumption != null).map(row => row.unit_id)));
       setUnitMetrics(previous => sources.length ? sources.map(source => ({
-        unit_id: source.unit_id, consumption: saved.find(row => row.unit_id === source.unit_id)?.consumption ?? source.consumption ?? "",
+        unit_id: source.unit_id, consumption: quantityInputValue(saved.find(row => row.unit_id === source.unit_id)?.consumption ?? source.consumption),
         person_count: null,
       })) : previous);
     } catch (err) {
       if (generation === loadGeneration.current) {
-        setConsumptionError(err instanceof ApiError ? err.message : String(err));
+        setConsumptionError(errorMessage(err));
         setConsumptionErrorCode(err instanceof ApiError ? err.code : undefined);
       }
     } finally {
@@ -475,7 +476,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (active && generation === loadGeneration.current) setLoading(false); });
@@ -498,6 +499,12 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (unit) return settlementUnitLabel(unit);
     return consumptionSuggestions.find(source => source.unit_id === id)?.unit_label ?? "Einheit";
   }
+
+  /** The label of a unit's consumption field, as its own label names it. */
+  const consumptionLabel = (unitId: string) => `Verbrauch (${getUnitLabel(unitId)})`;
+  // The consumption of a unit has no limit of decimals on the server (`Decimal(...)`); a text of only spaces is nothing entered, as for the actions.
+  const consumptionEntered = (metric: UnitMetricIn) => !!metric.consumption?.trim();
+  const consumptionInvalid = (metric: UnitMetricIn) => consumptionEntered(metric) && parseGermanQuantity(metric.consumption!, ANY_DECIMALS) === null;
 
   function getCategoryLabel(code: string | null): string {
     if (!code) return "—";
@@ -532,14 +539,15 @@ function SettlementDetail({ runId }: { runId?: string }) {
       ...(commercialCommands.length ? { commercial_preallocations: commercialRulesPayload(commercialCommands) } : {}),
       heating_inputs: heatingPayload(heatingConfigs),
       ...readExtraAmounts(amounts),
-      unit_metrics: unitMetrics
-        .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && u.consumption)
-        .map((u) => ({
-          ...u,
-          consumption: needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) ? u.consumption?.replace(",", ".") || null : null,
-          person_count: null,
-        })),
+      unit_metrics: readUnitMetrics(amounts),
     };
+  }
+
+  /** The consumptions that were entered, as decimals; `amounts.refusal` names the first one that is no quantity. */
+  function readUnitMetrics(amounts: AmountReader) {
+    return unitMetrics
+      .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && consumptionEntered(u))
+      .map((u) => ({ ...u, consumption: amounts.quantity(consumptionLabel(u.unit_id), u.consumption ?? "", ANY_DECIMALS), person_count: null }));
   }
 
   // --- Actions ---
@@ -578,9 +586,11 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (!runId || !run) return;
     const year = run.period_start ? parseInt(run.period_start.slice(0, 4), 10) : null;
     if (!year) return;
-    const confirmed = window.confirm(
-      `Betriebskosten- und Heizkosten-Vorauszahlungen aus erfassten Zahlungen für ${year} ableiten?`,
-    );
+    const confirmed = await confirm({
+      title: "Aus Zahlungen ableiten",
+      description: `Betriebskosten- und Heizkosten-Vorauszahlungen aus erfassten Zahlungen für ${year} ableiten?`,
+      action: "Aus Zahlungen ableiten",
+    });
     if (!confirmed) return;
     setActionLoading(true);
     clearActionError();
@@ -612,7 +622,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       if (amounts.refusal) { setActionError(amounts.refusal.message); return; }
       const result = await computeSettlement(runId, request);
       setRun(result);
-      setCommercialRules(result.extra_inputs?.commercial_preallocations ?? []);
+      setCommercialRules(commercialInputs(result));
       setCommercialCommands([]);
       setCommercialAttempted(false);
     } catch (err) {
@@ -645,18 +655,20 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (!runId || !canWrite || consumptionBlocked || heatingBlocked) return;
     const checked = amountReader();
     readExtraAmounts(checked);
+    readUnitMetrics(checked);
     if (checked.refusal) { clearActionError(); setActionError(checked.refusal.message); return; }
-    const confirmed = window.confirm(
-      `Abrechnung für ${context?.tenant}, ${context?.unit}, ${context?.period} finalisieren? ` +
-        FINALIZATION_NOTICE,
-    );
+    const confirmed = await confirm({
+      title: `Abrechnung für ${context?.tenant}, ${context?.unit}, ${context?.period} finalisieren?`,
+      description: FINALIZATION_NOTICE,
+      action: "Finalisieren",
+    });
     if (!confirmed) return;
     setActionLoading(true);
     clearActionError();
     try {
       const result = await finalizeSettlement(runId, buildComputeRequest(amountReader()));
       setRun(result);
-      setCommercialRules(result.extra_inputs?.commercial_preallocations ?? []);
+      setCommercialRules(commercialInputs(result));
       setCommercialCommands([]);
       setCommercialAttempted(false);
       setShowPreview(false);
@@ -675,11 +687,13 @@ function SettlementDetail({ runId }: { runId?: string }) {
       context?.unit,
       context?.period,
     ].filter(Boolean).join(", ");
-    const confirmed = window.confirm(
-      `Entwurf der Betriebskostenabrechnung für ${what} endgültig löschen? ` +
-        "Der Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. " +
+    const confirmed = await confirm({
+      title: `Entwurf der Betriebskostenabrechnung für ${what} endgültig löschen?`,
+      description: "Der Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. " +
         "Für diesen Zeitraum kann danach eine neue Abrechnung angelegt werden.",
-    );
+      action: "Entwurf löschen",
+      destructive: true,
+    });
     if (!confirmed) return;
     deleteLock.current = true;
     setDeleting(true);
@@ -704,10 +718,12 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
   async function handleCorrection() {
     if (!runId) return;
-    const confirmed = window.confirm(
-      "Korrekturabrechnung erstellen? Die bestehende Abrechnung bleibt " +
+    const confirmed = await confirm({
+      title: "Korrekturabrechnung erstellen?",
+      description: "Die bestehende Abrechnung bleibt " +
         "unverändert erhalten (Storno/Neu). Ein neuer Entwurf wird angelegt.",
-    );
+      action: "Korrekturabrechnung erstellen",
+    });
     if (!confirmed) return;
     setActionLoading(true);
     clearActionError();
@@ -742,122 +758,93 @@ function SettlementDetail({ runId }: { runId?: string }) {
     );
 
     return (
-      <div>
-        <h3 ref={source === "saved" ? savedCostsHeading : previewCostsHeading} tabIndex={-1} style={{ margin: "0 0 0.75rem" }}>Kostenaufstellung</h3>
+      <div className="grid min-w-0 gap-4 [&>*]:!my-0">
+        <h3 ref={source === "saved" ? savedCostsHeading : previewCostsHeading} tabIndex={-1}>Kostenaufstellung</h3>
         {costLines.length === 0 ? (
-          <p className="empty-hint">
-            Keine Kostenpositionen berechnet. Bitte zuerst berechnen.
-          </p>
+          <ListState loading={false} error={null} empty="Keine Kostenpositionen berechnet. Bitte zuerst berechnen." />
         ) : (
-          <div>
-            <table className="data-table settlement-cost-table">
+          <DataTable wide>
               <thead>
                 <tr>
                   <th>Kostenart</th>
-                  <th>Gesamtkosten</th>
+                  <th className="numeric">Gesamtkosten</th>
                   <th>Umlageschlüssel</th>
                   <th>Anteilsbasis</th>
                   <th>Zeitanteil</th>
-                  <th style={{ textAlign: "right" }}>Mieteranteil</th>
+                  <th className="numeric">Mieteranteil</th>
                 </tr>
               </thead>
               <tbody>
                 {costLines.map((ln, idx) => (
                   <tr key={ln.id || idx}>
                     <td data-label="Kostenart">
-                      <strong>{ln.label}</strong>
+                      <div className="grid gap-2">
+                        <strong><BreakableText>{ln.label}</BreakableText></strong>
                       {ln.cost_entry_id && <div><button type="button" className="btn" aria-expanded={evidence?.line === ln && evidence.source === source} onClick={event => setEvidence({ line: ln, origin: event.currentTarget, source, row: idx })}>Kostenposition und Beleg ansehen</button></div>}
                       {ln.cost_category_code && (
-                        <div
-                          style={{
-                            fontSize: "14px",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          {getCategoryLabel(ln.cost_category_code)}
+                        <div className="muted">
+                          <BreakableText>{getCategoryLabel(ln.cost_category_code)}</BreakableText>
                         </div>
                       )}
                       {ln.note && (
-                        <div
-                          style={{
-                            fontSize: "14px",
-                            color: "var(--text-muted)",
-                            fontStyle: "italic",
-                          }}
-                        >
-                          {ln.note}
+                        <div className="muted italic">
+                          <BreakableText>{ln.note}</BreakableText>
                         </div>
                       )}
+                      </div>
                     </td>
-                    <td data-label="Gesamtkosten" className="settlement-money" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>
+                    <td data-label="Gesamtkosten" className="numeric">
                       {ln.total_amount != null ? formatMoney(centsFromDecimal(ln.total_amount)) : "—"}
                     </td>
                     <td data-label="Umlageschlüssel">
                       {ln.note?.startsWith("HeizkostenV intern:")
                         ? "HeizkostenV intern"
-                        : ln.distribution_key
-                        ? DISTRIBUTION_KEY_LABELS[fromDbDistributionKey(ln.distribution_key)] ??
-                          ln.distribution_key
-                        : "—"}
+                        : distributionLabel(ln.distribution_key)}
                     </td>
-                    <td data-label="Anteilsbasis" style={{ fontFamily: "var(--mono)" }}>
+                    <td data-label="Anteilsbasis">
                       {ln.distribution_base_share != null &&
                       ln.distribution_base_total != null
                         ? formatMeaFraction(ln.distribution_base_share, ln.distribution_base_total)
                         : "—"}
                     </td>
-                    <td data-label="Zeitanteil" style={{ fontFamily: "var(--mono)" }}>
+                    <td data-label="Zeitanteil">
                       {ln.time_share_days != null &&
                       ln.time_share_total_days != null
                         ? `${ln.time_share_days} / ${ln.time_share_total_days} Tage`
                         : "—"}
                     </td>
-                    <td data-label="Mieteranteil" className="settlement-money"
-                      style={{
-                        fontFamily: "var(--mono)",
-                        textAlign: "right",
-                        fontWeight: 600,
-                      }}
-                    >
+                    <td data-label="Mieteranteil" className="numeric">
                       {formatMoney(centsFromDecimal(ln.amount))}
                     </td>
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         )}
 
         {context && evidence?.source === source && evidence.line.cost_entry_id && lines.includes(evidence.line) &&
           <SettlementCostEvidence key={`${evidence.source}-${evidence.row}-${evidence.line.id}-${evidence.line.cost_entry_id}`} entryId={evidence.line.cost_entry_id} line={evidence.line} context={context} onClose={closeEvidence} />}
         {/* Summary lines */}
         {summaryLines.length > 0 && (
-          <div style={{ marginTop: "1rem" }}>
-            <table className="data-table settlement-summary-table">
+          <DataTable aria-label="Zusammenfassung">
               <tbody>
-                {summaryLines.map((ln, idx) => (
-                  <tr
-                    key={ln.id || `summary-${idx}`}
-                    style={{
-                      fontWeight: ln.line_type === "BALANCE" ? 700 : 600,
-                      fontSize:
-                        ln.line_type === "BALANCE" ? "1.05rem" : undefined,
-                    }}
-                  >
-                    <td data-label="Position" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}>{ln.label}</td>
-                    {(ln.line_type !== "SUBTOTAL" || ln.note) && <td data-label="Betrag" className="settlement-money"
-                      style={{
-                        fontFamily: "var(--mono)",
-                        textAlign: "right",
-                      }}
-                    >
-                      {formatMoney(centsFromDecimal(ln.amount))}
-                    </td>}
-                  </tr>
-                ))}
+                {summaryLines.map((ln, idx) => {
+                  // The advance payments are plain amounts and keep their sign. The balance is the result and reads like the
+                  // „Übersicht“: its row header is the direction and the amount has no sign. A subtotal „abzüglich
+                  // Vorauszahlungen“ is a part of the result, so it names its direction too.
+                  const result = ln.line_type === "BALANCE" ? settlementResult(ln.amount) : null;
+                  return (
+                    <tr
+                      key={ln.id || `summary-${idx}`}>
+                      <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><BreakableText>{result ? result.word : ln.label}</BreakableText></th>
+                      {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
+                        {result ? result.amount : ln.line_type === "SUBTOTAL" ? settlementDirected(ln.amount) : formatMoney(centsFromDecimal(ln.amount))}
+                      </td>}
+                    </tr>
+                  );
+                })}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         )}
       </div>
     );
@@ -873,23 +860,17 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (!hasExternals && !hasManuals && !hasMetrics && !hasHouseholds) return null;
 
     return (
-      <div className="card" style={{ marginBottom: "1rem" }}>
+      <div className="card">
         <h2>Strukturierte Eingaben</h2>
         {hasHouseholds && <>
           <h3>Personenzahl</h3>
           <p>Personenzahlen und Leerstand in der Haushaltshistorie jeder Einheit pflegen. Die Abrechnung verwendet die gespeicherten Personentage.</p>
-          <ul>{units.filter(unit => unit.property_id === run?.property_id).map(unit => <li key={unit.id}>
-            <Link className="link" to={`/objekte/${encodeURIComponent(unit.property_id)}/einheiten/${encodeURIComponent(unit.id)}`}>Haushalt für Einheit {unit.number} bearbeiten</Link>
+          <ul className="grid gap-2">{units.filter(unit => unit.property_id === run?.property_id).map(unit => <li key={unit.id}>
+            <Link className="link underline" to={`/objekte/${encodeURIComponent(unit.property_id)}/einheiten/${encodeURIComponent(unit.id)}`}>Haushalt für Einheit {unit.number} bearbeiten</Link>
           </li>)}</ul>
         </>}
         {needsConsumption(genericEntries) && consumptionLoading && <p>Zählerbasis wird geladen …</p>}
-        <p
-          style={{
-            fontSize: "14px",
-            color: "var(--text-muted)",
-            marginBottom: "0.75rem",
-          }}
-        >
+        <p className="muted">
           Einige Kostenpositionen erfordern zusätzliche Angaben für die
           Berechnung. Fehlende Werte führen zu einer Fehlermeldung beim
           Berechnen.
@@ -897,10 +878,10 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {hasExternals && (
           <>
-            <h3 style={{ fontSize: "0.95rem", margin: "0.75rem 0 0.5rem" }}>
+            <h3>
               Externe Heizkosten (je Einheit)
             </h3>
-            <div className="form-grid">
+            <div className="form-grid [&>*]:!my-0">
               {visibleExternals.map((ext, idx) => (
                 <label key={`ext-${idx}`}>
                   {costLabel(ext.cost_entry_id)}
@@ -921,10 +902,10 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {hasManuals && (
           <>
-            <h3 style={{ fontSize: "0.95rem", margin: "0.75rem 0 0.5rem" }}>
+            <h3>
               Manuelle Beträge (je Einheit)
             </h3>
-            <div className="form-grid">
+            <div className="form-grid [&>*]:!my-0">
               {manualAmounts.map((man, idx) => (
                 <label key={`man-${idx}`}>
                   {costLabel(man.cost_entry_id)}
@@ -947,7 +928,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {hasMetrics && (
           <>
-            <h3 style={{ fontSize: "0.95rem", margin: "0.75rem 0 0.5rem" }}>
+            <h3>
               {run?.status === "draft" ? "Verbrauch" : "Verbrauch / Personenzahl"}
             </h3>
             {needsConsumption(genericEntries) && (
@@ -960,20 +941,21 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 Personenzahlen je Einheit für das gesamte Objekt-Abrechnungsjahr in allen zugehörigen Abrechnungen gleich eingeben.
               </p>
             )}
-            <div className="form-grid">
+            <div className="form-grid [&>*]:!my-0">
               {unitMetrics.map((m, idx) => (
-                <div key={`metric-${idx}`} style={{ display: "contents" }}>
+                <div key={`metric-${idx}`} className="contents">
                   {needsConsumption(genericEntries) && (
                     <label>
                       Verbrauch ({getUnitLabel(m.unit_id)})
                       <input
                         type="text"
                         inputMode="decimal"
-                        placeholder="0.000"
-                        aria-label={`Verbrauch (${getUnitLabel(m.unit_id)})`}
-                        aria-describedby="settlement-consumption-period-hint"
+                        placeholder="0,000"
+                        aria-label={consumptionLabel(m.unit_id)}
+                        aria-describedby={consumptionInvalid(m) ? `settlement-consumption-period-hint settlement-consumption-error-${idx}` : "settlement-consumption-period-hint"}
                         disabled={consumptionLoading || actionLoading}
                         value={m.consumption ?? ""}
+                        aria-invalid={consumptionInvalid(m)}
                         onChange={(e) => {
                           const value = e.target.value;
                           const next = [...unitMetrics];
@@ -989,10 +971,11 @@ function SettlementDetail({ runId }: { runId?: string }) {
                           });
                         }}
                       />
+                      {consumptionInvalid(m) && <small id={`settlement-consumption-error-${idx}`} role="alert" className="error-text block">{quantityMessage(consumptionLabel(m.unit_id), ANY_DECIMALS)}</small>}
                       {consumptionSuggestions.filter(source => source.unit_id === m.unit_id).map(source =>
-                        <small key={source.unit_id} style={{ display: "block" }}>
+                        <small key={source.unit_id} className="block">
                           {source.start_reading && source.end_reading
-                            ? `Zählerbasis: ${source.start_reading.value} (${formatDate(source.start_reading.reading_date)}) → ${source.end_reading.value} (${formatDate(source.end_reading.reading_date)}), jeweils ±31 Tage. ${manualConsumptionIds.has(m.unit_id) ? "Handwert wird verwendet." : "Wird bei Berechnung frisch geprüft."}`
+                            ? `Zählerbasis: ${formatDecimal(source.start_reading.value)} (${formatDate(source.start_reading.reading_date)}) → ${formatDecimal(source.end_reading.value)} (${formatDate(source.end_reading.reading_date)}), jeweils ±31 Tage. ${manualConsumptionIds.has(m.unit_id) ? "Handwert wird verwendet." : "Wird bei Berechnung frisch geprüft."}`
                             : source.reason}
                           {source.start_reading && source.end_reading && source.reason && ` ${source.reason}`}
                         </small>)}
@@ -1032,116 +1015,85 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
   // --- Rendering ---
 
-  if (loading) return <p>Lade…</p>;
-  if (error) return <p className="error-text">{error}</p>;
-  if (!run || run.id !== runId || !context) return <p className="error-text">Abrechnung nicht gefunden.</p>;
+  if (loading || error) return <ListState loading={loading} error={error} retry={reload} empty={null} />;
+  if (!run || run.id !== runId || !context) return <Notice tone="error">Abrechnung nicht gefunden.</Notice>;
 
   const replacementStatus = replacement?.id === run.superseded_by_id ? replacement?.status : undefined;
   return (
     <div className="today settlement-journey settlement-detail">
-      <p style={{ marginBottom: "0.5rem" }}>
+      <p>
         <ListBackLink to="/abrechnungen" className="link">
           &larr; Alle Abrechnungen
         </ListBackLink>
       </p>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-      <h1 style={{ margin: 0 }}>
+      <h1>
           Betriebskostenabrechnung{" "}
           <span
             className={`badge ${STATUS_CSS[run.status] ?? ""}`}
-            style={{ verticalAlign: "middle" }}
           >
-            {STATUS_LABELS[run.status] ?? run.status}
+            {STATUS_LABELS[run.status] ?? "Unbekannter Status"}
           </span>
         </h1>
-      </div>
 
       {corrected.some(item => item.id === run.id) && <CorrectionGroupSuccess runs={corrected} label={correctionLabel} />}
       <SettlementContext context={context} propertyId={run.property_id} />
-      {isDraft && <p className="settlement-state" role="status">Entwurf gespeichert. {run.lines.length > 0 ? "Die gespeicherte Berechnung steht unten zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
+      {isDraft && <Notice tone="info">{run.lines.length > 0 ? "Die gespeicherte Berechnung steht unten zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</Notice>}
 
       {isFinalized && run.id === runId && <MailDispatch kind="settlement" documentId={run.id} />}
 
       {/* GoBD notice for finalized runs */}
       {isFinalized && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
-          <strong>GoBD:</strong> Diese Abrechnung ist finalisiert und
+        <Notice tone="warning">
+          <div className="grid gap-2"><p><strong>GoBD:</strong> Diese Abrechnung ist finalisiert und
           unveränderbar. Änderungen sind nur als Korrekturabrechnung
-          (Storno/Neu) möglich.
+          (Storno/Neu) möglich.</p>
           {run.snapshot_sha256 && (
-            <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>
+            <div className="break-all">
               Snapshot SHA-256:{" "}
               <code title={run.snapshot_sha256}>
                 {run.snapshot_sha256}
               </code>
             </div>
           )}
-        </div>
+          </div>
+        </Notice>
       )}
 
       {/* Superseded notice */}
       {run.superseded_by_id && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#f3e5f5",
-            borderColor: "#ce93d8",
-          }}
-        >
+        <Notice tone="info">
           {replacementStatus === "finalized" ? "Diese Abrechnung wurde ersetzt durch die "
             : replacementStatus === "draft" ? "Für diese Abrechnung wird eine " : "Für diese Abrechnung gibt es eine "}
           <Link
             to={`/abrechnungen/${run.superseded_by_id}`}
-            className="link"
+            className="link underline"
           >
             Korrekturabrechnung
           </Link>
           {replacementStatus === "draft" ? " vorbereitet." : "."}
-        </div>
+        </Notice>
       )}
 
       {/* Overview card */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card">
         <h2>Übersicht</h2>
-        <table className="info-table">
+        <DataTable aria-label="Übersicht">
           <tbody>
             <tr>
-              <td>Abrechnungstyp</td>
+              <th scope="row">Abrechnungstyp</th>
               <td>{runLabel(run.run_type)}</td>
             </tr>
             <tr>
-              <td>{advanceSummaryLabel}</td>
+              <th scope="row"><BreakableText>{advanceSummaryLabel}</BreakableText></th>
               <td>
-                <span className="settlement-money" style={{ fontFamily: "var(--mono)" }}>
+                <div className="grid gap-2 [&>*]:!my-0">
+                  <div><span className="tabular-nums">
                   {run.advance_payments_total != null ? formatMoney(centsFromDecimal(run.advance_payments_total)) : "—"}
-                </span>
-                <span
-                  style={{
-                    fontSize: "14px",
-                    color: "var(--text-muted)",
-                    marginLeft: "0.5rem",
-                  }}
-                >
+                </span>{" "}
+                <span className="muted">
                   ({originLabel(run.advance_payments_source)})
-                </span>
+                </span></div>
                 {isDraft && canWrite && !editingAdvance && (
                   <div className="actions">
                     <button
@@ -1160,59 +1112,35 @@ function SettlementDetail({ runId }: { runId?: string }) {
                     </button>
                   </div>
                 )}
+                </div>
               </td>
             </tr>
-            {!singleAdvanceBlock && <tr><td>Heizkosten-Vorauszahlungen</td><td>
-              <span className="settlement-money" style={{ fontFamily: "var(--mono)" }}>{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "—"}</span>
-              <span style={{ marginLeft: "0.5rem" }}>({originLabel(run.heating_advance_payments_source)})</span>
+            {!singleAdvanceBlock && <tr><th scope="row">Heizkosten-Vorauszahlungen</th><td>
+              <span className="tabular-nums">{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "—"}</span>{" "}
+              <span className="muted">({originLabel(run.heating_advance_payments_source)})</span>
             </td></tr>}
             {run.total_cost != null && (
               <tr>
-                <td>Gesamtkosten</td>
-                <td className="settlement-money" style={{ fontFamily: "var(--mono)" }}>
-                  {formatMoney(centsFromDecimal(run.total_cost))}
+                <th scope="row">Gesamtkosten</th>
+                <td>
+                  <span className="tabular-nums">{formatMoney(centsFromDecimal(run.total_cost))}</span>
                 </td>
               </tr>
             )}
             {run.balance != null && (
               <tr>
-                <td>
-                  {parseFloat(run.balance) > 0
-                    ? "Nachzahlung"
-                    : parseFloat(run.balance) < 0
-                      ? "Guthaben"
-                      : "Saldo"}
-                </td>
-                <td className="settlement-money"
-                  style={{
-                    fontFamily: "var(--mono)",
-                    fontWeight: 700,
-                    color:
-                      parseFloat(run.balance) > 0
-                        ? "#b71c1c"
-                        : parseFloat(run.balance) < 0
-                          ? "#2e7d32"
-                          : undefined,
-                  }}
-                >
-                  {formatMoney(centsFromDecimal(run.balance))}
-                </td>
+                <th scope="row">{settlementResult(run.balance).word}</th>
+                <td>{settlementResult(run.balance).amount}</td>
               </tr>
             )}
-            <tr>
-              <td>Engine-Version</td>
-              <td>
-                <code>{run.engine_version}</code>
-              </td>
-            </tr>
             {run.finalized_at && (
               <tr>
-                <td>Finalisiert am</td>
+                <th scope="row">Finalisiert am</th>
                 <td>{formatDateTime(run.finalized_at)}</td>
               </tr>
             )}
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {run.id === runId && isFinalized && !run.superseded_by_id && run.run_type === "BK_MIETER" && (
@@ -1221,9 +1149,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
       {/* Advance payment edit */}
       {editingAdvance && isDraft && canWrite && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card">
           <h2>Vorauszahlungssummen ändern</h2>
-          <div className="form-grid">
+          <div className="form-grid [&>*]:!my-0">
             <label>
               Betriebskosten-Vorauszahlung (EUR)
               <input
@@ -1244,7 +1172,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             </label>
             {advanceErrors.operating && <p id="operating-advance-error" role="alert" className="error-text">Bitte geben Sie die Betriebskosten-Vorauszahlung als gültigen EUR-Betrag ein.</p>}
             {advanceErrors.heating && <p id="heating-advance-error" role="alert" className="error-text">Bitte geben Sie die Heizkosten-Vorauszahlung als gültigen EUR-Betrag ein.</p>}
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button
                 className="btn btn--primary"
                 onClick={handleSaveAdvance}
@@ -1273,7 +1201,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       {/* Structured inputs (draft only) */}
       {isDraft && canWrite && (
         <>
-          <div style={{ marginBottom: "1rem" }}>
+          <div>
             <button
               className="btn"
               onClick={() => setShowInputs(!showInputs)}
@@ -1289,72 +1217,67 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {run.status === "draft" && canWrite && <FinancialCoverageReview kind="settlement" subjectId={run.id} values={{ advance_payments_total: run.advance_payments_total, advance_payments_source: run.advance_payments_source, heating_advance_payments_total: run.heating_advance_payments_total, heating_advance_payments_source: run.heating_advance_payments_source }} />}
       {/* Action buttons; a refusal shows up here, where the click was made, not at the top of a long page. */}
-      <div className="actions"
-        role="group"
-        aria-label="Abrechnung bearbeiten"
-        style={{
-          marginBottom: "1.5rem" }}>
-        {isDraft && canWrite && <p id="settlement-finalize-note" className="settlement-finalize-note">Berechnen speichert die Berechnung im Entwurf. Vorschau zeigt eine ungespeicherte Berechnung. {FINALIZATION_NOTICE}</p>}
+      <div className="grid gap-4 [&>*]:!my-0" role="group" aria-label="Abrechnung bearbeiten">
+        {isDraft && canWrite && <Notice tone="info"><p id="settlement-finalize-note">Berechnen speichert die Berechnung im Entwurf. Vorschau zeigt eine ungespeicherte Berechnung. {FINALIZATION_NOTICE}</p></Notice>}
         {actionError && (
-          <div
-            role="alert"
-            className="card"
-            style={{
-              flexBasis: "100%",
-              background: "#ffebee",
-              borderColor: "#ef9a9a",
-            }}
-          >
-            <strong>Fehler:</strong> {actionError}
-            {correctiveStep(actionErrorCode)}
-          </div>
+          <Notice tone="error">
+            <div className="grid gap-2">
+              <p><strong>Fehler:</strong> {actionError}</p>
+              {correctiveStep(actionErrorCode)}
+            </div>
+          </Notice>
         )}
         {consumptionBlocked && consumptionError && (
-          <div role="alert" className="card" style={{ flexBasis: "100%", background: "#ffebee", borderColor: "#ef9a9a" }}>
-            <strong>Berechnen, Vorschau und Finalisieren sind gesperrt, solange die Zählerbasis nicht geladen ist.</strong>{" "}
-            {consumptionError}{" "}{correctiveStep(consumptionErrorCode)}
-            <button type="button" className="btn" onClick={handleConsumptionRetry}>Zählerbasis erneut laden</button>
-          </div>
+          <Notice tone="error">
+            <div className="grid gap-2">
+              <p><strong>Berechnen, Vorschau und Finalisieren sind gesperrt, solange die Zählerbasis nicht geladen ist.</strong>{" "}
+              {consumptionError}</p>
+              {correctiveStep(consumptionErrorCode)}
+              <button type="button" className="btn" onClick={handleConsumptionRetry}>Zählerbasis erneut laden</button>
+            </div>
+          </Notice>
         )}
         {isDraft && canWrite && (
           <>
-            <button
-              className="btn btn--primary"
-              onClick={handleCompute}
-              disabled={actionLoading || consumptionBlocked || heatingBlocked}
-            >
-              {actionLoading ? "Berechnen…" : "Berechnen"}
-            </button>
-            <button
-              className="btn"
-              onClick={handlePreview}
-              disabled={actionLoading || consumptionBlocked || heatingBlocked}
-            >
-              Vorschau
-            </button>
-            <button
-              className="btn btn--primary"
-              onClick={handleFinalize}
-              disabled={actionLoading || consumptionBlocked || heatingBlocked}
-              aria-describedby="settlement-finalize-note"
-            >
-              Finalisieren
-            </button>
-            {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting || consumptionBlocked || heatingBlocked}
-              label={correctionLabel} leases={leases} costs={costEntries} costLabel={id => costLabel(id)} notice={FINALIZATION_NOTICE}
-              manual={manualAmounts} external={externalAmounts} onSuccess={items => { clearActionError(); setCorrected(items); reload(); }} />}
-            {canDelete && (
-              <button className="btn btn--danger" onClick={handleDelete} disabled={actionLoading || deleting}>
-                {deleting ? "Wird gelöscht…" : "Entwurf löschen"}
+            <div className="actions">
+              <button
+                className="btn"
+                onClick={handleCompute}
+                disabled={actionLoading || consumptionBlocked || heatingBlocked}
+              >
+                {actionLoading ? "Berechnen…" : "Berechnen"}
               </button>
-            )}
+              <button
+                className="btn"
+                onClick={handlePreview}
+                disabled={actionLoading || consumptionBlocked || heatingBlocked}
+              >
+                Vorschau
+              </button>
+              <button
+                className="btn btn--primary"
+                onClick={handleFinalize}
+                disabled={actionLoading || consumptionBlocked || heatingBlocked}
+                aria-describedby="settlement-finalize-note"
+              >
+                Finalisieren
+              </button>
+              {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting || consumptionBlocked || heatingBlocked}
+                label={correctionLabel} leases={leases} costs={costEntries} costLabel={id => costLabel(id)} notice={FINALIZATION_NOTICE}
+                manual={manualAmounts} external={externalAmounts} onSuccess={items => { clearActionError(); setCorrected(items); reload(); }} />}
+              {canDelete && (
+                <button className="btn btn--danger" onClick={handleDelete} disabled={actionLoading || deleting}>
+                  {deleting ? "Wird gelöscht…" : "Entwurf löschen"}
+                </button>
+              )}
+            </div>
             {run.delete_restriction && (
-              <p className="muted" style={{ flexBasis: "100%", margin: 0 }}>{run.delete_restriction.message}</p>
+              <p className="muted">{run.delete_restriction.message}</p>
             )}
           </>
         )}
         {isFinalized && !run.superseded_by_id && (
-          <>
+          <div className="actions">
             <button
               className="btn btn--primary"
               onClick={handleDownloadPdf}
@@ -1368,46 +1291,33 @@ function SettlementDetail({ runId }: { runId?: string }) {
             >
               Korrekturabrechnung erstellen
             </button>}
-          </>
+          </div>
         )}
       </div>
 
       {/* Preview result */}
       {showPreview && previewRun && (
         <section aria-label="Vorschau (nicht gespeichert)"
-          className="card"
-          style={{
-            marginBottom: "1.5rem",
-            background: "#e3f2fd",
-            borderColor: "#90caf9",
-          }}
-        >
-          <h2>Vorschau (nicht gespeichert)</h2>
-          <table className="info-table" style={{ marginBottom: "1rem" }}>
+          className="card">
+          <Notice tone="info"><h2>Vorschau (nicht gespeichert)</h2></Notice>
+          <DataTable aria-label="Vorschau">
             <tbody>
               <tr>
-                <td>Gesamtkosten</td>
-                <td className="settlement-money" style={{ fontFamily: "var(--mono)" }}>
-                  {previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "—"}
+                <th scope="row">Gesamtkosten</th>
+                <td>
+                  <span className="tabular-nums">{previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "—"}</span>
                 </td>
               </tr>
               <tr>
+                <th scope="row">{settlementResult(previewRun.balance).word}</th>
                 <td>
-                  {previewRun.balance && parseFloat(previewRun.balance) > 0
-                    ? "Nachzahlung"
-                    : previewRun.balance &&
-                        parseFloat(previewRun.balance) < 0
-                      ? "Guthaben"
-                      : "Saldo"}
-                </td>
-                <td className="settlement-money" style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
-                  {previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "—"}
+                  <span className="tabular-nums">{settlementResult(previewRun.balance).amount}</span>
                 </td>
               </tr>
             </tbody>
-          </table>
+          </DataTable>
           {renderLines(previewRun.lines, "preview")}
-          <div style={{ marginTop: "0.75rem" }}>
+          <div>
             <button
               className="btn"
               onClick={() => { setShowPreview(false); setEvidence(null); }}
@@ -1421,7 +1331,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       {!!run.vacancy_attribution?.length && <section className="card" aria-label="Leerstand – Eigentümeranteile">
         <h2>Leerstand – Eigentümeranteile</h2>
         <p className="muted">Aus der gespeicherten Berechnung. Diese Anteile verbleiben beim Eigentümer.</p>
-        <ul className="space-y-3">{run.vacancy_attribution.map((share, index) => <li key={index}>
+        <ul className="grid gap-4">{run.vacancy_attribution.map((share, index) => <li key={index} className="grid gap-2">
           <strong>Einheit {share.unit_number} · {share.cost_label}</strong>
           <div>{share.person_days.toLocaleString('de-DE')} Personentage · {share.days.toLocaleString('de-DE')} Tage</div>
           <div className="font-semibold tabular-nums">{formatMoney(centsFromDecimal(share.amount))} (Eigentümer)</div>
@@ -1436,11 +1346,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             : "Gespeicherte Berechnung"}
         </h2>
         {run.lines.length === 0 ? (
-          <p className="empty-hint">
-            {isDraft
-              ? "Noch keine Berechnung gespeichert."
-              : "Keine Positionen vorhanden."}
-          </p>
+          <ListState loading={false} error={null} empty={isDraft ? "Noch keine Berechnung gespeichert." : "Keine Positionen vorhanden."} />
         ) : (
           renderLines(run.lines, "saved")
         )}

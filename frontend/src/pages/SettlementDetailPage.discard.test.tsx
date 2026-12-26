@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -32,12 +34,12 @@ function Where() {
   return <p>Abrechnungsliste: {(state as { notice?: string } | null)?.notice ?? "ohne Meldung"}</p>;
 }
 function show(role = "OWNER_ADMIN") {
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() } as never}>
+  return render(<ConfirmProvider><AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() } as never}>
     <MemoryRouter initialEntries={["/abrechnungen/run-1"]}><Routes>
       <Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} />
       <Route path="/abrechnungen" element={<Where />} />
     </Routes></MemoryRouter>
-  </AuthCtx.Provider>);
+  </AuthCtx.Provider></ConfirmProvider>);
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,31 +57,36 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("deletes a draft after a confirmation that names it, then reports the deletion on the list", async () => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveAccessibleName(question.split("?")[0] + "?");
+  expect(dialog).toHaveAccessibleDescription(question.split("? ")[1]);
+  await confirmInApp("Entwurf löschen");
   await screen.findByText(/^Abrechnungsliste:/);
-  expect(confirm).toHaveBeenCalledWith(question);
   expect(api.deleteSettlement).toHaveBeenCalledTimes(1);
   expect(api.deleteSettlement).toHaveBeenCalledWith("run-1");
   expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1 EG, 01.01.2026 bis 31.12.2026 wurde gelöscht.");
 });
 
 it("deletes nothing when the confirmation is declined", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(false);
+
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Abbrechen");
   expect(api.deleteSettlement).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Entwurf löschen" })).toBeEnabled();
 });
 
 it("sends one request for two quick clicks", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   let finish!: () => void;
   vi.mocked(api.deleteSettlement).mockReturnValue(new Promise<void>(done => { finish = done; }));
   show();
   const button = await screen.findByRole("button", { name: "Entwurf löschen" });
   fireEvent.click(button); fireEvent.click(button);
+  await confirmInApp("Entwurf löschen");
   expect(await screen.findByRole("button", { name: "Wird gelöscht…" })).toBeDisabled();
   finish();
   await screen.findByText(/^Abrechnungsliste:/);
@@ -88,10 +95,11 @@ it("sends one request for two quick clicks", async () => {
 
 it("offers the deletion on a draft that was calculated, whose data basis was confirmed or that sits in an Abrechnungskreis", async () => {
   // The server states a reason when something stays the draft; a calculated draft carries none, so the button is there.
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   vi.mocked(api.getSettlement).mockResolvedValue({ ...calculated, delete_restriction: null, accounting_scope_id: "scope-1" } as never);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Entwurf löschen");
   await screen.findByText(/^Abrechnungsliste:/);
   expect(api.deleteSettlement).toHaveBeenCalledWith("run-1");
 });
@@ -142,29 +150,32 @@ it("offers no deletion to a read-only member", async () => {
 });
 
 it("shows a refusal of the server where the click was made and takes the button away", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(409, payment.message, payment.code));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Entwurf löschen");
   expect(await screen.findByRole("alert")).toHaveTextContent(payment.message);
   expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
   expect(screen.queryByText(/^Abrechnungsliste:/)).toBeNull();
 });
 
 it("says so on the list when another tab deleted the draft first", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(404, "Settlement run not found"));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Entwurf löschen");
   await screen.findByText(/^Abrechnungsliste:/);
   expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1 EG, 01.01.2026 bis 31.12.2026 war bereits gelöscht.");
 });
 
 it("keeps the page and its button when the request fails for another reason", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+
   vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(500, "Interner Fehler"));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Entwurf löschen");
   expect(await screen.findByRole("alert")).toHaveTextContent("Interner Fehler");
   expect(screen.getByRole("button", { name: "Entwurf löschen" })).toBeEnabled();
 });

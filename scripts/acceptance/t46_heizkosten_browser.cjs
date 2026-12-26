@@ -443,10 +443,10 @@ async function selectCode(scope, label, code) {
     const rows = await successfulJson(candidateResponse);
     assertCandidates(rows, cost);
     for (const [index, unit] of units.entries()) {
-      const label = `${unit.number} 2026-01-01–2026-12-31`;
+      const label = `${unit.number} 01.01.2026–31.12.2026`;
       await eventually(async () => {
-        assert.equal(Number(await field(controls, `Grundmenge ${label}`).inputValue()), [40, 60][index]);
-        assert.equal(Number(await field(controls, `Heizverbrauch ${label}`).inputValue()), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]);
+        assert.equal(Number((await field(controls, `Grundmenge ${label}`).inputValue()).replace(',', '.')), [40, 60][index]);
+        assert.equal(Number((await field(controls, `Heizverbrauch ${label}`).inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]);
       });
     }
   }
@@ -521,22 +521,23 @@ async function selectCode(scope, label, code) {
     const controls = group(cost);
     await controls.getByRole('checkbox', { name: /^Intern nach HeizkostenV abrechnen:/ }).waitFor();
     assert.equal(await controls.getByRole('checkbox', { name: /^Intern nach HeizkostenV abrechnen:/ }).isChecked(), true);
-    assert.equal(Number(await field(controls, 'Verbrauchsanteil (0,50–0,70)').inputValue()), cost.kind === 'HEATING' ? 0.7 : 0.5);
+    assert.equal(Number((await field(controls, 'Verbrauchsanteil (0,50–0,70)').inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? 0.7 : 0.5);
     assert.equal(await carrier(controls.getByRole('combobox', { name: 'Grundkostenschlüssel', exact: true })).inputValue(), 'AREA');
     assert.equal(await carrier(field(controls, 'Zählertyp')).inputValue(), cost.kind === 'HEATING' ? 'HEIZUNG' : 'WARMWASSER');
     assert.equal(await field(controls, 'Verbrauch erfasst').isChecked(), true);
     for (const [index, unit] of units.entries()) {
-      await eventually(async () => assert.equal(Number(await field(controls,
-        `Heizverbrauch ${unit.number} 2026-01-01–2026-12-31`).inputValue()), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]));
+      await eventually(async () => assert.equal(Number((await field(controls,
+        `Heizverbrauch ${unit.number} 01.01.2026–31.12.2026`).inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]));
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await coverage('nach Reload, Telefonansicht vor Finalisierung');
   const finalized = await observe('POST', `${runPath}/finalize`, async () => {
-    const dialogPromise = page.waitForEvent('dialog');
-    const clickPromise = button(page, 'Finalisieren').click();
-    const dialog = await dialogPromise; assert.equal(dialog.type(), 'confirm');
-    assert.match(dialog.message(), /finalisieren/); await dialog.accept(); await clickPromise;
+    await button(page, 'Finalisieren').click();
+    const dialog = page.getByRole('dialog');
+    const message = (await dialog.innerText()).replace(/\s+/g, ' ');
+    assert.match(message, /finalisieren/);
+    await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click();
   });
   assert.deepEqual(finalized.response.request().postDataJSON(), expectedBody);
   assertAnnual(finalized.json); assert.equal(finalized.json.status, 'finalized');

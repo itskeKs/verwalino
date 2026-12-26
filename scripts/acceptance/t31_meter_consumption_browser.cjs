@@ -416,8 +416,8 @@ async function selectCode(scope, label, code) {
     assert.equal(await page.getByRole('textbox', { name: /^Verbrauch \(/ }).count(), 2);
     for (const [index, unit] of units.entries()) {
       const control = field(page, `Verbrauch (${unit.number} (${unit.location}))`);
-      assert.equal(await control.inputValue(), index === 0 ? '30.0000' : '70.0000');
-      const label = page.getByText(`Zählerbasis: 100.0000 (2026-01-01) → ${index === 0 ? '130.0000' : '170.0000'} (2026-12-31), jeweils ±31 Tage. Wird bei Berechnung frisch geprüft.`, { exact: true });
+      assert.equal(await control.inputValue(), index === 0 ? '30,0000' : '70,0000');
+      const label = page.getByText(`Zählerbasis: 100,0000 (01.01.2026) → ${index === 0 ? '130,0000' : '170,0000'} (31.12.2026), jeweils ±31 Tage. Wird bei Berechnung frisch geprüft.`, { exact: true });
       await label.waitFor();
     }
   }
@@ -504,14 +504,12 @@ async function selectCode(scope, label, code) {
     await structuredInputs();
     await coverage(run, 'erneute Prüfung nach Reload vor Finalisierung');
     const finalized = await observe('POST', `${runPath}/finalize`, async () => {
-      const dialogPromise = page.waitForEvent('dialog');
-      const clickPromise = button(page, 'Finalisieren').click();
-      const dialog = await dialogPromise;
-      assert.equal(dialog.type(), 'confirm');
-      assert.ok(dialog.message().startsWith(`Abrechnung für ${people[index]}, `));
-      assert.ok(dialog.message().endsWith('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
-      await dialog.accept();
-      await clickPromise;
+      await button(page, 'Finalisieren').click();
+      const dialog = page.getByRole('dialog');
+      const message = (await dialog.innerText()).replace(/\s+/g, ' ');
+      assert.ok(message.startsWith(`Abrechnung für ${people[index]}, `));
+      assert.ok(message.includes('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
+      await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click();
     });
     assert.deepEqual(finalized.response.request().postDataJSON(), { external_amounts: [], manual_amounts: [], unit_metrics: [] });
     assertAnnual(finalized.json, index);

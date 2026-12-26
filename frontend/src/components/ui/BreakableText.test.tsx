@@ -42,4 +42,32 @@ describe("BreakableText", () => {
     expect(element.textContent).toBe(text);
     for (const node of element.childNodes) if (node.nodeType === Node.TEXT_NODE) expect(node.textContent).toBe("😀");
   });
+
+  it("keeps a word of exactly 30 characters inside a sentence whole", () => {
+    const word = "a".repeat(BREAKABLE_TOKEN_LENGTH);
+    const paragraph = rendered(`Der ${word} bleibt`);
+    expect(paragraph.querySelectorAll("wbr")).toHaveLength(0);
+    expect(paragraph.textContent).toBe(`Der ${word} bleibt`);
+  });
+
+  it("offers a break after every character of a long token that stands alone", () => {
+    const token = "b".repeat(BREAKABLE_TOKEN_LENGTH + 1);
+    const paragraph = rendered(token);
+    expect(paragraph.querySelectorAll("wbr")).toHaveLength(BREAKABLE_TOKEN_LENGTH);
+    expect(paragraph.textContent).toBe(token);
+  });
+
+  it("leaves leading and trailing whitespace and the text content unchanged", () => {
+    const text = "  Mietkautionskonto \t Schwarzenberger\n" + "x".repeat(80) + " Ende ";
+    const paragraph = rendered(text);
+    expect(paragraph.textContent).toBe(text);
+    expect(paragraph.querySelectorAll("wbr")).toHaveLength(79);
+  });
+
+  it("never splits a surrogate pair of a long emoji token", () => {
+    const token = "😀".repeat(BREAKABLE_TOKEN_LENGTH + 1);
+    const paragraph = rendered(token);
+    expect(paragraph.querySelectorAll("wbr")).toHaveLength(BREAKABLE_TOKEN_LENGTH);
+    expect(paragraph.textContent).toBe(token);
+  });
 });

@@ -509,10 +509,10 @@ let browser;
   const byId = rows => [...rows].sort((a, b) => a.source_id.localeCompare(b.source_id));
   const mappings = [
     [`Bankkonto ${bankName} *`, '1111'],
-    ['Zahlungstyp KALTMIETE *', '2222'],
-    ['Zahlungstyp NK_VORAUSZAHLUNG *', '2222'],
-    [`Kategorie ${category.label} (${category.code}) Konto *`, '3333'],
-    [`Kategorie ${category.label} (${category.code}) Gegenkonto *`, '4444'],
+    ['Zahlungstyp Kaltmiete *', '2222'],
+    ['Zahlungstyp Betriebskosten-Vorauszahlung *', '2222'],
+    [`Kategorie ${category.label} Konto *`, '3333'],
+    [`Kategorie ${category.label} Gegenkonto *`, '4444'],
   ];
   async function assertUnmapped() {
     for (const [label] of mappings) assert.equal(await field(ui, label).inputValue(), '', `${label}: no default account`);
@@ -549,11 +549,13 @@ let browser;
     await eventually(async () => {
       const rows = await table.locator('tbody tr').all();
       const cells = await Promise.all(rows.map(row => row.getByRole('cell').allTextContents()));
-      const expected = expectedRows.map(row => [row.source_type, row.day, row.amount, row.side,
-        row.account, row.counter_account, row.text]);
+      const labels = { KALTMIETE: 'Kaltmiete', NK_VORAUSZAHLUNG: 'Betriebskosten-Vorauszahlung', GRUNDSTEUER: category.label };
+      const expected = expectedRows.map(row => [row.source_type === 'cost' ? 'Kosten' : 'Zahlung',
+        row.day.split('-').reverse().join('.'), row.amount.replace('.', ',') + ' €', row.side === 'S' ? 'Soll' : 'Haben',
+        row.account, row.counter_account, labels[row.text]]);
       assert.deepEqual(cells.map(row => JSON.stringify(row)).sort(), expected.map(row => JSON.stringify(row)).sort());
     });
-    await resultRegion().getByText('Zahlungen: 800.00 EUR · Kosten: 125.00 EUR', { exact: true }).waitFor();
+    await resultRegion().getByText('Zahlungen: 800,00 € · Kosten: 125,00 €', { exact: true }).waitFor();
     if (chart === 'SKR04') {
       await page.setViewportSize({ width: 390, height: 844 });
       await table.waitFor({ state: 'visible' });

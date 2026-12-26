@@ -487,14 +487,12 @@ async function selectLabel(scope, label, optionLabel) {
   assert.deepEqual(computedReload.lines, computed.lines);
   await coverage('T28 erneute vollständige Prüfung nach Reload: ausschließlich bestätigte Jahres-Grundsteuer 1200 EUR, volles Mietjahr; tatsächliche Zahlungen ausdrücklich null, keine weiteren Eingaben.');
   const { json: finalized } = await observe('POST', `${runPath}/finalize`, async () => {
-    const dialogPromise = page.waitForEvent('dialog');
-    const clickPromise = button(page, 'Finalisieren').click();
-    const dialog = await dialogPromise;
-    assert.equal(dialog.type(), 'confirm');
-    assert.ok(dialog.message().startsWith(`Abrechnung für ${personName}, `));
-    assert.ok(dialog.message().endsWith('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
-    await dialog.accept();
-    await clickPromise;
+    await button(page, 'Finalisieren').click();
+    const dialog = page.getByRole('dialog');
+    const message = (await dialog.innerText()).replace(/\s+/g, ' ');
+    assert.ok(message.startsWith(`Abrechnung für ${personName}, `));
+    assert.ok(message.includes('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
+    await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click();
   });
   assertAnnual(finalized);
   assert.equal(finalized.status, 'finalized');

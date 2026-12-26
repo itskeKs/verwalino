@@ -22,6 +22,8 @@
   --secondary: 96 16.129032% 93.921569%;
   --muted-foreground: 133.846154 8.074534% 31.568627%;
   --accent: 120 15.555556% 91.176471%;
+  /* A pressed row, tile or list entry: hover (`--accent`) darkened by a tenth of the ink. */
+  --row-pressed: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground)));
   --destructive: 3.783784 62.011173% 35.098039%;
   --warning: 44.571429 63.636364% 89.215686%;
   --warning-foreground: 43.738318 100% 20.980392%;
@@ -81,6 +83,9 @@
 }
 .app-workspace { display: contents; }
 .app-main { grid-row: 3; min-width: 0; overflow-y: auto; padding: var(--gutter); scroll-padding-block: 8px; }
+/* A page with a bar that sticks to its bottom edge (the „Nächster Schritt“ of the work overview) sets `--sticky-clearance` to the room
+   the bar takes; a control that the keyboard scrolls into view stops above the bar, not under it. */
+:where(.app-main) :is(a, button, summary, [tabindex], textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { scroll-margin-block-end: var(--sticky-clearance, 0px); }
 .app-page { width: 100%; max-width: 1540px; margin-inline: auto; min-width: 0; }
 .app-page > * { min-width: 0; }
 .app-page .card, .app-page [class*="bg-card"] { box-shadow: none; }
@@ -107,7 +112,8 @@
 .topbar-count { min-width: 20px; padding: 0 4px; background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); font-size: 14px; text-align: center; }
 .topbar-count--open { background: hsl(var(--primary)); color: white; }
 .meldung-row { display: grid; gap: 4px; min-width: 0; color: inherit; text-decoration: none; }
-.meldung-row:hover { border-color: hsl(var(--primary)); }
+.meldung-row:hover { background: hsl(var(--accent)); }
+.meldung-row:active { background: var(--row-pressed); }
 .app-desktop-nav { grid-row: 2; min-width: 0; background: hsl(var(--muted)); border-bottom: 1px solid hsl(var(--ui-border)); }
 .app-desktop-nav .app-sidebar { width: 100%; padding-inline: var(--gutter); color: hsl(var(--muted-foreground)); }
 .app-desktop-nav .app-brand, .app-desktop-nav .primary-navigation .navigation-icon { display: none; }
@@ -1041,6 +1047,7 @@ dialog, .dialog-content {
 }
 .dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
 .dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 8px; }
+.dialog-heading :is(h1, h2, h3) { hyphens: manual; }
 .dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .dialog-footer { flex: none; margin: 0; background: hsl(var(--background)); }
 .dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }
@@ -1275,7 +1282,6 @@ dialog, .dialog-content {
 
 /* Frozen identifiers and long German titles must remain readable on phones. */
 .settlement-detail { min-width: 0; overflow-wrap: anywhere; }
-.settlement-detail .info-table { table-layout: fixed; }
 .weg-page { min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .weg-page :is(h1, h2) { margin: 0; }
 .weg-page :is(.grid, .actions) > * { min-width: 0; }
@@ -1302,11 +1308,6 @@ dialog, .dialog-content {
 :where(.reserve-correction-dialog fieldset) { min-height: 0; overflow-y: auto; padding: 0.5rem; margin: 0; border: 0; }
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
 .reserve-correction-dialog .actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 8px; }
-@media (max-width: 899.98px) {
-  :where(.settlement-detail .info-table td:first-child) { width: 45%; }
-  .settlement-detail .data-table { table-layout: fixed; }
-  :where(.settlement-detail .data-table td) { overflow-wrap: anywhere; }
-}
 
 /* Bounded master-data lists retain table columns inside the mobile viewport. */
 .paged-list { min-width: 0; }

@@ -111,8 +111,8 @@ it("ignores obsolete history after switching properties and retries a history er
   await act(async () => finish([document]));
   expect(screen.queryByRole("link", { name: "PDF für Anna Mieter" })).toBeNull();
   vi.mocked(letters.listLetterDocuments).mockResolvedValue([]);
-  fireEvent.click(screen.getByRole("button", { name: "Historie erneut laden" }));
-  expect(await screen.findByText("Noch keine Briefe für dieses Objekt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByText("Keine Briefe vorhanden.")).toBeVisible();
 });
 it("retains template form after save failure and retries initial loading", async () => {
   vi.mocked(letters.listLetterTemplates).mockRejectedValueOnce(new ApiError(500, "Vorlagen nicht verfügbar"));

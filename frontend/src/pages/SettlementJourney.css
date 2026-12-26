@@ -1,84 +1,57 @@
 .settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: anywhere; }
 .settlement-journey .card { min-width: 0; }
 .settlement-journey .settlement-context { background: hsl(var(--muted)); }
-.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 12px; margin: 0; align-items: start; }
-.settlement-context dd { font-weight: 600; margin: 0; }
-.settlement-context dd a { align-items: flex-start; }
+.settlement-journey:not(.weg-settlement-journey, .correction-group),
+.settlement-journey:not(.weg-settlement-journey) .card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.settlement-journey:not(.weg-settlement-journey, .correction-group) { gap: 24px; }
+.settlement-journey:not(.weg-settlement-journey) :is(.card, .form-grid, fieldset, form, ul, .dialog-body) > *,
+.settlement-journey:not(.weg-settlement-journey, .correction-group) > * { margin-block: 0; }
+.settlement-journey:not(.weg-settlement-journey, .correction-group) fieldset { border: 0; padding: 0; }
+.settlement-journey:not(.weg-settlement-journey) fieldset > legend { margin-bottom: 8px; }
+.settlement-journey:not(.weg-settlement-journey) :is(.form-grid, fieldset) > div:has(> .search-choice) { display: grid; gap: 8px; }
+.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.settlement-context dd a { align-items: flex-start; min-height: 0; position: relative; }
+/* The link keeps its 44 px target without making its row taller than the others: the target reaches into the 16 px gap
+   between the rows (half of what a line of about 22 px lacks to 44 px is 11 px), never into the row beside it. */
+.settlement-context dd a::after { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
 .settlement-form-context { grid-column: 1 / -1; }
-.settlement-journey .settlement-state { margin: 0.75rem 0 1rem; }
-.settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
-.settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; margin: 0; }
+.settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; }
 .settlement-journey .settlement-correction-hint a { display: inline; }
-.settlement-context h4 { margin-top: 1rem; }
-.settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { margin-block: .75rem; }
 .settlement-journey fieldset { min-width: 0; }
 .settlement-journey legend { max-width: 100%; }
 .settlement-journey a { max-width: 100%; min-height: 44px; }
 .settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
-.settlement-journey .settlement-cost-table button[aria-expanded] { margin-block: 6px; }
-.settlement-journey .settlement-context h3[tabindex="-1"] { margin-block: 6px 12px; }
-.settlement-journey .form-actions { flex-wrap: wrap; }
-.settlement-journey .settlement-money { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
-.settlement-journey .data-table { width: 100%; table-layout: auto; }
-.settlement-journey td[data-label="Typ"] { white-space: nowrap; overflow-wrap: normal; }
-.settlement-journey .settlement-cost-table td:first-child { min-width: 10rem; }
 .settlement-journey .settlement-receipt-number { overflow-wrap: anywhere; }
 .settlement-journey code { overflow-wrap: anywhere; white-space: normal; }
-.settlement-journey .settlement-summary-table td:first-child { width: 100%; }
-.settlement-journey .info-table td { min-width: 0; }
 @media (max-width: 1023px) {
   .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 899.98px) {
-  .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  .settlement-context dd + dt { margin-top: 8px; }
-  .settlement-journey :is(.data-table, .info-table), .settlement-journey :is(.data-table, .info-table) :is(tbody, tr, td) { display: block; width: 100%; }
-  .settlement-journey .data-table thead { display: none; }
-  .settlement-journey .data-table tr { padding-block: 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
-  .settlement-journey .data-table tr:last-child { border-bottom: 0; }
-  .settlement-journey .data-table td { padding: 4px 0; border: 0; text-align: left; }
-  .settlement-journey .data-table:not(.settlement-summary-table) td[data-label]::before { content: attr(data-label); display: block; font-weight: 600; color: hsl(var(--muted-foreground)); }
-  .settlement-journey .info-table td:first-child { width: 100%; padding-bottom: 0; border: 0; }
-  .settlement-journey .info-table td + td { padding-top: 0.15rem; }
-  .settlement-journey .settlement-summary-table tr { display: flex; justify-content: space-between; gap: 8px; }
-  .settlement-journey .settlement-summary-table td { width: auto; }
-  .settlement-journey .settlement-summary-table td:first-child { min-width: 0; }
+  .settlement-context dl { grid-template-columns: minmax(0, 1fr); }
 }
 
-.correction-group p { margin: 0; }
 .correction-group fieldset, .correction-group .correction-removed {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7rem;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
   align-items: end;
   border: 0;
   border-bottom: 1px solid hsl(var(--ui-border));
-  padding: 0 0 16px;
-  margin: 0;
+  padding-bottom: 16px;
 }
 .correction-group .correction-removed { align-items: center; }
-.correction-group legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.correction-group legend { padding: 0; font-weight: 600; }
 .correction-group fieldset > div { display: contents; }
 .correction-group fieldset :is(label, p) { grid-column: 1; }
-.correction-group .error-text { color: hsl(var(--destructive)); }
 .correction-group fieldset .btn { grid-column: 2; grid-row: 1; }
 .correction-group label { display: grid; gap: 6px; min-width: 0; }
 .correction-group :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
 .correction-group fieldset :is(input, :where(.ui-select-trigger, .ui-select-carrier))[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
-.correction-group .form-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 0; }
-.correction-group table { width: 100%; font-variant-numeric: tabular-nums; }
-.correction-group :is(th, td) { padding: 8px; border-bottom: 1px solid hsl(var(--ui-border)); text-align: left; vertical-align: top; }
-.correction-group :is(th, td):first-child { padding-left: 0; }
-.correction-group td:not(:first-child) { white-space: nowrap; }
-.correction-group :is(th, td):last-child { background: hsl(var(--muted)); }
-.correction-group td:last-child { font-weight: 600; }
-@media (max-width: 680px) {
+@media (max-width: 899.98px) {
   .correction-group fieldset, .correction-group .correction-removed { grid-template-columns: minmax(0, 1fr); }
   .correction-group fieldset .btn { grid-area: auto; }
-  .correction-group :is(table, tbody, tr, td) { display: block; }
-  .correction-group thead { position: absolute; clip-path: inset(50%); }
-  .correction-group td { padding-left: 0; }
-  .correction-group td:last-child { margin-left: -8px; padding-left: 8px; }
-  .correction-group td::before { content: attr(data-label); display: block; color: hsl(var(--muted-foreground)); font-weight: 400; }
-  .correction-group .form-actions .btn { width: 100%; }
 }

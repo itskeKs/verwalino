@@ -42,7 +42,8 @@ it("lets a suggestion of the meter type be picked with the mouse", () => withHan
   const field = screen.getByRole("combobox", { name: "Zählertyp" });
   await user.click(field);
   await user.type(field, "W");
-  await user.click(screen.getByRole("option", { name: "WARMWASSER" }));
+  // The list names the type in German; the saved value stays the code the meters carry.
+  await user.click(screen.getByRole("option", { name: "Warmwasser" }));
   expect(field).toHaveValue("WARMWASSER");
 }));
 

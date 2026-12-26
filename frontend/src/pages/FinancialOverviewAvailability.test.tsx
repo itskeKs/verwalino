@@ -40,7 +40,7 @@ const noOverdueItems: DeadlineItem = { kind: "OFFENE_POSTEN", reference: "Ueberf
 const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "OVERDUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
 const overdueCard = () => within(screen.getByRole("link", { name: /^Überfällige Posten/ }));
 const expectNoAllClear = () => {
-  expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen ermittelt|Keine fälligen Vorgänge|Keine passenden Vorgänge|Kein Hausgeld im ausgewerteten Zeitraum/i)).toHaveLength(0);
+  expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen vorhanden|Keine fälligen Vorgänge|Keine passenden Vorgänge|Kein Hausgeld im ausgewerteten Zeitraum/i)).toHaveLength(0);
 };
 
 it("keeps successful master counts and marks failed dashboard finance unavailable, including while loading", async () => {
@@ -68,7 +68,7 @@ it("does not invent missing financial counts or failed master counts", async () 
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("—")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();
-  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeInTheDocument();
+  expect(await screen.findByText("Keine fälligen Vorgänge vorhanden.")).toBeInTheDocument();
 });
 
 it("shows no empty-list result while the task request is pending or after it failed", async () => {
@@ -76,7 +76,7 @@ it("shows no empty-list result while the task request is pending or after it fai
   const request = deferred<TaskPage>();
   vi.mocked(listTasks).mockReturnValue(request.promise);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-  expect(await screen.findByText("Aufgaben werden geladen…")).toBeInTheDocument();
+  expect(await screen.findByText("Wird geladen …")).toBeInTheDocument();
   expectNoAllClear();
   await act(async () => request.reject(new Error("Aufgaben offline")));
   expect(await screen.findByRole("alert")).toHaveTextContent("Aufgaben offline");

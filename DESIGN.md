@@ -87,8 +87,9 @@ form-grid spacing and responsive behaviour apply.
 ### Colour
 
 `index.css` defines HSL channels on `:root`. Use `hsl(var(--primary))` and corresponding
-semantic tokens so portals share the page palette. `styles/legacy-aliases.css` supports
-remaining inline styles. The CSS guard checks every source stylesheet and rejects stale
+semantic tokens so portals share the page palette. No page reads the old `--color-primary`,
+`--text-muted` or `--mono` names any more, and `lib/designFoundation.test.ts` keeps the alias stylesheet
+out until code needs it again. The CSS guard checks every source stylesheet and rejects stale
 exceptions in `lib/design-debt/`.
 
 | Tokens | Rendered value | Use |
@@ -101,6 +102,7 @@ exceptions in `lib/design-debt/`.
 | `--muted`, `--secondary` | `#eff2ed` | Panels, navigation, headers, disabled fill |
 | `--muted-foreground` | `#4a574d` | Secondary text |
 | `--accent` | `#e5ece5` | Hover and selection |
+| `--row-pressed` | accent darkened by a tenth of the ink | Pressed table row, figure tile, quick action, work row, notice row |
 | `--destructive`, `--danger-tint` | `#912922`, `#f7e6e4` | Error ink and tint |
 | `--warning`, `--warning-foreground` | `#f5ecd2`, `#6b4e00` | Warning fill and ink |
 | `--success`, `--success-foreground` | `#e1efe3`, `#1f5130` | Success fill and ink |
@@ -121,7 +123,8 @@ text sizes again after opening forms and dialogs, including inherited and variab
 Phone fields use 16 px.
 Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
 falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
-Text uses break-word with automatic German heading hyphenation where supported.
+Text uses break-word with automatic German heading hyphenation where supported. The title of a
+dialog is the exception: it wraps at spaces only (`.dialog-heading`, `hyphens: manual`), so „endgültig“ never breaks as „end-gültig“.
 Table cells and `.amount` use tabular figures. Amounts stay on one line.
 
 ### Spacing, radius, elevation
@@ -252,7 +255,9 @@ text links. Boxed buttons, text fields, textareas and select triggers draw a cur
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
 the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
-pressed. Primary and destructive fills darken. Hovering a text action underlines it.
+pressed. Primary and destructive fills darken. Rows and tiles that are one whole target (table rows, the figure tiles,
+quick actions, filters and work rows of the work overview, the rows of „Meldungen“) fill their whole cell with accent
+on hover and focus and with `--row-pressed` when pressed, so the two are told apart. Hovering a text action underlines it.
 Pressed navigation summaries use muted fill and an inset line. Hover uses accent.
 Selected rows use accent. The active navigation link adds a 2 px forest bar.
 Disabled shared buttons and fields stay opaque, with muted fill and ink, a divider
@@ -666,8 +671,17 @@ a row opens the file in place of the list with “Vorgangsakte” as its page he
 It uses the compact dossier heading style on both layouts. The property or record
 heading is an `h3` on desktop and an `h2` on the phone.
 The browser’s Back button and “Zurück zur Arbeitsübersicht” return to the list
-with the same filters, search text and row focus. Long labels can wrap. The Hausgeld
-table scrolls within the file if its formatted amounts need extra room.
+with the same filters, search text and row focus. Long labels can wrap. Hausgeld uses a stacked
+`DataTable` on phones and spells out the month („März 2027“). Focus, hover and press
+cover a complete metric link or work row. The overview, queue and dossier own their
+spacing. Cards sit 24 px apart, fields 16 px apart, related controls 8 px apart
+and captions 6 px above their fields.
+
+„Mietkennzahlen laden“ needs an accessible property, a valid month and year, a known
+permission context and, where required, a valid Abrechnungskreis. The first request
+starts with the button. Changing „Mietmonat“ after a result, during a request or after a failed
+request clears the old figures and the error and requests the selected month. A late reply cannot replace
+the newer figures. The task search and deadline counts use their own filters.
 
 The shell and list use the same mobile media query `not all and (min-width: 900px)`,
 derived from `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`, to select the
@@ -698,11 +712,11 @@ reads “N Vorgänge” and the groups “Überfällig · N” and “Fällig ·
 or a later page is shown, both say what they count: “50 Vorgänge auf dieser Seite · weitere
 vorhanden”, “Überfällig · 3 auf dieser Seite”. After a failed task request they say
 “N Vorgänge geladen”. While the first task page loads neither the heading nor the groups
-carry a count (“Aufgaben werden geladen…” shows), so the deadlines alone are never read as the
+carry a count (“Wird geladen …” shows), so the deadlines alone are never read as the
 total. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
 an overdue task on a later page appears once that page is loaded.
 
-The empty queue says “Keine fälligen Vorgänge.”, “Keine passenden Vorgänge.”
+The empty queue says “Keine fälligen Vorgänge vorhanden.”, “Keine passenden Vorgänge vorhanden.”
 with a search or filter, or “Auf dieser Seite gibt es keine Treffer.” on a
 paged result. In task views, “Alle Aufgaben” links to `/aufgaben` with a gap
 after the message. The link has a 44 px tap target and can wrap to its own line.
@@ -710,8 +724,8 @@ The empty queue before ([360 px](docs/assets/design/work-overview/before-empty-3
 [1280 px](docs/assets/design/work-overview/before-empty-1280.png)) carried a reload
 button; after ([360 px](docs/assets/design/work-overview/after-empty-360.png),
 [1280 px](docs/assets/design/work-overview/after-empty-1280.png)) the message and
-the link share one row with a 12 px column gap.
-Only a failed task load offers “Aufgaben erneut laden”, inside the alert.
+the link share one row. The current gap is 8 px.
+Only a failed task load offers “Erneut laden”, inside the alert.
 Retry moves focus to “Fällig”. Every completion attempt refreshes the list.
 If completion fails, the alert stays visible even if the task disappears.
 
@@ -733,9 +747,11 @@ In an organization that requires no accounting scope, the unscoped statement can
 without a selected scope.
 For WEG units the statement for the current finalized plan supplies monthly Hausgeld
 advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
-statement’s `balance` for the period. Positive balances are amounts owed by the unit,
-and a negative balance is a credit that is named “Guthaben” (the form of an amount with a direction is the rule
-under “Number, money, date and size formats”). Scoped reads require the
+statement’s `balance` for the period. Positive balances are amounts owed by the unit and read “Rückstand 500,00 €”,
+negative balances read “Guthaben 500,00 €” and zero reads “0,00 €” (the word carries the sign, as for the result of a
+statement; `formatBalance` in `lib/format.ts`). In the monthly rows the column “Offen” keeps the plain amount while a month is
+owed (its heading names the direction) and reads “Guthaben 200,00 €” for an overpaid month; “Soll” and “Gezahlt” are plain
+amounts. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
@@ -996,15 +1012,25 @@ keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
 and mobile navigation. The form has two columns from 1024 px and one below.
 At 360 px each table record stacks with its labels. Names and document numbers
 wrap at spaces when possible and within a long unbroken value when necessary,
-including linked property names, filenames and checkbox labels. Amounts, type
-codes and individual button words stay intact. Controls have a minimum height
+including linked property names, filenames and checkbox labels. Amounts and individual button words stay intact. Controls have a minimum height
 of 44 px, including the compact status and property filters at desktop widths
 ([before](docs/assets/design/settlement-draft-review/before-filters-1440.png) and
 [after](docs/assets/design/settlement-draft-review/after-filters-1440.png) at 1440 px).
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
-widths, each label aligns with the first line of its value. A lease reads
+widths, each label aligns with the first line of its value. The rows are 16 px apart. The „Objekt“ link keeps a
+44 px target (a `::after` area) without making its row taller than the others: the area reaches into the gap
+between the rows and never into a neighbouring row, so a click on „Mieter“ or „Einheit“ opens nothing.
+The result row of a statement and of its preview is labelled by its direction,
+„Nachzahlung“, „Guthaben“ or „Saldo“, and shows the amount without a sign
+(„Guthaben 144,60 €“). The „Ergebnis“ column of the list reads the same way in one cell, right-aligned and on one line
+(„Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, „—“ without a result). The „Zusammenfassung“ of the calculated
+statement applies the rule per row (#1401, 2026-12-25): the result row is labelled by the same word as the „Übersicht“ („Guthaben“ /
+„Nachzahlung“ / „Saldo“) and shows the unsigned amount; a subtotal „… abzüglich Vorauszahlungen“ is a part of the result and shows
+word and unsigned amount in its cell („Nachzahlung 120,00 €“, „Guthaben 30,00 €“, zero „0,00 €“); the advance payments are plain
+amounts and keep their sign, like the costs, the shares and the „Differenz“ and „Saldo“ of the reports (income less expenses),
+which carry no direction. A figure whose label already names its direction gets no second word. A lease reads
 „ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
 use „—“. The selected billing dates can cover only part of the lease.
 „Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
@@ -1012,10 +1038,9 @@ from „Gespeicherte Berechnung“. An empty draft reads „Noch keine Berechnun
 „Abrechnungsergebnis“ identifies the final result. Mobile rows reuse the column labels
 „Zeitraum“, „Objekt“, „Mietvertrag“, „Typ“, „Ergebnis“, „Status“, „Kostenart“,
 „Gesamtkosten“, „Umlageschlüssel“, „Anteilsbasis“, „Zeitanteil“ and „Mieteranteil“.
-List rows include „Aktion“. „BK_MIETER“ and „Details“ stay on one line. The internal heating table stacks „Einheit / Zeitraum“,
+List rows include „Aktion“. The type reads „Betriebskostenabrechnung“. The internal heating table stacks „Einheit / Zeitraum“,
 „Grundmenge“, „Verbrauch“ (when recorded) and „Quelle / Hinweis“; an absent
-source hint uses „—“. Mobile labels use Source Sans 3 even when the value
-uses the monospace face. The lease select lists only leases of the chosen
+source hint uses „—“. Mobile labels and values use Source Sans 3. The lease select lists only leases of the chosen
 property and clears its selection on a property change.
 Mail history uses „Person“, „E-Mail“, „Status“, „Vorbereitet am“, „Abgeschlossen am“
 and „Versand-PDF“. A missing recipient name appears as „—“ in the statement.
@@ -1037,7 +1062,36 @@ its originating button have clearance above and below for the focus outline.
 Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
-The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht
+Free text on the work pages (overview, statements, reports, deadlines, tasks, messages, letters) goes through `BreakableText`
+(`ui/BreakableText.tsx`, the rule of „Recurring composites“ below) wherever it is shown: the property, lease, tenant and unit of a statement,
+the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the statements of a correction group,
+the Anlage V label and note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a
+letter and the saved template, the title and subject of a message, the title, note and context of a task (the property in the sentence of a
+fixed context included), the property in the heading of a year overview and above the key figures, and the property, title, unit,
+assignee, note and deadline of a row and the dossier of the work overview. A heading hyphenates (`hyphens: auto`) only where the browser
+has a dictionary (Chromium on Linux has none, one on macOS has), so a name in a heading never relies on it; the P4 walk switches
+hyphenation off to see what a browser without one sees. None of these cells, rows or cards has a wrap rule or a width
+cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column (the
+title and the assignee column of the overview rows never get less than their longest word, the property gives way first; the
+header and every row of the list are subgrids of one grid (`.today-list`, from 900 px), so a column starts at the same x under its
+header and in every row and the longest word of one row widens it for all; the direction word of a Hausgeld amount never breaks
+inside the word). The
+`.cell-name` of the shared table (at most 10 rem, for a name) is not used on these pages. A caption of a stacked table takes the full
+width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line
+(`numeric`, `time`). `features/design/p4.feature` measures the pages with an 80-character tenant, a 95-character property, a
+50-character unit number and an 80-character location, a 90-character task title and a 120-character note, a 90-character letter
+template and subject, a 90-character message, an 85-character cost label, category and a 100-character note, and a 66-character file
+name, and beside them with the words „Mietkautionskonto“, „Instandhaltungsrücklage“, „Betriebskostennachzahlung“,
+„Wohngebäudeversicherungsprämie“ and „Schwarzenberger“, at 1280, 1024 and 360 px. Its `tablefit` and `bounds` checks fail when a table is
+wider than its card or a value leaves its cell, its `words` check when a word of up to 30 characters breaks inside the word, its
+`captions` check when the caption of a table is narrower than the table, its `columns` check when a column of a list starts at
+a different x in two rows of the list or not under its header (the overview), its `direction` check when a minus stands beside
+„Guthaben“, „Nachzahlung“ or „Rückstand“ or a direction is written as „(Guthaben)“ behind an amount, and its `sticky` check when a
+sticky bar covers the control that has just been focused (the overview sets `--sticky-clearance`, the height of its „Nächster
+Schritt“ bar plus the padding under it, and `index.css` makes it the `scroll-margin-block-end` of every control, so a key
+press scrolls a row clear of the bar).
+
+An info notice on the draft reads „Eine Berechnung steht
 noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“
 Before the actions, the page says „Berechnen speichert die Berechnung im Entwurf.
 Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
@@ -1074,7 +1128,8 @@ its heading and secondary button and close hovers use the green-grey panel tint.
 buttons darken and disabled buttons retain their resting colors inside the dialog only.
 Billable direct amounts are required, including an explicit zero. External charges show their saved dates
 or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
-„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
+„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens; the costs keep their form and the balance names
+its direction without a sign („2.015,40 € / Guthaben 144,60 €“, zero „0,00 €“).
 Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
 The group action follows the same consumption and heating readiness as „Finalisieren“.
 During a request the inputs and actions are disabled. A missing-amount refusal marks each
@@ -1110,9 +1165,8 @@ captures filter the list by the property and by „Entwurf“ and so show only t
 property below the form. The „After“ list captures use the same two filters, because the
 capture database also holds finalised copies of the statement; the „Before“ list captures
 are unfiltered. The preview captures show a draft with a confirmed data basis and no saved
-calculation. „Abrechnung für … finalisieren?“
-is a `window.confirm`, which a browser capture does not show: the „finalize“ captures are
-taken right before the click, with the focus on „Finalisieren“. On `main`, „Kostenposition
+calculation. The historical „finalize“ captures predate the in-app confirmation and show
+the focus on „Finalisieren“ before the click. On `main`, „Kostenposition
 und Beleg ansehen“ is a link to the cost entry, which the „evidence“ captures show; its
 „return“ captures follow the browser Back. The „After“ return captures show the focus ring
 on „Kostenposition und Beleg ansehen“ after a keyboard return from „Zurück zur
@@ -1791,12 +1845,12 @@ span at 1280 px and 360 px.
 ### Tenant statement draft: deleting it (#556)
 
 The button group „Abrechnung bearbeiten“ of a draft (`SettlementDetailPage`) ends with „Entwurf löschen“
-(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A `window.confirm` names
+(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A destructive `useConfirm` dialog names
 what goes: „Entwurf der Betriebskostenabrechnung für <Mieter>, <Einheit>, <Zeitraum> endgültig löschen? Der
 Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. Für diesen Zeitraum kann
 danach eine neue Abrechnung angelegt werden.“ While the request runs the button reads „Wird gelöscht…“ and
 is disabled. The result is reported where the user lands, on the statement list, as a
-`<p role="status">` above the table: „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
+sticky success `Notice` above the table. It says „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
 „… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
 router state and is dropped from the history entry at once, so a reload shows none.
 
@@ -1909,15 +1963,11 @@ amounts, status, source and keyboard-reachable `Details` links retain their exis
 content. Filtering and opening the creation form keep this table containment.
 Creation-form selector sizing is tracked separately in #284.
 
-The annual overview on `/berichte` gives the income and expense tables separate
-`overflow-x-auto` containers. At 360 px the expense columns scroll together
-inside the table area. Report headings, filters and totals stay within the page
-width. The populated desktop view shows all columns at once.
-
-| Annual overview | 1280 px | 360 px |
-| --- | --- | --- |
-| Before | [view](docs/assets/design/annual-report-tables/before-1280.png) | [view](docs/assets/design/annual-report-tables/before-360.png) |
-| After | [view](docs/assets/design/annual-report-tables/after-1280.png) | [view](docs/assets/design/annual-report-tables/after-360.png) · [scrolled to amounts](docs/assets/design/annual-report-tables/after-360-amounts.png) |
+The annual overview, Anlage V and DATEV preview on `/berichte` use `DataTable`.
+Narrow rows stack labels and values. The DATEV form groups period and account
+fields in grids, with each caption above its control. Categories and payment types
+use German names. The preview spells out „Soll“ and „Haben“. The CSV retains
+the original export values. A warning explains the risk of duplicate imports.
 
 The dunning notice detail puts `Hauptforderung` and `Zinsen` first in its frozen
 interest table, and `Offen`, `Soll`, `Ist` before period and type in its arrears
@@ -2341,10 +2391,10 @@ A select in a filter row takes a column of the form grid as well: the filter car
 („WEG-Objekt“, „Abrechnungskreis“, „Aktualisieren“) and its form „Sonderumlage anlegen“ are form grids whose
 title, notices and buttons span the row.
 
-A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name` and
-running text (a resolution's wording, a note, a position label of a statement) in `.cell-text`
-(`ui/table.css`): both wrap anywhere, a name from 1024 px in a column of at most 10 rem, a text in the width its column
-gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
+A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name`
+(`ui/table.css`): it wraps anywhere, from 1024 px in a column of at most 10 rem. Running text (a resolution's wording, a
+note, a position label of a statement) goes through `BreakableText` like all free text: its words stay whole, a string of
+more than 30 characters breaks after any character, in the width its column gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
 the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
 The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
 (property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the
@@ -2586,12 +2636,19 @@ imports and on a design token nothing reads.
   the reminder run), stacks below 1280 px (`ui/table-xl.css`, kept equal to the stacked rules by `ui/table.test.ts`).
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
+  Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters
+  never breaks inside the word; a longer unbreakable string may break after any character. Columns
+  carry no width cap for text.
   Master data, deposits and the CSV preview use the same stacked layout. A row header
   names the value in each key-value row, including privacy and mandate details.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
   of a unit and the rent history of a lease use `DataTable`. Legacy `.info-table` rows stack their two cells.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
-  Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters never breaks inside the word; a longer unbreakable string may break after any character. Columns carry no width cap for text.
+  Tenant statements use row headers for overview, preview and totals. The statement
+  list, cost lines, heating periods, correction comparison, Hausgeld, deadlines and
+  letter history use the same stacked tables. The calculation engine version stays
+  off the page. Paged property, person and scope choices retain the server order
+  by lowercased name and cursor key without German collation.
   Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
@@ -2623,6 +2680,9 @@ imports and on a design token nothing reads.
   says why in an info `Notice` (`none`): „Bereich für neuen Upload“ on a mandate names the missing Bereich, the
   page where it is created („Teamrechte“, „Bereich anlegen“) and the right „Vorbereiten“ (#1514).
   Information and warnings use `note`, success uses `status`, errors use `alert`.
+  The deadline monitor marks provisional deadlines „provisorisch“. Tasks, notifications
+  and letter history use `ListState` for loading, empty results and failures.
+  The letter receipt, batch result and saved advance proposal use closable sticky notices.
   Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
@@ -2645,6 +2705,12 @@ imports and on a design token nothing reads.
   (password). The declaration approval summary
   and the knowledge source viewer use the kit and restore focus on close. Master data changes,
   account closure, privacy actions and mandate document deletion use `useConfirm`.
+  Tenant statements use the same dialog to derive advances, finalize, discard a draft
+  and start a correction. The finalization question names the tenant, unit and period.
+  Deleting a draft puts „Abbrechen“ first. Deleting a task is a request inside its own `ui/dialog.tsx` dialog, like
+  `MasterDataDelete.tsx`: „Abbrechen“ first, Esc and outside click blocked while the request runs, and a failed delete keeps the
+  dialog open with the refusal inside it (the page shows no second notice). The letter confirmation puts
+  „Jetzt erstellen“ first.
   Other mechanisms include inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
   and focus restoration), and legacy browser confirmations recorded by group (the design-debt
@@ -2700,8 +2766,8 @@ Cancellation passes through unchanged.
 The property year overview at `/berichte` appends an "Anlage V" section using
 `Card`, `CardHeader`, `CardTitle`, `CardDescription` and `CardContent`. Its two
 section tables show German mapping labels, judgement notes and money as
-`1.234,56 €` from decimal strings. Tables scroll within their panel on narrow
-screens; notes wrap. "Nicht zugeordnet" lists source labels, codes, amounts and
+`1.234,56 €` from decimal strings. Tables stack on narrow
+screens and notes wrap. "Nicht zugeordnet" lists source labels, amounts and
 reasons, including explicit exclusions. The reconciliation table shows assigned,
 unassigned, original overview totals and differences without client arithmetic.
 The panel always states "Zuordnungshilfe, keine Steuerberatung"; zero mapped rows
@@ -2957,6 +3023,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | What | Contract | Implemented by |
 |---|---|---|
 | Money | `1.234,56 €`: `.` thousands, `,` decimals, always two, sign first (`-1.234,56 €`), no float arithmetic | Shared `formatMoney(cents)` in `lib/format.ts`, fed by `centsFromDecimal()` for API decimal strings; used by every money call site |
+| Result of a statement, a balance with a direction | The direction is a word and the amount has no sign: „Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, never „-144,60 €“ next to „Guthaben“. In a table cell word and amount share one line, right-aligned; in the key/value row of a statement the word is the label | `directedMoney` and `formatDirectedMoney` in `lib/format.ts`; `formatBalance` there for a rent or Hausgeld balance („Rückstand 500,00 €“, „Guthaben 500,00 €“, zero „0,00 €“; the Hausgeld Saldo of the work overview); `settlementResult` in `lib/settlementContext.ts` for the statement detail, its preview and the „Ergebnis“ column of the list, `settlementDirected` for a part of the result (a subtotal of the „Zusammenfassung“, the balance of a correction preview). A figure whose label names its direction needs no second word; a neutral figure (an advance payment, a cost, a share, income less expenses) keeps its sign |
 | Date | `TT.MM.JJJJ`, e.g. `05.03.2026`, from the ISO API value | Shared `formatDate(iso)` in `lib/format.ts` |
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
@@ -2969,10 +3036,12 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
+| Quantity input | accept `1234,5`, `1.234,5` and `1234.5` (up to six decimals, no sign), send `1234.5` as typed, without padding; a stored quantity pre-fills as `1.234,5000` | `parseGermanQuantity`, `amountReader().quantity` and `quantityInputValue` in `lib/germanAmount.ts` (see below) |
 
 An amount with a direction shows the word and the unsigned amount, lists included: a credit `Guthaben 144,60 €`, what is due and
 unpaid `Rückstand 100,00 €`, a settlement `Nachzahlung 2.730,00 €`, a balance that also holds what is not yet due `Offen 1.900,00 €`;
-never `-144,60 €`, never a minus beside the word and never the word in brackets after the amount (`formatBalance`; the audit
+never `-144,60 €`, never a minus beside the word and never the word in brackets after the amount (`formatBalance`,
+`formatDirectedMoney` with `OPEN_BALANCE_WORDS` or `OWED_PLAIN_WORDS`, all in `lib/format.ts`; the audit
 checks `amounts` and `direction` fail on each). The word is the one that is true of the amount: „Rückstand“ only for what is due,
 „Offen“ for a balance that mixes both. A figure whose label already names its direction shows no word on the owed side: the column
 „Offen“ and the row „noch nicht fällig“ keep a positive amount plain, and read `Guthaben 50,00 €` when it is a credit. Zero is
@@ -3022,6 +3091,21 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   card saves the same decimals and refuses while an amount is invalid. A field that cannot be sent while its text is
   invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
   saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
+- **Quantities (one parser, other decimals):** a consumption, a base area and a share of the statement are read by the
+  same parser with their own allowed digits (`parseGermanQuantity`: eighteen integer digits, no sign, no padding). The decimals
+  follow what the server takes: a heating slice (`Grundmenge`, `Heizverbrauch`) is exact to six decimals (`HeatingSliceIn`),
+  but the „Verbrauchsanteil“ (any decimal from 0.50 to 0.70, `HeatingConfigIn`) and the „Verbrauch (…)“ of a unit (`Decimal(...)`,
+  no check) have no limit of decimals, so a stored `0.6666666666` loads, shows as `0,6666666666` and is sent back unchanged
+  (`ANY_DECIMALS`). `1.234,5` and `1234,5` are `1234.5`, `1,5` and `1.5` are `1.5`, `1234.5000` is sent as `1234.5000`. A thousands
+  dot without the decimal comma is ambiguous and refused (`1.234`, `12.345`, `1.000`), as are `1,234.50`, a minus, more than six
+  decimals of a slice and any other text. A field that holds only spaces is nothing entered, for the field and for the actions alike. The field keeps the text as typed (no `.` to `,` rewriting while typing) and shows
+  „Grundmenge …: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen
+  eingeben.“ (without „und höchstens sechs Nachkommastellen“ where the server has no limit) beside the field (`aria-invalid`, `role="alert"`, the label of the field in front). „Grundmenge“ and „Heizverbrauch“
+  of the internal heating cost table and „Verbrauchsanteil“ keep „Berechnen“, „Vorschau“ and „Finalisieren“ disabled
+  while a text is invalid, with the explanation line „Interne Heizkosten: gültige Angaben …“; the „Verbrauch (…)“ of a
+  unit shows its refusal at the field and again above the buttons when one of them is clicked. A stored quantity opens in German (`quantityInputValue`:
+  `75,50`, `1.234,5000`; a whole quantity without a thousands dot, `1000`, because the parser refuses `1.000`) and is sent back
+  unchanged.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
   `replace(",", ".")` of the application: converted (`parsed`) or no amount (`other`, with its reason). A new one fails the
   test until it is listed; a text input without `inputMode` that sends its raw text is not seen by it. The amount fields of the
@@ -3175,7 +3259,7 @@ and without any payment, account or date; it is absent when no such payment coun
 “davon fällig” (positive: “Rückstand 100,00 €”; negative: “Guthaben 100,00 €”) and “noch nicht fällig”
 (a credit reads “Guthaben 50,00 €”; a positive amount is plain, the label says it is owed). “Saldo” holds due and
 not yet due amounts, so a positive one is no arrears and reads “Offen 1.900,00 €”, a credit “Guthaben 600,00 €”. The “Offen” column of the
-detail rows is plain when positive and reads “Guthaben 50,00 €” for a credit (`formatBalance`); “Soll”, “Ist” and the other-scope line
+detail rows is plain when positive and reads “Guthaben 50,00 €” for a credit (`OWED_PLAIN_WORDS`); “Soll”, “Ist” and the other-scope line
 keep their sign through `formatMoney`. The detail rows keep the same amounts
 and show the backend due classification
 below the period: “fällig” or “noch nicht fällig” for nonzero signed amounts,
