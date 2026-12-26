@@ -35,7 +35,6 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>Mietkautionskonto</td></tr></table></main>'),
     ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">Instandhaltungsrücklage</li></ul></main>'),
     ("words", '<main style="width:90px"><dl><dd style="overflow-wrap:anywhere">Wohngebäudeversicherungsprämie</dd></dl></main>'),
-    ("words", '<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style><table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>'),
     # A number column of a data table: right-aligned under a right-aligned header, and one line.
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td>850,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td style="text-align:right">850,00 €</td></tr></tbody></table></main>'),
@@ -251,10 +250,21 @@ def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, fa
     browser_world.run(check_cell_name_words(browser_world.page, path, failing))
 
 
-async def check_cell_name_words(page, path, failing):
+# A `.cell-name` of 5 rem that takes an ordinary word apart (the cap of the shared table at its narrowest).
+CAPPED_NAME = ('<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style>'
+               '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("path", ["/bankkonten", "/mietkonto", "/offene-posten"])
+def test_words_flag_a_capped_cell_name_on_the_p2_pages(browser_world, path):
+    browser_world.run(check_cell_name_words(browser_world.page, path, True, "<!doctype html>" + CAPPED_NAME))
+
+
+async def check_cell_name_words(page, path, failing, markup=None):
     """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2 and a skipped legacy cap elsewhere."""
-    markup = ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
-              '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
+    markup = markup or ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
+                        '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
     await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
     try:
         await page.goto(path)
