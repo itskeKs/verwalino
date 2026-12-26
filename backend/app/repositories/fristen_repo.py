@@ -26,6 +26,13 @@ from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, counting
 from app.models.unit import Unit
 
 
+class MonitorScopeRequired(HTTPException):
+    """The monitor over all properties is refused for classified financial data: only a scope can select the view."""
+
+    def __init__(self):
+        super().__init__(409, 'Der Fristenmonitor über alle Objekte ist für Finanzdaten mit Abrechnungskreis nicht verfügbar. Bitte wählen Sie einen Abrechnungskreis.')
+
+
 class FristenRepository:
     def __init__(self, session, org_id: uuid.UUID):
         self._session = session
@@ -40,7 +47,7 @@ class FristenRepository:
             SELECT 1 FROM property p WHERE p.organization_id=:org
               AND property_has_classified_finance(:org,p.id))"""), {'org': self._org_id})
         if classified:
-            raise HTTPException(409, 'The organization-wide deadline monitor is unavailable for classified financial data; a scoped view is required')
+            raise MonitorScopeRequired()
 
     async def list_properties(self, property_id=None) -> Sequence[Property]:
         stmt = (

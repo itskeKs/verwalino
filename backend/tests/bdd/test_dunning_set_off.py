@@ -110,7 +110,7 @@ def notice_matches_open_items(world, amount):
 @then("no notice is created because nothing is overdue")
 def no_notice(world):
     assert world.response.status_code == 422, world.describe_response()
-    assert world.response.json()["detail"] == "No overdue items found for this tenant in the given period"
+    assert world.response.json()["detail"] == "Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge."
 
 
 @then(parsers.parse("the notice demands {amount:d} EUR"))

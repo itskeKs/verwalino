@@ -408,7 +408,7 @@ def april_reminder(world, day, reset_dunning_settings):
 @then("no April reminder or interest is due")
 def april_on_time(world):
     assert world.response.status_code == 422, world.describe_response()
-    assert world.response.json()["detail"] == "No overdue items found for this tenant in the given period"
+    assert world.response.json()["detail"] == "Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge."
 
 
 @then("the April reminder claims 100 EUR due on 7 April and interest from 8 April")

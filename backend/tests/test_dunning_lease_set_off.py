@@ -26,7 +26,7 @@ from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world a
 
 pytestmark = pytest.mark.asyncio
 
-NOTHING_OVERDUE = (422, 'No overdue items found for this tenant in the given period')
+NOTHING_OVERDUE = (422, 'Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
 
 
 async def new_lease(api, w, *, valid_from, rent, number, advance='0.00'):
