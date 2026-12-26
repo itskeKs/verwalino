@@ -81,7 +81,7 @@ class BankImportService:
             else self._accounts.get_by_id_for_update(account_id)
         )
         if account is None:
-            raise HTTPException(status_code=404, detail="Bank account not found")
+            raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
         if not account.is_active:
             raise HTTPException(409, "Bank account is inactive; use an active account for new imports")
         extension = filename.rsplit(".", 1)[-1].lower()
@@ -125,7 +125,7 @@ class BankImportService:
 
     async def list_transactions(self, *, bank_account_id=None, status="NEU", limit=50, offset=0):
         if bank_account_id is not None and await self._accounts.get_by_id(bank_account_id) is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         rows = await self._transactions.list_page(
             bank_account_id=bank_account_id, status=status, limit=limit, offset=offset)
         items = []
@@ -153,7 +153,7 @@ class BankImportService:
     async def _matching_scope(self, account_id):
         account = await self._accounts.get_by_id(account_id)
         if account is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         context = self._context()
         async with context.using(account, computation=True) as scope_id:
             sphere = await context.select_read_scope(scope_id, property_id=account.property_id)
@@ -261,7 +261,7 @@ class BankImportService:
             raise HTTPException(404, "Bank transaction not found")
         account = await self._accounts.get_by_id(transaction.bank_account_id)
         if account is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         return transaction, account
 
     async def _pending_transaction(self, transaction_id):
@@ -322,13 +322,13 @@ class BankImportService:
         if line.get("lease_agreement_id") is not None:
             lease = await LeaseAgreementRepository(self._session, self._org_id).get_by_id(line["lease_agreement_id"])
             if lease is None:
-                raise HTTPException(404, "Lease agreement not found")
+                raise HTTPException(404, "Mietvertrag nicht gefunden.")
             profile_id = line.get("tenant_profile_id") or lease.tenant_profile_id
             if await TenantProfileRepository(self._session, self._org_id).get_by_id(profile_id) is None:
                 raise HTTPException(404, "Tenant profile not found")
             unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
             if unit is None:
-                raise HTTPException(404, "Unit not found")
+                raise HTTPException(404, "Einheit nicht gefunden.")
             if unit.property_id != account.property_id or profile_id != lease.tenant_profile_id:
                 raise HTTPException(422, "Lease, tenant and bank account must belong to the same target")
             if lease.valid_from > end or lease.valid_to is not None and lease.valid_to <= start:
@@ -337,7 +337,7 @@ class BankImportService:
         elif line.get("owner_profile_id") is not None:
             owners = OwnerProfileRepository(self._session, self._org_id)
             if await owners.get_by_id(line["owner_profile_id"]) is None:
-                raise HTTPException(404, "Owner profile not found")
+                raise HTTPException(404, "Eigentümer nicht gefunden.")
             eligible = await owners.matching_targets(account.property_id, start, end)
             if not any(owner.id == line["owner_profile_id"] for owner, _ in eligible):
                 raise HTTPException(422, "Owner is outside bank account property or payment period")

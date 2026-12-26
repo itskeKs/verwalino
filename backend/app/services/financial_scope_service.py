@@ -161,7 +161,7 @@ class FinancialScopeService:
         if sphere is None:
             return None
         if sphere.scope_type != scope_type:
-            raise HTTPException(422, 'Accounting scope does not support this report type')
+            raise HTTPException(422, 'Die Art des gewählten Abrechnungskreises passt nicht zu dieser Auswertung.')
         if period_start < sphere.valid_from or sphere.valid_to is not None and period_end > sphere.valid_to:
             raise HTTPException(422, 'Report period is outside accounting scope')
         return sphere
@@ -172,7 +172,7 @@ class FinancialScopeService:
         if mode == 'PAUSED':
             raise HTTPException(404, 'Financial creation is paused')
         if not await PropertyRepository(self.session, self.org_id).exists_for_financial_creation(subject.property_id):
-            raise HTTPException(404, 'Property not found')
+            raise HTTPException(404, 'Objekt nicht gefunden.')
         mandate_id = getattr(subject, 'management_mandate_id', None)
         if mandate_id is not None and await MandateRepository(self.session, self.org_id).get_by_id(mandate_id) is None:
             raise HTTPException(404, 'Management mandate not found')
@@ -192,7 +192,7 @@ class FinancialScopeService:
             return None
         sphere = requested_scope or await AuthorizationService(self.session, AuthContext(self.user_id, self.org_id, 'live database role required')).require(scope_id, ScopeCapability.PREPARE)
         if sphere.property_id != subject.property_id:
-            raise HTTPException(422, 'Accounting scope belongs to another property')
+            raise HTTPException(422, 'Der Abrechnungskreis gehört zu einem anderen Objekt.')
         if sphere.scope_type == 'SEV':
             raise HTTPException(422, 'SEV financial adapters are not available yet')
         if hasattr(subject, 'management_mandate_id'):
@@ -226,7 +226,7 @@ class FinancialScopeService:
             raise ValueError('Unknown financial subject')
         if computation and not await self.session.scalar(text('SELECT property_financial_source_access(:org,:property)'),
                 {'org': self.org_id, 'property': subject.property_id}):
-            raise HTTPException(404, 'Complete property sources not accessible')
+            raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
         scope_id = await self.session.scalar(select(AccountingScopeBinding.scope_id).where(
             AccountingScopeBinding.organization_id == self.org_id,
             getattr(AccountingScopeBinding, kind + '_id') == subject.id))

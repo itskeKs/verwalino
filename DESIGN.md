@@ -2887,6 +2887,9 @@ the affected file.
   "Speichern", "Abbrechen", "Bearbeiten", "Anlegen" (create: "Mandat anlegen", "Benutzer anlegen"),
   "Hochladen", "Löschen", "Schließen", "Erneut laden". Cancel is always "Abbrechen". "Archivieren" means
   keep-and-hide, "Löschen" means remove; copy says which.
+- A refusal of the server is German, written where the backend raises it, and a missing and a foreign
+  record answer with the same sentence. `backend/tests/test_copy_hygiene.py` counts the English refusals
+  left per file (#643): a new one fails it.
 - Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
   with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
   three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).

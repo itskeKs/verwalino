@@ -86,7 +86,7 @@ class MeetingService:
         await self.require_source_access("property", property_id, "prepare")
         prop = await self._properties.get_by_id(property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         meeting = OwnersMeeting(
             organization_id=self._org_id,

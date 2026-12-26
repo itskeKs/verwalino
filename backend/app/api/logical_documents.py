@@ -34,7 +34,7 @@ class LogicalDocumentCreate(BaseModel):
 async def read_document(db,org,document):
     row=(await db.execute(text(f'SELECT {FIELDS} FROM logical_document WHERE organization_id=:org AND id=:id'),{'org':org,'id':document})).mappings().first()
     if row is None:
-        raise HTTPException(404,'Logical document inaccessible')
+        raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
     return dict(row)
 
 
@@ -63,7 +63,7 @@ async def detail(document_id:uuid.UUID,auth:AuthContext=Depends(get_current_user
 @router.get('/{document_id}/processing')
 async def processing(document_id:uuid.UUID,auth:AuthContext=Depends(get_current_user),db:AsyncSession=Depends(get_live_member_db)):
     status=await db.scalar(text('SELECT intake_extraction_status(:org,:document)'),{'org':auth.organization_id,'document':document_id})
-    if status is None:raise HTTPException(404,'Logical document inaccessible')
+    if status is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
     return status
 
 
@@ -74,7 +74,7 @@ async def model_usage(document_id:uuid.UUID,auth:AuthContext=Depends(get_current
     The ledger rows come from ``intake_model_usage``, which answers only for those who may read the original: for anyone
     else, and for another organization's document, there is no such document. The summary is the one of the invoices."""
     rows=await db.scalar(text('SELECT intake_model_usage(:org,:document)'),{'org':auth.organization_id,'document':document_id})
-    if rows is None:raise HTTPException(404,'Logical document inaccessible')
+    if rows is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
     def amount(value):return None if value is None else Decimal(value)
     return summarize([SimpleNamespace(stage=row['stage'],model_name=row['model_name'],status=row['status'],usage_complete=row['usage_complete'],error_code=row['error_code'],
         input_tokens=row['input_tokens'],output_tokens=row['output_tokens'],cost_usd=amount(row['cost_usd']),

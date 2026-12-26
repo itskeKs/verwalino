@@ -62,7 +62,7 @@ class DeclarationImportService:
         if target_property_id is not None and await PropertyRepository(
             self._session, self._org_id
         ).get_by_id(target_property_id) is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
         return await self._imports.create(
             DeclarationImport(
                 id=draft_id,
@@ -80,10 +80,10 @@ class DeclarationImportService:
         await self._imports.lock_acl()
         if not await self._session.scalar(text("SELECT property_import_runtime_access(:org,:job,'read')"),
                 {'org': self._org_id, 'job': import_id}):
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         item = await self._imports.get_by_id(import_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         return item
 
     async def list_documents(
@@ -146,13 +146,13 @@ class DeclarationImportService:
             from app.services.property_document_service import DOCUMENT_ROLES
 
             if document_role not in DOCUMENT_ROLES:
-                raise HTTPException(status_code=422, detail="Invalid document_role")
+                raise HTTPException(status_code=422, detail="Der Dokumenttyp ist ungültig. Bitte wählen Sie einen der angebotenen Dokumenttypen.")
         next_document_role = document_role or link.document_role
         next_title = title if title is not None else document.title
         next_sequence_no = link.sequence_no
         if sequence_no is not None:
             if sequence_no < 1:
-                raise HTTPException(status_code=422, detail="sequence_no must be positive")
+                raise HTTPException(status_code=422, detail="Die Position des Dokuments muss mindestens 1 sein.")
             other = await self._imports.get_by_sequence(import_id, sequence_no)
             if other is not None and other.id != link.id:
                 raise HTTPException(status_code=409, detail="DUPLICATE_DOCUMENT_SEQUENCE")
@@ -175,7 +175,7 @@ class DeclarationImportService:
         await self._imports.lock_acl()
         role = await self._session.scalar(text("SELECT scope_actor_role(:org)"), {"org": self._org_id})
         if role not in {"OWNER_ADMIN", "CLERK"}:
-            raise HTTPException(status_code=403, detail="Writer required")
+            raise HTTPException(status_code=403, detail="Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.")
         if not await self._session.scalar(text("SELECT property_source_permitted(:org,'declaration_import',:job,'prepare')"),
             {"org":self._org_id,"job":import_id}):
             raise HTTPException(status_code=404,detail="Import inaccessible")
@@ -252,8 +252,8 @@ class DeclarationImportService:
         await self._imports.lock_acl()
         if not await self._session.scalar(text("SELECT property_import_runtime_access(:org,:job,'prepare')"),
                 {'org': self._org_id, 'job': import_id}):
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         item = await self._imports.get_by_id_for_update(import_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         return item
