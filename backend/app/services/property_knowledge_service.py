@@ -72,6 +72,19 @@ _LEGAL_REFERENCE_TEXT_FIELDS = {
 _ASSIGNMENT_TEXT_FIELDS = {"assignment_type", "designation", "location", "description"}
 _OPAQUE_ASSIGNMENT_FIELDS = {"unit_subject_key", "details"}
 _OPAQUE_LEGAL_REFERENCE_FIELDS = {"details"}
+# The title of a fact hit names its subject and field in the words of the pages (frontend/src/lib/domainLabels.ts);
+# the publication's own field labels feed the stored search text and use other terms.
+_FACT_SUBJECT_TITLES = {
+    "PROPERTY": "Objekt", "UNIT": "Einheit", "LEGAL_REFERENCE": "Rechtlicher Bezug", "ASSIGNMENT": "Zuordnung",
+}
+_FACT_FIELD_TITLES = {
+    "name": "Name", "street": "Straße", "zip_code": "PLZ", "city": "Ort", "management_type": "Verwaltungsart",
+    "mea_denominator": "MEA-Nenner", "number": "Nummer", "location": "Lage", "building_part": "Gebäudeteil",
+    "area": "Fläche", "heated_area": "Beheizte Fläche", "usage_type": "Nutzungsart", "mea": "Miteigentumsanteil",
+    "reference_type": "Art", "district": "Grundbuchbezirk", "cadastral_district": "Gemarkung", "field_number": "Flur",
+    "parcel": "Flurstück", "sheet": "Grundbuchblatt", "details": "Einzelheiten", "assignment_type": "Art der Zuordnung",
+    "designation": "Bezeichnung", "description": "Beschreibung", "unit_subject_key": "Einheit",
+}
 SAFE_NOT_DOCUMENTED_TEXT = "In den freigegebenen Unterlagen ist dazu keine belastbare Information dokumentiert."
 UNVERIFIED_ANSWER_TEXT = "Die automatisierte Antwort konnte nicht verifiziert werden."
 KNOWLEDGE_ANSWER_SCHEMA_VERSION = "knowledge-answer-v1"
@@ -138,6 +151,12 @@ def normalize_knowledge_query(query: str) -> str:
 
 def clamp_retrieval_limit(limit: int) -> int:
     return max(1, min(50, int(limit)))
+
+
+def _fact_title(subject_kind: str, field_key: str) -> str:
+    if subject_kind == "DOCUMENT_RELATION":
+        return "Dokumentbeziehung"
+    return f"{_FACT_SUBJECT_TITLES[subject_kind]}: {_FACT_FIELD_TITLES.get(field_key, field_key)}"
 
 
 class PropertyKnowledgeService:
@@ -352,7 +371,7 @@ class PropertyKnowledgeService:
         fact_id = _fact_hit_id(property_id, candidate)
         return KnowledgeHit(
             id=fact_id, kind="FACT", topic=str(candidate["subject_kind"]).lower(),
-            title=f"{candidate['subject_kind'].replace('_', ' ').title()}: {candidate['field_key']}",
+            title=_fact_title(str(candidate["subject_kind"]), str(candidate["field_key"])),
             summary=approved_value_display(value), status=status, scope={},
             effect={"field_key": str(candidate["field_key"])}, score=score,
             sources=[self._fact_source_out(source, title) for source, title in sources],

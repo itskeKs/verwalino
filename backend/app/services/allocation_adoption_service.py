@@ -34,7 +34,7 @@ class AllocationAdoptionService(IntakeService):
            FROM document_cost_link l JOIN cost_entry c ON c.organization_id=l.organization_id AND c.id=l.cost_entry_id
            WHERE l.organization_id=a.organization_id AND l.allocation_set_id=a.id) AS costs
           FROM allocation_set a WHERE a.organization_id=:org AND a.id=:target'''),{'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None:raise HTTPException(404,'Allocation set inaccessible')
+        if row is None:raise HTTPException(404,'Kostenaufteilung nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def create(self,logical,body,key,expected):
@@ -44,7 +44,7 @@ class AllocationAdoptionService(IntakeService):
         prepared=await self.call('SELECT prepare_allocation_adoption('+arguments+')',**params)
         if prepared['replay_id'] is not None:return await self.detail(uuid.UUID(prepared['replay_id']))
         verified=await run_in_threadpool(verify_document_integrity_and_size,prepared['content_sha256'],prepared['content_byte_size'],prepared['storage_uri'],get_store())
-        if not verified:raise HTTPException(409,'Original integrity verification failed; no costs adopted')
+        if not verified:raise HTTPException(409,'Die Prüfung der Originaldatei ist fehlgeschlagen. Es wurden keine Kosten übernommen. Bitte informieren Sie den Betreiber der Installation.')
         async with get_review_tenant_session(self.auth.organization_id) as review:
             await review.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),{'actor':str(self.auth.user_id)})
             proof=await IntakeService(review,self.auth).call('SELECT attest_allocation_integrity(:org,:original,:request,:digest,:pid,:transaction,:hash,:size)',
@@ -59,7 +59,7 @@ class AllocationAdoptionService(IntakeService):
     async def _visual_proofs(self,prepared,key):
         original,visual=prepared['original'],prepared['visual']
         verified=await run_in_threadpool(verify_document_integrity_and_size,original['content_sha256'],original['content_byte_size'],original['storage_uri'],get_store())
-        if not verified:raise HTTPException(409,'Original integrity verification failed; no financial effect')
+        if not verified:raise HTTPException(409,'Die Prüfung der Originaldatei ist fehlgeschlagen. Es wurden keine Kosten übernommen oder geändert. Bitte informieren Sie den Betreiber der Installation.')
         await run_in_threadpool(verified_bytes,get_store(),visual)
         async with get_review_tenant_session(self.auth.organization_id) as review:
             await review.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),{'actor':str(self.auth.user_id)})
@@ -115,7 +115,7 @@ class AllocationAdoptionService(IntakeService):
         prepared=await self.call('SELECT '+prepare+'('+arguments+')',**params)
         if prepared['replay_id'] is not None:return await self.correction_detail(uuid.UUID(prepared['replay_id']))
         verified=await run_in_threadpool(verify_document_integrity_and_size,prepared['content_sha256'],prepared['content_byte_size'],prepared['storage_uri'],get_store())
-        if not verified:raise HTTPException(409,'Original integrity verification failed; no costs replaced')
+        if not verified:raise HTTPException(409,'Die Prüfung der Originaldatei ist fehlgeschlagen. Es wurden keine Kosten ersetzt. Bitte informieren Sie den Betreiber der Installation.')
         async with get_review_tenant_session(self.auth.organization_id) as review:
             await review.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),{'actor':str(self.auth.user_id)})
             proof=await IntakeService(review,self.auth).call('SELECT attest_allocation_integrity(:org,:original,:request,:digest,:pid,:transaction,:hash,:size)',

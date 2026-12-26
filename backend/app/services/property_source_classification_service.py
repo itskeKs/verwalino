@@ -45,7 +45,7 @@ class PropertySourceClassificationService(AuthorizationService):
             can_preview=await self.session.scalar(text("SELECT property_source_export_access(:org,:document,'CLASSIFICATION_REVIEW')"),
                 {'org':self.auth.organization_id,'document':row.document_id})
             items.append(PendingSourceClassificationOut(id=row.document_id,document_id=row.document_id,property_id=context.property_id,
-                property_name=name or 'Unavailable property',content_sha256=context.content_sha256,source_context_digest=context.source_context_digest,
+                property_name=name or 'Objekt nicht verfügbar',content_sha256=context.content_sha256,source_context_digest=context.source_context_digest,
                 source_uploaded_by=context.source_uploaded_by,linked_import_count=context.linked_import_count,
                 can_admit=context.can_admit,can_preview=can_preview,quiescent=context.quiescent))
         return items,cursor
@@ -54,18 +54,18 @@ class PropertySourceClassificationService(AuthorizationService):
         await self._lock()
         if not await self.session.scalar(text("SELECT property_source_export_access(:org,:document,'CLASSIFICATION_REVIEW')"),
             {'org':self.auth.organization_id,'document':document_id}):
-            raise HTTPException(404,'Source classification not accessible')
+            raise HTTPException(404,'Originaldatei nicht gefunden oder nicht zugänglich.')
         document=await self.session.scalar(select(PropertyDocument).from_statement(text(
             "SELECT * FROM property_source_review_original(:org,:document,'CLASSIFICATION_REVIEW')")),
             {'org':self.auth.organization_id,'document':document_id})
-        if document is None: raise HTTPException(404,'Source classification not accessible')
+        if document is None: raise HTTPException(404,'Originaldatei nicht gefunden oder nicht zugänglich.')
         return PropertyDocumentService._read_verified_content(document)
 
     async def get(self,classification_id):
         await self._lock()
         row=await self.session.scalar(select(PropertySourceClassification).where(
             PropertySourceClassification.organization_id==self.auth.organization_id,PropertySourceClassification.id==classification_id))
-        if row is None: raise HTTPException(404,'Source classification not accessible')
+        if row is None: raise HTTPException(404,'Einstufung der Quelle nicht gefunden oder nicht zugänglich.')
         return row
 
     async def _previous(self,document_id,key):
@@ -77,9 +77,9 @@ class PropertySourceClassificationService(AuthorizationService):
 
     async def _replay(self,previous,key,digest):
         if await self._context(previous.document_id) is None:
-            raise HTTPException(404,'Source classification not accessible')
+            raise HTTPException(404,'Einstufung der Quelle nicht gefunden oder nicht zugänglich.')
         if previous.request_key!=key or previous.request_digest!=digest:
-            raise HTTPException(409,'Original already classified or Idempotency-Key used with a different request')
+            raise HTTPException(409,'Das Original wurde bereits eingestuft, oder dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Liste neu.')
         return previous
 
     async def classify(self,body,key):
@@ -92,11 +92,11 @@ class PropertySourceClassificationService(AuthorizationService):
             context=await self._context(body.document_id,lock=True)
             previous=await self._previous(body.document_id,key)
             if previous: return await self._replay(previous,key,digest)
-            if context is None: raise HTTPException(404,'Source classification not accessible')
+            if context is None: raise HTTPException(404,'Die Quelle kann derzeit nicht eingestuft werden, weil sie nicht zugänglich ist oder Quellen- und Finanzaktionen pausiert sind.')
             if (context.property_id,context.content_sha256,context.source_context_digest)!=(body.property_id,body.content_sha256,body.source_context_digest) or not context.quiescent:
-                raise HTTPException(409,'Source context changed; inspect the current original')
+                raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert, oder der Import dieser Quelle wird noch verarbeitet. Bitte laden Sie die Liste neu und prüfen Sie das aktuelle Original erneut.')
             if body.decision=='ADMITTED' and not context.can_admit:
-                raise HTTPException(404,'Source custody or topology cannot be admitted')
+                raise HTTPException(404,'Diese Quelle kann nicht freigegeben werden, weil sie archiviert ist oder ihre Herkunft oder Verknüpfung das nicht zulässt.')
             row=PropertySourceClassification(organization_id=self.auth.organization_id,domain_id=context.domain_id,grant_id=context.grant_id,
                 reviewed_by=self.auth.user_id,request_key=key,**body.model_dump())
             async with self.session.begin_nested():
@@ -107,8 +107,8 @@ class PropertySourceClassificationService(AuthorizationService):
             if code=='23505':
                 previous=await self._previous(body.document_id,key)
                 if previous: return await self._replay(previous,key,digest)
-                raise HTTPException(409,'Original already classified') from exc
-            if code=='42501': raise HTTPException(404,'Source classification not accessible') from exc
-            if code=='40001': raise HTTPException(409,'Source context changed; inspect the current original') from exc
+                raise HTTPException(409,'Das Original ist bereits eingestuft.') from exc
+            if code=='42501': raise HTTPException(404,'Die Quelle kann derzeit nicht eingestuft werden, weil sie nicht zugänglich ist oder Quellen- und Finanzaktionen pausiert sind.') from exc
+            if code=='40001': raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert, oder der Import dieser Quelle wird noch verarbeitet. Bitte laden Sie die Liste neu und prüfen Sie das aktuelle Original erneut.') from exc
             raise
         return row
