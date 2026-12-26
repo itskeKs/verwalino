@@ -825,7 +825,8 @@ AUDIT = r"""names => {
       for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e))) fail(e,'decimal',text(e));
     },
     footer() {
-      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)'))
+      // A button group inside a notice is the notice's own action (the export offered by the deletion dialog), not the footer.
+      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')))
         if (!e.querySelector('button')?.matches('.btn--primary')) fail(e,'first button',e.querySelector('button')?.className);
     }
   };
@@ -1217,13 +1218,6 @@ OTHER_CONTROLS = {
     "/zweiter-faktor": ["Zweiten Faktor einrichten"],
 }
 
-# The tabs of the permission pages are links to sibling pages, no action.
-for _route in (
-    "/berechtigungen", "/berechtigungen/teamrechte", "/berechtigungen/teamrechte/:scopeId", "/berechtigungen/bestand",
-    "/berechtigungen/pruefungen", "/berechtigungen/pruefungen/quellen", "/berechtigungen/pruefungen/mahnungen",
-    "/berechtigungen/pruefungen/mandate", "/berechtigungen/pruefungen/quellen/:reviewId",
-):
-    OTHER_CONTROLS[_route] = [*OTHER_CONTROLS.get(_route, []), "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen"]
 
 
 DISCLOSURES = {
@@ -1274,6 +1268,8 @@ async def opened_checks(page, pattern, checks):
             actions.append((name, names[:position].count(name)))
         elif name in OTHER_CONTROLS.get(pattern, []) or name in {
             "Abmelden", "Navigation umschalten",
+            # The tabs of the permission area (which the legacy routes redirect to) are links to sibling pages, no action.
+            "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen",
         }:
             continue
         elif pattern == "/bankkonten/:id/umsaetze" and name.startswith("Umsatz prüfen: "):

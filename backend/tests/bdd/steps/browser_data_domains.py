@@ -10,6 +10,7 @@ from tests.bdd.steps.browser_common import (
     expect_reply_replay,
     field,
     lose_first_committed_reply,
+    value_cell,
 )
 from tests.bdd.steps.browser_setup import create
 
@@ -77,7 +78,7 @@ def prepare_grant(browser_world, seed_data):
 @then("the grant shows as prepared without expiry")
 def grant_prepared(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_role("cell", name="Vorbereitet ohne Ablauf", exact=True)).to_be_visible()
+        await expect(value_cell(browser_world.page, "Vorbereitet ohne Ablauf")).to_be_visible()
     browser_world.run(run())
 
 
@@ -91,7 +92,9 @@ def revoke_grant(browser_world):
 @then("the revocation stays visible in the grant history")
 def grant_revoked(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_role("cell", name="Widerrufen", exact=True)).to_be_visible()
+        # The action cell of an active grant is named like the status of a revoked one: wait for the button to leave first.
+        await expect(button(browser_world.page, "Widerrufen")).to_have_count(0)
+        await expect(value_cell(browser_world.page, "Widerrufen")).to_be_visible()
     browser_world.run(run())
 
     world = browser_world.world
