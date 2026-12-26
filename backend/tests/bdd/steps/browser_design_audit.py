@@ -12,7 +12,7 @@ from tests.bdd.steps.browser_common import browser_step
 
 CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 
-DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
+DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/designExceptions.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
 # The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
@@ -553,7 +553,8 @@ AUDIT = r"""names => {
       const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
       const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
-      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
+      // `.theme-option`: the two design previews of the settings page keep their own drawing until step R retires them.
+      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date,.theme-option';
       // The children as the layout sees them: a `display: contents` child is replaced by its own children.
       const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
       // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
@@ -960,6 +961,14 @@ P6_ROUTES = (
     "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
 )
 
+# The public sign-in pages of group P6: the entry gates are mocked by `route_checks`; a token page opens with a made-up token that the page
+# moves into its tab's storage, so the form of the page (not the "link invalid" answer of the server) is audited.
+P6_PUBLIC = (
+    "/login", "/signup", "/signup/confirm", "/setup", "/zweiter-faktor",
+    "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung",
+)
+P6_QUERY = {"/passwort-zuruecksetzen": "?token=design-walk-token", "/einladung": "?token=design-walk-token"}
+
 # Each parameter is resolved from its own scenario, including the three distinct run IDs.
 FAMILIES = {
     "work": {
@@ -1128,7 +1137,7 @@ OTHER_CONTROLS = {
     "/berechtigungen/pruefungen/quellen": ["Liste neu laden"],
     "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
     "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
-    "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/einstellungen": ["Zweiten Faktor einrichten", "Modelle laden"],
     "/fristen": ["Erneut laden"],
     "/freigaben-vorbereiten": [
         "Zugriffsmodus erneut laden",
@@ -1207,6 +1216,14 @@ OTHER_CONTROLS = {
     "/zuordnungen/:versionId": ["Zuordnung neu laden"],
     "/zweiter-faktor": ["Zweiten Faktor einrichten"],
 }
+
+# The tabs of the permission pages are links to sibling pages, no action.
+for _route in (
+    "/berechtigungen", "/berechtigungen/teamrechte", "/berechtigungen/teamrechte/:scopeId", "/berechtigungen/bestand",
+    "/berechtigungen/pruefungen", "/berechtigungen/pruefungen/quellen", "/berechtigungen/pruefungen/mahnungen",
+    "/berechtigungen/pruefungen/mandate", "/berechtigungen/pruefungen/quellen/:reviewId",
+):
+    OTHER_CONTROLS[_route] = [*OTHER_CONTROLS.get(_route, []), "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen"]
 
 
 DISCLOSURES = {
@@ -1339,6 +1356,7 @@ async def route_checks(browser_world, family, names):
         paths = dict(FAMILIES[family])
     if family == "p6":
         paths.update(dict.fromkeys(P6_ROUTES))
+        paths.update(dict.fromkeys(P6_PUBLIC))
     if family == "p5":
         paths.update(dict.fromkeys((
             "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
@@ -1387,6 +1405,8 @@ async def route_checks(browser_world, family, names):
             path = re.sub(r":\w+", str(identifier), path)
         elif pattern in EXEMPT:
             path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
+        if family == "p6":
+            path += P6_QUERY.get(pattern, "")
         if pattern in gates:
             endpoint, body = gates[pattern]
             await page.route(f"**/api/{endpoint}", lambda route: route.fulfill(
@@ -1397,7 +1417,9 @@ async def route_checks(browser_world, family, names):
             await page.wait_for_load_state("networkidle")
             await page.locator(".app-topbar, main h1").first.wait_for()
             public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
-            checks = names if public or "frame" in names.split() else names + " frame"
+            checks = names if "frame" in names.split() else names + " frame"
+            if public:
+                checks = " ".join(check for check in checks.split() if check != "frame")
             if pattern in EXEMPT:
                 message = await page.locator(".app-main").inner_text()
                 if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):

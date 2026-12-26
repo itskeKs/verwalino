@@ -4,9 +4,19 @@ import { expect, it } from "vitest";
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"],
   { eager: true, import: "default", query: "?raw" });
 type Counts = Record<string, number>;
-// A site may carry a `reason` that says what remains to be done where the counts alone mislead.
-const groups = import.meta.glob<{ sites: Record<string, Counts & { reason?: string }>; tableRules?: Record<string, string[]> }>("./design-debt/p[1-6].json",
-  { eager: true, import: "default" });
+
+// The two shared controls that draw a table of their own are the only table-styling rules outside `components/ui/table.css`:
+// the calendar's day grid is a `table`, and the select inside a table cell keeps the width of its cell. Neither is a screen's table.
+const sharedControlTableRules: Record<string, string[]> = {
+  "components/ui/date-field.css": [
+    ".ui-date-calendar table",
+    ".ui-date-calendar table th",
+    ".ui-date-calendar table tbody tr:hover",
+    ".ui-date-calendar table td",
+    ".ui-date-calendar table td",
+  ],
+  "components/ui/select.css": ["td > .ui-select"],
+};
 
 const lines = {
   fonts: /fontFamily|var\(--mono\)|font-mono/,
@@ -35,23 +45,16 @@ function counts(file: string, source: string) {
   return Object.fromEntries(Object.entries(values).filter(([, count]) => count !== 0));
 }
 
-it("matches every outstanding occurrence to exactly one screen group", () => {
-  const expected: Record<string, Counts> = {};
-  expect(Object.keys(groups).length).toBeLessThanOrEqual(4);
-  for (const group of Object.values(groups)) {
-    for (const [file, { reason, ...debt }] of Object.entries(group.sites ?? {})) {
-      expect(expected[file], file).toBeUndefined();
-      if (reason !== undefined) expect(reason, file).toMatch(/\S/);
-      expected[file] = debt;
-    }
-  }
+// No screen group has anything left to convert: every file holds zero sites. A new raw table, native confirmation, hand-made dialog,
+// month field, inline font or colour, legacy alias or palette colour fails here, with the file that holds it.
+it("finds no outstanding occurrence in any file", () => {
   const actual: Record<string, Counts> = {};
   for (const [path, source] of Object.entries(sources)) {
     const file = path.slice(3);
     const debt = counts(file, source);
     if (Object.keys(debt).length) actual[file] = debt;
   }
-  expect(actual).toEqual(expected);
+  expect(actual).toEqual({});
 });
 
 it.each(["bg-black/40", "hover:text-white/80", "border-red-500"])("rejects %s", value => {
@@ -70,20 +73,12 @@ it("tracks month pickers even when they already show names", () => {
   expect(counts("components/SepaExport.tsx", "<Select value={month} />")).toEqual({ months: 1 });
 });
 
-it("retires the legacy table layouts with their groups", () => {
+it("keeps every table-styling rule in the table kit", () => {
   const styles = import.meta.glob<string>(["../**/*.css", "!../components/ui/table.css", "!../components/ui/table-xl.css"],
     { eager: true, import: "default", query: "?raw" });
   const expected: Counts = {};
-  for (const group of Object.values(groups)) {
-    const local: Counts = {};
-    for (const [file, selectors] of Object.entries(group.tableRules ?? {})) {
-      for (const selector of selectors) {
-        const key = file + " " + selector;
-        local[key] = (local[key] ?? 0) + 1;
-        // A shared selector survives until its last screen group has migrated.
-        expected[key] = Math.max(expected[key] ?? 0, local[key]);
-      }
-    }
+  for (const [file, selectors] of Object.entries(sharedControlTableRules)) {
+    for (const selector of selectors) expected[file + " " + selector] = (expected[file + " " + selector] ?? 0) + 1;
   }
   const found: Counts = {};
   for (const [path, css] of Object.entries(styles)) {
