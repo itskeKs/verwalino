@@ -258,8 +258,9 @@ property form always sends an `Idempotency-Key`, and the server keeps a receipt
 of it (organization, acting user, key, request digest, property); the CSV import
 keeps one batch per applied import (its result names every property, unit and
 person it created) and one receipt per property it created. A property, unit or
-person that a receipt or a batch names is refused for deletion with 409 "An
-immutable creation or import receipt retains this record.", in the source and,
+person that a receipt or a batch names is refused for deletion with 409 "Ein
+unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält
+diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.", in the source and,
 since the receipts are restored, in the restored organization too. The actor of a
 restored receipt or batch is the account the import maps the archived actor to:
 the importing administrator's own account when the archived actor carried that

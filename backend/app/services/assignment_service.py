@@ -25,5 +25,5 @@ class AssignmentService(IntakeService):
             expected=expected,request=key,reason=body.reason)
         row=(await self.db.execute(text(f'SELECT {FIELDS} FROM {SOURCE} WHERE p.organization_id=:org AND p.id=:id'),
             {'org':self.auth.organization_id,'id':created})).mappings().first()
-        if row is None:raise HTTPException(404,'Assignment context inaccessible')
+        if row is None:raise HTTPException(404,'Zuordnungsvorschlag nicht gefunden oder nicht zugänglich.')
         return dict(row)
