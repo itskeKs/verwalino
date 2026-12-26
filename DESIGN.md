@@ -1224,7 +1224,7 @@ A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
 control. In payment reconciliation, Hausgeld booking and the dunning batch the label
 (`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
 and starts its box at the 12 px inset of the header and cell text.
-In a stacked row the label lies under the cell's heading „Auswahl“ and keeps the width of the cell, so heading and box never overlap; the `touching` check of the browser audit fails an element inside a cell that reaches into its heading.
+In a stacked row the label lies under the cell's heading „Auswahl“, where the cell has one (the cells of the dunning batch and of Hausgeld booking carry `data-label=""` and show none), and keeps the width of the cell, so heading and box never overlap; the `touching` check of the browser audit fails an element inside a cell that reaches into its heading.
 The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
@@ -2253,7 +2253,8 @@ design scenario seeds one mail attempt for it. A stacked cell that holds a choic
 of „Hausgeld buchen“) is at least 44 px tall, as tall as its label, and shows no caption: its
 cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
 its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
-reserve ledger takes the labels of its cells from the table header.
+reserve ledger takes the labels of its cells from the table header, and the date of an entry stays on one line (`whitespace-nowrap`), however narrow the
+column becomes beside a unit number of 50 characters.
 The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
 Cent gerundet“), never as the code `HALF_UP`.
 
