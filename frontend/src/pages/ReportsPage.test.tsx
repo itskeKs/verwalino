@@ -51,6 +51,14 @@ async function choose() {
 async function load() { const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" }); return user; }
 
 describe("Objekt-Jahresübersicht", () => {
+  it("lets the name of a property break in the heading of the overview", async () => {
+    const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+    vi.spyOn(endpoints, "getPropertyYearReport").mockResolvedValue({ ...report, property_name: name });
+    render(<ReportsPage />);
+    await load();
+    const heading = await screen.findByRole("heading", { level: 2, name: `${name} · 2026` });
+    expect(heading.querySelectorAll("wbr").length).toBe(name.length - 1);
+  });
   it("keeps the property label and field in a caption stack", async () => {
     render(<ReportsPage />);
     await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });

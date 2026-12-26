@@ -992,8 +992,11 @@ Free text on the work pages (overview, statements, reports, deadlines, tasks, me
 (`ui/BreakableText.tsx`, the rule of „Recurring composites“ below) wherever it is shown: the property, lease, tenant and unit of a statement,
 the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the statements of a correction group,
 the Anlage V label and note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a
-letter and the saved template, the title and subject of a message, the title, note and context of a task, and the property, title, unit,
-assignee, note and deadline of a row and the dossier of the work overview. None of these cells, rows or cards has a wrap rule or a width
+letter and the saved template, the title and subject of a message, the title, note and context of a task (the property in the sentence of a
+fixed context included), the property in the heading of a year overview and above the key figures, and the property, title, unit,
+assignee, note and deadline of a row and the dossier of the work overview. A heading hyphenates (`hyphens: auto`) only where the browser
+has a dictionary (Chromium on Linux has none, one on macOS has), so a name in a heading never relies on it; the P4 walk switches
+hyphenation off to see what a browser without one sees. None of these cells, rows or cards has a wrap rule or a width
 cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column (the
 title and the assignee column of the overview rows never get less than their longest word, the property gives way first; the
 header and every row of the list are subgrids of one grid (`.today-list`, from 900 px), so a column starts at the same x under its

@@ -31,6 +31,13 @@ it("requires explicit property and renders exact period-based amounts and invent
   expect(screen.getByText(/Einheiten: 3.*Belegt: 2.*Leer: 1/)).toBeVisible(); expect(screen.getByText(/Belegungsstichtag: 31\.10\.2026/)).toBeVisible();
   expect(screen.getByText(result.footnote)).toBeVisible();
 });
+it("lets the name of the property break in the line above the figures", async () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  vi.mocked(getDashboardKpis).mockResolvedValue({ ...result, property_name: name });
+  show(); select(); load();
+  const line = await screen.findByText(`${name} · Mietzeitraum 01.10.2026 – 31.10.2026`);
+  expect(line.querySelectorAll("wbr").length).toBe(name.length - 1);
+});
 it.each([null, true])("does not request without known policy / required scope (%s)", async policy => {
   show(policy); select(); load(); expect(getDashboardKpis).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Mietkennzahlen laden" })).toBeDisabled();

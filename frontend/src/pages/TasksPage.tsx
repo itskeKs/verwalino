@@ -156,7 +156,7 @@ function TasksContent() {
 
   return <div className="grid gap-6 [&>*]:!my-0">
     <div className={headerRow}><h1 ref={heading} tabIndex={-1}>Aufgaben</h1>{canWrite && <button className="btn btn--primary" disabled={pending || !contextValid} onClick={() => openEditor()}>Aufgabe anlegen</button>}</div>
-    {hasContext && contextValid && <p>Fester Kontext: {contextText}. Bitte vor dem Speichern prüfen.</p>}
+    {hasContext && contextValid && <p><BreakableText>{`Fester Kontext: ${contextText}. Bitte vor dem Speichern prüfen.`}</BreakableText></p>}
     {choices && !contextValid && <Notice tone="error">Kontext nicht verfügbar oder nicht zusammengehörig. Bitte den Aufgabenlink erneut aus Objekt oder Einheit öffnen.</Notice>}
     {choiceError && <Notice tone="error">Auswahl konnte nicht geladen werden: {choiceError} <button className="btn" disabled={pending} onClick={() => setChoiceRevision(n => n + 1)}>Auswahl erneut laden</button></Notice>}
     <fieldset disabled={pending} className="select-caption-grid form-grid">

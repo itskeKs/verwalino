@@ -236,7 +236,7 @@ export function ReportsPage() {
     </form>
     <ListState flush loading={querying} error={error} empty={null} />
     {report && <section className="grid gap-4 [&>*]:!my-0" aria-label="Jahresübersicht">
-      <h2>{report.property_name} · {report.year}</h2>
+      <h2><BreakableText>{report.property_name}</BreakableText> · {report.year}</h2>
       <p>Zeitraum: {formatDate(report.period_start)} – {formatDate(report.period_end)}</p>
       <p>Einnahmen nach Wertstellungsdatum.</p>
       <p>Ausgaben nach Rechnungsdatum, bestätigte Bruttokosten.</p>

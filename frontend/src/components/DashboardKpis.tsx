@@ -7,6 +7,7 @@ import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { getDashboardKpis, type DashboardKpiResult } from "../api/dashboardKpis";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { BreakableText } from "./ui/BreakableText";
 
 interface Props {
   properties: { id: string; name: string }[] | null;
@@ -107,7 +108,7 @@ function KpiSelection({ properties, requiresScope }: Props) {
       {loading && <p role="status">Mietkennzahlen werden geladen…</p>}
       {error && <Notice tone="error">Mietkennzahlen nicht verfügbar: {error}</Notice>}
       {ready && result && <>
-        <p>{result.property_name} · Mietzeitraum {formatDate(result.period_start)} – {formatDate(result.period_end)}</p>
+        <p><BreakableText>{result.property_name}</BreakableText> · Mietzeitraum {formatDate(result.period_start)} – {formatDate(result.period_end)}</p>
         <div className="grid gap-4 sm:grid-cols-3">
           {[["Soll-Miete", result.expected_rent], ["Ist-Miete", result.received_rent], ["Mietrückstände", result.arrears]].map(([label, amount]) =>
             <div role="group" aria-label={label} key={label} className="grid gap-2 border border-border p-4 [&>*]:!my-0"><h3>{label}</h3><p className="text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(centsFromDecimal(amount))}</p></div>)}

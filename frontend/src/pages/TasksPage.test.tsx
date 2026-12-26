@@ -111,6 +111,14 @@ it("does not post on a context create link and refuses an unobserved parent", as
   expect(screen.queryByRole("button", { name: "Speichern" })).toBeNull();
 });
 
+it("lets the name of the property of a fixed context break in the sentence above the list", async () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name }] as never);
+  show("CLERK", "/aufgaben?property_id=p");
+  const sentence = await screen.findByText(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
+  expect(sentence.querySelectorAll("wbr").length).toBeGreaterThan(name.length - 2);
+});
+
 it("opens observed property/unit context with human names and no POST until explicit save", async () => {
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name: "Gartenhaus" }] as never);
   vi.mocked(endpoints.listUnits).mockResolvedValue([{ id: "u", property_id: "p", number: "42", location: "Dachgeschoss" }] as never);
