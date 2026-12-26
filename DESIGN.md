@@ -90,7 +90,7 @@ form-grid spacing and responsive behaviour apply.
 semantic tokens so portals share the page palette. No page reads the old `--color-primary`,
 `--text-muted` or `--mono` names any more, and `lib/designFoundation.test.ts` keeps the alias stylesheet
 out until code needs it again. The CSS guard checks every source stylesheet and rejects stale
-exceptions in `lib/design-debt/`.
+exceptions in `lib/designExceptions.json`.
 
 | Tokens | Rendered value | Use |
 |---|---|---|
@@ -150,9 +150,8 @@ bank review or select caption groups. The group owns alignment and spacing. Belo
 direct action buttons in `.actions`, `.form-actions` and `.property-actions`
 stack at full width. Inside a scrolling table, keep the stack
 within the visible column after page gutters, card borders and padding, and cell padding.
-At phone widths, `.pinned-actions` keeps the last column visible as the data
-scrolls horizontally. In `.action-table` each record stacks with its column labels
-and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
+At phone widths every table stacks each record with its column labels and actions (`ui/table.css`).
+The top bar keeps its own 44 px icon targets with 8 px between them.
 „Heute“ separates the full-row action from the record values so long task titles
 can wrap. Adjacent row targets leave 8 px between them.
 Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
@@ -456,6 +455,16 @@ Loading uses the same canvas, edge and wordmark with „Lade…“ in a status r
 Refused submissions retain the field values and focus the feedback message where
 the page uses `PublicAuthMessage`.
 
+Every public page (login, second factor, sign-up, setup, password recovery, invitation) is one `PublicAuthLayout`
+(#1519). From 900 px the context column (420 px at most) and the card (516 px at most) sit at the two ends of one row,
+24 px apart at least; below 900 px they stack with 16 px between them. Inside the card the header, the content and the form
+are one grid with 16 px between the parts and 8 px between the heading and its description; a field is a
+`public-auth-field` (caption, control, 6 px apart), and a hint under a field is a line of its own 8 px below it, outside
+the caption group. A refusal or a receipt is a `Notice` (`PublicAuthMessage`: `tone="error"` is `role="alert"`, a success
+is `role="status"`), which takes the focus when it appears; a page that reports a state of its own (the ended session on
+the login) uses a `Notice` too. The footer links sit in a row 16 px under the form; the footer button of the second factor
+fills the row at 360 px. No public page draws its own message box, margin or hint.
+
 ### Hosted registration
 
 `/signup` and `/signup/confirm` are standalone pages, gated by confirmed hosted
@@ -521,8 +530,8 @@ text must wrap without horizontal scrolling at 360 px.
 ### Password recovery
 
 Login shows “Passwort vergessen?” only when public metadata confirms mail is
-available, in either mode. `/passwort-vergessen` uses the same centred `max-w-lg`
-kit card and `h-11` labelled inputs as signup, with “E-Mail” and a honeypot hidden
+available, in either mode. `/passwort-vergessen` uses the same public-auth card and
+labelled kit inputs as signup (`PasswordRecoveryCard` is a thin wrapper of `PublicAuthLayout`), with “E-Mail” and a honeypot hidden
 from layout, keyboard and assistive technology. “Link anfordern” submits once;
 busy state disables the fieldset and says “Anfrage läuft …”. The form becomes a
 conditional `role="status"` receipt that does not claim an account exists or mail
@@ -1908,9 +1917,42 @@ keep their own confirmation/retry rules.
 The legacy-source page and declaration publication dialog read the same live admin
 status and shared state descriptions as the overview, with loading and unavailable states.
 Clerks see no admin review link; the combined reviews list omits its self-link.
-Section navigation wraps at 360 px; tables scroll inside their cards, identifiers wrap.
+Section navigation wraps at 360 px; every table stacks its rows and identifiers wrap.
 Old source-review, preparation, quarantine and scope-detail routes redirect with their detail
 references preserved. See [the operations guide](docs/operations/accounting-scope-setup.md).
+
+### Settings, access and sign-in (#1519)
+
+Group P6 is the last group of #1401: „Einstellungen“, „Benutzer“, the permission pages, the data-domain pages, the source and
+quarantine lists, the scope controls and the public sign-in pages. Every table is a `DataTable`; the lists with many columns
+(users, invitations, scopes, grants, source and quarantine lists) are `wide="xl"` and stack below 1280 px. A cell without a
+heading (the row's actions) carries `data-label=""`, so a stacked row shows no empty caption. Names, e-mail addresses,
+scope names, references and file names go through `BreakableText`; the walk uses a 70-character word in each of them.
+A key/value group (the overview counts of the permission area, the runtime budget, the preparation status) is a `DataTable`
+without a header row (`staticRows`, a row header and its value), not a definition list, so the label column is 180 px on
+every page.
+
+The page owns 24 px between its sections (`grid gap-6 [&>*]:!my-0`); a card owns 16 px between its parts (`card grid gap-4`),
+a fieldset 16 px between its fields. Caption and field are 6 px apart, a checkbox and its caption or the capability boxes of
+a grant (`.scope-capabilities`) are 8 px apart, and a hint under a field is its own line 8 px below it. „Exportarchiv“ and
+its file field are one caption group. „Daten importieren“ says why it is disabled instead of staying silent. The model
+choices of „KI für Ihre Organisation“ show their full text in the list.
+
+The refusal of a page that only the owner and the administrators may use is one warning notice
+(`components/AdminOnlyNotice.tsx`, „Zugriff nur für Inhaber/Admin.“) on the users page, the permission pages, the data-domain
+pages and the quarantine lists. A failed list or lookup is an error notice with „Erneut laden“ (`ListState`); a saved
+setting is a sticky notice with „Schließen“. The failed „Design speichern“ keeps its notice inside `.theme-save-row`. The footer of the deletion dialog puts the primary „Abbrechen“ before the destructive „Löschung bestätigen“, like every destructive decision, and the dialog keeps the 8 px inset of the others on a phone.
+The tabs of the permission area (**Übersicht**, **Teamrechte**, **Bestand prüfen**, **Offene Prüfungen**) are links with the
+button look, 44 px high, and wrap at 360 px. The scope lists and headings, and the visual-disclosure list and its page, show the
+management word („WEG“, „Mietobjekt“, „SEV“) of `managementLabel`, never the raw scope code.
+
+The „Klar“ and „Warm“ choices of the personal design stay as they are: their retirement is a later step (R). Only their
+spacing follows the scale, and the decorative previews are exempt from the `rhythm` check (`.theme-option`).
+
+Guards: `features/design/p6.feature` walks every route of the group at 1280, 1024 and 360 px with the long values above and the
+whole check set; the public routes (`/login`, `/signup`, `/signup/confirm`, `/setup`, `/zweiter-faktor`,
+`/passwort-vergessen`, `/passwort-zuruecksetzen`, `/einladung`) run without the `frame` check, since they have no app shell.
+`lib/designDebt.test.ts` holds every screen group at zero.
 
 ### Manual problem reports
 
@@ -1945,9 +1987,9 @@ wrap when a single word exceeds the available width.
 | From 1024 px | Two-column work layouts where the journey uses them |
 
 Phone rules use `max-width: 899.98px`. The remaining narrower exceptions have
-specific owners and reasons in `frontend/src/lib/design-debt/`.
+specific owners and reasons in `frontend/src/lib/designExceptions.json`.
 
-Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-table` (`index.css`). Long
+Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or stack (`DataTable wide`). Long
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
 settlement details. Property details keep the units table in an `overflow-x-auto`
 container, wrap the unit actions, and allow upload fields to shrink; the upload action
@@ -2553,12 +2595,12 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | `.btn`, `.btn--primary`, `.btn--danger`, `.btn--ghost`, `.btn--small` | Outline by default, forest, destructive, borderless, 12 px horizontal padding instead of 16 px, wrapping. Classless buttons use the outline appearance. |
 | `.actions`, `.amount` | Required for adjacent actions without a component group, with 8 px gaps and wrapping. Amounts use tabular unbroken figures. |
 | `.badge` | Square 14 px tag, weight 600, padding 2 × 8 px. Default ink on muted, primary and info forest on accent, success, warning and destructive on tints, or outline. |
-| `.data-table`, `.info-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
+| `.data-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
 | `.form-grid`, `.form-full-width`, `.form-actions` | form layout |
 | `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading. `.empty-hint` has 8 px of padding above and below; inside a container that owns the gap to its neighbours (`grid gap-4`) the hint adds none of it (`empty-hint--flush`, `ListState flush`), so it sits 16 px, not 24 px, from its neighbour. The hint of an empty list sits in the same `card` shell as the list would, so the empty and the filled section have the same frame and the same 24 px between sections (the empty „Eigentumshistorie“, „Mietverträge“ and „Einheiten“ of a detail page; inside a card with other content the hint is 16 px from its neighbours). The master data pages (#1514) set it; other groups switch with their pages. |
 | `.link`, `.link-button` | text link; button that looks like a link |
 | `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
-| `.paged-list`, `.paged-list .paged-table` | List page and legacy scrolling wrapper. A direct `.table-wrap` child disables scrolling. |
+| `.paged-list` | List page: search, table and page controls in one card. |
 
 Legacy modifiers use two hyphens (`btn--primary`, `badge--warning`); `btn-primary` is a typo. A class in a
 `className` literal must be defined in `index.css`, `PublicAuthLayout.css` or by Tailwind: a class nobody
@@ -2642,14 +2684,17 @@ imports and on a design token nothing reads.
   Master data, deposits and the CSV preview use the same stacked layout. A row header
   names the value in each key-value row, including privacy and mandate details.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
-  of a unit and the rent history of a lease use `DataTable`. Legacy `.info-table` rows stack their two cells.
+  of a unit and the rent history of a lease use `DataTable`.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
   Tenant statements use row headers for overview, preview and totals. The statement
   list, cost lines, heating periods, correction comparison, Hausgeld, deadlines and
   letter history use the same stacked tables. The calculation engine version stays
   off the page. Paged property, person and scope choices retain the server order
   by lowercased name and cursor key without German collation.
-  Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
+  No screen group has legacy sites left: `lib/designDebt.test.ts` expects no raw `<table>`, native browser dialog,
+  hand-made dialog, month field, inline font, colour, alias or palette colour in any file, and no table-styling rule
+  outside `ui/table.css` and `ui/table-xl.css` (the calendar's day grid and the select inside a cell are the two named
+  exceptions). The remaining stylesheet exceptions are listed once in `lib/designExceptions.json`.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
   (German separators, original precision).
@@ -2713,8 +2758,8 @@ imports and on a design token nothing reads.
   „Jetzt erstellen“ first.
   Other mechanisms include inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
-  and focus restoration), and legacy browser confirmations recorded by group (the design-debt
-  ratchet counts `window.confirm`, `window.alert` and `window.prompt` per file, so a new one fails it).
+  and focus restoration), and no browser confirmation any more (`lib/designDebt.test.ts` counts `window.confirm`, `window.alert` and
+  `window.prompt` and expects none, so a new one fails it).
   For a single decision, await `useConfirm()` from the shell provider. Name the consequence
   and action („E-Mail versenden“). Keep the description in the dialog heading. For destructive
   decisions put primary „Abbrechen“ before the danger button. Otherwise put the primary
