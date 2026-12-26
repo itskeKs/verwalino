@@ -41,13 +41,13 @@ _CONFLICT_MESSAGES = {
                     "Bitte klären Sie diese zuerst.",
     "PENDING_REVIEW": "Mindestens ein Vorschlag ist noch offen oder hat Klärungsbedarf. "
                       "Bitte akzeptieren oder korrigieren Sie jeden Vorschlag, oder lehnen Sie ihn ab.",
-    "RULE_NEEDS_CLARIFICATION": "Mindestens eine Regel ist als klärungsbedürftig markiert und kann nicht übernommen werden.",
+    "RULE_NEEDS_CLARIFICATION": "Mindestens eine Regel ist klärungsbedürftig oder nicht mehr gültig und kann nicht übernommen werden.",
     "EVIDENCE_REQUIRED": "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle.",
     "INDIVIDUAL_REVIEW_REQUIRED": "Mindestens ein Vorschlag muss einzeln geprüft werden.",
     "DOCUMENT_ARCHIVED": "Mindestens ein Dokument dieses Imports ist archiviert. "
                          "Der Import kann deshalb nicht übernommen werden.",
-    "TARGET_CHANGED": "Die Angaben des Objekts stimmen nicht mehr mit dem Stand überein, auf dem ein Vorschlag beruht. "
-                      "Der Import kann so nicht übernommen werden.",
+    "TARGET_CHANGED": "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
+                      "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.",
     "DUPLICATE_UNIT_NUMBER": "Eine Einheitsnummer kommt mehrfach vor oder ist im Objekt bereits vergeben. "
                              "Bitte prüfen Sie die Nummern der vorgeschlagenen Einheiten.",
     "INVALID_MEA": "Mindestens ein Miteigentumsanteil fehlt oder ist ungültig. "

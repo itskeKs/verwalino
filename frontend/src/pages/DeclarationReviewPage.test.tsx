@@ -554,7 +554,7 @@ describe("Teilungserklärung review", () => {
 
   it("shows the server's German sentence when the approval is refused", async () => {
     mockReviewData([candidate({ review_status: "ACCEPTED" })]);
-    const message = "Die Angaben des Objekts stimmen nicht mehr mit dem Stand überein, auf dem ein Vorschlag beruht. Der Import kann so nicht übernommen werden.";
+    const message = "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.";
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(
       JSON.stringify({ detail: { code: "TARGET_CHANGED", message } }), { status: 409, headers: { "Content-Type": "application/json" } }))));
     renderReview();
