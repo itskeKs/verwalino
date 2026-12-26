@@ -184,7 +184,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <tbody>{ledger.entries.map((entry, index) => {
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
-            <td className="whitespace-nowrap">{formatDate(entry.date)}</td>
+            <td><span className="whitespace-nowrap">{formatDate(entry.date)}</span></td>
             <td>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}

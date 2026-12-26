@@ -2253,7 +2253,7 @@ design scenario seeds one mail attempt for it. A stacked cell that holds a choic
 of „Hausgeld buchen“) is at least 44 px tall, as tall as its label, and shows no caption: its
 cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
 its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
-reserve ledger takes the labels of its cells from the table header, and the date of an entry stays on one line (`whitespace-nowrap`), however narrow the
+reserve ledger takes the labels of its cells from the table header, and the date of an entry stays on one line (a `whitespace-nowrap` span in its cell), however narrow the
 column becomes beside a unit number of 50 characters.
 The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
 Cent gerundet“), never as the code `HALF_UP`.
