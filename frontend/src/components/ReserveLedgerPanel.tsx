@@ -1,7 +1,11 @@
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
+import { keyTerm, keyValue } from "../lib/utils";
+import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
 import { reserveCostOptions, reserveResolutionOptions } from '../lib/reserveEvidence';
-import { useEffect, useId, useState, type FocusEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FocusEvent } from 'react';
 import { addReserveOverride, deleteReserveContribution, reduceReserveContribution, getReserveLedger, listCostEntries, listPayments, listRegisterEntries } from '../api/endpoints';
 import type { CostEntry, Payment, RegisterEntry, ReserveComponent, ReserveLedger, ReserveOverride } from '../api/types';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
@@ -11,6 +15,14 @@ import { amountInputValue, amountReader, parseGermanAmount } from '../lib/german
 // Leave space for the outline when a focused field is partly outside the scrolling fieldset.
 function revealFocusedField(event: FocusEvent<HTMLFieldSetElement>) {
   event.target.scrollIntoView?.({ block: 'nearest' });
+}
+
+// The refusal of a dialog stands at the end of its scrolling form: it scrolls itself into view when it appears and when the same
+// refusal comes again (`attempt` counts the submissions), so „Speichern“ never seems to do nothing.
+function DialogError({ message, attempt }: { message: string; attempt: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest' }); }, [message, attempt]);
+  return <div ref={box}><Notice tone="error">{message}</Notice></div>;
 }
 
 const reasonPrivacyHint = 'Bitte keine personenbezogenen Daten eintragen.';
@@ -44,6 +56,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [reduction, setReduction] = useState<ReserveLedger['entries'][number] | null>(null);
   const [reducedTo, setReducedTo] = useState('');
   const [reductionReason, setReductionReason] = useState('');
@@ -83,7 +96,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }, [open, component, propertyId]);
 
   async function save(event: React.FormEvent) {
-    event.preventDefault(); setFormError('');
+    event.preventDefault(); setFormError(''); setAttempt(count => count + 1);
     const amounts = amountReader();
     const normalized = component === 'FUNDING' ? '0.00' : amounts.required(component === 'OPENING' ? 'Korrigierter Anfangsbestand (gesamt)' : 'Betrag', amount);
     if (amounts.refusal) { setFormError(amounts.refusal.message); return; }
@@ -114,7 +127,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }
 
   async function reduce(remove: boolean) {
-    setReductionError('');
+    setReductionError(''); setAttempt(count => count + 1);
     if (!reductionReason.trim()) {
       setReductionError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
     }
@@ -132,7 +145,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }
 
   async function takeBackCorrection() {
-    setTakeBackError('');
+    setTakeBackError(''); setAttempt(count => count + 1);
     if (!takeBackReason.trim()) {
       setTakeBackError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
     }
@@ -147,16 +160,16 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
 
   const takenBack = new Set(ledger?.entries.filter(entry => entry.reverses_entry_id && entry.component !== 'CONTRIBUTION').map(entry => entry.reverses_entry_id));
 
-  return <section className="card" style={{ marginBottom: '1rem' }} aria-label="Rücklagenbuch">
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Rücklagenbuch">
     <h2>Erhaltungsrücklage · Rücklagenbuch</h2>
     <p>Ist-Bewegungen nach Wertstellung. Geplante Zuführungen erhöhen den verfügbaren Bestand erst mit der Zahlung.</p>
-    {error && <p role="alert">{error} <button className="btn" onClick={() => setVersion(v => v + 1)}>Erneut laden</button></p>}
-    {!ledger && !error && <p>Rücklagenbuch wird geladen…</p>}
+    <ListState loading={!ledger && !error} error={error} retry={() => setVersion(v => v + 1)}
+      empty={ledger?.entries.length === 0 ? "Keine Einzelbewegungen in diesem Rücklagenstand." : null} />
     {ledger && <>
       {status === 'finalized' && <p>Finalisierter Rücklagenstand · unveränderbarer Snapshot{ledger.booking_basis === 'LEGACY_SNAPSHOT' ? ' (historische manuelle Erfassung)' : ''}.</p>}
-      {ledger.overdrawn && <p role="alert" className="error-text">Die Rücklage ist überzogen. Bitte prüfen Sie die Finanzierung und die Belege.</p>}
-      {ledger.entries.some(entry => entry.kind === 'UNASSIGNED') && <p role="alert">Zahlungen ohne Planbezug sind noch nicht der Rücklage zugeordnet. Bitte ergänzen Sie einen finalisierten Wirtschaftsplan oder erfassen Sie eine begründete Zuordnung vor der Berechnung.</p>}
-      {!!ledger.unlinked_payment_ids?.some(id => !ledger.entries.some(entry => entry.payment_id === id && entry.kind === 'UNASSIGNED')) && <p role="alert">Für Rücklagenentnahmen fehlen Kostenbeleg und Beschluss. Bitte verknüpfen Sie diese vor der Berechnung.</p>}
+      {ledger.overdrawn && <Notice tone="error">Die Rücklage ist überzogen. Bitte prüfen Sie die Finanzierung und die Belege.</Notice>}
+      {ledger.entries.some(entry => entry.kind === 'UNASSIGNED') && <Notice tone="warning">Zahlungen ohne Planbezug sind noch nicht der Rücklage zugeordnet. Bitte ergänzen Sie einen finalisierten Wirtschaftsplan oder erfassen Sie eine begründete Zuordnung vor der Berechnung.</Notice>}
+      {!!ledger.unlinked_payment_ids?.some(id => !ledger.entries.some(entry => entry.payment_id === id && entry.kind === 'UNASSIGNED')) && <Notice tone="warning">Für Rücklagenentnahmen fehlen Kostenbeleg und Beschluss. Bitte verknüpfen Sie diese vor der Berechnung.</Notice>}
       <dl className="form-grid">
         {([['Anfangsbestand', ledger.opening_balance],
           ...(ledger.opening_corrections && ledger.opening_corrections !== '0.00' ? [['Anpassung aus Korrekturen früherer Abrechnungen', ledger.opening_corrections]] : []),
@@ -165,15 +178,14 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           ['Sonstige Korrekturen', ledger.overrides_total],
           ...(ledger.late_cash_total && ledger.late_cash_total !== '0.00' ? [[labels.LATE_CASH, ledger.late_cash_total]] : []),
           ['Endbestand', ledger.closing_balance]] as const).map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd style={{ margin: 0, fontFamily: 'var(--mono)' }}>{value === null ? 'Historisch nicht erfasst' : formatMoney(centsFromDecimal(value))}</dd></div>)}
+          <div className="grid gap-1.5 [&>*]:!my-0" key={label}><dt className={keyTerm}>{label}</dt><dd className={keyValue}>{value === null ? 'Historisch nicht erfasst' : formatMoney(centsFromDecimal(value))}</dd></div>)}
       </dl>
-      <div>
-        <table className="data-table reserve-ledger-table"><thead><tr><th>Datum</th><th>Art / Beleg</th><th>Betrag</th></tr></thead>
+      {ledger.entries.length > 0 && <DataTable><thead><tr><th>Datum</th><th>Art / Beleg</th><th className="numeric">Betrag</th></tr></thead>
           <tbody>{ledger.entries.map((entry, index) => {
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
-            <td data-label="Datum" style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
-            <td data-label="Art / Beleg" style={{ overflowWrap: 'break-word' }}>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
+            <td>{formatDate(entry.date)}</td>
+            <td>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
@@ -190,10 +202,8 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
                 }}>Korrektur zurücknehmen</button>}</div>}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
-            </td><td data-label="Betrag" style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
-          </tr>; })}</tbody></table>
-      </div>
-      {ledger.entries.length === 0 && <p>Keine Einzelbewegungen in diesem Rücklagenstand.</p>}
+            </td><td className="numeric">{formatMoney(centsFromDecimal(entry.amount))}</td>
+          </tr>; })}</tbody></DataTable>}
       {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
@@ -208,13 +218,13 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
             <p>Einheit: {reduction?.unit_number}. Verbleibende Korrektur: {formatMoney(centsFromDecimal(reduction?.current_amount ?? '0.00'))}.</p>
             <label>Verbleibender Korrekturbetrag *<input required inputMode="decimal" value={reducedTo} onChange={event => setReducedTo(event.target.value)} /></label>
-            <div>
+            <div className="grid gap-4 [&>*]:!my-0">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
-              <p id={reductionReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={reductionReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
-            {reductionError && <p role="alert" className="error-text">{reductionError}</p>}
+            {reductionError && <DialogError message={reductionError} attempt={attempt} />}
           </fieldset>
-          <div className="form-actions">
+          <div className="actions">
             <button className="btn btn--primary" disabled={saving || disabled} type="submit">Korrektur speichern</button>
             <button className="btn btn--danger" disabled={saving || disabled} type="button" onClick={() => void reduce(true)}>Korrektur löschen</button>
             <button className="btn" disabled={saving} type="button" onClick={() => setReduction(null)}>Abbrechen</button>
@@ -230,13 +240,13 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
             <p>{takeBack?.component ? componentLabels[takeBack.component] ?? takeBack.component : ''} · {formatMoney(centsFromDecimal(takeBack?.amount ?? '0.00'))}
               {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
-            <div>
+            <div className="grid gap-4 [&>*]:!my-0">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
-              <p id={takeBackReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
-            {takeBackError && <p role="alert" className="error-text">{takeBackError}</p>}
+            {takeBackError && <DialogError message={takeBackError} attempt={attempt} />}
           </fieldset>
-          <div className="form-actions">
+          <div className="actions">
             <button className="btn btn--primary" disabled={saving || disabled} type="submit">Zurücknehmen</button>
             <button className="btn" disabled={saving} type="button" onClick={() => setTakeBack(null)}>Abbrechen</button>
           </div>
@@ -273,13 +283,13 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <ReserveEvidenceFields propertyId={propertyId} cost={cost} register={register} onChange={(cost, register) => { setCost(cost); setRegister(register); }} />}
         {component === 'OPENING' && <><p>Anfangsbestand korrigieren: Dies ist nur im ersten Rücklagenjahr vor der Finalisierung zulässig. Aktueller Anfangsbestand: {ledger && formatMoney(centsFromDecimal(ledger.opening_balance))}.</p>
           <p aria-live="polite">Differenz: {openingDifference === null ? 'Bitte geben Sie einen gültigen Gesamtbestand ein.' : `${cents(openingDifference) > 0n ? '+' : ''}${formatMoney(centsFromDecimal(openingDifference))}`}</p></>}
-        <div>
+        <div className="grid gap-4 [&>*]:!my-0">
           <label>Begründung *<textarea required maxLength={2000} aria-describedby={reasonHintId} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <p id={reasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+          <p id={reasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
         </div>
-        {formError && <p role="alert" className="error-text">{formError}</p>}
+        {formError && <DialogError message={formError} attempt={attempt} />}
       </fieldset>
-        <div className="form-actions"><button className="btn btn--primary" disabled={saving || disabled || (component === 'FUNDING' && !sources)} type="submit">{saving ? 'Speichern…' : 'Speichern'}</button>
+        <div className="actions"><button className="btn btn--primary" disabled={saving || disabled || (component === 'FUNDING' && !sources)} type="submit">{saving ? 'Speichern…' : 'Speichern'}</button>
           <button className="btn" disabled={saving} type="button" onClick={() => setOpen(false)}>Abbrechen</button></div>
       </form>
     </DialogContent></Dialog>

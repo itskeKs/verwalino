@@ -104,7 +104,7 @@ it('shows unassigned Hausgeld at its full amount and saves an audited payment as
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   await screen.findByText('Ohne Planbezug');
-  expect(screen.getByRole('alert')).toHaveTextContent('Planbezug');
+  expect(screen.getByRole('note')).toHaveTextContent('Planbezug');
   expect(screen.getByText(/1\.300,00/, { selector: 'td' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
   chooseOption(screen.getByLabelText('Art'), 'PAYMENT_ASSIGNMENT');
@@ -200,6 +200,24 @@ it('uses the app German message instead of native validation for empty correctio
   fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '5,00' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Bitte begründen Sie die Rücklagenkorrektur.');
+});
+
+it('scrolls the refusal of the correction dialog into view, each time Speichern is pressed', async () => {
+  const scroll = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => sourceJson(url, ledger)));
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scroll });
+  try {
+    render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+    for (let press = 0; press < 2; press++) {
+      scroll.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+      // The same refusal again: the notice stays mounted, and still comes into view.
+      await waitFor(() => expect(scroll.mock.contexts.some(box => (box as Element).contains(alert))).toBe(true));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
 });
 
 it.each([['1.234,56', '1234.56'], ['1234,5', '1234.50'], ['1234.56', '1234.56'], ['-1.234,56', '-1234.56']])('sends the typed correction amount %s as %s', async (typed, sent) => {

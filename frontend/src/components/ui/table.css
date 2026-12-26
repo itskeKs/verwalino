@@ -31,6 +31,9 @@
    word that alone is longer wraps inside the column instead of widening the table past its card. */
 .table-wrap--wide .cell-name { overflow-wrap: anywhere; }
 @media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
+/* Running text in a cell of a wide table (a resolution's wording, a note): it wraps anywhere like a name, but takes the width
+   its column gets instead of the 10rem of a name. */
+.table-wrap--wide .cell-text { overflow-wrap: anywhere; }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */
@@ -76,6 +79,10 @@
   /* A link keeps its 44 px target without making its cell taller than the others. */
   .table-wrap td a:not(.btn) { min-height: 0; position: relative; }
   .table-wrap td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
+  /* The target reaches 12 px below the link: a cell whose last line is a link (itself or in a line of its own) keeps that much room inside its box, so the target stays 44 px and never overflows. The negative margin takes back what the 6 px of extra padding add, so the next cell or row starts as far below the link as below any other line. */
+  .table-wrap td:has(a:not(.btn):last-child) { padding-block-end: 12px; margin-block-end: -6px; }
+  /* The label of a choice cell lies over the cell and is a 44 px target: the stacked cell is as tall as it. */
+  .table-wrap td:has(> .choice-cell) { min-height: 44px; }
   .table-wrap td > .badge { margin-block: -1px; }
   /* A cell without a label holds the row's actions: each is one full-width target. */
   .table-wrap td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
@@ -121,6 +128,8 @@
   .table-wrap--wide td[data-label]:not([data-label=""])::before { content: attr(data-label); }
   .table-wrap--wide td a:not(.btn) { min-height: 0; position: relative; }
   .table-wrap--wide td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
+  .table-wrap--wide td:has(a:not(.btn):last-child) { padding-block-end: 12px; margin-block-end: -6px; }
+  .table-wrap--wide td:has(> .choice-cell) { min-height: 44px; }
   .table-wrap--wide td > .badge { margin-block: -1px; }
   .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
   .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }

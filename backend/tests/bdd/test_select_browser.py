@@ -221,12 +221,12 @@ async def mixed_field_captions(browser_world, width):
         'Beschluss *', 'Betrag (EUR) *', 'Fällig am *',
     ])
     if width == 1280:
-        filter_row = page.get_by_role('combobox', name='WEG-Objekt *', exact=True).locator('xpath=ancestor::div[contains(@class, "select-caption-row")][1]')
-        await clear_caption(filter_row.get_by_role('combobox', name='WEG-Objekt *', exact=True))
-        # The refresh action shares the center of the property field's row.
-        first = await filter_row.get_by_role('combobox', name='WEG-Objekt *', exact=True).bounding_box()
-        refresh = await button(filter_row, 'Aktualisieren').bounding_box()
-        assert abs(first['y'] + first['height'] / 2 - refresh['y'] - refresh['height'] / 2) <= 0.5
+        filter_card = page.get_by_role('combobox', name='WEG-Objekt *', exact=True).locator('xpath=ancestor::div[contains(@class, "select-caption-grid")][1]')
+        await clear_caption(filter_card.get_by_role('combobox', name='WEG-Objekt *', exact=True))
+        # The filter is one stacked card: the refresh action sits below the fields, on the left edge of the property field.
+        first = await filter_card.get_by_role('combobox', name='WEG-Objekt *', exact=True).bounding_box()
+        refresh = await button(filter_card, 'Aktualisieren').bounding_box()
+        assert refresh['y'] >= first['y'] + first['height'] and abs(first['x'] - refresh['x']) <= 0.5
 
 
 async def document_fits_viewport(page):

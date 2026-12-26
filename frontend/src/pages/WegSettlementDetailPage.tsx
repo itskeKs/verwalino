@@ -1,3 +1,9 @@
+import { useConfirm } from "../components/ui/useConfirm";
+import { DataTable } from "../components/ui/table";
+import { distributionLabel } from "../lib/domainLabels";
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow, keyTerm, keyValue } from "../lib/utils";
 import { Select } from "../components/ui/select";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
@@ -40,6 +46,7 @@ import { costPaymentBlockers, type CostPaymentChoice } from "../lib/costPayments
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { directedAmount } from "../lib/directedAmount";
 
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 const eur = (value: string) => formatMoney(centsFromDecimal(value));
@@ -62,27 +69,32 @@ function spitzeStatus(resolvedOn: string | null | undefined): string {
   return resolvedOn ? `beschlossen am ${formatDate(resolvedOn)}` : "vorläufig";
 }
 
+/** The rows of an owner's Hausgeld-Abgleich as label and shown amount: a balance, the Abrechnungsspitze and the Zahlbetrag have a
+ * direction and read as word and unsigned amount (#1401), the Soll and gezahlt figures are plain amounts. */
 function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined, selected: boolean): [string, string][] {
   const levy: [string, string][] = o.levy_soll != null && o.levy_paid != null && o.levy_balance != null
-    ? [["Sonderumlage-Soll", o.levy_soll], ["Sonderumlage gezahlt", o.levy_paid], ["Rückstand / Guthaben aus Sonderumlage", o.levy_balance]]
+    ? [["Sonderumlage-Soll", eur(o.levy_soll)], ["Sonderumlage gezahlt", eur(o.levy_paid)], ["Rückstand / Guthaben aus Sonderumlage", directedAmount(o.levy_balance, "Rückstand")]]
     : [];
   // Per unit (#899) the Spitze of each unit has its own block; here only the sum the owner received, and only an owner who received one.
   const spitze: [string, string][] = o.units == null
-    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
-    : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
+    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, directedAmount(o.abrechnungsspitze)]]
+    : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, directedAmount(o.abrechnungsspitze)]] : [];
   // An owner of the day of the resolution who owned no unit in the statement period has no Hausgeld figure of it (#901).
   const hausgeld: [string, string][] = o.plan_soll != null && o.paid != null && o.account_balance != null
-    ? [[selected ? "Hausgeld-Soll des Eigentümers laut Wirtschaftsplan" : "Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
-      [selected ? "Hausgeld des Eigentümers gezahlt" : "Hausgeld gezahlt", o.paid],
-      [selected ? `${Number(o.account_balance) > 0 ? "Rückstand" : Number(o.account_balance) < 0 ? "Guthaben" : "Saldo"} aus Hausgeld des Eigentümers` : "Rückstand / Guthaben aus Hausgeld", o.account_balance]]
+    ? [[selected ? "Hausgeld-Soll des Eigentümers laut Wirtschaftsplan" : "Hausgeld-Soll laut Wirtschaftsplan", eur(o.plan_soll)],
+      [selected ? "Hausgeld des Eigentümers gezahlt" : "Hausgeld gezahlt", eur(o.paid)],
+      [selected ? "Saldo aus Hausgeld des Eigentümers" : "Rückstand / Guthaben aus Hausgeld", directedAmount(o.account_balance, "Rückstand")]]
     : [];
   return [
     ...spitze,
     ...hausgeld,
     ...levy,
-    [selected ? `Zahlbetrag des Eigentümers (${Number(o.payment_amount) < 0 ? "Guthaben" : Number(o.payment_amount) > 0 ? "Zahlung" : "ausgeglichen"})` : "Zahlbetrag", o.payment_amount],
+    [selected ? "Zahlbetrag des Eigentümers" : "Zahlbetrag", directedAmount(o.payment_amount, "Zahlung")],
   ];
 }
+
+/** The cue of the Abrechnungsspitze: an amount the owner owes reads in the destructive token, a credit in the success token. */
+const spitzeTone = (amount: string) => Number(amount) > 0 ? "weg-amount--owed" : Number(amount) < 0 ? "weg-amount--credit" : undefined;
 
 const PAYMENT_TYPE_NAMES: Record<WegOwnerTakeBack["payment_type"], string> = {
   HAUSGELD_VORSCHUSS: "Hausgeld", RUECKLAGENANTEIL: "Rücklagenanteil", SONDERZAHLUNG: "Sonderumlage",
@@ -121,10 +133,10 @@ function RefundTakeBacks({ refunds }: { refunds: WegOwnerRefundTakeBack[] }) {
   );
 }
 
-/** A late refund shows its magnitude with the minus sign of the decided text (U+2212), not the hyphen of `formatMoney`. */
+/** A late refund has a direction, and its line names it („Rückzahlung vom …“): the amount is unsigned (#1401). */
 const lateAmount = (amount: string) => {
   const cents = centsFromDecimal(amount);
-  return cents < 0n ? `\u2212${formatMoney(-cents)}` : formatMoney(cents);
+  return formatMoney(cents < 0n ? -cents : cents);
 };
 
 /** The payments this statement counts for a year that was already closed, each with the statement that closed it (#1122). The amount is
@@ -144,18 +156,17 @@ function LateBookings({ lateBookings }: { lateBookings: WegOwnerLateBooking[] })
 
 /** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
 function UnitSpitzeBlock({ unit, resolvedOn }: { unit: WegOwnerUnitSpitze; resolvedOn: string | null | undefined }) {
-  const rows: [string, string][] = [["Kosten der Einheit (Ist)", unit.cost_total]];
-  if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", unit.plan_reserve_soll]);
-  rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", unit.plan_advance]);
-  if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", unit.levy_soll]);
-  const direction = ` · ${Number(unit.abrechnungsspitze) < 0 ? "Guthaben" : Number(unit.abrechnungsspitze) > 0 ? "Nachschuss" : "ausgeglichen"}`;
-  rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})${direction}`, unit.abrechnungsspitze]);
-  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, unit.amount]);
+  const rows: [string, string][] = [["Kosten der Einheit (Ist)", eur(unit.cost_total)]];
+  if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", eur(unit.plan_reserve_soll)]);
+  rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", eur(unit.plan_advance)]);
+  if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", eur(unit.levy_soll)]);
+  rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})`, directedAmount(unit.abrechnungsspitze)]);
+  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, directedAmount(unit.amount)]);
   return (
     <section className="weg-owner-balance" aria-label={`Abrechnungsspitze Einheit ${unit.unit_number}`}>
-      <h4 style={{ margin: "0 0 0.25rem" }}>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
+      <h4>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
       <dl>
-        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{eur(value)}</dd></div>)}
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
     </section>
   );
@@ -192,13 +203,16 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
     return () => { current = false; };
   }, [run.property_id, linked, canWrite]);
   return (
-    <section id="weg-resolution" tabIndex={-1} className="card weg-resolution" aria-label="Beschluss der Eigentümerversammlung" style={{ marginBottom: "1rem" }}>
+    <section id="weg-resolution" tabIndex={-1} className="card grid gap-4 weg-resolution [&>*]:!my-0" aria-label="Beschluss der Eigentümerversammlung">
       <h2>Beschluss der Eigentümerversammlung</h2>
       {linked ? <p>Die Abrechnungsspitze ist am {formatDate(run.resolution_date!)} beschlossen.</p> : <>
         <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
         {canWrite && <>
-        {loadError && <p role="alert" className="error-text">{loadError} Bitte laden Sie die Abrechnung erneut.</p>}
-        {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link" to="/versammlungen">Zu den Versammlungen</Link></p>}
+        {loadError && <Notice tone="error">{loadError} Bitte laden Sie die Abrechnung erneut.</Notice>}
+        {choices?.length === 0 && !loadError && <div className="grid gap-2">
+          <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung.</p>
+          <p><Link className="link underline" to="/versammlungen">Zu den Versammlungen</Link></p>
+        </div>}
         <label className="select-caption-stack">Beschluss einmalig zuordnen
           <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
@@ -230,6 +244,7 @@ export function WegSettlementDetailPage() {
 }
 
 function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; storageKey: string; role?: string }) {
+  const confirm = useConfirm();
   const canWrite = canWriteWegStatement(role);
   const [selectionKey, setSelectionKey] = useState<string | null>(null);
   const [evidence, setEvidence] = useState(false);
@@ -432,8 +447,13 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     }
   }
 
-  function handleFinalize() {
-    if (build().refusal || window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.")) send(finalizeWegRun);
+  async function handleFinalize() {
+    if (build().refusal || await confirm({
+      title: "WEG-Jahresabrechnung finalisieren?",
+      description: "Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.",
+      action: "Finalisieren",
+      destructive: true,
+    })) send(finalizeWegRun);
   }
 
   async function handleTakePaidAdvances() {
@@ -457,14 +477,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     }
   }
 
-  if (loading || error || !run) return <div className="today settlement-journey weg-settlement-journey">
-    <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
-    <h1>WEG-Jahresabrechnung</h1>
+  if (loading || error || !run) return <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
+    <Link to="/weg-abrechnungen" className="list-back-link link">&larr; Alle WEG-Abrechnungen</Link>
+    <div className={headerRow}><h1>WEG-Jahresabrechnung</h1></div>
     <WegSettlementContext context={context} status={loading ? "Lade…" : "Nicht verfügbar"} />
-    {loading ? <p>Lade…</p> : <>
-      <p role="alert" className="error-text">{error ?? "WEG-Abrechnung nicht gefunden."}</p>
-      <button className="btn" onClick={() => setGeneration(value => value + 1)}>Erneut laden</button>
-    </>}
+    <ListState loading={loading} error={loading ? null : error ?? "WEG-Abrechnung nicht gefunden."} retry={() => setGeneration(value => value + 1)} empty={null} />
   </div>;
   const editor = build();
 
@@ -486,71 +503,76 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     const units = run!.owner_results?.find(o => o.owner_profile_id === oid)?.units;
     return units != null && !ownerLines(oid).some(l => l.line_type === "COST" || l.line_type === "RESERVE_CONTRIBUTION");
   }
-  function spitzeColor(amount: string): string | undefined {
-    const v = parseFloat(amount);
-    return v > 0 ? "#b71c1c" : v < 0 ? "#2e7d32" : undefined;
-  }
-
   return (
-    <div className="today settlement-journey settlement-detail weg-settlement-journey">
-      <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
+    <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
+      <p>
+        <Link to="/weg-abrechnungen" className="list-back-link link">&larr; Alle WEG-Abrechnungen</Link>
       </p>
-      <h1 ref={heading} tabIndex={-1} style={{ marginTop: 0 }}>
-        WEG-Jahresabrechnung{" "}
-        <span className={`badge weg-status ${STATUS_CSS[run.status] ?? ""}`}>
-          {wegStatus(run)}
-        </span>
-      </h1>
+      <div className={headerRow}>
+        <h1 ref={heading} tabIndex={-1}>
+          WEG-Jahresabrechnung{" "}
+          <span className={`badge weg-status ${STATUS_CSS[run.status] ?? ""}`}>
+            {wegStatus(run)}
+          </span>
+        </h1>
+        {isFinalized && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => runId && window.open(wegRunPdfUrl(runId), "_blank")}>PDF herunterladen</button>
+          </div>
+        )}
+      </div>
 
       <WegSettlementContext context={context} status={wegStatus(run)} />
       {isDraft && <p className="settlement-state">{run.lines.length > 0 ? "Die gespeicherte Berechnung steht zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
-      {isFinalized && !run.resolution_date && <section className="settlement-state" aria-label="Beschlussstatus">
-        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig. {canWrite && <a className="link" href="#weg-resolution">Zum Beschluss</a>}</p>
+      {isFinalized && !run.resolution_date && <section className="settlement-state grid gap-2" aria-label="Beschlussstatus">
+        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
+        {canWrite && <p><a className="link underline" href="#weg-resolution">Zum Beschluss</a></p>}
       </section>}
       <p>Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.</p>
       {actionError && (
-        <div ref={actionErrorCard} tabIndex={-1} role="alert" className="card weg-action-error" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
-          <strong>Fehler:</strong> {actionError}
-          {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
-          <WegActionStep code={actionErrorCode} role={role} />
+        <div ref={actionErrorCard} tabIndex={-1} className="weg-action-error">
+          <Notice tone="error">
+            <strong>Fehler:</strong> {actionError}
+            {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
+            <WegActionStep code={actionErrorCode} role={role} />
+          </Notice>
         </div>
       )}
       {run.lines.length === 0 ? (
-        <p className="empty-hint">{canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."}</p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} empty={canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."} /></div>
       ) : (<div className="weg-review" data-selected={!!selected}>
-        <section className="card weg-unit-list actions" aria-label="Einzelabrechnungen">
+        <section className="card grid gap-2 weg-unit-list [&>*]:!my-0" aria-label="Einzelabrechnungen">
           <h2>Einzelabrechnungen</h2>
           {selections.map(item => {
             const key = wegSelectionKey(item);
             const name = ownerName(item.ownerId === "—" ? null : item.ownerId);
             const unit = item.unit ? `Einheit ${item.unit}` : null;
-            return <div key={key} className="min-w-0">
-              {item.ownerId !== "—" && <div className="weg-user-text">{name}</div>}
+            return <div key={key} className="grid min-w-0 gap-4 [&>*]:!my-0">
+              {item.ownerId !== "—" && <div className="min-w-0 break-words">{name}</div>}
               <div className="actions">
                 <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
-                  className="btn" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
+                  className="btn btn--data" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
                   {unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}
                 </button>
               </div>
             </div>;
           })}
         </section>
-        <div className="min-w-0">
-        {selected && <button className="btn weg-review-heading" onClick={returnToSelection}>Zurück zur Auswahl</button>}
+        <div className="grid min-w-0 gap-4 [&>*]:!my-0">
+          {selected && <button className="btn" onClick={returnToSelection}>Zurück zur Auswahl</button>}
         {engineVersionAtLeast(run.engine_version, "m4.15.0") && <p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.</p>}
         {ownerIds.filter(oid => !selected || selected.ownerId === oid).map((oid) => (
-          <div className="card weg-owner-statement" key={oid} style={{ marginBottom: "1rem" }}>
-            <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined} className="weg-review-heading">{ownerName(oid === "—" ? null : oid)}</h3>
+          <div className="card grid gap-4 weg-owner-statement [&>*]:!my-0" key={oid}>
+            <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
-              <div key={o.owner_profile_id}>
+              <div className="grid gap-4 [&>*]:!my-0" key={o.owner_profile_id}>
               {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für {context.owner} und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
               {o.units?.filter(u => selected?.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
                 {o.units == null && <p>Kostenanteil (Ist){ownerScope}: {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o, run.resolution_date, !!selected).map(([label, value]) => <div key={label}>
-                    <dt>{label}{ownerScope}</dt><dd>{eur(value)}</dd>
+                    <dt>{label}{ownerScope}</dt><dd>{value}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
@@ -578,7 +600,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               </section>
               </div>
             ))}
-            {!ownerBearsNoCost(oid) && <div className="weg-cost-evidence">
+            {!ownerBearsNoCost(oid) && <div className="grid gap-4 [&>*]:!my-0">
             {selected && <div className="actions">
               <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>
             </div>}
@@ -590,30 +612,33 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                   <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
                 </div>
               </>}
-              <div className="overflow-x-auto">
-              <table className="data-table weg-statement-table">
-                <thead><tr><th>Position</th><th>Schlüssel</th><th style={{ textAlign: "right" }}>Gesamt</th><th style={{ textAlign: "right" }}>Betrag</th></tr></thead>
+              <DataTable wide>
+                {/* The statements of the owners of one run are tables of the same four columns: the key and the two amounts take the same share of every card from 1024 px, so "Gesamt" and "Betrag" line up from one owner to the next. */}
+                <colgroup><col /><col className="lg:w-[22%]" /><col className="lg:w-[16%]" /><col className="lg:w-[16%]" /></colgroup>
+                <thead><tr><th>Position</th><th>Schlüssel</th><th className="numeric">Gesamt</th><th className="numeric">Betrag</th></tr></thead>
                 <tbody>
                   {ownerLines(oid).filter(l => !run.owner_results?.some(o => o.owner_profile_id === oid) || !["PLAN_ADVANCE", "ABRECHNUNGSSPITZE", "ADVANCE_PAYMENT"].includes(l.line_type)).map((l) => {
                     const isSummary = l.line_type !== "COST" && l.line_type !== "RESERVE_CONTRIBUTION";
                     const isSpitze = l.line_type === "ABRECHNUNGSSPITZE";
                     return (
-                      <tr key={l.id} style={isSummary ? { fontWeight: isSpitze ? 700 : 600 } : undefined}>
+                      <tr key={l.id} className={isSummary ? (isSpitze ? "font-bold" : "font-semibold") : undefined}>
                         <td data-label="Position">
-                          {LINE_LABELS[l.line_type] ?? l.label}
-                          {l.note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}
+                          <span className="cell-text">{LINE_LABELS[l.line_type] ?? l.label}</span>
+                          {l.note ? <div className="cell-text text-sm text-muted-foreground italic">{l.note.replace(
+                            /^nicht umlagef(?:ae|ä)hig \(Eigent(?:ue|ü)merkosten\)(?= · |$)/,
+                            "nicht umlagefähig (Eigentümerkosten)",
+                          )}</div> : null}
                         </td>
-                        <td data-label="Schlüssel">{l.distribution_key || "—"}</td>
-                        <td data-label="Gesamt" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
-                        <td data-label="Betrag" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", color: isSpitze ? spitzeColor(l.amount) : undefined }}>
-                          {formatMoney(centsFromDecimal(l.amount))}
+                        <td data-label="Schlüssel">{distributionLabel(l.distribution_key)}</td>
+                        <td data-label="Gesamt" className="numeric">{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
+                        <td data-label="Betrag" className="numeric">
+                          <span className={isSpitze ? spitzeTone(l.amount) : undefined}>{isSpitze ? directedAmount(l.amount) : formatMoney(centsFromDecimal(l.amount))}</span>
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
-              </table>
-              </div></>}
+              </DataTable></>}
             </div>}
           </div>
         ))}
@@ -622,42 +647,44 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {(!isDraft || canWrite) && <WegDraftDelete key={`delete-${run.id}`} run={run} disabled={busy || planBusy} />}
 
       {isFinalized && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
+        <Notice tone="warning">
           <strong>GoBD:</strong> Finalisiert und unveränderbar.
-          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
-        </div>
+          {run.snapshot_sha256 && <div className="text-sm">Snapshot SHA-256: <code className="break-all">{run.snapshot_sha256}</code></div>}
+        </Notice>
       )}
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <dl className="weg-overview">
-          <dt>Objekt</dt><dd><Link to={`/objekte/${run.property_id}`} className="link weg-user-text">{context.property}</Link></dd>
-          <dt>Zeitraum</dt><dd>{context.period}</dd>
-          {run.total_cost != null && <><dt>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className="weg-money">{eur(run.total_cost)}</dd></>}
-          {run.balance != null && <><dt>Σ Abrechnungsspitze</dt><dd className="weg-money">{eur(run.balance)}</dd></>}
-          <dt>Engine-Version</dt><dd><code>{run.engine_version}</code></dd>
-          {run.finalized_at && <><dt>Finalisiert am</dt><dd>{formatDateTime(run.finalized_at)}</dd></>}
+          <dt className={keyTerm}>Objekt</dt><dd className={keyValue}><Link to={`/objekte/${run.property_id}`} className="link">{context.property}</Link></dd>
+          <dt className={keyTerm}>Zeitraum</dt><dd className={keyValue}>{context.period}</dd>
+          {run.total_cost != null && <><dt className={keyTerm}>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.total_cost)}</dd></>}
+          {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.balance)}</dd></>}
+          <dt className={keyTerm}>Engine-Version</dt><dd className={keyValue}><code>{run.engine_version}</code></dd>
+          {run.finalized_at && <><dt className={keyTerm}>Finalisiert am</dt><dd className={keyValue}>{formatDateTime(run.finalized_at)}</dd></>}
         </dl>
       </div>
 
       <ReserveLedgerPanel key={run.id} runId={run.id} propertyId={run.property_id} status={run.status} formatError={wegReviewError} readOnly={!canWrite} disabled={busy || planBusy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
         onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id), true); }} />
       {isDraft && canWrite && (
-        <fieldset disabled={busy || planBusy} className="card" style={{ marginBottom: "1rem" }}>
+        <fieldset disabled={busy || planBusy} className="card grid gap-4 [&>*]:!my-0">
           <h2>Berechnung & begründete Rücklagenwerte</h2>
           <p>Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Den Anfangsbestand können Sie im ersten Rücklagenjahr mit Begründung importieren.</p>
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label className="weg-paid-owner" key={id}>{paidLabel(id)}
-            <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
-          </label>)}
-          <div style={{ marginBottom: "1rem" }}>
+          {paidOwners.length > 0 && <div className="form-grid select-caption-grid">
+            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}>{paidLabel(id)}
+              <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
+            </label>)}
+          </div>}
+          <div className="actions">
             <button className="btn" onClick={handleTakePaidAdvances} disabled={busy}>
               Aus Zahlenstand übernehmen
             </button>
           </div>
-          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
+          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen …' : `${formatMoney(centsFromDecimal(currentOpening))}.`} Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklagen-Anfangsbestand
               <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
@@ -670,8 +697,8 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} formatError={wegReviewError} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id), true); }} />}
           <p>Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.</p>
-          <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
+          <div className="actions">
+            <button className="btn" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
             <button className="btn btn--primary" disabled={busy} onClick={handleFinalize}>
@@ -684,15 +711,10 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {isDraft && canWrite && <PlanSuccessorSelector key={`plan-${run.id}`} runId={run.id} disabled={busy} onBlockedChange={setPlanBusy} onApplied={() => setGeneration(value => value + 1)} />}
       {canWrite ? <FinancialCorrectionControls key={`correction-${run.id}`} run={run} /> : run.superseded_by_id && <Link className="link" to={`/weg-abrechnungen/${run.superseded_by_id}`}>Korrekturvorgang öffnen</Link>}
 
-      {isFinalized && (
-        <div style={{ marginBottom: "1.5rem" }}>
-          <button className="btn btn--primary" onClick={() => runId && window.open(wegRunPdfUrl(runId), "_blank")}>PDF herunterladen</button>
-        </div>
-      )}
       {isFinalized && <StatementResolution key={`resolution-${run.id}`} run={run} canWrite={canWrite} disabled={busy}
         onLink={resolutionId => { void run_(() => linkWegRunResolution(run.id, resolutionId)); }} />}
 
-      {isDraft && !run.economic_plan_id && <p className="error-text">Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten Wirtschaftsplan anlegen. {canWrite && <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link>}</p>}
+      {isDraft && !run.economic_plan_id && <Notice tone="error">Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten Wirtschaftsplan anlegen. {canWrite && <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link>}</Notice>}
 
     </div>
   );

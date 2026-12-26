@@ -271,7 +271,7 @@ class EconomicPlanService:
             "period_start": start.isoformat(), "period_end": end.isoformat(),
             "planned_costs": planned, "reserve_contribution_total": reserve_value, "source_digest": digest,
             "footnote": "Vorschlag aus aktuellen bestätigten Vorjahreskosten (volles WEG-Brutto), "
-                "nach Leistungszeitraum tageanteilig (inklusive Tage, je Kostenposition HALF_UP auf Cent). "
+                "nach Leistungszeitraum tageanteilig (inklusive Tage, je Kostenposition kaufmännisch auf Cent gerundet). "
                 "Rücklagen separat; nur Planwerte zur ausdrücklichen Bestätigung. MEA ist der Planverteilerschlüssel; "
                 "historische Verteilerschlüssel werden nicht übernommen. Keine Vollständigkeitsattestierung, "
                 "keine Berechnung, keine Festschreibung und kein Beschluss."}

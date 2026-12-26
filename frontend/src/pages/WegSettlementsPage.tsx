@@ -1,3 +1,7 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -83,23 +87,23 @@ function WegList({ session }: { session: LoginResponse | null }) {
   }
 
   return (
-    <div className="today settlement-journey weg-settlement-journey">
-      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
-        <h1 style={{ margin: 0 }}>WEG-Jahresabrechnungen</h1>
+    <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
+      <div className={headerRow}>
+        <h1>WEG-Jahresabrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>
 
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue WEG-Jahresabrechnung anlegen</h2>
-          <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />
+          {form.property_id && <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />}
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
-            <p className="empty-hint">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
+            <p className="empty-hint empty-hint--flush">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
-            <p>Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
+            <p className="form-full-width">Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
             <label>
               WEG-Objekt *
               <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>
@@ -125,7 +129,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
               Zeitraum bis *
               <DateField required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
@@ -133,28 +137,26 @@ function WegList({ session }: { session: LoginResponse | null }) {
         </div>
       )}
 
-      {loadError ? <><p role="alert" className="error-text">{loadError}</p><button className="btn" onClick={reload}>Erneut laden</button></> : loading ? (
-        <p>Lade…</p>
-      ) : runs.length === 0 ? (
-        <p className="empty-hint">Keine WEG-Abrechnungen vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
-            <thead><tr><th>Zeitraum</th><th>Objekt</th><th style={{ textAlign: "right" }}>Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
+      <ListState flush loading={loading} error={loadError} retry={reload} empty={null} />
+      {!loading && !loadError && (
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <ListState flush loading={false} error={null} empty={runs.length === 0 ? "Keine WEG-Abrechnungen vorhanden." : null} />
+          {runs.length > 0 && <DataTable wide>
+            <thead><tr><th>Zeitraum</th><th>Objekt</th><th className="numeric">Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
             <tbody>
               {runs.map((r) => {
                 const context = wegSettlementContext(r, properties);
                 return (
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
-                  <td data-label="Objekt">{context.property}</td>
-                  <td data-label="Σ Abrechnungsspitze" className="weg-money" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
+                  <td data-label="Objekt"><span className="cell-name">{context.property}</span></td>
+                  <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
                   <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ); })}
             </tbody>
-          </table>
+          </DataTable>}
         </div>
       )}
     </div>

@@ -6,7 +6,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenario, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button
+from tests.bdd.steps.browser_common import browser_step, button, confirm_in_app
 from tests.bdd.world import target_url
 from tests.meeting_helpers import enter_while_planned
 
@@ -108,7 +108,7 @@ async def capture(page, width, phase):
         directory = ROOT / "docs/assets/design/meeting-deletion"
         directory.mkdir(parents=True, exist_ok=True)
         # The red box sits at the top of the page, above the part the click scrolled to.
-        box = page.locator("strong", has_text="Fehler:")
+        box = page.get_by_role("alert")
         if await box.count():
             await box.first.scroll_into_view_if_needed()
         await page.screenshot(path=directory / f"{phase}-{width}.png")
@@ -119,18 +119,14 @@ async def capture(page, width, phase):
 async def browser_delete(browser_world, width):
     page = browser_world.page
     meeting = browser_world.world.data["meeting"]["id"]
-    asked = []
-
-    async def answer(dialog):
-        asked.append(dialog.message)
-        await dialog.accept()
-
-    page.on("dialog", answer)
     await page.set_viewport_size({"width": width, "height": 900})
     await browser_world.visit(f"/versammlungen/{meeting}")
     await expect(button(page, "Versammlung löschen")).to_be_visible()
     async with page.expect_response(lambda r: r.request.method == "DELETE" and r.url.endswith(f"/api/meetings/{meeting}")) as pending:
         await button(page, "Versammlung löschen").click()
+        dialog = page.get_by_role("dialog")
+        asked = [f"{await dialog.get_by_role('heading').inner_text()} {await dialog.locator('p').inner_text()}"]
+        await confirm_in_app(page, "Löschen bestätigen")
     browser_world.world.data.update(asked=asked, delete_status=(await pending.value).status, width=width)
     await page.wait_for_load_state("networkidle")
 
