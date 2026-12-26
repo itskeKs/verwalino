@@ -91,6 +91,7 @@ async def table_calendar(browser_world):
             const pane = el.closest('table').parentElement;
             pane.style.marginBottom = '100vh';
             pane.style.maxHeight = '240px';
+            pane.style.overflowY = 'auto';
             pane.scrollTop = 0;
             pane.scrollIntoView({block: edge});
             pane.scrollTop = el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 100;

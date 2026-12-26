@@ -12,7 +12,7 @@ from pytest_bdd import given, when, then, parsers
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
-from tests.bdd.steps.browser_common import browser_step, expect_date, fill_date, native
+from tests.bdd.steps.browser_common import browser_step, expect_date, fill_date, native, value_cell
 
 
 def create_owner(world, user, first):
@@ -448,7 +448,7 @@ async def browser_create_levy(browser_world, width):
     response = await pending.value
     assert response.status == 201, await response.text()
     browser.world.data['levy'] = await response.json()
-    await expect(browser.page.get_by_role('cell', name='Anna Berg', exact=True)).to_be_visible()
+    await expect(value_cell(browser.page, 'Anna Berg')).to_be_visible()
     await capture(browser, 'page')
 
 
@@ -482,7 +482,7 @@ async def browser_register_reference(browser_world):
     await expect(link).to_be_in_viewport()
     await capture(browser, 'register')
     await link.click()
-    await expect(browser.page.get_by_role('cell', name='720,00 €', exact=True)).to_be_visible()
+    await expect(value_cell(browser.page, '720,00 €')).to_be_visible()
 
 
 @when('Verwaltung Beta tries to create, read and link that special levy')

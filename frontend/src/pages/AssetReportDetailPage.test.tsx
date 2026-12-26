@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -21,7 +23,7 @@ it('shows plain reserve labels and German amounts for every position in a finali
     url === '/api/properties' || url.includes('/bank-accounts') ? []
     : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines })));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
   expect(within(table).getAllByRole('columnheader', { name: 'Erhaltungsrücklage' })).toHaveLength(1);
   for (const [label, amount] of [['Anfangsbestand', '3.000,00 €'], ['Zuführungen', '1.234,56 €'], ['Entnahmen', '0,00 €'], ['Endbestand', '4.184,56 €']]) {
@@ -31,7 +33,7 @@ it('shows plain reserve labels and German amounts for every position in a finali
   expect(table).not.toHaveTextContent(/Erhaltungsruecklage|Zufuehrung|RESERVE_/);
   expect(within(table).getByText('Endbestand = Anfangsbestand + Zuführungen - Entnahmen', { exact: true })).toBeInTheDocument();
   expect(within(table).getByText('Summe der Zuführungen im Zeitraum · Nachweis geprüft', { exact: true })).toBeInTheDocument();
-  const bank = within(table).getByRole('row', { name: /Bankkonto.*— Bankkonto Giro \(LAUFEND\)/ });
+  const bank = within(table).getByRole('row', { name: /Bankkonto\s*— Giro \(Laufendes Konto\)/ });
   expect(bank).toHaveTextContent('Stichtagssaldo (Verwalter-Angabe, kein Buchungssaldo)');
   expect(within(bank).getAllByRole('cell')[1]).toHaveTextContent('4.234,56 €');
   for (const [label, amount] of [[/Forderung.*— Hausgeld Müller/, '100,00 €'], [/Verbindlichkeit.*— Rechnung Dachreparatur/, '250,00 €'], [/Begründete Rücklagenkorrekturen/, '-50,00 €']] as const) {
@@ -40,6 +42,29 @@ it('shows plain reserve labels and German amounts for every position in a finali
   expect(within(table).getAllByRole('row').slice(2).map(row => within(row).getAllByRole('cell')[1].textContent?.replace(/\s/g, ' '))).toEqual([
     '3.000,00 €', '1.234,56 €', '0,00 €', '4.184,56 €', '4.234,56 €', '100,00 €', '250,00 €', '-50,00 €',
   ]);
+});
+
+it('names a stored bank line by the account and its kind in German, without the code and the doubled word', async () => {
+  const lines = [
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Girokonto Lindenallee (LAUFEND)', amount: '1.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Rücklagenkonto (RUECKLAGE)', amount: '2.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Mietkaution (KAUTION)', amount: '3.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Sparkonto (SPAREN)', amount: '4.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto', amount: '5.00' },
+  ].map((line, index) => ({ ...line, id: String(index) }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
+    url === '/api/properties' || url.includes('/bank-accounts') ? []
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
+    : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines })));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
+  const rows = within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0].textContent);
+  expect(rows).toEqual([
+    'Bankkonto — Girokonto Lindenallee (Laufendes Konto)', 'Bankkonto — Rücklagenkonto (Rücklage)', 'Bankkonto — Mietkaution (Kaution)',
+    // A kind that this version does not know keeps its stored code; it is not guessed.
+    'Bankkonto — Sparkonto (SPAREN)', 'Bankkonto',
+  ]);
+  expect(table).not.toHaveTextContent(/LAUFEND|RUECKLAGE|KAUTION/);
 });
 
 it.each([
@@ -52,9 +77,37 @@ it.each([
     url === '/api/properties' || url.includes('/bank-accounts') ? []
     : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [{ id: 'line-1', line_type: 'BANK_BALANCE', label: 'Bankkonto', amount }] })));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
   expect(within(within(table).getByRole('row', { name: /^Bankkonto/ })).getAllByRole('cell')[1]).toHaveTextContent(expected);
+});
+
+it('names the pending opening balance with the shared loading text and no second full stop', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/reserve-ledger') ? new Promise<Response>(() => {}) : json(
+    url === '/api/properties' || url.includes('/bank-accounts') ? []
+    : { id: 'run-1', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null })));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const sentence = await screen.findByText(/Aktueller Anfangsbestand:/);
+  expect(sentence).toHaveTextContent('Aktueller Anfangsbestand: Wird geladen … Geben Sie bei einer Berichtigung');
+  expect(sentence.textContent).not.toMatch(/\.\./);
+});
+
+it('offers to load a report again when it could not be loaded', async () => {
+  let failing = true;
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/run-1')) requests.push(url);
+    if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' });
+    return failing ? json({ detail: 'Abruf fehlgeschlagen.' }, 503) : json({ id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [] });
+  }));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const retry = await screen.findByRole('button', { name: 'Erneut laden' });
+  expect(requests).toHaveLength(1);
+  failing = false;
+  fireEvent.click(retry);
+  expect(await screen.findByRole('link', { name: /Alle Vermögensberichte/ })).toBeInTheDocument();
+  expect(requests).toHaveLength(2);
 });
 
 it('keeps delete and ledger identities distinct without React console errors', async () => {
@@ -63,7 +116,7 @@ it('keeps delete and ledger identities distinct without React console errors', a
     url === '/api/properties' || url.includes('/bank-accounts') ? []
     : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' }
     : { id: 'run-keys', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null })));
-  render(<MemoryRouter initialEntries={['/report/run-keys']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-keys']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByRole('button', { name: 'Entwurf löschen' });
   expect(errors).not.toHaveBeenCalled();
 });
@@ -81,7 +134,7 @@ it('refreshes deletion eligibility after saving a reserve opening declaration', 
       delete_restriction: protectedOpening ? { code: 'SETTLEMENT_DELETE_HAS_LEDGER', message: 'Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.' } : null });
   });
   vi.stubGlobal('fetch', fetchMock);
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   expect(await screen.findByRole('button', { name: 'Entwurf löschen' })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Rücklage Anfangsbestand'), { target: { value: '12500.00' } });
   fireEvent.change(screen.getByLabelText('Begründung der Rücklagenwerte'), { target: { value: 'Bankbestätigter Anfangsbestand' } });
@@ -101,16 +154,17 @@ it('confirms an empty draft deletion and returns to the report list', async () =
     return json({ id: 'run-1', run_type: 'VERMOEGENSBERICHT', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null });
   });
   vi.stubGlobal('fetch', fetchMock);
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /><Route path="/vermoegensberichte" element={<p>Berichtsliste</p>} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /><Route path="/vermoegensberichte" element={<p>Berichtsliste</p>} /></Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
-  expect(confirm).toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Diesen leeren Entwurf endgültig löschen?");
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Das Löschen kann nicht rückgängig gemacht werden.");
+  await confirmInApp("Abbrechen");
+
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
-  confirm.mockReturnValue(true);
   fireEvent.click(screen.getByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   await screen.findByText('Berichtsliste');
   expect(fetchMock).toHaveBeenCalledWith('/api/weg-settlements/asset-reports/run-1', expect.objectContaining({ method: 'DELETE' }));
-  confirm.mockRestore();
 });
 
 it('deletes the correction draft of a Vermögensbericht after a question that names the period and opens the corrected report with a notice', async () => {
@@ -125,13 +179,14 @@ it('deletes the correction draft of a Vermögensbericht after a question that na
     return json({ ...common, id: 'run-1', status: 'draft', corrected_run_id: 'run-0', delete_restriction: null });
   });
   vi.stubGlobal('fetch', fetchMock);
-  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<MemoryRouter initialEntries={['/vermoegensberichte/run-1']}><Routes><Route path="/vermoegensberichte/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/vermoegensberichte/run-1']}><Routes><Route path="/vermoegensberichte/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
-  expect(ask).toHaveBeenCalledWith('Den Korrekturentwurf des Vermögensberichts 01.01.2025 bis 31.12.2025 löschen? Der finalisierte Vermögensbericht 01.01.2025 bis 31.12.2025 bleibt unverändert.');
+  expect(screen.getByRole("dialog")).toHaveTextContent('Den Korrekturentwurf des Vermögensberichts 01.01.2025 bis 31.12.2025 löschen? Der finalisierte Vermögensbericht 01.01.2025 bis 31.12.2025 bleibt unverändert.');
+  await confirmInApp("Abbrechen");
+
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
-  ask.mockReturnValue(true);
   fireEvent.click(screen.getByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByText('Der Korrekturentwurf wurde gelöscht.')).toBeVisible();
   expect(fetchMock).toHaveBeenCalledWith('/api/weg-settlements/asset-reports/run-1', expect.objectContaining({ method: 'DELETE' }));
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).toBeNull();
@@ -144,7 +199,7 @@ it('shows the German deletion refusal and hides the action for a booked draft', 
     : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' }
     : { id: 'run-1', run_type: 'VERMOEGENSBERICHT', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: {
       code: 'SETTLEMENT_DELETE_HAS_BOOKINGS', message: 'Entwürfe mit Buchungen können nicht gelöscht werden.' } })));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByText('Entwürfe mit Buchungen können nicht gelöscht werden.');
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
 });
@@ -161,10 +216,17 @@ async function showDraftReport() {
     }
     return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
   }));
-  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByLabelText("Rücklage Anfangsbestand");
   return bodies;
 }
+
+it("puts the buttons that add a receivable and a payable in an actions row", async () => {
+  await showDraftReport();
+  const adders = screen.getAllByRole("button", { name: "+ Position" });
+  expect(adders).toHaveLength(2);
+  for (const adder of adders) expect(adder.parentElement).toHaveClass("actions");
+});
 
 it("sends the German amounts of the reserve, the account and the receivable and payable items as decimals", async () => {
   const bodies = await showDraftReport();
@@ -222,7 +284,7 @@ it("names an account without a Kontostand instead of sending it, and sends an ex
     }
     return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
   }));
-  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   const opening = await screen.findByLabelText("Rücklage Anfangsbestand");
   expect(screen.getByLabelText('Begründung der Rücklagenwerte').closest('.form-grid')).not.toBeNull();
   const bank = screen.getByLabelText("Kontostand · Giro");
@@ -253,7 +315,7 @@ it('does not offer editable derived reserve totals', async () => {
     ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' }
     : url === '/api/properties' || url.includes('/bank-accounts') || url.includes('/persons') || url.includes('/owner-profiles') ? []
     : { id: 'run-1', property_id: 'property-1', status: 'draft', lines: [], engine_version: 'test' })));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByLabelText('Rücklage Anfangsbestand');
   expect(screen.queryByLabelText('Rücklage Zuführung')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Rücklage Entnahmen')).not.toBeInTheDocument();
@@ -270,7 +332,7 @@ it('refetches the computation table after a reserve correction', async () => {
     ] });
   });
   vi.stubGlobal('fetch', fetchMock);
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByRole('heading', { name: 'Vermögensaufstellung' });
   // The panel renders after the ledger loads; wait instead of reading it synchronously.
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
@@ -288,7 +350,7 @@ it('shows the frozen report addressee and the reporting date', async () => {
     : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [], addressees: [
       { unit_id: 'unit-2', unit_number: '2', owner_profile_id: 'lena', owner_name: 'Lena Roth', key_date: '2026-12-31' }] })));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   const recipients = await screen.findByRole('region', { name: 'Dokumentempfänger' });
   expect(recipients).toHaveTextContent('Einheit 2: Lena Roth');
   expect(recipients).toHaveTextContent('Eigentümer am 31.12.2026');
@@ -301,7 +363,6 @@ const OWN_PERIOD = { code: 'weg_period_correction_draft', period_start: '2025-01
 
 function refusedFinalization(draft: Record<string, unknown> | 'unreadable', refused: Record<string, string> = YEAR_BEFORE) {
   const refusal = { detail: { ...refused, message: REFUSAL_TEXT, correction_draft_id: 'draft-2025' } };
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/weg-settlements/asset-reports/run-1/finalize') return json(refusal, 409);
     if (url === '/api/weg-settlements/draft-2025') return draft === 'unreadable' ? json({ detail: 'nicht gefunden' }, 404) : json(draft);
@@ -310,7 +371,7 @@ function refusedFinalization(draft: Record<string, unknown> | 'unreadable', refu
     if (url.startsWith('/api/financial-input-coverage')) return json({ items: [], next_cursor: null });
     return json({ id: 'run-1', property_id: 'property-1', status: 'draft', run_type: 'VERMOEGENSBERICHT', engine_version: 'test', lines: [] });
   }));
-  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
 }
 
 it.each([
@@ -319,6 +380,7 @@ it.each([
 ])('shows the refusal of a finalization and opens the correction draft of the year before, %s (#1117)', async (_name, runType, path) => {
   refusedFinalization({ id: 'draft-2025', run_type: runType, status: 'draft', property_id: 'property-1', lines: [] });
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
@@ -327,6 +389,7 @@ it.each([
 it('shows the refusal of a finalization and opens the correction draft of the Jahresabrechnung of its own period (#1139)', async () => {
   refusedFinalization({ id: 'draft-2025', run_type: 'WEG_JAHRESABRECHNUNG', status: 'draft', property_id: 'property-1', lines: [] }, OWN_PERIOD);
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', '/weg-abrechnungen/draft-2025');
@@ -335,6 +398,7 @@ it('shows the refusal of a finalization and opens the correction draft of the Ja
 it('shows the refusal of its own period without a link when the correction draft cannot be read (#1139)', async () => {
   refusedFinalization('unreadable', OWN_PERIOD);
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   await screen.findByText(REFUSAL_TEXT);
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/weg-settlements/draft-2025')).toBe(true));
   expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
@@ -343,6 +407,7 @@ it('shows the refusal of its own period without a link when the correction draft
 it('shows the refusal without a link when the correction draft cannot be read (#1117)', async () => {
   refusedFinalization('unreadable');
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   await screen.findByText(REFUSAL_TEXT);
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/weg-settlements/draft-2025')).toBe(true));
   expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
@@ -365,7 +430,7 @@ async function reloadDraft(saved: { bank_account_id: string; balance: string }[]
     if (init?.method === "POST") { bodies.push({ url, body: JSON.parse(init.body as string) }); return json({ id: "run-1", status: "draft", property_id: "property-1", run_type: "VERMOEGENSBERICHT", period_end: "2025-12-31", engine_version: "test", lines: [] }); }
     return json({ id: "run-1", status: "draft", property_id: "property-1", run_type: "VERMOEGENSBERICHT", period_end: "2025-12-31", engine_version: "test", lines: [], ...(saved ? { saved_bank_balances: saved } : {}) });
   }));
-  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   await screen.findByLabelText("Rücklage Anfangsbestand");
   return bodies;
 }
@@ -403,7 +468,6 @@ it("shows every account empty for a draft that has no saved Kontostand", async (
 
 it.each(["Berechnen", "Finalisieren"])("names the account without a Kontostand at its field when %s is pressed and sends nothing", async (action) => {
   const bodies = await reloadDraft(SAVED.slice(0, 2));
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: action }));
   const message = "Kontostand · Festgeld: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.";
   expect(await screen.findByText(message)).toBeVisible();
@@ -411,7 +475,7 @@ it.each(["Berechnen", "Finalisieren"])("names the account without a Kontostand a
   expect(screen.getByLabelText("Kontostand · Festgeld")).toHaveAccessibleDescription(message);
   expect(screen.getByLabelText("Kontostand · Giro")).not.toHaveAttribute("aria-invalid", "true");
   expect(bodies).toHaveLength(0);
-  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Kontostand · Festgeld"), { target: { value: "0,00" } });
   expect(screen.queryByText(message)).not.toBeInTheDocument();
 });

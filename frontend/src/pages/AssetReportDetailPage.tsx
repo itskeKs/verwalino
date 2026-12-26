@@ -1,3 +1,8 @@
+import { useConfirm } from "../components/ui/useConfirm";
+import { DataTable } from "../components/ui/table";
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow } from "../lib/utils";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
@@ -24,6 +29,7 @@ import type { WegRun, AssetItemIn, AssetReportComputeRequest, Property, BankAcco
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { bankAccountTypeLabels } from "../lib/domainLabels";
 import type { AmountRefusal } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -48,7 +54,19 @@ const LINE_LABELS: Record<string, string> = {
   PAYABLE: "Verbindlichkeit",
 };
 
+/**
+ * A stored bank line reads „Bankkonto {Bezeichnung} ({CODE})“ (engine/vermoegensbericht.py) and stays as stored. The page shows the
+ * account's name and its kind in German: the row already says „Bankkonto“ and the code is a wire value.
+ */
+function bankLineName(label: string) {
+  const match = /^Bankkonto\s+(.*?)\s*\(([A-Z_]+)\)$/.exec(label.trim());
+  if (!match) return label;
+  const kind = Object.hasOwn(bankAccountTypeLabels, match[2]) ? bankAccountTypeLabels[match[2] as keyof typeof bankAccountTypeLabels] : match[2];
+  return match[1] ? `${match[1]} (${kind})` : kind;
+}
+
 export function AssetReportDetailPage() {
+  const confirm = useConfirm();
   const { runId } = useParams<{ runId: string }>();
   const [run, setRun] = useState<WegRun | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -69,6 +87,7 @@ export function AssetReportDetailPage() {
   // The draft that a refused finalization names (#1117); shown only while its refusal text is the one on the page.
   const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [generation, setGeneration] = useState(0);
   const pageGeneration = useRef(0);
 
   const isDraft = run?.status === "draft";
@@ -92,10 +111,10 @@ export function AssetReportDetailPage() {
       .catch((err) => { if (active) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; pageGeneration.current += 1; };
-  }, [runId]);
+  }, [runId, generation]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
 
   /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
@@ -138,82 +157,97 @@ export function AssetReportDetailPage() {
     }
   }
 
-  function handleFinalize() {
-    if (build().refusal || window.confirm("Vermögensbericht finalisieren? Danach unveränderbar (GoBD).")) send(finalizeAssetReport);
+  async function handleFinalize() {
+    if (build().refusal || await confirm({
+      title: "Vermögensbericht finalisieren?",
+      description: "Danach unveränderbar (GoBD).",
+      action: "Finalisieren",
+      destructive: true,
+    })) send(finalizeAssetReport);
   }
 
   function itemEditor(items: AssetItemIn[], set: (v: AssetItemIn[]) => void, title: string) {
     return (
-      <div style={{ marginTop: "1rem" }}>
-        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{title} <span style={{ fontSize: "14px", color: "var(--text-muted)" }}>(Verwalter-Angabe)</span></h3>
+      <div className="grid gap-4 [&>*]:!my-0">
+        <h3 className="text-base">{title} <span className="text-sm text-muted-foreground">(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
-          <div className="actions" key={idx} style={{ marginBottom: "0.4rem" }}>
-            <input type="text" placeholder="Bezeichnung" value={it.label}
+          <div className="actions" key={idx}>
+            <input className="weg-item-label" type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
-            <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} style={{ maxWidth: "140px" }}
+            <input className="weg-item-amount" type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, amount: e.target.value }; set(n); }} />
-            <button className="btn btn--small" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
+            <button className="btn btn--small" aria-label="Position entfernen" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
           </div>
         ))}
-        <button className="btn btn--small" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
+        <div className="actions">
+          <button className="btn btn--small" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
+        </div>
       </div>
     );
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (!run) return <p className="error-text">{error ?? "Vermögensbericht nicht gefunden."}</p>;
+  const reload = () => setGeneration(value => value + 1);
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!run) return <ListState loading={false} error={error ?? "Vermögensbericht nicht gefunden."} retry={reload} empty={null} />;
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/vermoegensberichte" className="link">&larr; Alle Vermögensberichte</Link>
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <p>
+        <Link to="/vermoegensberichte" className="list-back-link link">&larr; Alle Vermögensberichte</Link>
       </p>
-      <h1 style={{ marginTop: 0 }}>
-        Vermögensbericht{" "}
-        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
-          {STATUS_LABELS[run.status] ?? run.status}
-        </span>
-      </h1>
+      <div className={headerRow}>
+        <h1>
+          Vermögensbericht{" "}
+          <span className={`badge align-middle ${STATUS_CSS[run.status] ?? ""}`}>
+            {STATUS_LABELS[run.status] ?? run.status}
+          </span>
+        </h1>
+        {isFinalized && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => runId && window.open(assetReportPdfUrl(runId), "_blank")}>PDF herunterladen</button>
+          </div>
+        )}
+      </div>
 
       <WegDraftDelete key={`delete-${run.id}`} run={run} disabled={busy} />
 
       {actionError && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
+        <Notice tone="error">
           <strong>Fehler:</strong> {actionError}
           {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
-        </div>
+        </Notice>
       )}
       {isFinalized && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
+        <Notice tone="warning">
           <strong>GoBD:</strong> Finalisiert und unveränderbar.
-          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
-        </div>
+          {run.snapshot_sha256 && <div className="text-sm">Snapshot SHA-256: <code className="break-all">{run.snapshot_sha256}</code></div>}
+        </Notice>
       )}
 
       <DocumentAddressees addressees={run.addressees} />
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
-        <table className="info-table"><tbody>
-          <tr><td>Objekt</td><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
-          <tr><td>Stichtag</td><td>{formatDate(run.period_end)}</td></tr>
-          <tr><td>Engine-Version</td><td><code>{run.engine_version}</code></td></tr>
-          {run.finalized_at && <tr><td>Finalisiert am</td><td>{formatDateTime(run.finalized_at)}</td></tr>}
-        </tbody></table>
+        <DataTable><tbody>
+          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
+          <tr><th scope="row">Stichtag</th><td>{formatDate(run.period_end)}</td></tr>
+          <tr><th scope="row">Engine-Version</th><td><code>{run.engine_version}</code></td></tr>
+          {run.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(run.finalized_at)}</td></tr>}
+        </tbody></DataTable>
       </div>
 
       <ReserveLedgerPanel key={`ledger-${run.id}`} runId={run.id} propertyId={run.property_id} status={run.status} disabled={busy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
         onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id)); }} />
       {isDraft && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Vermögenswerte erfassen</h2>
-          <p style={{ fontSize: "14px", color: "var(--text-muted)" }}>
+          <p className="text-sm text-muted-foreground">
             Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Der Anfangsbestand kann im ersten Rücklagenjahr mit Begründung importiert werden. Bitte prüfen Sie alle Kontostände zum Stichtag.
             Forderungen/Verbindlichkeiten sind manuelle Verwalter-Angaben (kein Buchungssaldo).
           </p>
-          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
+          <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen …' : `${formatMoney(centsFromDecimal(currentOpening))}.`} Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklage Anfangsbestand
               <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
@@ -222,44 +256,40 @@ export function AssetReportDetailPage() {
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-          {accounts.map((account) => {
-            const refused = balanceRefusal?.field === balanceLabel(account);
-            return <Fragment key={account.id}>
-              <label>{balanceLabel(account)}
-                <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
-                  aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
-                  onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
-              </label>
-              {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text">{balanceRefusal.message}</p>}
-            </Fragment>;
-          })}
+          {accounts.length > 0 && <div className="form-grid select-caption-grid">
+            {accounts.map((account) => {
+              const refused = balanceRefusal?.field === balanceLabel(account);
+              return <Fragment key={account.id}>
+                <label>{balanceLabel(account)}
+                  <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
+                    aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
+                    onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
+                </label>
+                {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text form-full-width">{balanceRefusal.message}</p>}
+              </Fragment>;
+            })}
+          </div>}
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
-          <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeAssetReport)}>
+          <div className="actions">
+            <button className="btn" disabled={busy} onClick={() => send(computeAssetReport)}>
               {busy ? "Berechnen…" : "Berechnen"}
             </button>
-            <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
+            <button className="btn btn--primary" disabled={busy} onClick={handleFinalize}>
               Finalisieren
             </button>
           </div>
         </div>
       )}
 
-      {isFinalized && (
-        <div style={{ marginBottom: "1.5rem" }}>
-          <button className="btn btn--primary" onClick={() => runId && window.open(assetReportPdfUrl(runId), "_blank")}>PDF herunterladen</button>
-        </div>
-      )}
-
       <FinancialCorrectionControls key={run.id} run={run} />
 
       {run.lines.length > 0 && (
-        <div className="card">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Vermögensaufstellung</h2>
-          <table className="data-table">
-            <thead><tr><th>Position</th><th style={{ textAlign: "right" }}>Betrag</th></tr></thead>
+          <DataTable>
+            <thead><tr><th>Position</th><th className="numeric">Betrag</th></tr></thead>
             <tbody>
               {run.lines.map((l, index) => {
                 const isClosing = l.line_type === "RESERVE_CLOSING";
@@ -268,20 +298,20 @@ export function AssetReportDetailPage() {
                 return (
                   <Fragment key={l.id}>
                     {index === firstReserveIndex && <tr><th colSpan={2}>Erhaltungsrücklage</th></tr>}
-                    <tr style={isClosing ? { fontWeight: 700 } : undefined}>
+                    <tr className={isClosing ? "font-bold" : undefined}>
                       <td>
                         {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]
-                          ? <span style={{ color: "var(--text-muted)" }}> — {l.label}</span> : null}
-                        {note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{note}</div> : null}
+                          ? <span className="text-muted-foreground"> — {l.line_type === "BANK_BALANCE" ? bankLineName(l.label) : l.label}</span> : null}
+                        {note ? <div className="text-sm text-muted-foreground italic">{note}</div> : null}
                       </td>
-                      <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.amount))}</td>
+                      <td className="numeric">{formatMoney(centsFromDecimal(l.amount))}</td>
                     </tr>
                   </Fragment>
                 );
               })}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

@@ -254,6 +254,10 @@ kbd, pre, samp { font-size: inherit; }
   word-break: normal !important;
   hyphens: manual !important;
 }
+/* A button that carries a record's own text (a unit number, a name) can hold a token wider than the screen. Its label wraps at spaces
+   as usual; only a token that fits on no line breaks, so that nothing leaves the button or the screen. Every other button keeps
+   each word intact. The selector beats the zero-specificity rule above. */
+.btn.btn--data { overflow-wrap: anywhere !important; }
 
 h1 {
   font-size: 2.3rem;
@@ -591,6 +595,8 @@ summary:where(main details > summary) {
   overflow-wrap: anywhere;
 }
 :where(.property-selector + label):has(> :is([type="checkbox"], [type="radio"])) { align-self: end; }
+/* A choice label among the text of a card hangs its 8 px of padding into the card's own, so its box starts at the text edge of the heading and paragraphs around it. */
+.choice-hang { margin-inline-start: -8px; }
 /* Leave space around standalone rows. Grid and flex groups supply their own gaps. */
 :where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
   margin-block-start: 8px;
@@ -1270,30 +1276,36 @@ dialog, .dialog-content {
 /* Frozen identifiers and long German titles must remain readable on phones. */
 .settlement-detail { min-width: 0; overflow-wrap: anywhere; }
 .settlement-detail .info-table { table-layout: fixed; }
-.weg-owner-balance { min-width: 0; margin-bottom: 1.5rem; }
-:where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; padding: 0.65rem 0; border-bottom: 1px solid hsl(var(--ui-border)); }
+.weg-page { min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.weg-page :is(h1, h2) { margin: 0; }
+.weg-page :is(.grid, .actions) > * { min-width: 0; }
+.weg-page > .actions,
+.weg-page :is(.grid, .actions) > :is(.actions, .form-grid, label, p, fieldset) { margin-block: 0; }
+.weg-page :is(.planned-cost-category, .planned-cost-amount) { width: 100%; min-width: 0; max-width: none; }
+.weg-page .actions { align-items: stretch; }
+/* A free item of the asset report (label, amount, remove) is an .actions row: its fields fill the line below 900 px
+   like its button, and from 900 px the label takes the rest of the line beside a fixed amount. */
+.weg-item-label { flex: 1 1 12rem; min-width: 0; }
+.weg-item-amount { flex: 1 1 12rem; min-width: 0; }
+@media (min-width: 900px) { .weg-item-amount { flex: 0 0 12rem; } }
+.weg-page .actions > .btn { white-space: normal; }
+.weg-owner-balance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.weg-owner-balance > :is(h4, p, dl, ul) { margin: 0; }
+.weg-amount--owed { color: hsl(var(--destructive)); }
+.weg-amount--credit { color: hsl(var(--success-foreground)); }
+:where(.weg-owner-balance dl) { display: grid; gap: 8px; }
+:where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 0 0 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
 :where(.weg-owner-balance dt) { flex: 1 1 14rem; }
 :where(.weg-owner-balance dd) { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.weg-owner-balance dl > div:last-child) { font-weight: 700; }
-.reserve-ledger-table { table-layout: fixed; }
-:where(.reserve-ledger-table th:first-child) { width: 6.5rem; }
-:where(.reserve-ledger-table th:last-child) { width: 8rem; }
-:where(.reserve-ledger-table td) { overflow-wrap: anywhere; }
 :where(.reserve-correction-dialog form) { display: flex; flex-direction: column; min-height: 0; }
 :where(.reserve-correction-dialog fieldset) { min-height: 0; overflow-y: auto; padding: 0.5rem; margin: 0; border: 0; }
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
-.reserve-correction-dialog .form-actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 0.75rem; }
+.reserve-correction-dialog .actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 8px; }
 @media (max-width: 899.98px) {
   :where(.settlement-detail .info-table td:first-child) { width: 45%; }
-  :where(.reserve-ledger-table th:first-child) { width: 5.25rem; }
-  :where(.reserve-ledger-table th:last-child) { width: 6rem; }
-  :where(.reserve-ledger-table th),
-  :where(.reserve-ledger-table td) { padding: 0.5rem 0.25rem; }
   .settlement-detail .data-table { table-layout: fixed; }
   :where(.settlement-detail .data-table td) { overflow-wrap: anywhere; }
-  .settlement-detail .weg-statement-table { table-layout: auto; }
-  :where(.settlement-detail .weg-statement-table th),
-  :where(.settlement-detail .weg-statement-table td) { overflow-wrap: normal; }
 }
 
 /* Bounded master-data lists retain table columns inside the mobile viewport. */

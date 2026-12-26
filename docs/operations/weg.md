@@ -73,8 +73,8 @@ The selected review uses these labels and messages.
 - „Abrechnungskontext“ contains „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
   „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. Without a unit number the button shows only the owner’s name. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
 - „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“
-  The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig) ·
-  Guthaben“ or names the payment direction and resolution date as applicable.
+  The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig)“ with
+  „Guthaben“ or „Nachzahlung“ and the unsigned amount, or the resolution date as applicable.
   The received assessment, Hausgeld, special levy and payment rows each end in
   „ · {Name} · alle Einheiten“. The same scope appears on „Kostenaufstellung ·
   {Name} · alle Einheiten“. „Rücklage des Objekts“ shows „—“ for unit and owner and

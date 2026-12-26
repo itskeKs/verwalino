@@ -943,9 +943,9 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
   1. *A refund booked after its year was finalized* is a `carried` entry (or `kept`, in the correction of the year that carried it) with a
      negative cash, and it freezes `closed_by` like a late credit does (above; the key is no longer written only for a positive cash). It is
      one more line under „Nachträglich gebuchte Zahlungen“, in the pattern of the late credits, with „Rückzahlung“ for „Zahlung“ and the
-     amount negative, written with the minus sign (U+2212): „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025
-     bereits abgeschlossen): −100,00 €“ (the PDF writes „−100,00 EUR“). The date is the value date of the refund, like the date of a credit,
-     so it lies in the closed year; the amount is the `cash` of the entry (a partial refund of 50,00 € is „−50,00 €“, never the amount of
+     amount negative, written with the minus sign (U+2212) in the PDF: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis
+     31.12.2025 bereits abgeschlossen): −100,00 EUR“; the page shows „…: 100,00 €“, because the word carries the direction (#1401). The date is the value date of the refund, like the date of a credit,
+     so it lies in the closed year; the amount is the `cash` of the entry (a partial refund of 50,00 € is „50,00 €“ on the page, never the amount of
      the payment it refunds). The paragraph above the lines is the one of the late credits. By hand (Soll 7.200,00 €, twelve payments of
      600,00 € in 2025, finalized): a refund of 100,00 € dated 20.12.2025 is booked on 12.03.2026, 2026 has 1.200,00 € received: 2026 shows
      „Hausgeld gezahlt“ 1.100,00 € and the line above, 2025 stays 7.200,00 € and its PDF is the one it was, and 7.200,00 € + 1.100,00 € =

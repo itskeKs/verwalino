@@ -448,7 +448,7 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
             await page.get_by_label('Grundlage der Prüfung', exact=True).fill('Vollständige synthetische Jahresunterlagen geprüft')
             await page.get_by_role('checkbox').check()
             await page.get_by_role('button', name='Datengrundlage speichern', exact=True).click()
-            await expect(page.get_by_role('status')).to_contain_text('Prüfung gespeichert')
+            await expect(page.get_by_role('region', name='Datengrundlage bestätigen').get_by_role('status')).to_contain_text('Prüfung gespeichert')
             await expect(current).to_contain_text('5.200,00' if balance == '5200.00' else '5.500,00' if balance == '5500.00' else '5.000,00')
             await page.get_by_label(label, exact=True).scroll_into_view_if_needed()
             await capture(f'round10-{prefix}-opening-after-{width}.png')

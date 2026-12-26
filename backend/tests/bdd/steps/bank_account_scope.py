@@ -4,7 +4,7 @@ import hashlib
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.special_levy import levy_payload, prepare_levy_form
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
@@ -86,5 +86,5 @@ async def browser_assign(browser_world):
 @browser_step
 async def browser_levy_shares(browser_world):
     page = browser_world.page
-    await expect(page.get_by_role('cell', name='720,00 €', exact=True)).to_be_visible()
-    await expect(page.get_by_role('cell', name='480,00 €', exact=True)).to_be_visible()
+    await expect(value_cell(page, '720,00 €')).to_be_visible()
+    await expect(value_cell(page, '480,00 €')).to_be_visible()

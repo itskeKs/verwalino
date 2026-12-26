@@ -1,4 +1,4 @@
-import type { ManagementType, UsageType, KnowledgeStatus, DeclarationCandidate } from "../api/types";
+import type { BankAccountType, ManagementType, UsageType, KnowledgeStatus, DeclarationCandidate } from "../api/types";
 import { APPORTIONABILITY_LABELS, DISTRIBUTION_KEY_LABELS, fromDbDistributionKey, fromDbApportionability } from "./costVocabulary";
 
 export function apportionabilityLabel(value: string) {
@@ -11,6 +11,9 @@ export const managementLabels: Record<ManagementType, string> = {
 export const usageLabels: Record<UsageType, string> = {
   WOHNUNG: "Wohnung", GEWERBE: "Gewerbe", STELLPLATZ: "Stellplatz", SONSTIGE: "Sonstige",
 };
+export const bankAccountTypeLabels: Record<BankAccountType, string> = {
+  LAUFEND: "Laufendes Konto", RUECKLAGE: "Rücklage", KAUTION: "Kaution",
+};
 export const documentLabels: Record<string, string> = { active: "Aktiv", superseded: "Ersetzt" };
 export const originLabels: Record<string, string> = { MANUAL: "Manuell", DERIVED: "Aus Zahlungen ermittelt" };
 export const runLabels: Record<string, string> = {
@@ -19,8 +22,11 @@ export const runLabels: Record<string, string> = {
   VERMOEGENSBERICHT: "Vermögensbericht",
 };
 
+// Where a key is read, "MEA" is written out; the selects of the cost forms keep the abbreviation of DISTRIBUTION_KEY_LABELS.
+const DISTRIBUTION_NAMES: Record<string, string> = { ...DISTRIBUTION_KEY_LABELS, MEA: "Miteigentumsanteile" };
+
 export function distributionLabel(value: string | null) {
-  return value ? DISTRIBUTION_KEY_LABELS[fromDbDistributionKey(value)] ?? "Unbekannter Schlüssel" : "—";
+  return value ? DISTRIBUTION_NAMES[fromDbDistributionKey(value)] ?? "Unbekannter Schlüssel" : "—";
 }
 
 // Categories are supplied by the organization, including custom labels.
