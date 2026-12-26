@@ -6,6 +6,10 @@ import { api } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { usePagedList } from "../hooks/usePagedList";
 import { MoreResults } from "../components/ListSearch";
+import { AdminOnlyNotice } from "../components/AdminOnlyNotice";
+import { BreakableText } from "../components/ui/BreakableText";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 
 type Reason = "SOURCE_CONTEXT_UNVERIFIED" | "MIXED_SCOPE_HISTORY";
 interface Disposition { id: string; notice_id: string; snapshot_digest: string; reason: Reason; reviewed_by: string; reviewed_at: string }
@@ -37,13 +41,15 @@ function ObservationCard({ row }: { row: Observation }) {
       setError(caught instanceof Error ? caught.message : "Prüfvermerk konnte nicht gespeichert werden.");
     } finally { inFlight.current = false; setBusy(false); }
   }
-  return <section className="card min-w-0 space-y-3">
-    <h2 className="break-all">Mahnung {row.notice_id}</h2>
-    <p>Metadaten beobachtet am {formatDateTime(row.observed_at)}</p>
+  return <section className="card grid min-w-0 gap-4 [&>*]:!my-0">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h2>Mahnung <BreakableText>{row.notice_id}</BreakableText></h2>
+      <p>Metadaten beobachtet am {formatDateTime(row.observed_at)}</p>
+    </div>
     <details><summary>Prüfkennung anzeigen</summary><code className="block break-all">{row.snapshot_digest}</code></details>
-    {receipt ? <p role="status">Quarantäne geprüft · {reasons[receipt.reason]} · {formatDateTime(receipt.reviewed_at)}</p>
+    {receipt ? <Notice tone="success">Quarantäne geprüft · {reasons[receipt.reason]} · {formatDateTime(receipt.reviewed_at)}</Notice>
       : <form onSubmit={event => void review(event)}>
-        <fieldset disabled={busy} className="space-y-3 border-0 p-0">
+        <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           <label className="select-caption-stack">Grund für die weitere Quarantäne
             <Select className="w-full select-tight" value={reason} onChange={event => setReason(event.target.value as Reason)}>
               {Object.entries(reasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -52,33 +58,31 @@ function ObservationCard({ row }: { row: Observation }) {
           <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             <span>Ich bestätige die weitere Quarantäne. Dies erteilt keine Freigabe und bestätigt keinen historischen Abrechnungskontext.</span>
           </label>
-          <button className="btn" type="submit" disabled={busy || !confirmed}>Quarantäne als geprüft vermerken</button>
+          <div className="actions"><button className="btn" type="submit" disabled={busy || !confirmed}>Quarantäne als geprüft vermerken</button></div>
         </fieldset>
       </form>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    {error && <Notice tone="error">{error}</Notice>}
   </section>;
 }
 
 function Inventory() {
   const { pathname } = useLocation();
   const page = usePagedList<Observation>("/api/dunning-quarantine/page");
-  return <div className="space-y-5">
-    <header><h2>Alte Mahnungen prüfen</h2><p>Administrative Prüfung alter Mahnungen ohne belegten Abrechnungskontext. Es werden nur Kennungen und Prüfstatus angezeigt.</p></header>
+  return <div className="grid gap-6 [&>*]:!my-0">
+    <header className="grid gap-2 [&>*]:!my-0"><h2>Alte Mahnungen prüfen</h2><p>Administrative Prüfung alter Mahnungen ohne belegten Abrechnungskontext. Es werden nur Kennungen und Prüfstatus angezeigt.</p></header>
     <p>Der Prüfvermerk hält den aktuellen Stand unverändert in Quarantäne. Er ergänzt keinen Abrechnungskontext und kann nicht zurückgenommen werden. Die Mahnung bleibt für die Prüfung bisheriger Mahnstufen und der Aufbewahrung berücksichtigt.</p>
     <p>Neue <Link to="/mahnungen" className="link">Mahnungen</Link> benötigen geprüfte Quellen und einen ausdrücklichen Abrechnungskontext. Eine ungeklärte Historie kann die weitere Erstellung weiterhin blockieren.</p>
     {pathname !== "/berechtigungen/pruefungen" && <p><Link className="link" to="/berechtigungen/pruefungen">Offene Prüfungen</Link></p>}
     <p>Die Liste enthält auch bereits geprüfte Einträge.</p>
     {!page.error && !page.loading && <p>Mahnungen: {page.items.length.toLocaleString("de-DE")} geladen{page.nextCursor ? " · weitere verfügbar" : ""}</p>}
-    <button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Quarantäne neu laden</button>
-    {page.error && <p role="alert" className="error-text">{page.error}</p>}
-    {page.loading && <p role="status">Quarantäne wird geladen…</p>}
-    {!page.error && !page.loading && page.items.length === 0 && <p>Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung.</p>}
-    <div className="space-y-4">{page.items.map(row => <ObservationCard key={row.id} row={row} />)}</div>
+    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Quarantäne neu laden</button></div>
+    <ListState flush loading={page.loading} error={page.error} empty={page.items.length === 0 ? "Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung." : null} />
+    {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(row => <ObservationCard key={row.id} row={row} />)}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
   </div>;
 }
 
 export function DunningQuarantinePage() {
   const { session } = useAuth();
-  return session?.role === "OWNER_ADMIN" ? <Inventory key={session.organization_id} /> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>;
+  return session?.role === "OWNER_ADMIN" ? <Inventory key={session.organization_id} /> : <AdminOnlyNotice />;
 }

@@ -36,9 +36,9 @@ it("spaces label, field and button like the other forms, also outside the public
   render(<SecondFactorEnrolment />);
   fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
   const field = await screen.findByLabelText("Aktueller 6-stelliger Code");
-  // Label and input share a grid with the 8 px gap of the kit pattern; the
-  // form separates its blocks by 20 px. Neither depends on the .public-auth wrapper.
-  expect(field.parentElement).toHaveClass("grid", "gap-2");
-  expect(field.closest("form")).toHaveClass("grid", "gap-5");
+  // Label and input share the caption stack (6 px); the form separates its blocks by 16 px.
+  // Neither depends on the .public-auth wrapper.
+  expect(field.parentElement).toHaveClass("select-caption-stack");
+  expect(field.closest("form")).toHaveClass("grid", "gap-4");
   expect(field.closest(".public-auth")).toBeNull();
 });

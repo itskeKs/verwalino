@@ -3,14 +3,15 @@ import { Navigate, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useSetupStatus } from "../auth/useSetupStatus";
 import { Button } from "../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "../components/ui/card";
+import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
+import { Notice } from "../components/ui/notice";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 
 export function SetupStatusError({ retry }: { retry: () => void }) {
-  return <main className="mx-auto max-w-lg space-y-4 p-6">
-    <p role="alert">Der Einrichtungsstatus konnte nicht geladen werden. Bitte versuchen Sie es erneut.</p>
-    <Button onClick={retry} size="lg">Erneut versuchen</Button>
+  return <main className="mx-auto grid max-w-lg gap-4 p-6 [&>*]:!my-0">
+    <Notice tone="error">Der Einrichtungsstatus konnte nicht geladen werden. Bitte versuchen Sie es erneut.</Notice>
+    <div className="actions"><Button onClick={retry} size="lg">Erneut versuchen</Button></div>
   </main>;
 }
 
@@ -59,32 +60,24 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
   if (status.required === null) return <main className="p-6" role="status">Einrichtungsstatus wird geladen …</main>;
   if (!status.required) return <Navigate to="/login" replace />;
 
-  return <main className="flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
-    <Card className="w-full min-w-0 max-w-lg">
-      <CardHeader>
-        <h1 className="break-words text-2xl font-semibold">Verwalino einrichten</h1>
-        <CardDescription>Erstellen Sie Ihre Organisation und Ihren Administratorzugang. Den Einrichtungs-Token finden Sie im Terminal nach dem Start.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
-          {error && <p id="setup-error" role="alert" className="break-words text-sm text-destructive">{error}</p>}
-          <div className="select-caption-stack"><Label htmlFor="setup-org">Organisation</Label>
-            <Input id="setup-org" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" className="h-11" /></div>
-          <div className="select-caption-stack"><Label htmlFor="setup-name">Name</Label>
-            <Input id="setup-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} required autoComplete="name" className="h-11" /></div>
-          <div className="select-caption-stack"><Label htmlFor="setup-email">E-Mail</Label>
-            <Input id="setup-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} required autoComplete="email" className="h-11" /></div>
-          <div className="select-caption-stack"><Label htmlFor="setup-password">Passwort</Label>
-            <Input id="setup-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="setup-password-help" className="h-11" />
-            <p id="setup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
-          <div className="select-caption-stack"><Label htmlFor="setup-repeat">Passwort wiederholen</Label>
-            <Input id="setup-repeat" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" className="h-11" /></div>
-          <div className="select-caption-stack"><Label htmlFor="setup-token">Einrichtungs-Token</Label>
-            <Input id="setup-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} maxLength={256} required autoComplete="off" spellCheck={false} aria-describedby="setup-token-help" className="h-11" />
-            <p id="setup-token-help" className="text-sm text-muted-foreground">Der Token gilt einmalig für 24 Stunden. Ein erneuter Start ersetzt einen noch offenen Token.</p></div>
-          <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy ? "Einrichtung läuft …" : "Einrichtung abschließen"}</Button>
-        </form>
-      </CardContent>
-    </Card>
-  </main>;
+  return <PublicAuthLayout title="Verwalino einrichten" description="Erstellen Sie Ihre Organisation und Ihren Administratorzugang. Den Einrichtungs-Token finden Sie im Terminal nach dem Start.">
+    <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
+      {error && <PublicAuthMessage id="setup-error">{error}</PublicAuthMessage>}
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+        <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="setup-org">Organisation</Label>
+          <Input id="setup-org" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" className="h-11" /></div>
+        <div className="public-auth-field"><Label htmlFor="setup-name">Name</Label>
+          <Input id="setup-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} required autoComplete="name" className="h-11" /></div>
+        <div className="public-auth-field"><Label htmlFor="setup-email">E-Mail</Label>
+          <Input id="setup-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} required autoComplete="email" className="h-11" /></div>
+        <div className="public-auth-field"><Label htmlFor="setup-password">Passwort</Label>
+          <Input id="setup-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="setup-password-help" className="h-11" /></div><p id="setup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
+        <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="setup-repeat">Passwort wiederholen</Label>
+          <Input id="setup-repeat" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" className="h-11" /></div>
+        <div className="public-auth-field"><Label htmlFor="setup-token">Einrichtungs-Token</Label>
+          <Input id="setup-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} maxLength={256} required autoComplete="off" spellCheck={false} aria-describedby="setup-token-help" className="h-11" /></div><p id="setup-token-help" className="text-sm text-muted-foreground">Der Token gilt einmalig für 24 Stunden. Ein erneuter Start ersetzt einen noch offenen Token.</p></div>
+        <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy ? "Einrichtung läuft …" : "Einrichtung abschließen"}</Button>
+      </fieldset>
+    </form>
+  </PublicAuthLayout>;
 }

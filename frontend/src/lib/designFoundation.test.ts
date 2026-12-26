@@ -6,13 +6,13 @@ import config from "../../tailwind.config.cjs?raw";
 import manifest from "../../package.json?raw";
 import main from "../main.tsx?raw";
 import env from "../vite-env.d.ts?raw";
+import exceptions from "./designExceptions.json";
 
 const styles = import.meta.glob<string>("../**/*.css", { query: "?raw", import: "default", eager: true });
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"],
   { query: "?raw", import: "default", eager: true });
 type Exception = { file: string; selector: string; check: string; reason: string };
-const debt = Object.values(import.meta.glob<{ css: Exception[] }>("./design-debt/*.json",
-  { eager: true, import: "default" })).flatMap(group => group.css);
+const debt: Exception[] = exceptions.css;
 const aliases = "../styles/legacy-aliases.css";
 const legacy = /var\(\s*--(?:color-primary|bg-content|text(?:-muted)?|border|mono)\s*[,)]/;
 const literal = /#[a-f\d]{3,8}\b|\brgba?\(|\bhsla?\(\s*[+\d.-](?!-)/i;
@@ -159,12 +159,19 @@ function attribute(node: ts.JsxOpeningLikeElement, name: string) {
   return node.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name)?.getText() ?? "";
 }
 
-const integrity = ':where(button, .btn, .badge, th, [role="tab"], nav a, summary, .app-nav-link)';
+const integrity = ':where(button, .btn, .badge, [role="tab"], nav a, summary, .app-nav-link)';
 
+const tableHeading = ":where(th)";
 it("protects control labels from inherited emergency wrapping", () => {
   const rule = declarationsFor(integrity);
   expect(rule.get("hyphens")).toBe("manual !important");
   expect([rule.get("overflow-wrap"), rule.get("word-break")]).toEqual(["normal !important", "normal !important"]);
+  // A table heading is a label too: its rule lives in the table kit.
+  const heading = new Map<string, string>();
+  postcss.parse(styles["../components/ui/table.css"]).walkRules(found => {
+    if (found.selector === tableHeading) found.walkDecls(d => { heading.set(d.prop, d.value + (d.important ? " !important" : "")); });
+  });
+  expect([heading.get("hyphens"), heading.get("overflow-wrap"), heading.get("word-break")]).toEqual(["manual !important", "normal !important", "normal !important"]);
 });
 
 function returnedButtons(body: ts.ConciseBody, components: Set<string>) {
@@ -222,6 +229,7 @@ it("keeps structural defaults weak and limits important declarations", () => {
   // Protect fixed labels from emergency wraps. Invisible carriers reserve intrinsic width.
   const invariants = new Map([
     ["../index.css " + integrity, ["overflow-wrap", "word-break", "hyphens"]],
+    ["../components/ui/table.css " + tableHeading, ["overflow-wrap", "word-break", "hyphens"]],
     // The one button class that may break a token wider than its line (a record's own text), by specificity over the rule above.
     ["../index.css .btn.btn--data", ["overflow-wrap"]],
     ["../components/ui/select.css .ui-select > select", ["height","min-height"]],

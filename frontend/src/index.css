@@ -167,7 +167,7 @@
 :where(.page-heading h1) { margin: 5px 0 8px; }
 .section-label { color: hsl(var(--muted-foreground)); font-size: 14px; letter-spacing: .09em; text-transform: uppercase; font-weight: 600; }
 .personal-design { max-width: 899.98px; }
-.theme-options { border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 25px 0; min-width: 0; }
+.theme-options { border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0; min-width: 0; }
 .theme-options:disabled { opacity: .65; }
 .theme-option { display: block; min-width: 0; border: 1px solid hsl(var(--ui-border)); border-radius: 0; overflow: hidden; cursor: pointer; background: hsl(var(--card)); }
 .theme-option:has(input:checked) { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
@@ -191,7 +191,7 @@
 :where(.theme-option-caption strong) { font-size: 1rem; font-weight: 650; }
 :where(.theme-option-caption p) { color: hsl(var(--muted-foreground)); font-size: 14px; margin-top: 5px; line-height: 1.6; }
 :where(.theme-option-caption svg) { margin-top: 3px; flex-shrink: 0; }
-.theme-save-row { display: flex; align-items: center; gap: 17px; flex-wrap: wrap; }
+.theme-save-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 :where(.theme-save-row p) { font-size: 14px; color: hsl(var(--muted-foreground)); }
 .property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
 .list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
@@ -205,10 +205,10 @@
 @media (max-width: 899.98px) {
   :root :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root :is(textarea), :root .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), :root .form-grid :is(textarea) { font-size: 16px; min-width: 0; }
   .form-grid > *, :where(.form-grid label) { min-width: 0; }
-  .theme-options { grid-template-columns: 1fr; gap: 17px; }
+  .theme-options { grid-template-columns: 1fr; gap: 16px; }
   .theme-mini { height: 148px; }
   .theme-option-caption { padding: 16px; }
-  .theme-save-row { align-items: flex-start; gap: 12px; }
+  .theme-save-row { align-items: flex-start; gap: 16px; }
   .personal-design { padding: 20px 17px; }
 }
 
@@ -249,13 +249,12 @@ body {
 
 :is(h1, h2, h3, h4, h5, h6) { hyphens: auto; }
 h3 { font-size: 1.1rem; font-weight: 600; }
-.amount, td { font-variant-numeric: tabular-nums; }
-.amount { white-space: nowrap; }
+.amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
 small, sub, sup { font-size: 14px; }
 kbd, pre, samp { font-size: inherit; }
 
 /* Text integrity is invariant even inside emergency-wrapping tables and cards. */
-:where(button, .btn, .badge, th, [role="tab"], nav a, summary, .app-nav-link) {
+:where(button, .btn, .badge, [role="tab"], nav a, summary, .app-nav-link) {
   overflow-wrap: normal !important;
   word-break: normal !important;
   hyphens: manual !important;
@@ -320,58 +319,6 @@ code {
   color: hsl(var(--muted-foreground));
 }
 
-/* --- Info table (key-value) --- */
-
-.info-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 1rem;
-}
-
-:where(.info-table td) {
-  padding: 0.55rem 0.2rem;
-  border-bottom: 1px solid hsl(var(--ui-border));
-  vertical-align: top;
-}
-
-:where(.info-table tr:last-child td) {
-  border-bottom: none;
-}
-
-:where(.info-table td:first-child) {
-  font-weight: 500;
-  width: 180px;
-  color: hsl(var(--muted-foreground));
-}
-
-/* --- Data table --- */
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 1rem;
-}
-
-.data-table :is(th, td) {
-  height: 44px;
-  padding: 6px 12px;
-  border-bottom: 1px solid hsl(var(--ui-border));
-  font-size: 1rem;
-}
-:where(.data-table th) {
-  text-align: left;
-  font-weight: 600;
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted));
-  text-transform: none;
-  letter-spacing: normal;
-}
-:where(.data-table tbody tr:is(:hover, [aria-selected="true"], [data-selected="true"])) { background: hsl(var(--accent)); }
-:where(.data-table td a) { color: hsl(var(--primary)); font-weight: 600; }
-@media (max-width: 899.98px) {
-  :where(.data-table td a) { display: inline-flex; align-items: center; min-height: 44px; }
-}
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -429,8 +376,6 @@ code {
 }
 :where(.btn svg), :where(button:not([class]) svg) { width: 18px; height: 18px; flex-shrink: 0; }
 @media (max-width: 899.98px) {
-  /* Reserve two 16px card insets, two borders and two 12px cell insets. */
-  :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
   :is(.actions, .form-actions, .property-actions) > :is(.btn, button:not([class])) { width: 100%; }
   /* The actions of a header row fill the row, as the cards do: its stacked buttons have the width of the cards below. The one
      button of a row (not in a group) is such an action too. */
@@ -635,11 +580,6 @@ label :is([type="checkbox"], [type="radio"]):focus-visible { outline: none; }
   box-shadow: inset 0 0 0 2px hsl(var(--destructive));
 }
 
-/* The row height comes from the tallest cell, including wrapped content. */
-:where(td:has(> .choice-cell)) {
-  position: relative;
-  min-width: 44px;
-}
 /* The label fills the cell; its padding puts the box at the cell's text inset (12px). */
 .choice-cell {
   position: absolute;
@@ -1212,41 +1152,6 @@ dialog, .dialog-content {
 /* --- Responsive helpers --- */
 
 @media (max-width: 899.98px) {
-  :where(.pinned-actions tr > :last-child) {
-    position: sticky;
-    right: 0;
-    background: hsl(var(--card));
-  }
-  .data-table :is(td[data-label]) { height: auto; min-height: 44px; }
-  :where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td) {
-    display: block;
-    width: 100%;
-  }
-  :where(.action-table td .actions) { max-inline-size: 100%; }
-  /* Keep the native headers available to assistive technology. */
-  :where(.action-table > thead) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .data-table.action-table > :where(tbody) > :where(tr) > :where(td) {
-    height: auto;
-    padding-inline: 0;
-    overflow-wrap: anywhere;
-  }
-  :where(.action-table td[data-label])::before {
-    content: attr(data-label) / "";
-    display: block;
-    font-weight: 600;
-    color: hsl(var(--muted-foreground));
-  }
-  .data-table {
-    font-size: 14px;
-  }
-
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1312,7 +1217,6 @@ dialog, .dialog-content {
 /* Bounded master-data lists retain table columns inside the mobile viewport. */
 .paged-list { min-width: 0; }
 :where(.paged-list > div:first-child) { flex-wrap: wrap; gap: 0.75rem; }
-.paged-list .paged-table { max-width: 100%; overflow-x: auto; }
 .paged-list :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .paged-list .ui-select { max-width: 100%; }
 
 /* Reviewed accounting-scope setup uses the same controls as master-data forms. */
@@ -1321,7 +1225,7 @@ dialog, .dialog-content {
 .scope-setup .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]) { width: 100%; }
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
 :where(.scope-setup .form-grid > button) { justify-self: start; align-self: end; }
-.scope-setup .scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; }
+.scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 24px; }
 
 .source-admission-review .review-decision,
 .source-admission-review .review-reason { margin-block: 1rem; }
@@ -1356,11 +1260,9 @@ dialog, .dialog-content {
 .second-factor-settings { max-width: 899.98px; }
 .second-factor-enrolment { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
 .second-factor-secret { font-size: 15px; letter-spacing: .08em; word-break: break-all; }
-.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; padding-left: 20px; margin: 12px 0 18px; }
+/* Two columns while each holds a code, one below that: the width of the card decides, not a breakpoint. */
+.recovery-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(12rem, calc((100% - 24px) / 2)), 1fr)); gap: 6px 24px; padding-left: 20px; margin: 0; }
 :where(.recovery-codes code) { font-size: 14px; letter-spacing: .06em; }
-@media (max-width: 560px) {
-  .recovery-codes { grid-template-columns: minmax(0, 1fr); }
-}
 @media print {
   .second-factor-recovery .theme-save-row { display: none; }
 }

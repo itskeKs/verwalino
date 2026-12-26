@@ -18,6 +18,7 @@ import {
 import { Input } from "./ui/input";
 import { MeldungenLink } from "./meldungen/MeldungenLink";
 import { Label } from "./ui/label";
+import { Notice } from "./ui/notice";
 import { changePassword } from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { roleLabel } from "../lib/roles";
@@ -135,19 +136,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
             </DialogDescription>
           </DialogHeader>
 
-          {error && (
-            <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-              {error}
-            </div>
-          )}
+          {error ? <Notice tone="error">{error}</Notice> : null}
 
-          {success && (
-            <div className="rounded-md bg-emerald-500/10 p-3 text-sm text-emerald-600">
-              Passwort erfolgreich geändert. Sie werden abgemeldet.
-            </div>
-          )}
+          {success ? <Notice tone="success">Passwort erfolgreich geändert. Sie werden abgemeldet.</Notice> : null}
 
-          <div className="grid gap-4 py-4">
+          <div className="grid gap-4">
             <div className="grid gap-[6px]">
               <Label htmlFor="old-password">Aktuelles Passwort</Label>
               <Input

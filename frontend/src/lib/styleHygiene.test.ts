@@ -240,8 +240,8 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Show focus on the resolution or error that receives programmatic focus.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
-  '../components/PublicAuthLayout.css | .public-auth-message:focus': {
-    reason: 'Show the focused feedback message even after a pointer submission.',
+  '../components/ui/notice.css | .ui-notice[tabindex]:focus': {
+    reason: 'Show the focused feedback message of a public form even after a pointer submission.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
 };

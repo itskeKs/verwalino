@@ -5,6 +5,8 @@ import type { ExceededLimit } from "../lib/importCapacity";
 import { ImportCapacityNotice } from "./ImportCapacityNotice";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Notice } from "./ui/notice";
+import { BreakableText } from "./ui/BreakableText";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 
 import { lifecycleChanged } from "../api/organizationLifecycle";
@@ -77,31 +79,37 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
     finally { setBusy(false); }
   }
   return <>
-    <Button type="button" variant="destructive" size="lg" disabled={busy} onClick={() => void request()}>Organisation löschen</Button>
-    {error && !preview && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    <div className="actions"><Button type="button" variant="destructive" disabled={busy} onClick={() => void request()}>Organisation löschen</Button></div>
+    {error && !preview && <Notice tone="error">{error}</Notice>}
     <Dialog open={preview !== null} onOpenChange={open => { if (!open && !busy) setPreview(null); }}>
-      <DialogContent className="max-h-[90dvh] !max-w-[calc(100vw-2rem)] overflow-y-auto transition-none sm:!max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto transition-none">
         <DialogHeader><DialogTitle>Organisation löschen</DialogTitle><DialogDescription>Prüfen Sie die Aufbewahrung und sichern Sie Ihre Daten vor der Bestätigung.</DialogDescription></DialogHeader>
-        {preview && <>
-          <p className="text-sm">{preview.notice}</p>
-          <div className="rounded-md border border-border bg-secondary/40 p-3 space-y-2">
-            <p className="text-sm font-semibold">Wir empfehlen dringend einen frischen Export, bevor Sie die Löschung bestätigen.</p>
-            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={exporting || busy} onClick={() => { setExportRequested(true); void download(); }}>{exporting ? "Export wird vorbereitet …" : "Jetzt frischen Export erstellen"}</Button>
-            {exportRequested && exportFeedback}
-            <ImportCapacityNotice limits={exceeded} bare />
+        {preview && <div className="grid gap-4 [&>*]:!my-0">
+          <p>{preview.notice}</p>
+          <Notice tone="warning">
+            <div className="grid gap-2 [&>*]:!my-0">
+              <p><strong>Wir empfehlen dringend einen frischen Export, bevor Sie die Löschung bestätigen.</strong></p>
+              <div className="actions"><Button type="button" variant="outline" disabled={exporting || busy} onClick={() => { setExportRequested(true); void download(); }}>{exporting ? "Export wird vorbereitet …" : "Jetzt frischen Export erstellen"}</Button></div>
+              {exportRequested && exportFeedback}
+              <ImportCapacityNotice limits={exceeded} bare />
+            </div>
+          </Notice>
+          <div className="grid gap-2 [&>*]:!my-0">
+            <h3>Aufbewahrungspflichtige Unterlagen</h3>
+            <ul className="grid gap-2 break-words [&>*]:!my-0">
+              {retentionLines(preview.retention.retained).map(line => <li key={line.key}>{line.label}: {line.count.toLocaleString("de-DE")} {line.count === 1 ? "Datensatz" : "Datensätze"}, aufzubewahren bis {formatDate(line.until)}</li>)}
+            </ul>
           </div>
-          <h3 className="font-semibold">Aufbewahrungspflichtige Unterlagen</h3>
-          <ul className="space-y-1 text-sm break-words">
-            {retentionLines(preview.retention.retained).map(line => <li key={line.key}>{line.label}: {line.count.toLocaleString("de-DE")} {line.count === 1 ? "Datensatz" : "Datensätze"}, aufzubewahren bis {formatDate(line.until)}</li>)}
-          </ul>
-          <p className="text-sm">{anonymizedPersons(preview.retention.erased.person)} ohne laufende Aufbewahrungspflicht anonymisiert. Stammdaten mit laufender Frist bleiben unter Verarbeitungseinschränkung erhalten. Nutzerkontakte und Anmeldedaten werden gelöscht.</p>
-          <ul className="list-disc pl-5 text-sm">{preview.retention.erased_fields.map(field => <li key={field}>{field}</li>)}</ul>
-          <p className="text-sm">Nach der Bestätigung beginnt eine siebentägige Widerrufsfrist. Ihre Organisation ist währenddessen schreibgeschützt. Sie können die Löschung in dieser Frist widerrufen.</p>
-          <label className="space-y-2 text-sm">Organisationsname zur Bestätigung<Input value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></label>
-          <p className="text-sm text-muted-foreground break-words">Bitte geben Sie „{preview.organization_name}“ exakt ein.</p>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <Button type="button" variant="destructive" disabled={busy || exporting || name !== preview.organization_name} onClick={() => void confirm()}>Löschung bestätigen</Button>
-        </>}
+          <p>{anonymizedPersons(preview.retention.erased.person)} ohne laufende Aufbewahrungspflicht anonymisiert. Stammdaten mit laufender Frist bleiben unter Verarbeitungseinschränkung erhalten. Nutzerkontakte und Anmeldedaten werden gelöscht.</p>
+          <ul className="grid list-disc gap-2 pl-5 [&>*]:!my-0">{preview.retention.erased_fields.map(field => <li key={field}>{field}</li>)}</ul>
+          <p>Nach der Bestätigung beginnt eine siebentägige Widerrufsfrist. Ihre Organisation ist währenddessen schreibgeschützt. Sie können die Löschung in dieser Frist widerrufen.</p>
+          <div className="grid gap-2 [&>*]:!my-0">
+            <label className="select-caption-stack">Organisationsname zur Bestätigung<Input value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></label>
+            <p className="muted break-words">Bitte geben Sie „<BreakableText>{preview.organization_name}</BreakableText>“ exakt ein.</p>
+          </div>
+          {error && <Notice tone="error">{error}</Notice>}
+          <div className="actions"><Button type="button" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</Button><Button type="button" variant="destructive" disabled={busy || exporting || name !== preview.organization_name} onClick={() => void confirm()}>Löschung bestätigen</Button></div>
+        </div>}
       </DialogContent>
     </Dialog>
   </>;

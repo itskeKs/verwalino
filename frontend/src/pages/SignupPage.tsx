@@ -74,17 +74,17 @@ export function SignupPage() {
       <p className="public-auth-note">Bitte prüfen Sie auch Ihren Spam-Ordner. „Erneut senden“ fordert frühestens 10 Minuten nach der letzten E-Mail einen neuen Link an. Auch eine erneute Registrierung mit derselben Adresse sendet in dieser Zeit keine weitere E-Mail.</p>
       <Button variant="outline" className="w-full" disabled={busy} onClick={() => void submit()}>{busy ? "Anfrage läuft …" : "Erneut senden"}</Button>
     </> : <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "signup-error" : undefined}>
-      <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <div className="public-auth-field"><Label htmlFor="signup-org">Organisation</Label><Input id="signup-org" className="h-11" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" /></div>
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+        <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="signup-org">Organisation</Label><Input id="signup-org" className="h-11" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" /></div>
         <div className="public-auth-field"><Label htmlFor="signup-name">Name</Label><Input id="signup-name" className="h-11" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} required autoComplete="name" /></div>
         <div className="public-auth-field"><Label htmlFor="signup-email">E-Mail</Label><Input id="signup-email" className="h-11" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} required autoComplete="email" /></div>
-        <div className="public-auth-field"><Label htmlFor="signup-password">Passwort</Label><Input id="signup-password" className="h-11" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="signup-password-help" /><p id="signup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
+        <div className="public-auth-field"><Label htmlFor="signup-password">Passwort</Label><Input id="signup-password" className="h-11" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="signup-password-help" /></div><p id="signup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
         <div className="public-auth-field"><Label htmlFor="signup-repeat">Passwort wiederholen</Label><Input id="signup-repeat" className="h-11" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" /></div>
         <div className="hidden" aria-hidden="true"><Label htmlFor="signup-website">Website</Label><Input id="signup-website" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" /></div>
-        {legalDocuments && <div className="public-auth-field space-y-2" data-testid="signup-assent">
+        {legalDocuments && <div className="grid min-w-0 gap-2 [&>*]:!my-0" data-testid="signup-assent">
           {([["terms", termsAccepted, setTermsAccepted, "Nutzungsbedingungen", "die", "diese", "signup-terms"],
              ["av_vertrag", avAccepted, setAvAccepted, "Auftragsverarbeitungsvertrag", "den", "diesen", "signup-av"]] as const).map(([key, checked, setChecked, label, article, pronoun, id]) => (
-            <div key={key}>
+            <div key={key} className="grid gap-2 [&>*]:!my-0">
               <label htmlFor={id} className="text-sm leading-snug">
                 <input id={id} type="checkbox"
                        checked={checked} onChange={(e) => { setAssentError(null); setChecked(e.target.checked); }} />
@@ -94,7 +94,7 @@ export function SignupPage() {
                 </span>
               </label>
               {assentError?.field === (key === "terms" ? "terms" : "av") &&
-                <p role="alert" className="mt-1 text-sm text-destructive">{assentError.message}</p>}
+                <p role="alert" className="text-sm text-destructive">{assentError.message}</p>}
             </div>
           ))}
         </div>}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { formatDateTime } from "../lib/format";
+import { BreakableText } from "../components/ui/BreakableText";
+import { ListState } from "../components/ui/list-state";
 
 type Assent = { document: string; version: string; assented_at: string; admin_name: string };
 
@@ -18,19 +20,19 @@ export function LegalAssentsSection() {
       () => setError("Die Zustimmungen konnten nicht geladen werden."),
     );
   }, []);
-  return <section className="card" aria-labelledby="legal-assents-heading">
-    <h2 id="legal-assents-heading">Rechtliches</h2>
-    <p className="text-sm text-muted-foreground">Welche Versionen Ihre Organisation akzeptiert hat, wann und durch wen. Diese Angaben sind nur zur Ansicht.</p>
-    {error && <div role="alert" className="error-text mt-4">{error}</div>}
-    {!assents && !error && <p role="status" className="mt-4">Wird geladen …</p>}
-    {assents && <ul className="mt-4 space-y-2 text-sm">
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="legal-assents-heading">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h2 id="legal-assents-heading">Rechtliches</h2>
+      <p className="muted">Welche Versionen Ihre Organisation akzeptiert hat, wann und durch wen. Diese Angaben sind nur zur Ansicht.</p>
+    </div>
+    <ListState flush loading={!assents && !error} error={error} empty={assents?.length === 0 ? "Keine Zustimmungen aufgezeichnet." : null} />
+    {assents && assents.length > 0 && <ul className="grid gap-2 [&>*]:!my-0">
       {assents.map((assent) => <li key={assent.document}>
         <strong>{DOCUMENT_LABELS[assent.document] ?? assent.document}</strong>
-        {" — Version "}{assent.version}{", bestätigt am "}
+        {" — Version "}<BreakableText>{assent.version}</BreakableText>{", bestätigt am "}
         {formatDateTime(assent.assented_at)}
-        {" durch "}{assent.admin_name}
+        {" durch "}<BreakableText>{assent.admin_name}</BreakableText>
       </li>)}
-      {assents.length === 0 && <li>Keine Zustimmungen aufgezeichnet.</li>}
     </ul>}
   </section>;
 }

@@ -11,6 +11,7 @@ import { ApiError } from "../api/client";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { Notice } from "./ui/notice";
 
 type Phase =
   | { kind: "intro" }
@@ -59,8 +60,8 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
 
   if (phase.kind === "confirmed") {
     return (
-      <div className="second-factor-recovery" data-testid="second-factor-recovery">
-        <p role="status">Der zweite Faktor ist eingerichtet. Bitte speichern Sie die zehn Wiederherstellungscodes jetzt ab — sie werden nicht erneut angezeigt.</p>
+      <div className="second-factor-recovery grid gap-4 [&>*]:!my-0" data-testid="second-factor-recovery">
+        <Notice tone="success">Der zweite Faktor ist eingerichtet. Bitte speichern Sie die zehn Wiederherstellungscodes jetzt ab — sie werden nicht erneut angezeigt.</Notice>
         <ol className="recovery-codes">
           {phase.recoveryCodes.map(item => <li key={item}><code>{item}</code></li>)}
         </ol>
@@ -78,32 +79,32 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
 
   if (phase.kind === "pending") {
     return (
-      <form onSubmit={confirm} aria-busy={busy} className="grid gap-5">
-        {error && <p role="alert" className="error-text">{error}</p>}
+      <form onSubmit={confirm} aria-busy={busy} className="grid gap-4 [&>*]:!my-0">
+        {error && <Notice tone="error">{error}</Notice>}
         <p>Scannen Sie den QR-Code mit Ihrer Authenticator-App, oder geben Sie den Schlüssel manuell ein. Bestätigen Sie danach mit dem aktuellen 6-stelligen Code.</p>
         <div className="second-factor-enrolment">
           <img src={phase.qrDataUrl} width={220} height={220} alt="QR-Code für die Authenticator-App" />
-          <div>
+          <div className="grid gap-2 [&>*]:!my-0">
             <p className="section-label">Schlüssel manuell eingeben</p>
             <p><code className="second-factor-secret">{phase.secret}</code></p>
           </div>
         </div>
-        <fieldset disabled={busy} className="min-w-0 space-y-5">
-          <div className="grid gap-2">
+        <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+          <div className="select-caption-stack">
             <Label htmlFor="second-factor-confirm-code">Aktueller 6-stelliger Code</Label>
             <Input id="second-factor-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
           </div>
-          <Button type="submit" disabled={busy}>{busy ? "Wird geprüft …" : "Zweiten Faktor bestätigen"}</Button>
+          <div className="actions"><Button type="submit" disabled={busy}>{busy ? "Wird geprüft …" : "Zweiten Faktor bestätigen"}</Button></div>
         </fieldset>
       </form>
     );
   }
 
   return (
-    <div className="grid gap-4">
-      {error && <p role="alert" className="error-text">{error}</p>}
+    <div className="grid gap-4 [&>*]:!my-0">
+      {error && <Notice tone="error">{error}</Notice>}
       <p>Schützt Ihr Benutzerkonto mit einem Code aus einer Authenticator-App zusätzlich zum Passwort.</p>
-      <Button onClick={() => void start()} disabled={busy}>{busy ? "Wird vorbereitet …" : "Zweiten Faktor einrichten"}</Button>
+      <div className="actions"><Button onClick={() => void start()} disabled={busy}>{busy ? "Wird vorbereitet …" : "Zweiten Faktor einrichten"}</Button></div>
     </div>
   );
 }

@@ -1,8 +1,12 @@
 import { useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { MoreResults } from "./ListSearch";
+import { BreakableText } from "./ui/BreakableText";
+import { DataTable } from "./ui/table";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 interface Candidate {
   id: string; bank_label: string; value_date: string; direction: string; amount: string;
@@ -38,42 +42,41 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
     try {
       const response = await api.post<{ items: unknown[] }>(endpoint, body, { headers: { "Idempotency-Key": replay.current.key } });
       setSelected([]); setResult(response.items.length); page.reload();
-    } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
-  return <form onSubmit={apply}>
+  return <form onSubmit={apply} className="grid gap-4 [&>*]:!my-0">
     <p>Die Vorschau prüft gebuchte Altzahlungen anhand ihres bereits zugeordneten Kontos. Eine Übernahme ergänzt die belegte Kreiszuordnung und erhält die ursprüngliche Buchung.</p>
-    <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
+    <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
       <div className="actions">
         <button type="button" className="btn" onClick={reload}>Vorschau neu laden</button>
       </div>
-      {page.error && <p role="alert" className="error-text">Vorschau nicht verfügbar: {page.error}</p>}
-      <div className="paged-table"><table className="data-table"><thead><tr><th>Auswahl</th><th>Konto / Datum</th><th>Betrag</th><th>Prüfung</th></tr></thead><tbody>
+      {page.error && <Notice tone="error">Vorschau nicht verfügbar: {page.error}</Notice>}
+      {page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Auswahl</th><th>Konto / Datum</th><th>Betrag</th><th>Prüfung</th></tr></thead><tbody>
         {page.items.map(item => {
           const checked = selected.some(row => row.id === item.id);
           return <tr key={item.id}><td><label className="choice-cell"><input type="checkbox" aria-label={`Zahlung ${item.bank_label} ${item.value_date} auswählen`}
             checked={checked} disabled={item.proof_status !== "proven" || !item.source_digest || (!checked && selected.length >= 200)}
             onChange={e => { setResult(null); setSelected(e.target.checked ? [...selected, item] : selected.filter(row => row.id !== item.id)); }} /></label></td>
-            <td>{item.bank_label}<br />{formatDate(item.value_date)}</td><td>{item.direction === "OUT" ? "−" : "+"}{formatMoney(centsFromDecimal(item.amount))}</td>
+            <td><BreakableText>{item.bank_label}</BreakableText><br />{formatDate(item.value_date)}</td><td className="numeric"><span className="amount">{item.direction === "OUT" ? "−" : "+"}{formatMoney(centsFromDecimal(item.amount))}</span></td>
             <td>{item.proof_status === "proven" ? "Durch Konto belegt" : blockers[item.blocker ?? ""] ?? "Einzelprüfung erforderlich"}</td></tr>;
         })}
-      </tbody></table></div>
-      {page.loading && <p role="status">Vorschau wird geprüft…</p>}
-      {!page.loading && !page.error && !page.items.length && <p>Keine weiteren Altzahlungen auf den zugeordneten Konten gefunden.</p>}
+      </tbody></DataTable>}
+      <ListState flush loading={page.loading} error={null} empty={!page.error && !page.items.length ? "Keine weiteren Altzahlungen auf den zugeordneten Konten gefunden." : null} />
       <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
       <p>{selected.length} Zahlungen ausgewählt (höchstens 200 je Übernahme).</p>
-      <label>Begründung der Übernahme<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
+      <label className="select-caption-stack">Begründung der Übernahme<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <div className="actions">
         <button type="submit" className="btn btn--primary" disabled={!selected.length || !reason.trim() || !!page.error || page.loading}>Auswahl verbindlich zuordnen</button>
       </div>
     </fieldset>
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {result !== null && <p role="status">{result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.</p>}
+    {error && <Notice tone="error">{error}</Notice>}
+    {result !== null && <Notice tone="success" sticky onClose={() => setResult(null)}>{result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.</Notice>}
   </form>;
 }
 
 export function ScopePaymentReconciliation({ scopeId }: { scopeId: string }) {
   const [open, setOpen] = useState(false);
-  return <section className="card"><h2>Altzahlungen zuordnen</h2>
-    {open ? <PaymentReview key={scopeId} scopeId={scopeId} /> : <button className="btn" onClick={() => setOpen(true)}>Altzahlungen prüfen</button>}
+  return <section className="card grid gap-4 [&>*]:!my-0"><h2>Altzahlungen zuordnen</h2>
+    {open ? <PaymentReview key={scopeId} scopeId={scopeId} /> : <div className="actions"><button className="btn" onClick={() => setOpen(true)}>Altzahlungen prüfen</button></div>}
   </section>;
 }

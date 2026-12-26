@@ -1,6 +1,10 @@
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
+import { BreakableText } from "./ui/BreakableText";
+import { DataTable } from "./ui/table";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 interface Policy { enabled: boolean; max_cost_usd: string; window_minutes: number; reservation_seconds: number }
 interface Review { id: string; reviewed_at: string; reason: string; policy: Policy; policy_digest: string }
@@ -56,24 +60,28 @@ export function RuntimeBudgetPanel() {
     } finally { inFlight.current = false; setBusy(false); }
   }
 
-  return <section className="card min-w-0 space-y-4" aria-label="Budget für Wissensauskünfte">
-    <h2>Budget für Wissensauskünfte</h2>
-    <p>Prüfen Sie die im laufenden System konfigurierte Budgetregel. Die Bestätigung speichert diese Grenze für Wissensauskünfte und einen Prüfvermerk.</p>
+  return <section className="card grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Budget für Wissensauskünfte">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h2>Budget für Wissensauskünfte</h2>
+      <p>Prüfen Sie die im laufenden System konfigurierte Budgetregel. Die Bestätigung speichert diese Grenze für Wissensauskünfte und einen Prüfvermerk.</p>
+    </div>
     <div className="actions">
       <button type="button" className="btn" disabled={busy || loading} onClick={() => void reload()}>Budgetregel erneut laden</button>
     </div>
-    {loading && <p role="status">Budgetregel wird geladen…</p>}
+    {loading && <ListState flush loading error={null} empty={null} />}
     {state && <>
-      <dl className="grid gap-2 sm:grid-cols-2">
-        <dt>Wissensauskünfte konfiguriert</dt><dd>{state.policy.enabled ? "Ein" : "Aus"}</dd>
-        <dt>Budgetgrenze pro Organisation</dt><dd className="break-all">{state.policy.max_cost_usd} USD</dd>
-        <dt>Budgetzeitraum</dt><dd>{state.policy.window_minutes} Minuten</dd>
-        <dt>Reservierungsdauer</dt><dd>{state.policy.reservation_seconds} Sekunden</dd>
-      </dl>
+      <DataTable staticRows aria-label="Budgetregel">
+        <tbody>
+          <tr><th scope="row">Wissensauskünfte konfiguriert</th><td>{state.policy.enabled ? "Ein" : "Aus"}</td></tr>
+          <tr><th scope="row">Budgetgrenze pro Organisation</th><td><BreakableText>{`${state.policy.max_cost_usd} USD`}</BreakableText></td></tr>
+          <tr><th scope="row">Budgetzeitraum</th><td>{state.policy.window_minutes} Minuten</td></tr>
+          <tr><th scope="row">Reservierungsdauer</th><td>{state.policy.reservation_seconds} Sekunden</td></tr>
+        </tbody>
+      </DataTable>
       {verified && <p>{state.matches_reviewed_policy ? "Die aktuelle Budgetregel ist geprüft." : "Die aktuelle Budgetregel benötigt eine ausdrückliche Prüfung."}</p>}
-      {state.review && <p>Letzter Prüfvermerk vom {formatDateTime(state.review.reviewed_at)} · {state.review.reason}</p>}
+      {state.review && <p>Letzter Prüfvermerk vom {formatDateTime(state.review.reviewed_at)} · <BreakableText>{state.review.reason}</BreakableText></p>}
       {!state.matches_reviewed_policy && <>
-        <label>Begründung der Budgetprüfung
+        <label className="select-caption-stack">Begründung der Budgetprüfung
           <textarea className="w-full" value={reason} maxLength={2000} disabled={busy || loading} onChange={event => setReason(event.target.value)} />
         </label>
         <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy || loading || !verified} onChange={event => setAcknowledged(event.target.checked)} />
@@ -84,7 +92,7 @@ export function RuntimeBudgetPanel() {
         </div>
       </>}
     </>}
-    {receipt && <p role="status" className="break-words">Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · {receipt.reason}</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
+    {error && <Notice tone="error">{error}</Notice>}
   </section>;
 }

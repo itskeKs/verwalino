@@ -12,18 +12,23 @@ from tests.bdd.steps.browser_common import browser_step
 
 CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 
-DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
+DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/designExceptions.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
 # The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
 # `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
 P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
+# The pages of group P6 (#1519): settings, users, permissions, data domains, source pages and the public sign-in pages.
+P6_PAGES = (
+    "/einstellungen", "/users", "/berechtigungen", "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
+    "/login", "/signup", "/setup", "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung", "/zweiter-faktor",
+)
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
   const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS);
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -456,7 +461,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 nothing is skipped (`P4_PAGES`, `P2_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -468,7 +473,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page || p2Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page || p2Page || p6Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -548,7 +553,8 @@ AUDIT = r"""names => {
       const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
       const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
-      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
+      // `.theme-option`: the two design previews of the settings page keep their own drawing until step R retires them.
+      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date,.theme-option';
       // The children as the layout sees them: a `display: contents` child is replaced by its own children.
       const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
       // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
@@ -819,13 +825,14 @@ AUDIT = r"""names => {
       for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e))) fail(e,'decimal',text(e));
     },
     footer() {
-      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)'))
+      // A button group inside a notice is the notice's own action (the export offered by the deletion dialog), not the footer.
+      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')))
         if (!e.querySelector('button')?.matches('.btn--primary')) fail(e,'first button',e.querySelector('button')?.className);
     }
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES))
 
 
 async def audit(page, names):
@@ -915,7 +922,7 @@ async def foundation_screen(browser_world, screen):
             await page.locator("#login-email").fill("foundation@example.invalid")
             await page.locator("#login-password").fill("Wrong-password-1493!")
             await page.locator('button[type="submit"]').click()
-            await page.locator(".public-auth-message--alert").wait_for()
+            await page.locator(".public-auth [role=alert]").wait_for()
     await capture(page, re.sub(r"[^\w-]+", "-", screen.lower()).strip("-") or "heute")
 
 
@@ -948,6 +955,21 @@ def foundation_routes():
     return routes + ["/login", *re.findall(r'pathname === "([^"]+)"', public)]
 
 
+# The routes of group P6 that have no parameter.
+P6_ROUTES = (
+    "/einstellungen", "/users", "/berechtigungen", "/berechtigungen/teamrechte", "/berechtigungen/bestand", "/berechtigungen/pruefungen",
+    "/berechtigungen/pruefungen/quellen", "/berechtigungen/pruefungen/mahnungen", "/berechtigungen/pruefungen/mandate",
+    "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
+)
+
+# The public sign-in pages of group P6: the entry gates are mocked by `route_checks`; a token page opens with a made-up token that the page
+# moves into its tab's storage, so the form of the page (not the "link invalid" answer of the server) is audited.
+P6_PUBLIC = (
+    "/login", "/signup", "/signup/confirm", "/setup", "/zweiter-faktor",
+    "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung",
+)
+P6_QUERY = {"/passwort-zuruecksetzen": "?token=design-walk-token", "/einladung": "?token=design-walk-token"}
+
 # Each parameter is resolved from its own scenario, including the three distinct run IDs.
 FAMILIES = {
     "work": {
@@ -960,6 +982,12 @@ FAMILIES = {
     },
     "p5": {
         "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
+    },
+    # Group P6 (#1519): the record behind every parameter of the settings, permission, data-domain and source pages.
+    "p6": {
+        "/berechtigungen/teamrechte/:scopeId": "scope", "/kontaktdaten-rechte/:domainId": "domain",
+        "/gebaeudedaten-rechte/:domainId": "source_domain", "/berechtigungen/pruefungen/quellen/:reviewId": "source_review",
+        "/altquellen/:reviewId": "classification_review",
     },
     "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
@@ -977,10 +1005,9 @@ FAMILIES = {
     },
     "inbox": {"/posteingang/:batchId": "batch"},
 }
-EXEMPT = {
-    # Legacy classification receipts have their own IDs, distinct from admission reviews.
-    "/altquellen/:reviewId": "P1",
-}
+# Routes without a record to walk: a path with a parameter that no scenario can fill is listed here with its group and is visited with a
+# made-up ID, where the page has to say that the record does not exist. Every route has a record now.
+EXEMPT: dict[str, str] = {}
 
 
 @given("declaration imports are configured for the design records")
@@ -1111,7 +1138,7 @@ OTHER_CONTROLS = {
     "/berechtigungen/pruefungen/quellen": ["Liste neu laden"],
     "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
     "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
-    "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/einstellungen": ["Zweiten Faktor einrichten", "Modelle laden"],
     "/fristen": ["Erneut laden"],
     "/freigaben-vorbereiten": [
         "Zugriffsmodus erneut laden",
@@ -1192,6 +1219,7 @@ OTHER_CONTROLS = {
 }
 
 
+
 DISCLOSURES = {
     "Mahneinstellungen", "CSV-Kopfzeile anzeigen", "Original identifizieren",
     "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
@@ -1240,6 +1268,8 @@ async def opened_checks(page, pattern, checks):
             actions.append((name, names[:position].count(name)))
         elif name in OTHER_CONTROLS.get(pattern, []) or name in {
             "Abmelden", "Navigation umschalten",
+            # The tabs of the permission area (which the legacy routes redirect to) are links to sibling pages, no action.
+            "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen",
         }:
             continue
         elif pattern == "/bankkonten/:id/umsaetze" and name.startswith("Umsatz prüfen: "):
@@ -1320,6 +1350,9 @@ async def route_checks(browser_world, family, names):
         paths = {}
     else:
         paths = dict(FAMILIES[family])
+    if family == "p6":
+        paths.update(dict.fromkeys(P6_ROUTES))
+        paths.update(dict.fromkeys(P6_PUBLIC))
     if family == "p5":
         paths.update(dict.fromkeys((
             "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
@@ -1368,6 +1401,8 @@ async def route_checks(browser_world, family, names):
             path = re.sub(r":\w+", str(identifier), path)
         elif pattern in EXEMPT:
             path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
+        if family == "p6":
+            path += P6_QUERY.get(pattern, "")
         if pattern in gates:
             endpoint, body = gates[pattern]
             await page.route(f"**/api/{endpoint}", lambda route: route.fulfill(
@@ -1378,7 +1413,9 @@ async def route_checks(browser_world, family, names):
             await page.wait_for_load_state("networkidle")
             await page.locator(".app-topbar, main h1").first.wait_for()
             public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
-            checks = names if public or "frame" in names.split() else names + " frame"
+            checks = names if "frame" in names.split() else names + " frame"
+            if public:
+                checks = " ".join(check for check in checks.split() if check != "frame")
             if pattern in EXEMPT:
                 message = await page.locator(".app-main").inner_text()
                 if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):

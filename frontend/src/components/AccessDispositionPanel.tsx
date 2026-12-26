@@ -4,6 +4,9 @@ import { api, ApiError } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
 import { MoreResults } from "./ListSearch";
 import { coverageFindings, coverageKinds } from "./accessCoverageLabels";
+import { BreakableText } from "./ui/BreakableText";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 import type { ActivationDecision } from "./SourceSecurityPanel";
 
@@ -64,28 +67,30 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     } finally { inFlight.current = false; setBusy(false); }
   }
   const saved = state?.acceptance ?? receipt;
-  return <section className="card min-w-0 space-y-4" aria-label="Entscheidung über Altbestände">
-    <h3>Entscheidung über Altbestände und Teamzuordnung</h3>
-    <p>Diese Entscheidung dokumentiert ausdrücklich beibehaltene Sperren nach einer späteren Umstellung. Sie erteilt keine Freigaben und aktiviert keine Zugriffsregeln. Bereits vorgesehene administrative Quarantäneprüfungen bleiben möglich.</p>
+  return <section className="card grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Entscheidung über Altbestände">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h3>Entscheidung über Altbestände und Teamzuordnung</h3>
+      <p>Diese Entscheidung dokumentiert ausdrücklich beibehaltene Sperren nach einer späteren Umstellung. Sie erteilt keine Freigaben und aktiviert keine Zugriffsregeln. Bereits vorgesehene administrative Quarantäneprüfungen bleiben möglich.</p>
+    </div>
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
     </div>
-    {loading && <p role="status">Entscheidungsgrundlage wird geladen…</p>}
-    {state && <>
+    {loading && <ListState flush loading error={null} empty={null} />}
+    {state && <div className="grid gap-2 [&>*]:!my-0">
       <p>{state.retained_count} gesperrte Altbestände · {state.team_count} Teamzuordnungen · {state.blocker_count} offene Einträge · {state.active_work_count} laufende Vorgänge</p>
-      {verified && !state.current && <p role="alert">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</p>}
+      {verified && !state.current && <Notice tone="warning">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</Notice>}
       {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
-    </>}
-    {page.error && <div><p role="alert">Entscheidungseinträge nicht verfügbar.</p><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div>}
-    <div className="space-y-3">{page.items.map(item => <article key={item.id} className="rounded border border-slate-200 p-3 space-y-1">
+    </div>}
+    {page.error && <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
+    {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
       <h4>{coverageKinds[item.kind] ?? "Quellenbezug"} · {labels[item.disposition]}</h4>
-      <p className="break-all text-sm">Kennung: {item.resource_id}</p>
+      <p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
       {item.findings.length > 0 && <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{coverageFindings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>}
-    </article>)}</div>
+    </article>)}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
-    {saved ? <p role="status">Entscheidung gespeichert · {formatDateTime(saved.accepted_at)} · {saved.reason}. Diese Entscheidung erteilt keine Freigaben.</p> : <>
-      <label>Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
+    {saved ? <Notice tone="success">Entscheidung gespeichert · {formatDateTime(saved.accepted_at)} · <BreakableText>{saved.reason}</BreakableText>. Diese Entscheidung erteilt keine Freigaben.</Notice> : <>
+      <label className="select-caption-stack">Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={retention} disabled={busy || loading || !verified} onChange={event => setRetention(event.target.checked)} /><span>Ich bestätige, dass die aufgeführten Altbestände nach der Umstellung gesperrt aufbewahrt werden und hierfür keine Freigaben erteilt werden.</span></label>
       {!allLoaded && <p>Vor der Entscheidung alle Einträge laden und prüfen.</p>}
@@ -97,6 +102,6 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       <button className="btn" type="button" disabled={busy || loading || !verified || !state?.current || !allLoaded || !!state.blocker_count || !!state.active_work_count}
         onClick={() => { onDecisionSelected(saved); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>
     </div>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    {error && <Notice tone="error">{error}</Notice>}
   </section>;
 }

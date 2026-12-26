@@ -190,7 +190,7 @@ it('returns focus to the second user edit action after dismissal', async () => {
   const toggle = within(dialog).getByRole('checkbox', { name: 'Aktiv' });
   const submit = within(dialog).getByRole('button', { name: 'Änderungen speichern' });
   const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' });
-  expect(role.closest('.select-caption-row')).toBeInTheDocument();
+  expect(role.closest('.select-caption-stack')).toBeInTheDocument();
   for (const control of [toggle, submit, cancel]) {
     expect(control.closest('.select-caption-column, .select-caption-row, .select-caption-grid, .select-caption-stack')).toBeNull();
   }

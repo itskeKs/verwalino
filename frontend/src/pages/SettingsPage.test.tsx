@@ -100,8 +100,9 @@ it('words the recovery hint in German and gives the second-factor card the gap o
   const card = (await screen.findByRole('heading', { name: 'Zweiter Faktor' })).closest('section')!;
   expect(card).toHaveTextContent('Ohne Telefon melden Sie sich mit einem der zehn Wiederherstellungscodes an.');
   expect(card).not.toHaveTextContent('signieren');
-  // Same vertical gap and text size as the AI settings card above it.
+  // The page owns the 24 px between its cards: the cards share one grid and carry no margin of their own.
   const neighbour = screen.getByRole('heading', { name: 'KI für Ihre Organisation' }).closest('section')!;
-  for (const name of ['mt-6', 'p-5', 'text-sm']) expect(card).toHaveClass(name);
-  expect(neighbour).toHaveClass('mt-6');
+  expect(card.parentElement).toHaveClass('grid', 'gap-6');
+  expect(neighbour.parentElement).toBe(card.parentElement);
+  for (const name of ['mt-6', 'p-5', 'mt-4']) expect(card).not.toHaveClass(name);
 });

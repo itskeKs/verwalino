@@ -8,6 +8,10 @@ import { useAuth } from "../auth/useAuth";
 import { RuntimeBudgetPanel } from "../components/RuntimeBudgetPanel";
 import { SourceSecurityPanel, type ActivationDecision } from "../components/SourceSecurityPanel";
 import { AccessCoveragePanel } from "../components/AccessCoveragePanel";
+import { AdminOnlyNotice } from "../components/AdminOnlyNotice";
+import { DataTable } from "../components/ui/table";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 
 type Metric = [keyof AccessPreparation["counts"], string];
 const groups: { title: string; metrics: Metric[]; to: string; action: string }[] = [
@@ -51,31 +55,33 @@ function Inventory() {
   const refresh = () => {
     setData(null); setError(null); setPending(true); setRevision(value => value + 1);
   };
-  return <div className="space-y-6">
-    <header><h2>Bestand prüfen</h2>
+  return <div className="grid gap-6 [&>*]:!my-0">
+    <header className="grid gap-2 [&>*]:!my-0"><h2>Bestand prüfen</h2>
       <p>Bestandsübersicht für die ausdrückliche Prüfung von Datenbereichen, Quellen und Teamrechten.</p>
     </header>
     <SourceSecurityPanel decision={decision} />
-    <div className="card space-y-2">
+    <div className="card grid gap-2 [&>*]:!my-0">
       <h2>Bestand vor der Umstellung prüfen</h2>
       <p>Diese Zahlen zeigen vorhandene Zuordnungen. Sie bestätigen weder vollständige Quellenprüfung noch ausreichende Teamrechte. Auch bei null offenen Einträgen wird kein Zugriff freigeschaltet.</p>
       <p>Ein bekannter privater Ersteller kann seinen Kontakt weiterhin lesen. Ein gemeinsamer Datenbereich braucht ausdrückliche Lesefreigaben. Prüfvermerke bei Originalen ersetzen keine aktuelle Quellenprüfung.</p>
       <p>Alte Mahnungen benötigen eine gesonderte Prüfung ihres Ursprungs. Unzugeordnete Mandatsunterlagen bleiben in Quarantäne. Die Übersicht ändert keine Originale.</p>
     </div>
     <p className="flex flex-wrap gap-2"><Link className="link" to="/berechtigungen/pruefungen/mandate">Mandatsquarantäne prüfen</Link><Link className="link" to="/berechtigungen/pruefungen/mahnungen">Alte Mahnungen prüfen</Link></p>
-    <button className="btn" type="button" onClick={refresh} disabled={pending}>Bestand aktualisieren</button>
-    {pending && <p role="status">Bestand wird geprüft…</p>}
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <div className="actions"><button className="btn" type="button" onClick={refresh} disabled={pending}>Bestand aktualisieren</button></div>
+    {pending && <ListState flush loading error={null} empty={null} />}
+    {error && <Notice tone="error">{error}</Notice>}
     {data && <>
-      <p>Stand: {formatDateTime(data.generated_at)} · Modus beim Bestandsabruf: {sourceSecurityLabels[data.mode]}</p>
-      <p>Die Kategorien können sich überschneiden. Finanzzahlen enthalten auch Entwürfe und aufbewahrte Einträge.</p>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {groups.map(group => <section className="card min-w-0 space-y-3" key={group.title}>
+      <div className="grid gap-2 [&>*]:!my-0">
+        <p>Stand: {formatDateTime(data.generated_at)} · Modus beim Bestandsabruf: {sourceSecurityLabels[data.mode]}</p>
+        <p>Die Kategorien können sich überschneiden. Finanzzahlen enthalten auch Entwürfe und aufbewahrte Einträge.</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:!my-0">
+        {groups.map(group => <section className="card grid min-w-0 gap-4 [&>*]:!my-0" key={group.title}>
           <h2>{group.title}</h2>
-          <dl className="space-y-2">{group.metrics.map(([key, label]) => <div className="flex items-start justify-between gap-4" key={key}>
-            <dt>{key === "bank_accounts_without_scope" && data.counts[key] > 0 ? <Link className="link" to="/bankkonten?ohne_abrechnungskreis=1">{label}</Link> : label}</dt><dd className="shrink-0 font-semibold tabular-nums">{data.counts[key].toLocaleString("de-DE")}</dd>
-          </div>)}</dl>
-          <Link to={group.to}>{group.action}</Link>
+          <DataTable staticRows aria-label={group.title}><tbody>{group.metrics.map(([key, label]) => <tr key={key}>
+            <th scope="row">{key === "bank_accounts_without_scope" && data.counts[key] > 0 ? <Link className="link" to="/bankkonten?ohne_abrechnungskreis=1">{label}</Link> : label}</th><td>{data.counts[key].toLocaleString("de-DE")}</td>
+          </tr>)}</tbody></DataTable>
+          <p><Link to={group.to}>{group.action}</Link></p>
         </section>)}
       </div>
     </>}
@@ -87,5 +93,5 @@ function Inventory() {
 export function AccessPreparationPage() {
   const { session } = useAuth();
   return session?.role === "OWNER_ADMIN" ? <Inventory key={session.organization_id} />
-    : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>;
+    : <AdminOnlyNotice />;
 }

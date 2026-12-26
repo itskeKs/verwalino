@@ -23,7 +23,7 @@ it("retries a lost grant reply with one key and starts a new explicit grant with
   render(<MemoryRouter initialEntries={["/berechtigungen/sphere"]}><Routes>
     <Route path="/berechtigungen/:scopeId" element={<AccountingScopesPage />} />
   </Routes></MemoryRouter>);
-  await screen.findByRole("heading", { name: "Rental A (MIET)" });
+  await screen.findByRole("heading", { name: "Rental A (Mietobjekt)" });
   expect(screen.getByRole("heading", { name: "Teamrechte" })).toBeVisible();
   expect(screen.queryByText(/Teambetrieb ist noch nicht aktiviert/)).toBeNull();
   expect(screen.getByRole("link", { name: "Alle Teamrechte" })).toHaveAttribute("href", "/berechtigungen/teamrechte");
@@ -33,7 +33,7 @@ it("retries a lost grant reply with one key and starts a new explicit grant with
   fireEvent.change(screen.getByLabelText("Begründung"), { target: { value: "Reviewed assignment" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Vorbereiten" }));
   fireEvent.click(screen.getByRole("button", { name: "Freigabe erteilen" }));
-  await screen.findByText("Error: Reply lost");
+  await screen.findByText("Reply lost");
   fireEvent.click(screen.getByRole("button", { name: "Freigabe erteilen" }));
   await waitFor(() => expect(nativeSelect(user)).toHaveValue(""));
   expect(post).toHaveBeenCalledTimes(2);

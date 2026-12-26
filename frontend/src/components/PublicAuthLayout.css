@@ -7,11 +7,13 @@
   background: hsl(var(--background));
   color: hsl(var(--foreground));
 }
+/* The two columns keep their widths and the free space between them is handed out (`space-between`, at least one section step). */
 .public-auth-layout {
   display: grid;
-  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 420px) minmax(0, 516px);
+  justify-content: space-between;
   align-items: start;
-  gap: 64px;
+  gap: 24px;
   width: 100%;
   max-width: 1000px;
   margin-inline: auto;
@@ -25,12 +27,12 @@
   font-weight: 600;
 }
 .public-auth-context {
-  margin-top: 36px;
-  padding-top: 28px;
+  margin-top: 24px;
+  padding-top: 24px;
   border-top: 1px solid hsl(var(--ui-border));
 }
 .public-auth-context p:first-child {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-size: 1.65rem;
   letter-spacing: -.035em;
   font-weight: 550;
@@ -41,12 +43,16 @@
   line-height: 1.7;
 }
 .public-auth .public-auth-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   min-width: 0;
   width: 100%;
   background: hsl(var(--card));
 }
 .public-auth .public-auth-header {
-  gap: 10px;
+  gap: 8px;
+  padding-bottom: 0;
 }
 .public-auth-header h1 {
   margin: 0;
@@ -61,7 +67,7 @@
 }
 .public-auth .public-auth-content {
   display: grid;
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
 }
 .public-auth form, .public-auth fieldset {
@@ -69,12 +75,15 @@
 }
 .public-auth form {
   display: grid;
-  gap: 20px;
+  gap: 16px;
 }
 .public-auth .public-auth-field {
   display: grid;
   gap: 6px;
   min-width: 0;
+}
+.public-auth .public-auth-field > * {
+  margin-block: 0;
 }
 .public-auth a {
   display: inline-flex;
@@ -85,34 +94,13 @@
 .public-auth .public-auth-recovery {
   display: flex;
   width: fit-content;
-  margin: 4px 0 0 auto;
+  margin-inline-start: auto;
   font-size: 14px;
 }
 .public-auth-footer {
   border-top: 1px solid hsl(var(--ui-border));
-  padding-top: 14px;
+  padding-top: 16px;
   font-size: 14px;
-}
-.public-auth-message {
-  padding: 14px 16px;
-  border: 1px solid;
-  line-height: 1.6;
-  overflow-wrap: break-word;
-  font-size: .95rem;
-}
-.public-auth-message--alert {
-  color: hsl(var(--destructive));
-  border-color: hsl(var(--destructive) / .22);
-  background: hsl(var(--destructive) / .04);
-}
-.public-auth-message--status {
-  color: hsl(var(--foreground));
-  border-color: hsl(var(--ui-border));
-  background: hsl(var(--accent) / .5);
-}
-.public-auth-message:focus {
-  outline: 3px solid hsl(var(--ring));
-  outline-offset: 3px;
 }
 .public-auth .public-auth-note {
   color: hsl(var(--muted-foreground));
@@ -122,16 +110,11 @@
 }
 
 @media (max-width: 899.98px) {
-  .public-auth-layout { display: block; max-width: 480px; }
-  .public-auth-brand { padding-bottom: 16px; }
+  .public-auth-layout { grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 16px; max-width: 480px; }
+  /* A link-styled button of the card fills its row like the buttons beside it (the `cardbuttons` check). */
+  .public-auth-footer > button { width: 100%; justify-content: flex-start; }
   .public-auth-wordmark { font-size: min(1.5rem, 5vw); }
   .public-auth-context { display: none; }
-  .public-auth-header h1 { font-size: 1.65rem; }
-}
-
-/* "Wiederherstellungscodes" (23 letters) must not break inside the word on a 360 px phone. */
-@media (max-width: 389px) {
-  .public-auth-header h1 {
-    font-size: 1.5rem;
-  }
+  /* "Wiederherstellungscodes" (23 letters) keeps whole on a 360 px phone: the size follows the width down to 1.5rem. */
+  .public-auth-header h1 { font-size: clamp(1.5rem, 6.5vw, 1.65rem); }
 }

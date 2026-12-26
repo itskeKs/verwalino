@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { PasswordRecoveryCard } from "../components/PasswordRecoveryCard";
+import { PublicAuthMessage } from "../components/PublicAuthLayout";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -49,18 +50,18 @@ export function PasswordResetPage() {
   }
   return <PasswordRecoveryCard title="Passwort zurücksetzen" description="Wählen Sie ein neues Passwort. Anschließend melden Sie sich damit an.">
     {complete ? <>
-      <p role="status">Ihr Passwort wurde geändert. Alle bisherigen Sitzungen wurden beendet.</p>
-      <p><a className="link" href="/login">Zur Anmeldung</a></p>
+      <PublicAuthMessage role="status">Ihr Passwort wurde geändert. Alle bisherigen Sitzungen wurden beendet.</PublicAuthMessage>
+      <p className="public-auth-footer"><a className="link" href="/login">Zur Anmeldung</a></p>
     </> : <>
-      <form className="space-y-4" onSubmit={submit} noValidate aria-busy={busy} aria-describedby={error ? "reset-error" : undefined}>
-        {error && <p id="reset-error" role="alert" className="break-words text-sm text-destructive">{error}</p>}
-        <fieldset disabled={busy} className="min-w-0 space-y-4">
-          <div className="select-caption-stack"><Label htmlFor="reset-password">Neues Passwort</Label><Input id="reset-password" type="password" className="h-11" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="reset-password-help" required /><p id="reset-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
-          <div className="select-caption-stack"><Label htmlFor="reset-repeat">Passwort wiederholen</Label><Input id="reset-repeat" type="password" className="h-11" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required /></div>
+      <form onSubmit={submit} noValidate aria-busy={busy} aria-describedby={error ? "reset-error" : undefined}>
+        {error && <PublicAuthMessage id="reset-error">{error}</PublicAuthMessage>}
+        <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+          <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="reset-password">Neues Passwort</Label><Input id="reset-password" type="password" className="h-11" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="reset-password-help" required /></div><p id="reset-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
+          <div className="public-auth-field"><Label htmlFor="reset-repeat">Passwort wiederholen</Label><Input id="reset-repeat" type="password" className="h-11" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required /></div>
           <Button type="submit" size="lg" className="w-full">{busy ? "Passwort wird gespeichert …" : "Passwort speichern"}</Button>
         </fieldset>
       </form>
-      <p><Link className="link" to="/passwort-vergessen">Neuen Link anfordern</Link></p>
+      <p className="public-auth-footer"><Link className="link" to="/passwort-vergessen">Neuen Link anfordern</Link></p>
     </>}
   </PasswordRecoveryCard>;
 }
