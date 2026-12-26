@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import choose, capture_amount_form, expect_date
+from tests.bdd.steps.browser_common import choose, capture_amount_form, expect_date, confirm_in_app, value_cell
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.settlement_period_support import period_property
 
@@ -55,7 +55,7 @@ def verify_advance(browser_world):
 
     async def run():
         page = b.page
-        await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
+        await expect(value_cell(page, "600,00 €")).to_be_visible()
         await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
         await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
@@ -74,8 +74,8 @@ def reopen_plan(browser_world):
     async def run():
         page = browser_world.page
         path = "/wirtschaftsplaene/" + page.url.rsplit("/", 1)[-1]
-        page.once("dialog", lambda dialog: dialog.dismiss())
         await page.get_by_role("button", name="Finalisieren", exact=True).click()
+        await confirm_in_app(page, "Finalisieren", accept=False)
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Entwurf")).to_be_visible()
         await page.get_by_role("link", name=re.compile("Alle Wirtschaftspläne")).click()
         await page.get_by_role("link", name="Details", exact=True).and_(page.locator(f'a[href="{path}"]')).click()
@@ -84,7 +84,7 @@ def reopen_plan(browser_world):
 
 
 async def expect_reopened_inputs(page: Page):
-    await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
+    await expect(value_cell(page, "600,00 €")).to_be_visible()
     await expect(page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$"))).to_have_value("7.200,00")
     await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
@@ -99,8 +99,8 @@ def finalize_reopened_plan(browser_world):
     async def run():
         page = browser_world.page
         await confirm_basis(page)
-        page.once("dialog", lambda dialog: dialog.accept())
         await page.get_by_role("button", name="Finalisieren", exact=True).click()
+        await confirm_in_app(page, "Finalisieren")
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Finalisiert")).to_be_visible()
 
     browser_world.run(run())
@@ -112,7 +112,7 @@ def verify_saved_plan(browser_world):
         page = browser_world.page
         await page.reload()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Finalisiert")).to_be_visible()
-        advance = page.get_by_role("row").filter(has=page.get_by_role("cell", name="600,00 €", exact=True))
-        await expect(advance.get_by_role("cell", name="7.200,00 €", exact=True)).to_be_visible()
+        advance = page.get_by_role("row").filter(has=value_cell(page, "600,00 €"))
+        await expect(value_cell(advance, "7.200,00 €")).to_be_visible()
 
     browser_world.run(run())

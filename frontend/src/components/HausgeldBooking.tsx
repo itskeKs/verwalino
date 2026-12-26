@@ -1,3 +1,7 @@
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
+import { useConfirm } from "./ui/useConfirm";
+import { DataTable } from "./ui/table";
 import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 /**
@@ -63,6 +67,7 @@ interface Props {
 }
 
 export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<HausgeldBookingRow[] | null>(null);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -151,10 +156,12 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
 
   async function handleBook() {
     if (!canBook) return;
-    const confirmed = window.confirm(
-      `${countLabel(chosen.length)} über zusammen ${formatMoney(total)} für ${unitLabel(unitId)}, gezahlt von ${ownerLabel(payerId)}, buchen? ` +
-        "Nach der Buchung sind die Zahlungen unveränderbar (GoBD). Korrekturen sind nur als Stornobuchung möglich.",
-    );
+    const confirmed = await confirm({
+      title: `${countLabel(chosen.length)} über zusammen ${formatMoney(total)} für ${unitLabel(unitId)}, gezahlt von ${ownerLabel(payerId)}, buchen?`,
+      description: "Nach der Buchung sind die Zahlungen unveränderbar (GoBD). Korrekturen sind nur als Stornobuchung möglich.",
+      action: "Buchen",
+      destructive: true,
+    });
     if (!confirmed) return;
     setBusy(true);
     setError(null);
@@ -179,18 +186,20 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
   }
 
   return (
-    <div className="card" style={{ marginBottom: "1.5rem" }}>
-      <button type="button" className="btn btn--primary" aria-expanded={open} aria-controls="hausgeld-booking" onClick={() => setOpen(value => !value)}>
-        {open ? "Hausgeld-Buchung schließen" : "Hausgeld buchen"}
-      </button>
+    <div className="card grid gap-4 [&>*]:!my-0">
+      <div className="actions">
+        <button type="button" className="btn btn--primary" aria-expanded={open} aria-controls="hausgeld-booking" onClick={() => setOpen(value => !value)}>
+          {open ? "Hausgeld-Buchung schließen" : "Hausgeld buchen"}
+        </button>
+      </div>
       {open && (
-        <div id="hausgeld-booking" style={{ marginTop: "1rem" }}>
+        <div id="hausgeld-booking" className="grid gap-4 [&>*]:!my-0">
           <h2>Hausgeld buchen</h2>
-          <p style={{ marginBottom: "1rem" }}>
+          <p>
             Je Einheit und Monat des Plans {plan.plan_year}. Wählen Sie die Einheit und den Zahler und haken Sie die Monate an, die bezahlt wurden. Nach der Buchung sind die Zahlungen unveränderbar (GoBD); Korrekturen sind nur als Stornobuchung möglich.
           </p>
-          {loadError && <p role="alert" className="error-text">{loadError}</p>}
-          {rows && rows.length === 0 && <p>Der Plan enthält kein Hausgeld, das gebucht werden kann.</p>}
+          <ListState loading={!rows && !loadError} error={loadError} retry={() => rows ? void load() : setLoadError(null)}
+            empty={rows?.length === 0 ? "Der Plan enthält kein Hausgeld, das gebucht werden kann." : null} />
           {rows && rows.length > 0 && (
             <>
               <div className="select-caption-grid form-grid">
@@ -225,20 +234,19 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                 )}
               </div>
               {unitId !== "" && payerId === "" && payers.length > 0 && (
-                <p className="text-sm text-muted-foreground" style={{ marginTop: "1rem" }}>
+                <p className="text-sm text-muted-foreground">
                   Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.
                 </p>
               )}
               {openRows.length > 0 && (
-                <p style={{ marginTop: "1rem" }}>
+                <div className="actions">
                   <button type="button" className="btn btn--small" onClick={() => selectAllOpen(!allSelected)}>
                     {allSelected ? "Auswahl aufheben" : "Alle offenen Monate auswählen"}
                   </button>
-                </p>
+                </div>
               )}
               {payerRows.length > 0 && (
-                <div className="overflow-x-auto" style={{ marginTop: "1rem" }}>
-                  <table className="data-table">
+                <DataTable>
                     <thead>
                       <tr><th><span className="sr-only">Auswahl</span></th><th>Monat</th><th>Betrag (EUR) und Wertstellung</th></tr>
                     </thead>
@@ -251,29 +259,30 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                         if (!entry) return null;
                         return (
                           <tr key={key}>
-                            <td>
+                            <td data-label="">
                               <label className="choice-cell"><input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft || unknown}
                                 onChange={e => update(key, { selected: e.target.checked })} /></label>
                             </td>
                             <td>
                               <div>{label}</div>
                               {(row.booked || row.draft) && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                                <div className="flex flex-wrap gap-2">
                                   {row.booked && <span className="badge badge--confirmed">gebucht</span>}
                                   {row.draft && <span className="badge badge--draft">Entwurf</span>}
                                 </div>
                               )}
                             </td>
-                            <td>
+                            {/* A booked month shows nothing here (the plan's values are not the booked ones): no caption over nothing when the rows stack. */}
+                            <td data-label={row.booked && !row.draft && !unknown ? "" : undefined}>
                               {row.draft && <span>Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen</span>}
                               {unknown && !row.draft && <span className="text-sm text-muted-foreground">Eigentümer unbekannt</span>}
                               {!row.booked && !row.draft && !unknown && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                                <div className="grid gap-2 sm:grid-cols-2 [&>*]:!my-0">
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
-                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "14px" }}
+                                    aria-invalid={invalidKeys.has(key) ? true : undefined} className="w-full min-w-0"
                                     onChange={e => update(key, { amount: e.target.value })} />
                                   <DateField aria-label={`Wertstellung ${label}`} value={entry.value_date}
-                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "9.25rem", fontSize: "14px" }}
+                                    aria-invalid={invalidKeys.has(key) ? true : undefined} className="w-full min-w-0"
                                     onChange={e => update(key, { value_date: e.target.value })} />
                                 </div>
                               )}
@@ -282,24 +291,23 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                         );
                       })}
                     </tbody>
-                  </table>
-                </div>
+                  </DataTable>
               )}
               {invalidKeys.size > 0 && (
                 <p className="error-text">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
               )}
-              {error && <p role="alert" className="error-text">{error}</p>}
+              {error && <Notice tone="error">{error}</Notice>}
               {result && (
-                <p role="status">
+                <Notice tone="success" sticky onClose={() => setResult(null)}>
                   {countLabel(result.count)} über {formatMoney(result.total)} gebucht.{" "}
-                  <Link className="link" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
-                </p>
+                  <Link className="link underline" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
+                </Notice>
               )}
-              <div className="form-actions" style={{ marginTop: "1rem" }}>
+              <div className="actions">
                 <button type="button" className="btn btn--primary" disabled={!canBook} onClick={handleBook}>
                   {busy ? "Buchen…" : "Ausgewählte Monate buchen"}
                 </button>
-                {chosen.length > 0 && <span style={{ marginLeft: "0.75rem" }}>{countLabel(chosen.length)} · {formatMoney(total)}</span>}
+                {chosen.length > 0 && <span>{countLabel(chosen.length)} · {formatMoney(total)}</span>}
               </div>
             </>
           )}

@@ -25,6 +25,18 @@ it("requires reason and explicit completeness for zero, and rechecks after an ed
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 
+it("shows the shared loading line while the receipts load and keeps the save button in an actions row", async () => {
+  let release!: () => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = () => resolve(json({ items: [], next_cursor: null }, 200)); })));
+  render(<FinancialCoverageReview kind="settlement" subjectId="run" values={{ advance_payments_total: "0.00" }} />);
+  expect(screen.getByRole("button", { name: "Datengrundlage speichern" }).parentElement).toHaveClass("actions");
+  fireEvent.click(screen.getByRole("button", { name: "Freigegebene Belege auswählen" }));
+  expect(await screen.findByText("Wird geladen …")).toBeVisible();
+  release();
+  await screen.findByText("Keine freigegebenen Belege für diesen Vorgang verfügbar.");
+  expect(screen.queryByText("Wird geladen …")).toBeNull();
+});
+
 it("keeps review text after stale derived input and explains recovery", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ detail: { code: "financial_inputs_incomplete", blockers: [{ code: "derived_total_stale" }] } }, 422)));
   render(<FinancialCoverageReview kind="settlement" subjectId="run-1" values={{ advance_payments_total: null }} />);

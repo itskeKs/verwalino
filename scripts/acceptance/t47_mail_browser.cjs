@@ -377,7 +377,7 @@ let browser;
   assert.deepEqual(issued.interest_snapshot, draft.interest_snapshot, 'Issuance does not recalculate interest');
   assert.ok(issued.issued_at);
   const panel = page.getByRole('region', { name: 'E-Mail-Versand', exact: true });
-  await panel.getByText('Noch keine Versandversuche.', { exact: true }).waitFor();
+  await panel.getByText('Keine Versandversuche vorhanden.', { exact: true }).waitFor();
   await choose(field(panel, 'E-Mail-Empfänger'), person.id);
   await panel.getByText('E-Mail: tenant@example.invalid', { exact: true }).waitFor();
   page.once('dialog', async dialog => {

@@ -18,15 +18,39 @@ function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Em
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("keeps the recipient label and field in a wrapping centered row", async () => {
+it("shows the shared loading line while the session loads", () => {
+  render(<AuthCtx.Provider value={{ loading: true, session: null, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MailDispatch kind="dunning" documentId="doc1" /></AuthCtx.Provider>);
+  expect(screen.getByRole("status")).toHaveTextContent("Wird geladen …");
+});
+
+it("stacks the recipient label and field above the dispatch action", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
   render(view());
   const field = await screen.findByRole("combobox", { name: "E-Mail-Empfänger" }) as HTMLButtonElement;
   const row = field.closest(".ui-select")?.parentElement;
-  expect(row).toHaveClass("select-caption-row");
+  expect(row).toHaveClass("select-caption-stack");
   expect(field.labels?.[0].parentElement).toBe(row);
-  expect(row?.parentElement).toHaveClass("select-caption-row");
-  expect(send().parentElement).toBe(row?.parentElement);
+  expect(row?.parentElement).toHaveClass("grid", "gap-4");
+  expect(send().parentElement).toHaveClass("actions");
+  expect(send().parentElement?.parentElement).toBe(row?.parentElement);
+});
+
+it("puts both actions in action groups, so that they fill the row of a phone like the buttons of every other card", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
+  render(view());
+  await screen.findByRole("combobox", { name: "E-Mail-Empfänger" });
+  for (const name of ["Versandhistorie neu laden", "E-Mail-Versand bestätigen"])
+    expect(screen.getByRole("button", { name }).parentElement).toHaveClass("actions");
+});
+
+it.each([
+  ["Der Mailserver ist nicht erreichbar", "HTTP 502: Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar.", "HTTP 502: Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar!", "HTTP 502: Der Mailserver ist nicht erreichbar!"],
+])("ends the text of the server with a full stop before the advice: %s", async (detail, shown) => {
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options?: RequestInit) => options?.method === "POST" ? json({ detail }, 502) : json({ recipients, attempts: [] })));
+  render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select(); fireEvent.click(send()); await confirmInApp("E-Mail versenden");
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Versandversuch: ${shown} Vor einem erneuten Versuch die Historie prüfen.`);
 });
 
 it.each(["OWNER_ADMIN", "CLERK"])("requires explicit selection and email, confirms local dispatch for %s", async role => {
@@ -66,7 +90,7 @@ it.each(["prepared", "unknown"])("blocks a new attempt for existing %s status", 
 it("shows HTTP loading errors and reloads before permitting sends", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ detail: "Kein Zugriff" }, 403)).mockResolvedValue(json({ recipients, attempts: [] })));
   render(view()); expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
-  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await screen.findByLabelText("E-Mail-Empfänger"); select(); expect(send()).toBeEnabled();
 });
 
@@ -144,7 +168,7 @@ it("blocks stale history after a refresh failure until a successful explicit rel
   fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503: Historie nicht verfügbar");
   expect(screen.getByText(/möglicherweise veraltet/)).toBeVisible(); expect(send()).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(send()).toBeEnabled()); expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -181,7 +205,7 @@ it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("names the owner without a postal
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [attempt], blocker: missingAddress })));
   render(inRouter(role));
   const note = await screen.findByRole("note");
-  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von:");
   expect(within(note).getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/p9");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText(/konnte nicht geladen werden|HTTP 422/)).toBeNull();
@@ -199,7 +223,8 @@ it("names every owner without a postal address and links each person", async () 
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [], blocker: { code: "owner_address_missing", owners } })));
   render(inRouter());
   const note = await screen.findByRole("note");
-  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg, Karl Weiß, Person ohne Namen");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von:");
+  expect(within(note).getAllByRole("link").map(link => link.textContent)).toEqual(["Anna Berg", "Karl Weiß", "Person ohne Namen"]);
   expect(within(note).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/personen/p9", "/personen/p8", "/personen/p7"]);
 });
 
@@ -211,7 +236,7 @@ it("says that no owner is entered at the meeting date and links the units of the
   expect(within(note).getByRole("link", { name: "Einheiten" })).toHaveAttribute("href", "/objekte/prop1");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByLabelText("E-Mail-Empfänger")).toBeNull();
-  expect(screen.getByText("Noch keine Versandversuche.")).toBeVisible();
+  expect(screen.getByText("Keine Versandversuche vorhanden.")).toBeVisible();
 });
 
 it("offers the recipients again once the history has no open precondition", async () => {
@@ -227,6 +252,7 @@ it("offers the recipients again once the history has no open precondition", asyn
 it("keeps the error line for a real load failure of an invitation history", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Interner Fehler" }, 500)));
   render(inRouter());
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeEnabled();
   expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: HTTP 500: Interner Fehler");
   expect(screen.queryByRole("note")).toBeNull();
 });

@@ -21,9 +21,7 @@ def missing_views(browser_world):
                 ("weg-abrechnungen", "WEG-Abrechnung nicht gefunden."),
             ):
                 await b.visit(f"/{route}/00000000-0000-0000-0000-000000000000")
-                # The payment page tells it in a notice (#1515), next to „Erneut laden“; the plan and the statement
-                # still use a plain error line.
-                alert = b.page.get_by_role("alert").locator("p") if route == "zahlungen" else b.page.locator("p.error-text")
+                alert = b.page.locator("p.error-text, [role=alert] p")
                 await expect(alert).to_have_text(message)
                 assert await b.page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 views.append(await alert.inner_text())
@@ -48,6 +46,6 @@ def retry_missing_statement(browser_world):
         page = browser_world.page
         async with page.expect_response(lambda response: "/api/weg-settlements/" in response.url and response.status == 404):
             await page.get_by_role("button", name="Erneut laden").click()
-        await expect(page.get_by_role("alert")).to_have_text("WEG-Abrechnung nicht gefunden.")
+        await expect(page.get_by_role("alert").locator("p")).to_have_text("WEG-Abrechnung nicht gefunden.")
         await expect(page.get_by_role("region", name="Abrechnungskontext").locator("dd")).to_have_text(["—"] * 4 + ["Nicht verfügbar"])
     browser_world.run(retry())

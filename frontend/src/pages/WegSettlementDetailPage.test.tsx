@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption, nativeSelect } from "../test/select";
 import { WegActionStep } from "../components/WegSettlementContext";
 import { api, ApiError } from "../api/client";
@@ -73,12 +75,12 @@ function install(runs: WegRun[] = [draft()], ownersReply: (id: string) => Respon
   return fetchMock;
 }
 function show() {
-  return render(<MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Link to={`/weg-abrechnungen/${nextRunId}`}>Nächster Vorgang</Link><Routes>
+  return render(<ConfirmProvider><MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Link to={`/weg-abrechnungen/${nextRunId}`}>Nächster Vorgang</Link><Routes>
     <Route path="/weg-abrechnungen/:runId" element={<WegSettlementDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></ConfirmProvider>);
 }
 
-it.each(['draft', 'finalized'] as const)('contains every %s owner statement in its own horizontal scroll container', async status => {
+it.each(['draft', 'finalized'] as const)('stacks every %s owner statement in its own wide table', async status => {
   const hash = '0123456789abcdef'.repeat(4);
   const ownerName = 'Anna-Katharina Freifrau von Hohenzollern-Sigmaringen';
   const fetchMock = install([{ ...draft(), status, snapshot_sha256: status === 'finalized' ? hash : null,
@@ -90,15 +92,36 @@ it.each(['draft', 'finalized'] as const)('contains every %s owner statement in i
     : original(url, init));
   show();
   const owner = await screen.findByRole('heading', { name: ownerName });
-  expect(owner.closest('.settlement-detail')).not.toBeNull();
+  expect(owner.closest('.weg-settlement-journey')).not.toBeNull();
   for (const name of [ownerName, 'Berta Neu']) {
     const heading = screen.getByRole('heading', { name });
     const table = within(heading.parentElement!).getByRole('table');
-    expect(table.parentElement).toHaveClass('overflow-x-auto');
+    expect(table.parentElement).toHaveClass('table-wrap--wide');
   }
   expect(within(owner.parentElement!).getByRole('cell', { name: '7.200,00 €' })).toBeVisible();
   if (status === 'finalized') expect(screen.getByText(hash)).toBeVisible();
 });
+
+it("shows the German spelling of a stored owner-cost note and keeps the payment detail", async () => {
+  const note = "nicht umlagefaehig (Eigentuemerkosten) · Zahlung 100,00 € von 200,00 €";
+  install([{ ...draft(), lines: [{ ...frozenLine("seller", seller, "100.00"), note }] }]);
+  show();
+  expect(await screen.findByText("nicht umlagefähig (Eigentümerkosten) · Zahlung 100,00 € von 200,00 €")).toBeVisible();
+});
+
+it.each([["600.00", "Nachzahlung 600,00 €", "weg-amount--owed"], ["-600.00", "Guthaben 600,00 €", "weg-amount--credit"], ["0.00", "0,00 €", null]])(
+  "gives the Abrechnungsspitze of %s the cue of its sign in the statement table, with its word and no minus", async (amount, shown, tone) => {
+    install([{ ...draft(), lines: [frozenLine("seller", seller, "100.00"), { ...frozenLine("spitze", seller, amount), line_type: "ABRECHNUNGSSPITZE", label: "Abrechnungsspitze", note: null }] }]);
+    show();
+    const row = (await screen.findByRole("cell", { name: "Abrechnungsspitze" })).closest("tr")!;
+    const figure = row.querySelector('td[data-label="Betrag"] > span')!;
+    expect(figure).toHaveTextContent(new RegExp(`^${shown}$`));
+    if (tone) expect(figure).toHaveClass(tone);
+    else expect(figure).not.toHaveAttribute("class");
+    // A cost line carries no sign cue, and the cue is a class of the design tokens, not a colour of the page.
+    expect(screen.getByText("100,00 €")).not.toHaveAttribute("class");
+    expect(figure).not.toHaveAttribute("style");
+  });
 
 it("shows the frozen Hausgeld balance separately from the Spitze, which is provisional without a linked resolution", async () => {
   const run = { ...draft(), status: "finalized" as const,
@@ -110,7 +133,7 @@ it("shows the frozen Hausgeld balance separately from the Spitze, which is provi
   // Every engine: no „beschlossen“ without a link (#900).
   expect(await screen.findByText("Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)")).toBeVisible();
   for (const text of ["Hausgeld-Soll laut Wirtschaftsplan", "Hausgeld gezahlt", "Rückstand / Guthaben aus Hausgeld", "Zahlbetrag",
-    "-800,00 €", "7.200,00 €", "6.600,00 €", "600,00 €", "-200,00 €", "Guthaben zugunsten des Eigentümers"]) {
+    "Guthaben 800,00 €", "7.200,00 €", "6.600,00 €", "Rückstand 600,00 €", "Guthaben 200,00 €", "Guthaben zugunsten des Eigentümers"]) {
     expect(screen.getByText(text)).toBeVisible();
   }
   expect(screen.getByText(/Einheit 1: 01.01.2026 bis 30.06.2026/)).toBeVisible();
@@ -119,6 +142,21 @@ it("shows the frozen Hausgeld balance separately from the Spitze, which is provi
   fireEvent.click(screen.getByRole("button", { name: "Einheit 1 · Anna Alt" }));
   expect(screen.getByText("Kostenanteil (Ist) · Anna Alt · alle Einheiten: 6.400,00 €")).toBeVisible();
   expect(screen.getByText(/Der Kostenanteil, die Abrechnungsspitze/)).toBeVisible();
+});
+
+it("keeps the sign of the sum of the Spitze over the owners: one owner owes 1.000,00 €, another is owed 1.300,00 € (#1401)", async () => {
+  const owner = (id: string, spitze: string) => ({ owner_profile_id: id, owner_cost_total: "0.00", plan_soll: "0.00", paid: "0.00",
+    abrechnungsspitze: spitze, account_balance: "0.00", payment_amount: spitze, ownership_periods: [] });
+  install([{ ...draft(), status: "finalized" as const, balance: "-300.00", lines: [frozenLine("seller", seller, "0.00")],
+    owner_results: [owner(seller, "1000.00"), owner(buyer, "-1300.00")] }]); show();
+  const total = (await screen.findByText("Σ Abrechnungsspitze")).nextElementSibling!;
+  // The sum runs in both directions, so it is a neutral balance: no word, the sign of the sum, one line.
+  expect(total).toHaveTextContent(/^-300,00 €$/);
+  expect(total).toHaveClass("whitespace-nowrap");
+  expect(screen.queryByText("Guthaben 300,00 €")).toBeNull();
+  // Each owner's own figure keeps its direction as a word.
+  expect(screen.getAllByText("Nachzahlung 1.000,00 €").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Guthaben 1.300,00 €").length).toBeGreaterThan(0);
 });
 
 const unitSpitze = (over: Partial<NonNullable<WegOwnerBalance["units"]>[number]> = {}) => ({
@@ -165,7 +203,7 @@ it("shows the Spitze of a unit apart from the Hausgeld block, to the owner on th
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
   for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "1.500,00 €"]]) {
+      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "1.500,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
   // A sole owner's share is the whole Spitze, so there is no second row for it; no reserve and no levy, no row.
@@ -185,7 +223,7 @@ it("shows a co-owner's share, the planned reserve and the levy of the unit only 
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   for (const [label, value] of [["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", "2.400,00 €"],
-      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "900,00 €"],
+      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "900,00 €"],
       ["Ihr Anteil an der Abrechnungsspitze (vorläufig)", "450,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
@@ -350,23 +388,23 @@ it.each([[undefined], [[]]])('names no late payment where the statement has none
 // The late refund of #1260: a negative amount is a refund, in the same paragraph and the same list as the late credits; the minus sign is U+2212.
 it.each([
   [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-12-20', closed: { start: '2026-01-01', end: '2026-12-31' }, amount: '-100.00' }],
-    ['Hausgeld, Rückzahlung vom 20.12.2026 (Abrechnung 01.01.2026 bis 31.12.2026 bereits abgeschlossen): \u2212100,00 €']],
+    ['Hausgeld, Rückzahlung vom 20.12.2026 (Abrechnung 01.01.2026 bis 31.12.2026 bereits abgeschlossen): 100,00 €']],
   [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '600.00' },
     { payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-50.00' },
     { payment_type: 'RUECKLAGENANTEIL', value_date: '2025-12-05', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-1000.00' },
     { payment_type: 'SONDERZAHLUNG', value_date: '2025-11-15', closed: null, amount: '-1250.50' }],
     ['Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €',
-      'Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u221250,00 €',
-      'Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u22121.000,00 €',
-      'Sonderumlage, Rückzahlung vom 15.11.2025: \u22121.250,50 €']],
-])('names a refund booked after its year was finalized as a negative line beside the late credits: %#  (#1260)', async (lateBookings, lines) => {
+      'Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 50,00 €',
+      'Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 1.000,00 €',
+      'Sonderumlage, Rückzahlung vom 15.11.2025: 1.250,50 €']],
+])('names a refund booked after its year was finalized beside the late credits, with its word and an unsigned amount: %#  (#1260)', async (lateBookings, lines) => {
   install([lateBookingStatement(lateBookings as WegOwnerLateBooking[])]);
   show();
   const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
   expect(section).toHaveTextContent(LATE_SENTENCE);
   expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
   expect(within(section).getAllByRole('list')).toHaveLength(1);
-  expect(section.textContent).not.toMatch(/: -\d/);          // never the hyphen of formatMoney: the decided text has the minus sign
+  expect(section.textContent).not.toMatch(/: [-\u2212]\d/);     // an amount with a direction carries its word, never a minus (#1401)
   expect(section.textContent).not.toContain('Zurückgenommene Rückzahlungen');
 });
 
@@ -422,6 +460,21 @@ it('shows the current opening beside the corrected balance input and reason', as
   expect(screen.getByLabelText('Rücklagen-Anfangsbestand')).toHaveValue('5500.00');
   expect(screen.getByLabelText('Begründung der Rücklagenwerte')).toBeInTheDocument();
 });
+it('puts the lone button that takes the paid advances over in an actions row, so it fills the row on a phone like its neighbours', async () => {
+  install(); show();
+  expect((await screen.findByRole('button', { name: 'Aus Zahlenstand übernehmen' })).parentElement).toHaveClass('actions');
+});
+
+it('names the pending opening balance with the shared loading text and no second full stop', async () => {
+  const fetchMock = install();
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/reserve-ledger') ? new Promise<Response>(() => {}) : original(url, init));
+  show();
+  const sentence = await screen.findByText(/Aktueller Anfangsbestand:/);
+  expect(sentence).toHaveTextContent('Aktueller Anfangsbestand: Wird geladen … Geben Sie bei einer Berichtigung');
+  expect(sentence.textContent).not.toMatch(/\.\./);
+});
+
 const paymentLabel = (name: string) => `Tatsächlich gezahltes Hausgeld · ${name}`;
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); meetingRecords = noMeetings(); sessionStorage.clear(); auth.session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }; });
 
@@ -459,12 +512,12 @@ it('refreshes deletion eligibility after saving a reserve opening declaration', 
 it('deletes an empty annual draft after confirmation', async () => {
   install();
   const remove = vi.spyOn(endpoints, 'deleteWegDraft').mockResolvedValue();
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Routes>
+  render(<ConfirmProvider><MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Routes>
     <Route path="/weg-abrechnungen/:runId" element={<WegSettlementDetailPage />} />
     <Route path="/weg-abrechnungen" element={<p>Abrechnungsliste</p>} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   await screen.findByText('Abrechnungsliste');
   expect(remove).toHaveBeenCalledWith(runId, false);
 });
@@ -475,13 +528,14 @@ it('deletes a correction draft after a question that names the period and opens 
     delete_restriction: { code: "SETTLEMENT_DELETE_NOT_DRAFT", message: "Nur nicht ersetzte Entwürfe können gelöscht werden." } };
   install([{ ...draft(), corrected_run_id: original.id }, original]);
   const remove = vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
-  expect(ask).toHaveBeenCalledWith("Den Korrekturentwurf der Abrechnung 01.01.2026 bis 31.12.2026 löschen? Die finalisierte Abrechnung 01.01.2026 bis 31.12.2026 bleibt unverändert.");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Den Korrekturentwurf der Abrechnung 01.01.2026 bis 31.12.2026 löschen? Die finalisierte Abrechnung 01.01.2026 bis 31.12.2026 bleibt unverändert.");
+  await confirmInApp("Abbrechen");
+
   expect(remove).not.toHaveBeenCalled();
-  ask.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByText("Der Korrekturentwurf wurde gelöscht.")).toBeVisible();
   expect(remove).toHaveBeenCalledWith(runId, false);
   expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
@@ -491,10 +545,11 @@ it('deletes a correction draft after a question that names the period and opens 
 it('keeps the question of an ordinary draft when nothing is corrected', async () => {
   install();
   vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
-  expect(ask).toHaveBeenCalledWith("Diesen leeren Entwurf endgültig löschen?");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Diesen leeren Entwurf endgültig löschen?");
+  await confirmInApp("Abbrechen");
+
 });
 
 it('shows the sentence the server gives for a correction draft with reserve-ledger entries, without a way to delete it', async () => {
@@ -514,9 +569,9 @@ it('shows a concurrent booking refusal and removes the unavailable delete action
   install();
   vi.spyOn(endpoints, 'deleteWegDraft').mockRejectedValue(new ApiError(409,
     'Entwürfe mit Buchungen können nicht gelöscht werden.', 'SETTLEMENT_DELETE_HAS_BOOKINGS'));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByRole('alert')).toHaveTextContent('Entwürfe mit Buchungen können nicht gelöscht werden.');
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
 });
@@ -663,7 +718,7 @@ it.each([
 it("renders a missing input-owner companion read as the same German missing run", async () => {
   install([draft()], () => json({ detail: "WEG-Abrechnung nicht gefunden." }, 404));
   show();
-  expect((await screen.findByRole("alert")).textContent).toBe("WEG-Abrechnung nicht gefunden.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung nicht gefunden.");
 });
 
 it('prefills every input owner including the buyer absent from the frozen plan', async () => {
@@ -727,7 +782,7 @@ it('shows the special levy as its own Soll and gezahlt rows and keeps the Zahlbe
     'Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)0,00 €', 'Hausgeld-Soll laut Wirtschaftsplan4.200,00 €',
     'Hausgeld gezahlt4.200,00 €', 'Rückstand / Guthaben aus Hausgeld0,00 €',
     'Sonderumlage-Soll3.000,00 €', 'Sonderumlage gezahlt1.000,00 €',
-    'Rückstand / Guthaben aus Sonderumlage2.000,00 €', 'Zahlbetrag2.000,00 €']);
+    'Rückstand / Guthaben aus SonderumlageRückstand 2.000,00 €', 'ZahlbetragZahlung 2.000,00 €']);
   expect(within(section).getByText(/Sonderumlage: Soll aus den beschlossenen Sonderumlagen/)).toBeVisible();
 });
 
@@ -769,7 +824,7 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   expect(section).toHaveTextContent("Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.");
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
   await waitFor(() => expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true })).toHaveLength(2));
   // Only the accepted resolution is offered, with the day of its meeting and its TOP.
@@ -782,7 +837,7 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   const put = fetchMock.mock.calls.filter(([url, init]) => url === `/api/weg-settlements/${runId}/resolution` && init?.method === "PUT");
   expect(put.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ resolution_id: "accepted" }]);
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
-  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss").parentElement).toHaveTextContent("1.500,00 €");
+  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)").parentElement).toHaveTextContent("1.500,00 €");
   const owner = screen.getByLabelText("Hausgeld-Abgleich · Berta Neu");
   expect(within(owner).getByText("Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Berta Neu · alle Einheiten").parentElement).toHaveTextContent("1.500,00 €");
   expect(owner).toHaveTextContent("und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG).");
@@ -827,8 +882,8 @@ it("names the Beschluss-Sammlung date of a resolution in the choice and shows a 
   chooseOption(choice, "accepted");
   fireEvent.click(within(section).getByRole("button", { name: "Beschluss zuordnen" }));
   expect(await screen.findByText(/Der Beschlussbezug ist bereits festgeschrieben\./)).toBeVisible();
-  expect(screen.getByRole("alert")).toHaveFocus();
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
+  expect(screen.getByRole("alert").parentElement).toHaveFocus();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
 });
 
 it("names the day of the linked resolution in the label of a statement of an earlier engine (#900)", async () => {
@@ -889,7 +944,7 @@ it("shows the unit's Spitze to the owner on the day of the resolution, who has n
   expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 20.04.2027");
   for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss", "1.500,00 €"]]) {
+      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)", "1.500,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
 
@@ -969,7 +1024,6 @@ function refuseFinalization(earlier: Partial<WegRun>) {
     ? json({ detail: { code: 'weg_previous_year_correction_draft', message: REFUSAL_TEXT, previous_period_start: '2025-01-01',
       previous_period_end: '2025-12-31', correction_draft_id: earlierDraftId } }, 409)
     : original(url, init));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   show();
   return fetchMock;
 }
@@ -980,6 +1034,7 @@ it.each([
 ])('shows the refusal of a finalization and opens the correction draft of the year before, %s (#1117)', async (_name, run_type, path) => {
   refuseFinalization({ run_type });
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
@@ -1038,6 +1093,7 @@ it('keeps the error page for a roster that fails for another reason (#1118)', as
 it('drops the link of a refusal when another message replaces it (#1117)', async () => {
   const fetchMock = refuseFinalization({});
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   await screen.findByRole('link', { name: 'Korrekturentwurf öffnen' });
   const refusing = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === `/api/weg-settlements/${runId}/compute` && init?.method === 'POST'
@@ -1074,8 +1130,8 @@ it("selects Anna's unit, shows the six saved amounts and returns focus from evid
   const balance = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
   for (const [region, label, amount] of [
     [unit, "Kosten der Einheit (Ist)", "6.400,00 €"], [unit, "abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
-    [unit, "Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt · Anna Alt · alle Einheiten", "6.600,00 €"],
-    [balance, "Rückstand aus Hausgeld des Eigentümers · Anna Alt · alle Einheiten", "600,00 €"], [balance, "Zahlbetrag des Eigentümers (Guthaben) · Anna Alt · alle Einheiten", "-200,00 €"],
+    [unit, "Abrechnungsspitze der Einheit (vorläufig)", "Guthaben 800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt · Anna Alt · alle Einheiten", "6.600,00 €"],
+    [balance, "Saldo aus Hausgeld des Eigentümers · Anna Alt · alle Einheiten", "Rückstand 600,00 €"], [balance, "Zahlbetrag des Eigentümers · Anna Alt · alle Einheiten", "Guthaben 200,00 €"],
   ] as const) expect(within(region).getByText(label).parentElement).toHaveTextContent(amount);
   const evidence = screen.getByRole("button", { name: "Kostenaufstellung ansehen" });
   fireEvent.click(evidence);
@@ -1135,11 +1191,12 @@ it.each(["OWNER_ADMIN", "READ_ONLY"])("explains a missing prerequisite and offer
 
 it("cancelling finalization keeps the selected draft intact and sends nothing", async () => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Gebuchte Zahlungen bleiben unverändert."));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Gebuchte Zahlungen bleiben unverändert.");
+  await confirmInApp("Abbrechen");
+
   expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Anna Alt");
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
 });
@@ -1151,12 +1208,12 @@ it("shows the actual resolution state in the context and labels each table cell"
   const original = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation((url, init) => url.endsWith('/reserve-ledger') ? Promise.resolve(json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [{ kind: 'CONTRIBUTION', date: '2026-03-01', amount: '10.00' }], frozen: true, overdrawn: false, booking_basis: 'CASH' })) : original(url, init));
   show();
-  expect(await screen.findByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027");
+  await waitFor(() => expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027"));
   expect(screen.queryByRole("region", { name: "Beschlussstatus" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Zum Beschluss" })).not.toBeInTheDocument();
   await screen.findByRole("cell", { name: "10,00 €" });
   for (const cell of screen.getAllByRole("cell")) {
-    expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+    expect(cell.getAttribute("data-label") ?? cell.getAttribute("data-header")).toMatch(/.+/);
     expect(cell.textContent?.trim()).toBeTruthy();
   }
 });
@@ -1194,16 +1251,16 @@ it("labels every owner row as owner-wide when switching among three units", asyn
   expect(rows(unit)).toEqual([
     ["Kosten der Einheit (Ist)", "6.400,00 €"],
     ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
-    ["Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"],
+    ["Abrechnungsspitze der Einheit (vorläufig)", "Guthaben 800,00 €"],
   ]);
   expect(rows(balance)).toEqual([
-    ["Abrechnungsspitze erhalten (vorläufig)", "-2.400,00 €"],
+    ["Abrechnungsspitze erhalten (vorläufig)", "Guthaben 2.400,00 €"],
     ["Hausgeld-Soll des Eigentümers laut Wirtschaftsplan", "21.600,00 €"],
     ["Hausgeld des Eigentümers gezahlt", "19.800,00 €"],
-    ["Rückstand aus Hausgeld des Eigentümers", "1.800,00 €"],
+    ["Saldo aus Hausgeld des Eigentümers", "Rückstand 1.800,00 €"],
     ["Sonderumlage-Soll", "100,00 €"], ["Sonderumlage gezahlt", "100,00 €"],
     ["Rückstand / Guthaben aus Sonderumlage", "0,00 €"],
-    ["Zahlbetrag des Eigentümers (Guthaben)", "-600,00 €"],
+    ["Zahlbetrag des Eigentümers", "Guthaben 600,00 €"],
   ].map(([label, amount]) => [label + " · Anna Alt · alle Einheiten", amount]));
   const labels = [...rows(unit), ...rows(balance)].map(([label]) => label);
   expect(new Set(labels).size).toBe(labels.length);
@@ -1236,16 +1293,16 @@ it.each([
   fetchMock.mockImplementation((url, init) => url.endsWith("/finalize") ? Promise.resolve(json({ detail: message }, status)) : original(url, init));
   const scroll = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   try {
     show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
     const input = screen.getByRole("textbox", { name: paymentLabel("Anna Alt") });
     fireEvent.change(input, { target: { value: "6.600,00" } });
     fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+    await confirmInApp("Finalisieren");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(status === 502 ? "Aktion fehlgeschlagen. Bitte erneut versuchen." : message);
-    expect(alert).toHaveFocus();
-    expect(scroll.mock.contexts).toContain(alert);
+    expect(alert.parentElement).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert.parentElement);
     expect(input).toHaveValue("6.600,00");
     expect(screen.getByLabelText("Abrechnungskontext")).toHaveTextContent("Anna Alt");
     expect(sessionStorage.getItem(wegReviewStorageKey(runId, auth.session as LoginResponse))).toBe(wegSelectionKey({ ownerId: seller, unit: "1" }));
@@ -1374,12 +1431,12 @@ it("focuses and scrolls to the repeated local calculation refusal", async () => 
     fireEvent.click(compute);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Tatsächlich gezahltes Hausgeld · Anna Alt: Bitte eine Zahl/);
-    expect(alert).toHaveFocus();
+    expect(alert.parentElement).toHaveFocus();
     compute.focus();
     scroll.mockClear();
     fireEvent.click(compute);
-    expect(alert).toHaveFocus();
-    expect(scroll.mock.contexts).toContain(alert);
+    expect(alert.parentElement).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert.parentElement);
     expect(requests.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
   } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
@@ -1486,7 +1543,7 @@ it.each(["CLERK", "OWNER_ADMIN"])("offers portfolio classification only to admin
     : original(url, init));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
-  expect(await screen.findByRole("alert")).toHaveFocus();
+  expect((await screen.findByRole("alert")).parentElement).toHaveFocus();
   expect(!!screen.queryByRole("link", { name: "Bestand prüfen" })).toBe(role === "OWNER_ADMIN");
 });
 

@@ -150,3 +150,27 @@ it("draws the focus of a link that is alone in its cell on the whole cell", () =
   // The global rule that rings a `.link` from outside.
   expect(specificity(link)).toBeGreaterThan(specificity(":is(.btn--primary, .link):focus-visible"));
 });
+
+// A cell whose last line is a link keeps 12 px below it, so that the 44 px target stays inside the cell; a negative
+// margin takes back what that padding adds to the base 6 px, so a stacked row leaves the same gap after its last line
+// whether or not that line is a link.
+it.each([
+  [/^\(max-width: 899\.98px\)$/, ".table-wrap td:has(a:not(.btn):last-child)"],
+  [/^\(min-width: 900px\) and \(max-width: 1023\.98px\)$/, ".table-wrap--wide td:has(a:not(.btn):last-child)"],
+])("leaves the same room after a stacked cell that ends in a link as after any other (%s)", (query, linkCell) => {
+  const px = (rule: postcss.Rule, prop: string) => {
+    const decl = rule.nodes.find((node): node is postcss.Declaration => node.type === "decl" && node.prop === prop);
+    return decl ? parseFloat(decl.value) : 0;
+  };
+  let base = 0, link = 0, margin = 0;
+  postcss.parse(css).walkAtRules("media", media => {
+    if (!query.test(media.params)) return;
+    media.walkRules(rule => {
+      if (rule.selector.endsWith("> tbody > tr > :is(td, th)") && rule.nodes.some(node => node.type === "decl" && node.prop === "padding-block")) base = px(rule, "padding-block");
+      if (rule.selector === linkCell) { link = px(rule, "padding-block-end"); margin = px(rule, "margin-block-end"); }
+    });
+  });
+  expect(base).toBe(6);
+  expect(link).toBe(12);
+  expect(link + margin).toBe(base);
+});

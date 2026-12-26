@@ -16,6 +16,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { formatIban } from "../lib/format";
+import { bankAccountTypeLabels } from "../lib/domainLabels";
 import {
   listBankAccounts,
   createBankAccount,
@@ -27,12 +28,6 @@ import { ApiError } from "../api/client";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { BankAccountScopeAssignment } from "../components/BankAccountScopeAssignment";
-
-const ACCOUNT_TYPE_LABELS: Record<string, string> = {
-  LAUFEND: "Laufendes Konto",
-  RUECKLAGE: "Rücklage",
-  KAUTION: "Kaution",
-};
 
 const ACCOUNT_TYPE_CSS: Record<string, string> = {
   LAUFEND: "badge--confirmed",
@@ -302,7 +297,7 @@ function BankAccounts() {
                   <td data-label="Objekt"><BreakableText>{a.property_name ?? "Objekt nicht verfügbar"}</BreakableText></td>
                   <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
-                      {ACCOUNT_TYPE_LABELS[a.account_type] ?? "—"}
+                      {bankAccountTypeLabels[a.account_type] ?? "—"}
                     </span>
                   </td>
                   <td data-label="Abrechnungskreis">{a.accounting_scope_label ? <BreakableText>{a.accounting_scope_label}</BreakableText> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>

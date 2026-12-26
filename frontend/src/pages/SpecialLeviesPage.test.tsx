@@ -1,7 +1,7 @@
 import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import SpecialLeviesPage from "./SpecialLeviesPage";
@@ -20,7 +20,7 @@ beforeEach(() => {
   auth.role = "CLERK"; getRows = async () => [];
   vi.spyOn(api, "get").mockImplementation(async url => {
     if (url === "/api/properties") return [{ id: "p1", name: "Sonnenhof", management_type: "WEG" }, { id: "p2", name: "Parkhof", management_type: "WEG" }];
-    if (url.startsWith("/api/units")) return [1, 2, 3].map(n => ({ id: `u${n}`, property_id: "p1", number: String(n) }));
+    if (url.startsWith("/api/units")) return [1, 2, 3].map(n => ({ id: `u${n}`, property_id: "p1", number: String(n), usage_type: n === 3 ? "STELLPLATZ" : "WOHNUNG" }));
     if (url === "/api/owner-profiles") return [1, 2, 3].map(n => ({ id: `o${n}`, person_id: `person${n}` }));
     if (url.startsWith("/api/meetings?")) return [{ id: "meeting", property_id: "p1", meeting_date: "2026-05-15" }];
     if (url === "/api/meetings/meeting/agenda") return [{ id: "top", item_number: 3 }];
@@ -53,15 +53,32 @@ it("does not issue an unscoped GET, and links existing workflows", async () => {
   expect(screen.getByRole("link", { name: "Eigentümerkonto" })).toHaveAttribute("href", "/mietkonto");
   expect(screen.getByRole("link", { name: "Mahnungen" })).toHaveAttribute("href", "/mahnungen");
 });
+it("shows the shared loading line while the master data loads", async () => {
+  show();
+  expect(screen.getByText("Wird geladen …")).toBeVisible();
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  expect(screen.queryByText("Wird geladen …")).toBeNull();
+});
 it("creates an exact decimal payload and displays only frozen server shares with human labels", async () => {
   show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   await screen.findByText("Ada Besitzer 1");
   expect(api.post).toHaveBeenCalledWith("/api/special-levies", { property_id: "p1", accounting_scope_id: "scope-p1", amount: "10000.00", due_date: "2026-06-15", resolution_id: "resolution" });
   expect(screen.getAllByText("3.000,00 €")).toHaveLength(2);
   expect(screen.getByText("4.000,00 €")).toBeVisible();
-  expect(screen.getByText("Wohnung 3")).toBeVisible();
+  // Every unit is „Einheit“ with its own number: a parking space is no „Wohnung“.
+  expect(screen.getByText("Einheit 3")).toBeVisible();
+  expect(screen.queryByText(/Wohnung/)).not.toBeInTheDocument();
   expect(screen.getAllByText("300")).toHaveLength(2);
   expect(screen.getByText("400")).toBeVisible();
+});
+it("sets the shares of a levy in numeric cells under numeric headings, so an amount never splits across lines", async () => {
+  show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  await screen.findByText("Ada Besitzer 1");
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Anteil" })).toHaveClass("numeric");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  for (const row of rows) expect(within(row).getAllByRole("cell")[3]).toHaveClass("numeric");
 });
 it.each(["READ_ONLY", "UNKNOWN"])("%s cannot save but can list in READ scope", async role => {
   auth.role = role; show(); await choose();
@@ -237,7 +254,8 @@ it("confirms a saved levy, empties the amount and leaves no stale filter hint", 
   chooseOption(screen.getByLabelText("Abrechnungskreis der Sonderumlage"), "scope-p1");
   expect(screen.getByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeVisible();
   fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
-  expect(await screen.findByText("Sonderumlage gespeichert.")).toHaveAttribute("role", "status");
+  expect((await screen.findByText("Sonderumlage gespeichert.")).closest("[role=status]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Schließen" })).toBeVisible();
   expect(screen.getByText("Ada Besitzer 1")).toBeVisible();
   expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("");
   expect(screen.queryByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeNull();

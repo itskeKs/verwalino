@@ -2,11 +2,11 @@ import { centsFromDecimal } from "./format";
 
 /** The plan engine splits at most this many installments (backend `PLAN_MAX_INSTALMENTS`). */
 const MAX_INSTALLMENTS = 12;
-const MONTH_NAMES = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
 export interface InstallmentRun {
   cents: bigint;
-  /** The calendar months of the run, "Jan–Apr" or "Jun"; null when one amount covers every installment. */
+  /** The calendar months of the run, "Januar–April" or "Juni"; null when one amount covers every installment. */
   months: string | null;
 }
 

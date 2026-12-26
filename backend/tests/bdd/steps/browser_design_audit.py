@@ -136,12 +136,83 @@ AUDIT = r"""names => {
         // below 900 px, a `wide` one below 1024 px and a `wide="xl"` one below 1280 px.
         const cell = e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))');
         if (cell && style(cell).display === 'block') continue;
+        // A button with a record's own text (`.btn--data`) that wraps stands as wide as the row it is limited by: the lines of its
+        // label end short of the box by less than one character.
+        const holder = e.parentElement, box = style(holder);
+        if (e.matches('.btn--data') && r.width >= holder.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) - 1) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
       // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
       if (mobile) for (const e of all('.header-row > :is(.actions, .btn, button:not([class]))')) {
         const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
         if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
+      }
+    },
+    cardbuttons() {
+      // Below 900 px the buttons of one card either all fill their row (an `.actions` group) or none does: never both.
+      // A button is a `.btn`, a `button` of any other class, or an element with `role=button`; the parts of a field (the trigger of a
+      // select, the buttons of a calendar) and the close button of a notice are not.
+      if (!mobile) return;
+      const part = '.ui-select-trigger, .ui-select-option, .ui-date-nav, .ui-date-day, .ui-date-icon, .notice-close, [role=option], [role=combobox], [role=tab]';
+      const like = all('.btn, button, [role=button]').filter(e => !e.matches(part) && e.closest('.app-main, main'));
+      // The row a button can fill is the content box of the box that holds it, which may be a padded child of the card: borders and
+      // padding are not part of it.
+      const rowOf = e => {
+        let box = e.parentElement;
+        while (box.parentElement && /^(contents|inline)$/.test(style(box).display)) box = box.parentElement;
+        return rect(box).width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
+          .reduce((sum, key) => sum + (parseFloat(style(box)[key]) || 0), 0);
+      };
+      for (const card of all('.card')) {
+        const own = like.filter(e => e.closest('.card') === card && !e.closest('table, dialog, [role=dialog]'));
+        const filling = own.filter(e => rect(e).width >= rowOf(e) - 1);
+        if (filling.length && filling.length < own.length)
+          for (const e of own) if (!filling.includes(e)) fail(e, 'card buttons', [rect(e).width, rowOf(e)]);
+      }
+    },
+    amounts() {
+      // An amount stays on one line, and a table cell that holds nothing but amounts sits at the right of its column
+      // (`.numeric`), with its heading. A table without a heading row is a list of facts: its values stand at the start.
+      // An amount with a direction reads as the word and the unsigned amount („Guthaben 144,60 €“), never with a minus (#1401):
+      // in a cell, a list item or a paragraph, beside the words of a balance and the words of a payment („Zahlung vom …“, „Rückzahlung vom …“).
+      // The old form, the word in brackets after the amount („-600,00 € (Guthaben)“), says the direction in a second place and fails
+      // wherever it stands.
+      const token = /-?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/gu;
+      const owedWords = /Guthaben|Nachzahlung|Rückstand|(?<!\p{L})(?:Zahlung|Rückzahlung)(?!\p{L})/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Offen|Zahlung/gu;
+      for (const e of all('td, th, dd, .amount, output'))
+        if (/\d,\d{2}\s*€\s*\((?:Guthaben|Rückstand|Nachzahlung|Offen)\)/.test(e.textContent)) fail(e, 'direction word in brackets', e.textContent.trim().slice(0, 40));
+      for (const cell of all('td, th, dd, li, p')) {
+        // A paragraph or an item inside a cell is part of that cell's text, which is checked as a whole.
+        if (cell.matches('li, p') && cell.parentElement.closest('td, th, dd')) continue;
+        // The one-line rule is the table's; a sentence wraps where it needs to.
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; cell.matches('td, th, dd') && (node = walker.nextNode());) for (const match of node.data.matchAll(token)) {
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = [...range.getClientRects()].filter(r => r.width);
+          if (lines.some(r => r.top > lines[0].top + 1)) fail(cell, 'amount split', match[0]);
+        }
+        const row = cell.closest('tr, dl > div') ?? cell;
+        if (/[-−]\d{1,3}(?:\.\d{3})*,\d{2}\s*€/u.test(cell.textContent) && owedWords.test(row.textContent))
+          fail(cell, 'signed amount with a direction word', row.textContent.trim().slice(0, 60));
+        const table = cell.closest('table');
+        if (!cell.matches('td') || style(cell).display !== 'table-cell' || !table?.tHead) continue;
+        // A cell without an amount (a status „Offen“) is no number column.
+        const unsigned = cell.textContent.replace(token, ''), rest = unsigned.replace(directionWords, '');
+        if (unsigned === cell.textContent || rest.replace(/[\s()\d]/gu, '')) continue;
+        const align = style(cell).textAlign;
+        if (!/^(right|end)$/.test(align)) fail(cell, 'amount alignment', align);
+        const head = table.tHead.rows[table.tHead.rows.length - 1];
+        if (head.cells.length === cell.parentElement.cells.length && style(head.cells[cell.cellIndex]).textAlign !== align)
+          fail(head.cells[cell.cellIndex], 'amount heading alignment', style(head.cells[cell.cellIndex]).textAlign);
+      }
+    },
+    amountfields() {
+      // An amount field is one column of the form grid. In a table cell it fills the cell, in a dialog its one column, in an item row it keeps 12 rem.
+      for (const e of all('input[inputmode=decimal]')) {
+        if (e.closest('td, th, dialog, [role=dialog], .actions, .weg-item-amount')) continue;
+        if (!e.closest('.form-grid')) fail(e, 'amount field outside the form grid', e.getAttribute('aria-label') ?? e.closest('label')?.innerText.slice(0, 40));
       }
     },
     fits() {
@@ -213,36 +284,6 @@ AUDIT = r"""names => {
         if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',[rect(e).width, e.parentElement.clientWidth]);
         for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
-      }
-    },
-    amounts() {
-      // A cell that holds an amount (with at most a direction word before it, „Guthaben 144,60 €“) in a data table (one under a
-      // header row) sits in a number column: right-aligned under a right-aligned header while the table is laid out in
-      // columns (stacked cells read from the start, like their labels), and the number never breaks away from „€“.
-      // A key/value table has no header row and no column.
-      // The old form, the word in brackets after the amount („-600,00 € (Guthaben)“), says the direction in a second place and
-      // fails wherever it stands.
-      const amount = /[-\u2212\u2013]?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/g;
-      for (const e of all('td, th, dd, .amount, output'))
-        if (/\d,\d{2}\s*€\s*\((?:Guthaben|Rückstand|Nachzahlung|Offen)\)/.test(e.textContent)) fail(e, 'direction word in brackets', e.textContent.trim().slice(0, 40));
-      for (const cell of all('table:has(> thead) td')) {
-        if (cell.textContent.replace(amount, '').replace(/Guthaben|Rückstand|Nachzahlung|Offen/g, '').replace(/\([^)]*\)/g, '').trim()) continue;
-        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-        for (let node; (node = walker.nextNode());) {
-          const found = amount.exec(node.textContent);
-          amount.lastIndex = 0;
-          if (!found) continue;
-          const range = document.createRange();
-          range.setStart(node, found.index);
-          range.setEnd(node, found.index + found[0].length);
-          const tops = [...range.getClientRects()].map(box => box.top);
-          if (Math.max(...tops) - Math.min(...tops) > 4) fail(cell, 'amount wraps', found[0]);
-          if (style(cell).display === 'block') break;
-          if (!['right', 'end'].includes(style(cell).textAlign)) fail(cell, 'amount alignment', style(cell).textAlign);
-          const head = cell.closest('table').tHead.rows[0]?.cells[cell.cellIndex];
-          if (head && !['right', 'end'].includes(style(head).textAlign)) fail(head, 'amount header alignment', style(head).textAlign);
-          break;
-        }
       }
     },
     direction() {
@@ -368,6 +409,17 @@ AUDIT = r"""names => {
         if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
           fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
       }
+      // A stacked cell without content shows no caption over nothing (a booked month of the Hausgeld booking).
+      for (const cell of all('td')) {
+        const caption = getComputedStyle(cell, '::before').content;
+        if (!['none', 'normal', '""'].includes(caption) && !cell.textContent.trim() && !cell.querySelector('input,select,textarea,button,a,img,svg,.badge'))
+          fail(cell, 'empty cell caption', caption);
+      }
+      // A stacked cell that holds only a choice shows no caption of its own: the choice names itself (aria-label).
+      for (const cell of all('td:has(> .choice-cell)')) {
+        const caption = getComputedStyle(cell, '::before').content;
+        if (!['none', 'normal', '""'].includes(caption)) fail(cell, 'choice cell caption', caption);
+      }
       for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
         const wrapper = field.closest('.ui-select,.ui-date') || field;
         const label = field.labels?.[0] || wrapper.closest('label');
@@ -409,7 +461,14 @@ AUDIT = r"""names => {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
-            if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
+            if (!lines.some(r => r.top > lines[0].top + 1)) continue;
+            // A button that carries a record's own text (`.btn--data`) breaks a token only when that token, in one piece, is wider
+            // than the line the button can offer: the pieces on the lines add up to its width.
+            const holder = e.parentElement, box = style(holder), own = style(e);
+            const room = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
+              - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
+            if (e.matches('.btn--data') && lines.reduce((sum, r) => sum + r.width, 0) > room + .5) continue;
+            fail(e,'split',token[0]);
           }
         }
       }
@@ -432,7 +491,7 @@ AUDIT = r"""names => {
     },
     bounds() {
       if (!mobile) return;
-      for (const cell of all('td[data-label]')) {
+      for (const cell of all('td[data-label], td[data-header]')) {
         if (style(cell).display === 'block' && cell.scrollHeight > cell.clientHeight + 1)
           fail(cell,'stacked cell height', [cell.scrollHeight,cell.clientHeight]);
       }
@@ -460,7 +519,7 @@ AUDIT = r"""names => {
       // Measure the rendered distance between neighbours (boxes, so margins count) in every layout container of
       // the page: root, sections, cards, forms, header rows, dialogs. It must lie on the scale, agree within its
       // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
-      // Exceptions, all named: table internals (their rows draw the separators); control internals (icon and label
+      // Exceptions, all named: table internals (their rows draw the separators; a `colgroup` only sizes columns); control internals (icon and label
       // of a button or link, select and date composites, the top bar and navigation: the frame); bullet lists in
       // block flow (text lines); free space that `justify-content: space-*` or `align-content: space-*` hands out;
       // the one gap an auto margin sits on (the other gaps of its row stay measured); inline-level children (text
@@ -482,7 +541,7 @@ AUDIT = r"""names => {
       // Chromium reports the used length of `margin: auto`, so ask the declarations whether a side is auto.
       const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
-      const own = 'table,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
+      const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
       const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
       // The children as the layout sees them: a `display: contents` child is replaced by its own children.
       const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
@@ -804,9 +863,10 @@ FAMILIES = {
         "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
         "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
         "/berechtigungen/teamrechte/:scopeId": "scope",
-        "/versammlungen/:meetingId": "register_meeting",
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
-        "/wirtschaftsplaene/:planId": "plan",
+    },
+    "p5": {
+        "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
     },
     "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
@@ -1164,6 +1224,14 @@ async def route_checks(browser_world, family, names):
         paths = {}
     else:
         paths = dict(FAMILIES[family])
+    if family == "p5":
+        paths.update(dict.fromkeys((
+            "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
+            "/vermoegensberichte", "/versammlungen", "/beschluss-sammlung",
+        )))
+        paths.update(FAMILIES["weg"])
+        paths.update(FAMILIES["asset report"])
+        paths["/weg-abrechnungen/:draft"] = "correction"
     required = {
         "/": ".today-row",
         "/objekte/:propertyId/einheiten/:unitId": 'button:has-text("Staffelmiete anlegen")',
@@ -1190,6 +1258,7 @@ async def route_checks(browser_world, family, names):
         paths.update(FAMILIES["inbox"])
         paths.update(dict.fromkeys(["/posteingang", "/klaerungsfaelle"]))
     if family == "work":
+        paths.update(FAMILIES["p5"])
         paths.update(FAMILIES["costs"])
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
@@ -1213,7 +1282,7 @@ async def route_checks(browser_world, family, names):
             await page.wait_for_load_state("networkidle")
             await page.locator(".app-topbar, main h1").first.wait_for()
             public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
-            checks = names if public else names + " frame"
+            checks = names if public or "frame" in names.split() else names + " frame"
             if pattern in EXEMPT:
                 message = await page.locator(".app-main").inner_text()
                 if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):
@@ -1223,7 +1292,7 @@ async def route_checks(browser_world, family, names):
                 await expect(page.locator(".app-main .meldung-row").first.or_(
                     page.get_by_text("Keine Meldungen vorhanden.", exact=True),
                 )).to_be_visible()
-            else:
+            elif "loaded" not in names.split():
                 checks += " loaded"
             if pattern in required:
                 await expect(page.locator(required[pattern]).first).to_be_visible()

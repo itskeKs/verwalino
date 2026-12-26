@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -20,7 +22,7 @@ it.each(["ORDENTLICH", "AUSSERORDENTLICH"])("creates a meeting with API type %s"
     if (init?.method === "POST") { create(JSON.parse(init.body as string)); return json(meeting); }
     return json([]);
   }));
-  render(<MemoryRouter><MeetingsPage /></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter><MeetingsPage /></MemoryRouter></ConfirmProvider>);
   await screen.findByRole("option", { hidden: true, name: "T13 WEG" });
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Versammlung" }));
   chooseOption(screen.getByLabelText(/WEG-Objekt/), "property-1");
@@ -32,7 +34,7 @@ it.each(["ORDENTLICH", "AUSSERORDENTLICH"])("creates a meeting with API type %s"
 
 it("filters API meeting statuses and renders their labels", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url === "/api/properties" ? [property] : [meeting, { ...meeting, id: "held-1", status: "HELD", location: "Erledigt" }])));
-  render(<MemoryRouter initialEntries={["/?status=PLANNED"]}><MeetingsPage /></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={["/?status=PLANNED"]}><MeetingsPage /></MemoryRouter></ConfirmProvider>);
   expect(await screen.findByText("Testsaal")).toBeInTheDocument();
   expect(screen.queryByText("Erledigt")).not.toBeInTheDocument();
   expect(screen.getByText("Geplant", { selector: "td span" })).toBeInTheDocument();
@@ -42,7 +44,6 @@ it("filters API meeting statuses and renders their labels", async () => {
 it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %s and transfers after HELD", async (result) => {
   const create = vi.fn(); const transfer = vi.fn();
   let current = { ...meeting }; const resolutions: unknown[] = [];
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/properties") return json([property]);
     if (url.endsWith("/agenda")) return json([{ id: "top-1", meeting_id: meeting.id, item_number: 1, title: "Jahresabrechnung 2025" }]);
@@ -54,7 +55,7 @@ it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %
     }
     return json(current);
   }));
-  render(<MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss" }));
   fireEvent.change(screen.getByLabelText(/Beschlusswortlaut/), { target: { value: "T13 Abrechnung beschlossen" } });
   fireEvent.change(screen.getByLabelText(/Stimmen Ja/), { target: { value: "2" } });
@@ -63,6 +64,7 @@ it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ result, agenda_item_id: "top-1", votes_yes: 2 })));
   await screen.findByText(result === "ANGENOMMEN" ? "Angenommen" : "Abgelehnt", { selector: "span" });
   fireEvent.click(screen.getByRole("button", { name: "Als durchgeführt markieren" }));
+  await confirmInApp("Als durchgeführt markieren");
   fireEvent.click(await screen.findByRole("button", { name: "In Beschluss-Sammlung" }));
   await waitFor(() => expect(transfer).toHaveBeenCalledOnce());
   expect(screen.queryByRole("button", { name: "+ TOP hinzufügen" })).not.toBeInTheDocument();

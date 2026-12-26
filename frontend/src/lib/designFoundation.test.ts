@@ -222,6 +222,8 @@ it("keeps structural defaults weak and limits important declarations", () => {
   // Protect fixed labels from emergency wraps. Invisible carriers reserve intrinsic width.
   const invariants = new Map([
     ["../index.css " + integrity, ["overflow-wrap", "word-break", "hyphens"]],
+    // The one button class that may break a token wider than its line (a record's own text), by specificity over the rule above.
+    ["../index.css .btn.btn--data", ["overflow-wrap"]],
     ["../components/ui/select.css .ui-select > select", ["height","min-height"]],
     ["../components/ui/select.css .ui-select > .ui-select-carrier", ["font-weight"]],
     ["../components/ui/date-field.css .ui-date > .ui-date-carrier", ["width","height","min-width","min-height","padding"]],

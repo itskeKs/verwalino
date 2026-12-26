@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import choose
+from tests.bdd.steps.browser_common import choose, confirm_in_app
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 
@@ -98,7 +98,7 @@ def monthly_hausgeld(browser_world, refused_plan):
             row = table.locator("tbody tr").filter(has_text=name)
             await expect(row).to_have_count(1)
             await expect(row).to_contain_text("250,00 €")
-        await expect(page.get_by_text("Fehler:")).to_have_count(0)
+        await expect(page.get_by_role("alert").filter(has_text="Einheit 1")).to_have_count(0)
 
     browser_world.run(check())
 
@@ -120,7 +120,7 @@ def refusal_in_view_and_no_hausgeld(browser_world, refused_plan):
     failures, console_errors = [], []
 
     async def banner_state():
-        banner = page.locator(".card").filter(has_text="Fehler:").first
+        banner = page.get_by_role("alert").filter(has_text="Einheit 1").first
         await expect(banner).to_contain_text("Einheit 1")
         await expect(banner).to_contain_text("zusammen 80 statt 1 oder 100")
         return await banner.evaluate("""el => {
@@ -161,8 +161,8 @@ def refusal_in_view_and_no_hausgeld(browser_world, refused_plan):
         if geometry["content"] > geometry["width"]:
             failures.append(f"{width}: main content overflows: {geometry}")
         # "Finalisieren" runs the same calculation: its refusal is in view too and freezes nothing.
-        page.once("dialog", lambda dialog: dialog.accept())
         await page.get_by_role("button", name="Finalisieren", exact=True).click()
+        await confirm_in_app(page, "Finalisieren")
         state = await banner_state()
         if not state["inView"]:
             failures.append(f"{width}: the refusal of Finalisieren is out of view: {state}")

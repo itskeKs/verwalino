@@ -137,6 +137,10 @@ and hyphens. Keep each word intact even inside free text that allows emergency
 wrapping. An unlayered rule sets `overflow-wrap: normal`, `word-break: normal` and
 `hyphens: manual` with `!important` directly on these targets so inherited wrapping and
 ordinary component rules cannot split a word. Stack the group or let its cell grow to fit a long word.
+A button that carries a record's own text (`btn btn--data`, the unit buttons of the WEG statement review) is the one
+exception: it also breaks a token that fits on no line (`overflow-wrap: anywhere !important`, which wins over the rule
+above by specificity), so that the label wraps, the button grows and nothing leaves the button or the screen at 360 px.
+The `words` check accepts a split there only when the token in one piece is wider than the line the button can offer.
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
@@ -2229,11 +2233,143 @@ Issued PDF renderings in A4 format
 [before](docs/assets/design/dunning-settings/pdf-before.png) and
 [after](docs/assets/design/dunning-settings/pdf-after.png).
 
-The WEG settlement detail follows this contract: `settlement-detail` wraps long owner
-names and the complete snapshot SHA-256. Each individual statement uses its own
-`overflow-x-auto` container, natural column widths and unbroken monetary values;
-the table scrolls within the card at 360 px. The owner balance above it keeps its
-wrapping labels and fully visible amounts without horizontal scrolling.
+### WEG plans, levies, statements, reports and meetings
+
+The six WEG lists and their detail pages use `DataTable`. Below 900 px each row
+stacks its labels and values. The wide individual statement stacks below 1024 px.
+Plan, meeting and asset report overviews use row headings. The owner balance wraps
+its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
+
+The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
+„← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
+A stacked cell whose last line is a link (`td:has(a:not(.btn):last-child)`, in `ui/table.css` for
+every table and for `wide` ones; the link may sit in a line of its own, as in the reserve ledger) keeps 12 px of padding below it instead of 6: the link's 44 px target (its
+`::after`, 12 px above and below the link) then stays inside the cell. A −6 px margin below the cell takes back
+the difference, so the next cell or row starts as far below the link as below any other line (34 px between two
+single-line stacked rows, whether or not the first one ends in a link); `table.test.ts` keeps padding and margin in step.
+The `bounds` check measures every stacked cell (`td[data-label], td[data-header]`); the
+„Versand-PDF öffnen“ link in the dispatch history of a meeting is its case at 360 px, and the
+design scenario seeds one mail attempt for it. A stacked cell that holds a choice (`.choice-cell`, the months
+of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it, and shows no caption: its
+cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
+its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
+reserve ledger takes the labels of its cells from the table header.
+The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
+Cent gerundet“), never as the code `HALF_UP`.
+
+The plan editor shows the category name, including „historische Kategorie“ where
+applicable, and the German distribution key, for example „Miteigentumsanteile“.
+The category ID and code stay out of the caption. Hausgeld choices use written
+months such as „März 2027“. Paged property, person and scope choices retain the
+server's case-insensitive order without German collation.
+
+Forms follow the shared rhythm. Captions sit 6 px above controls, related controls
+8 px apart, fields 16 px apart and sections 24 px apart. The container owns each
+gap, including in the coverage review and mail history. Meeting status, the
+§ 24 Abs. 7 WEG explanation and every error line use `Notice`. A save confirmation
+(„Sonderumlage gespeichert.“, „Prüfung gespeichert. …“, „12 Zahlungen über 480,00 € gebucht.“,
+„Der Korrekturentwurf wurde gelöscht.“) is a `Notice` with `sticky` and „Schließen“; a link
+in its sentence is `link underline`, and the owners without a postal address in the
+invitation notice are a list of links, 8 px apart. No raw identifier reaches the screen:
+a unit or owner without a readable name shows „Einheit (Bezeichnung nicht verfügbar)“
+or „—“. The app asks before booking Hausgeld,
+finalizing a plan, statement or report, creating a correction plan, marking a meeting
+as held or deleting a draft, meeting, TOP or resolution. For irreversible actions
+„Abbrechen“ is the primary button and comes first. The previous-year proposal
+uses the shared dialog with „Plan aus Vorjahr anlegen“ first. Each of these dialogs
+states its consequence in a sentence; none renders an empty description.
+
+Every container owns the gaps between its children on the 6 / 8 / 16 / 24 px scale; no
+child adds a margin. A page title with its actions sits in the shared header row
+(`headerRow`, "Form rhythm"): the lists with „+ Neu …“, the finalised plan, statement and
+report with „PDF herunterladen“ (the plan also with „Korrektur erstellen“). The owner
+balance is a 16 px grid whose rows keep 8 px between them. A card without rows renders
+no empty table: the hint of an empty list („Keine Wirtschaftspläne vorhanden.“, „Keine
+WEG-Abrechnungen vorhanden.“, „Keine Vermögensberichte vorhanden.“, „Keine Versammlungen
+vorhanden.“, „Keine Sonderumlagen vorhanden.“, „Keine Einträge in der Beschluss-Sammlung
+vorhanden.“, „Keine Tagesordnungspunkte vorhanden.“, „Keine Versandversuche vorhanden.“)
+sits in the same `card` shell as the table would, as flush `ListState`, and the
+statement that is not yet calculated names its next step the same way. At 360 px the plan editor's
+category, amount and „×“ share one width, and so do an asset report item's label,
+amount and „×“. A TOP number and its title are one inline heading that wraps inside
+the card. The Abrechnungsspitze amount is red when the owner owes it and green when
+it is a credit (`weg-amount--owed`, `weg-amount--credit`); it reads „Nachzahlung 600,00 €“ or
+„Guthaben 600,00 €“.
+
+A page that waits for its context (the master data of the levy page, the permission of the
+dispatch panel, the receipts of the coverage review) shows the shared loading line „Wird geladen …“
+(`ListState`), never a sentence of its own. Below 900 px the buttons of one card either all fill
+its row or none does: a lone button („+ Position“, „Datengrundlage speichern“, „Aus Zahlenstand übernehmen“, „Hausgeld buchen“, „Alle offenen
+Monate auswählen“, „MEA-Stimmen anzeigen (optional)“) sits in an `.actions` row like its neighbours, and the `cardbuttons` check of the P5 design scenarios
+refuses a card that mixes the two. A button is a `.btn`, a `button` of any other class or an element with `role=button`
+(the parts of a field and the close button of a notice are not). It measures the row a button can fill, the content box of
+the box that holds it (the card, or a padded child of the card) without its borders and padding; `test_design_foundation.py`
+carries a probe each that fails on a mixed card, on a padded child and on a button of another class. The sentence „Aktueller
+Anfangsbestand: …“ of the settlement and the asset report names a balance that is still loading with the same
+„Wird geladen …“ and goes on without a second full stop. The detail pages of the group (plan, WEG statement, asset
+report) show a failed read with „Erneut laden“.
+
+Words the pages take from stored or wire values: a stored bank line of an asset report („Bankkonto Girokonto (LAUFEND)“,
+written by the engine) shows as „Bankkonto — Girokonto (Laufendes Konto)“ with the kind from `bankAccountTypeLabels`
+(`lib/domainLabels.ts`, also the badge of „Bankkonten“), never the code and never „Bankkonto“ twice; a stored line stays
+as it is and an unknown code stays as stored. The allocations of a special levy name every unit „Einheit {Nummer}“, as
+the statement review does, not „Wohnung“. The text of the server in the refusal of the mail dispatch ends with a full stop
+before „Vor einem erneuten Versuch die Historie prüfen.“, and the two actions of the dispatch card sit in `.actions`, so
+that they fill the row of a phone like the buttons of the other cards. The rule of the „Zieljahr“ of the previous-year
+proposal appears only after a year was typed that breaks it. The hint of the creation form of a WEG statement spans the
+row of its two-column grid, so that „WEG-Objekt“ and „Wirtschaftsplan (Soll)“ share the first row. The refusal of a reserve
+correction dialog (`DialogError` in `ReserveLedgerPanel.tsx`: „Korrektur erfassen“, „Korrektur ändern / löschen“,
+„Korrektur zurücknehmen“) scrolls itself into view in the scrolling form each time „Speichern“ is pressed. The
+fourth scenario of the P5 feature carries a probe for each of these; the scenario of the wide unit numbers also opens a
+calculated correction of the statement (a finalized one keeps the unit numbers of the day it was frozen), so its unit buttons
+are measured at 900, 960, 1024 and 360 px.
+
+A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
+bestätigen“ and the confirmations of „Korrektur“) carries `choice-hang`: its 8 px of padding hang into the
+card's own, so its box starts at the text edge of the heading and paragraphs around it, as the box of a choice
+in a table cell starts at the text of its column.
+
+A money field is one column of the form grid: half a card from 900 px, the whole row below. So the
+Anfangsbestand, the paid Hausgeld of each owner, the account balances, the reserve proposal and the amount
+of a special levy sit in `form-grid` containers. The amount of an item row („Forderungen“, „Verbindlichkeiten“)
+keeps its 12 rem beside its label, a field in a table cell fills the cell (planned costs, previous-year
+proposal, Hausgeld months) and a field in a dialog fills its one column. No money field sets a width of its
+own; the `amountfields` check refuses one outside the form grid, a table cell, a dialog and an item row.
+
+A select in a filter row takes a column of the form grid as well: the filter card of the levy page
+(„WEG-Objekt“, „Abrechnungskreis“, „Aktualisieren“) and its form „Sonderumlage anlegen“ are form grids whose
+title, notices and buttons span the row.
+
+A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name` and
+running text (a resolution's wording, a note, a position label of a statement) in `.cell-text`
+(`ui/table.css`): both wrap anywhere, a name from 1024 px in a column of at most 10 rem, a text in the width its column
+gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
+the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
+The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
+(property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the
+pages at 1280, 1024 and 360 px; `tablefit` refuses a table wider than its card. No cell of those tables carries
+`break-words`: it would override the wrapping the table inherits and keep a word without a space as the minimum
+width of its column. A second scenario opens the finalized plan of the WEG, whose owner table is not `wide` and sits
+side by side from 900 px, with 50-character unit numbers of the widest letter („WWW…“) at 900, 960, 1024 and 360 px: a label that keeps its word whole
+holds the table at about 900 px, a label that wraps anywhere at about 390 px.
+
+An amount in a table (a cell whose text is an amount, or an amount among its text) stays on one line, and a cell that
+holds nothing but amounts is `.numeric`: right-aligned from 900 px, with its heading, in every table that has a
+heading row (the Rücklage of the plan list, the shares of a special levy, the ledger entries, the position amounts of a statement or a report). A
+table without a heading row is a list of facts and keeps its values at the start. An amount with a direction shows
+the word and the unsigned amount („Guthaben 144,60 €“, „Nachzahlung 2.730,00 €“), lists included, never a minus
+sign (`directedAmount` in `lib/directedAmount.ts`); a neutral balance (a running balance, a column that sums both
+directions) keeps its sign. The neutral sum of the WEG pages is „Σ Abrechnungsspitze“ of the statement list and of the
+statement page: one owner owes 1.000,00 €, another is owed 1.300,00 €, the sum reads „-300,00 €“, never „Guthaben 300,00 €“.
+Such a cell is still right-aligned and on one line. The `amounts` check of the P5
+design scenarios refuses an amount that is split across lines, an amount cell or heading that is not aligned
+right and a minus sign beside „Guthaben“, „Nachzahlung“, „Rückstand“, „Zahlung“ or „Rückzahlung“, in a cell, a list item
+or a paragraph. A stacked cell that holds nothing shows no caption (the `captions` check): the third cell of a booked
+month of „Hausgeld buchen“ has an empty `data-label`.
+
+The statements of the owners of one run are tables of the same four columns. From 1024 px the key takes 22 %
+and each amount 16 % of the card (a `colgroup` of the table in `WegSettlementDetailPage.tsx`), so „Gesamt“ and
+„Betrag“ stand at the same place in the card of every owner.
 
 Synthetic long-owner statements from the test database, at 1280 px and 360 px wide
 (the capture height fits the entire owner card):
@@ -2255,20 +2391,15 @@ source copy. The original computed screenshots above remain the baseline; #401 r
 Soll and paid-source changes have separate before/after captures.
 
 
-The economic-plan detail gives `Hausgeld-Vorschüsse je Eigentümer` and
-`Geplante Kosten (berechnet)` separate `overflow-x-auto` containers. Owner names
-and cost labels wrap; annual, monthly and planned monetary values stay unbroken.
-At 360 px each table scrolls within its card while the page stays within the
-viewport. Desktop retains every column and value. Finalized plans also wrap the
-complete snapshot SHA-256 inside its card; the stored snapshot is unchanged.
+The plan tables „Hausgeld-Vorschüsse je Eigentümer“ and „Geplante Kosten (berechnet)“
+stack on phones. Owner names and cost labels wrap. Desktop retains every column.
 
 The `monatlich` cell of an owner-advance row shows the Hausgeld installments the owner
 account charges, not the stored first installment alone: the annual advance split into one
 installment per plan month (largest remainder, the spare cents to the first months), as one
 amount when all are equal and otherwise as one line per run of equal installments with its
-months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
-date and size formats"). The amounts stay unbroken and the column scrolls with its table at
-360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+months in muted small text (`83,34 € (Januar–April)`, `83,33 € (Mai–Dezember)`, formats in "Number, money,
+date and size formats"). At 360 px the installments stack under the column label. The plan PDF keeps abbreviated month names and prints the amounts with `EUR` in its `Monatlich (Hausgeld)` column.
 
 The advance column of an owner-advance row is headed `Jahresvorschuss` for a twelve-month plan and
 `Vorschuss im Zeitraum` for a shorter one; the plan PDF heads its plan-amount column `Planbetrag (Jahr)`
@@ -2299,7 +2430,7 @@ Each owner-advance row shows `Einheit {number} – {location}` below the owner's
 name (location omitted when empty). The existing unit reference is resolved against
 the property's current units in calculated and finalized views; these are current
 labels, not snapshot labels. Missing current numbers or lookup data show
-`Einheit (Bezeichnung nicht verfügbar; ID: …)` with the stored unit ID. A missing
+`Einheit (Bezeichnung nicht verfügbar)`, never the stored unit ID. A missing
 unit reference shows `Einheit nicht zugeordnet`. A failed unit lookup leaves the
 stored plan and amounts visible with the same unavailable-label fallback.
 
@@ -2829,7 +2960,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
-| Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
+| Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Januar–April)` above `83,33 € (Mai–Dezember)`; month names `Januar Februar März April Mai Juni Juli August September Oktober November Dezember`; a single month is named alone (`333,34 € (Juli)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx` |
 | File size | Documents of an object, unit, person and mandate, receipts and inbox documents: `512 B`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on every page. The number and the unit are joined by a non-breaking space (`\u00a0`), so a narrow screen never wraps between them | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`, `InvoiceDocumentsPage.tsx`, `InvoiceDocumentDetailPage.tsx`, `IntakeBatchPage.tsx`) |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal. For cost and receipt VAT rates, `formatDecimal` preserves the stored precision (`19,00 %`); the inbox and invoice proposal pages use `formatVatRate`, which shows at least two decimals (`19,00 %` for a stored `19.0`). |
@@ -3015,7 +3146,7 @@ refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüs
 `Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
 loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
 refusal the page loads the plan again and replaces what it shows; any other failed request leaves
-the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+the shown plan as the server holds it. The “Fehler:” notice is scrolled into view
 (`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
 buttons that raise it sit below it. A finalized plan is never touched by a refusal.
 
@@ -3805,8 +3936,8 @@ field bounds and console health.
 ### Empty WEG draft deletion (#199)
 
 WEG annual-settlement and asset-report details share `WegDraftDelete`. An empty
-draft displays the destructive “Entwurf löschen” action below the title. Native
-confirmation asks “Diesen leeren Entwurf endgültig löschen?”. Successful deletion
+draft displays the destructive “Entwurf löschen” action below the title. The app
+asks “Diesen leeren Entwurf endgültig löschen?”. Successful deletion
 returns to the corresponding list. A draft with dependencies shows the server's
 German structured refusal message in place of the action. A conflict discovered
 after confirmation appears as an alert and removes the now-unavailable action;
@@ -3884,8 +4015,8 @@ WEG-Jahresabrechnungen uses the Heute shell and Source Sans 3. The list identifi
 „Zeitraum“, „Objekt“, „Σ Abrechnungsspitze“, „Status“ and „Aktion“. The sum
 covers the entire statement. Only opening „Details“ restores the selection. The
 „Abrechnungskontext“ names „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
-„Eigentümer“ and „Status“ before the review, including the creation form. Unknown
-values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
+„Eigentümer“ and „Status“ before the review; the creation form shows it once a „WEG-Objekt“
+is chosen, never as a card of „—“ before. Unknown values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
 „Beschlossen am TT.MM.JJJJ“ when a resolution is linked. The initial loading and
 failure states read „Lade…“ and „Nicht verfügbar“. A saved selection is scoped to
 user, organization, role and run, reread only after a successful access check and
@@ -3913,13 +4044,12 @@ The button and heading „Rücklage des Objekts“ identify the reserve developm
 Its context shows „—“ for both „Einheit“ and „Eigentümer“ and it has no owner notice.
 
 The selected unit's „Abrechnungsspitze der Einheit (vorläufig)“ (or „beschlossen
-am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeglichen“. The
+am TT.MM.JJJJ“) shows „Nachzahlung“ or „Guthaben“ and the unsigned amount (#1401). The
 owner rows are „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld
-des Eigentümers gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben
-…“, „Saldo …“) and „Zahlbetrag des Eigentümers (Guthaben)“ (or „Zahlung“,
-„ausgeglichen“). As the only owner of Einheit 1 (the single-unit fixture of the browser
+des Eigentümers gezahlt“, „Saldo aus Hausgeld des Eigentümers“ („Rückstand 600,00 €“ or
+„Guthaben 600,00 €“) and „Zahlbetrag des Eigentümers“ („Zahlung“ or „Guthaben“). As the only owner of Einheit 1 (the single-unit fixture of the browser
 twin) Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 € unit costs,
-6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears and −200,00 €
+6.600,00 € paid, Guthaben 800,00 € provisional assessment, Rückstand 600,00 € and Guthaben 200,00 €
 resulting credit; the pictures below show her with two units. The units' cost calculations and the owner's
 payment result are separate, with no arithmetic in the browser. The prior
 all-owner labels and historical findings remain as documented below.
@@ -3945,7 +4075,8 @@ calculation or status change focuses its heading. A refused action preserves
 the statement and selection, focuses the alert and scrolls it into view.
 The alert and resolution section have 8 px scroll margins for the focus ring.
 „Zum Beschluss“ and „Zu den Versammlungen“ are underlined on their own lines
-with 44 px targets. A 1 rem gap separates the review and correction cards from
+with 44 px targets, each in a paragraph of its own 8 px below its sentence (a link inside a sentence keeps a hit area
+instead of a box; the `linkline` check fails a 44 px box there). A 1 rem gap separates the review and correction cards from
 the following controls and surrounds the data confirmation card and its checkbox row.
 A 401 clears the selection and prompts the user to sign in again. A denied run load clears the selection. Transport
 failures use the German fallback. A finalized statement without a resolution
@@ -4027,8 +4158,8 @@ keyboard, so the focus ring shows where the page moved the focus, the form and t
 list, calculated, finalised and linked states were taken after a fresh load without a ring. „Berechnen“ on the
 untouched draft is refused by the page because the paid Hausgeld fields are blank (`after-refusal-*`);
 the calculation followed „Aus Zahlenstand übernehmen“ and a saved „Datengrundlage bestätigen“.
-„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ is a
-`window.confirm`, which a capture does not show: the „finalize“ captures are taken right before the click with the
+„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ appears in the
+app dialog. The earlier „finalize“ captures show the moment before the click with the
 focus on „Finalisieren“. The refusal capture after the question was taken while the saved data basis held 4.799,00 € for
 Berta Vollständig and the form sent 4.800,00 €; the finalised and linked captures followed a data basis saved with the
 amounts of the form. The „no accepted resolution“ capture answers the meeting list with an empty list: the hint at the
@@ -4255,7 +4386,7 @@ Rücklagenbuch is the card of every draft, with the draft caption, not the froze
 The card at the top of a draft statement (`WegDraftDelete`, shared by `WegSettlementDetailPage` and `AssetReportDetailPage`) offers
 „Entwurf löschen“ (`btn btn--danger`) on the draft of a correction as on any other draft, where it showed the server's sentence
 „Nur nicht ersetzte Entwürfe können gelöscht werden.“ before. A correction draft carries `corrected_run_id` in its detail response and
-the `window.confirm` names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
+the app dialog names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
 Die finalisierte Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen?
 Der finalisierte Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“ (`formatDate`); the question of an
 ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On success the page opens the corrected statement (`/weg-abrechnungen/{id}`
@@ -4462,9 +4593,9 @@ that is not finalized); only the naming is new, and no component, row or colour 
 section and need no horizontal scrolling at 360 px.
 
 1. A refund booked after its year was finalized is one more line of the list under „Nachträglich gebuchte Zahlungen“ (above), in the
-   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount negative, written with the minus sign „−“ (U+2212),
-   not the hyphen of the money format: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
-   −100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
+   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount unsigned, because the word carries the direction (#1401;
+   the PDF keeps „−100,00 EUR“): „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
+   100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
    what this statement counts of it. The paragraph above the lines is the one of the late credits, unchanged.
 2. A refund that a finalized year charged and that is reversed later is given back by the statement of the year of the Storno, which
    shows, after the credits taken back („Zurückgenommene Gutschriften“) and before „Nachträglich gebuchte Zahlungen“, its own paragraph
@@ -4611,13 +4742,11 @@ Unlinked historical levy cards show “ohne Beschlussbezug”. A writer who sele
 the same prepare scope can use “Beschluss einmalig zuordnen” and “Beschluss
 zuordnen”. The hint explains that the reference is permanent and the amount,
 due date and shares remain unchanged. After confirmation, the form becomes the
-resolution link, for example “15.05.2026 · TOP 3”. The fixed allocation table scrolls
-inside its card on narrow screens.
+resolution link, for example “15.05.2026 · TOP 3”. The allocation table stacks inside its card on phones.
 
 In the Beschluss-Sammlung, disclosed levy links sit beneath the wording, for
 example “Sonderumlage 1.200,00 €, fällig 01.07.2026”. They open the levy card in its
-explicit read scope. Existing horizontal register-table scrolling remains in use
-at 360 px. Register access alone grants no financial disclosure.
+explicit read scope. The register table stacks at 360 px. Register access alone grants no financial disclosure.
 
 | Resolution levy | Desktop | 360 px |
 | --- | --- | --- |
@@ -4636,13 +4765,12 @@ keeps the label “Abrechnungskreis” (read scope); the one in the creation for
 `label` for this, every other page keeps “Abrechnungskreis”. “Bitte WEG-Objekt und Abrechnungskreis
 wählen.” below the form is the hint of the filter.
 
-“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then shows
-“Bitte den Abrechnungskreis der Sonderumlage wählen.” as a `role="alert"` paragraph (`error-text`)
+“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then “Bitte den Abrechnungskreis der Sonderumlage wählen.” as an error `Notice`
 directly under that select, sends no request and keeps the inputs. The alert goes away when an
 Abrechnungskreis is chosen or the property changes.
 
-A save that the server confirms shows “Sonderumlage gespeichert.” (`role="status"`, below the
-button), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+A save that the server confirms shows “Sonderumlage gespeichert.” (a success `Notice` with `sticky` and
+„Schließen“ at the top of the page), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
 refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
 changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
 
@@ -4708,9 +4836,9 @@ scrolled to its heading, and the refusal sits under „PLZ“. No new component 
 „Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
 werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
 werden mit gelöscht.“, „1 TOP … wird mit gelöscht.“ for a single one, „Beschluss“/„Beschlüsse“ and „TOP“/„TOPs“ by
-count) in the browser's confirmation. A refusal (the meeting was held, or a Beschluss is in the Beschluss-Sammlung) is
-the API's German message in the page's red „Fehler:“ box; the page has no text of its own for it. The confirmation is
-the browser's own dialog and cannot be captured; its text is asserted in `MeetingDetailPage.test.tsx` and in the
+count) in the app dialog. If the meeting was held or a Beschluss is in the Beschluss-Sammlung,
+the page displays the API's German refusal in an error notice. The dialog text is asserted
+in `MeetingDetailPage.test.tsx` and in the
 browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
 test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
 the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
@@ -5501,10 +5629,10 @@ not offered as 0,00); nobody can pay it, and “Alle offenen Monate auswählen�
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
 disabled until an account, a payer and at least one valid month are chosen and shows the count and the
-total next to it. The native confirmation names count, total, unit and payer (“12 Zahlungen über
+total next to it. The app dialog names count, total, unit and payer (“12 Zahlungen über
 zusammen 480,00 € für Einheit 2, gezahlt von Carla Brandt, buchen? Nach der Buchung sind die Zahlungen unveränderbar
-(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows the status line
-“12 Zahlungen über 480,00 € gebucht.” with the link “Zahlungen ansehen” (payment list filtered by
+(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows a sticky `Notice` with „Schließen“,
+“12 Zahlungen über 480,00 € gebucht.” and the underlined link “Zahlungen ansehen” (payment list filtered by
 account and type) and reloads the offer, so the months read “gebucht”. A refusal of the server shows
 its German message as an alert (a payer who does not owe the month: “Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026
 nicht.”); after a conflict (409, for example a month booked meanwhile) the offer
