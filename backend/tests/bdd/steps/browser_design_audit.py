@@ -972,6 +972,12 @@ P6_PUBLIC = (
 )
 P6_QUERY = {"/passwort-zuruecksetzen": "?token=design-walk-token", "/einladung": "?token=design-walk-token"}
 
+# The parameter routes of group P6 that another family owns in the coverage table below; the P6 walk visits them too.
+P6_SHARED = {
+    "/berechtigungen/teamrechte/:scopeId": "scope", "/kontaktdaten-rechte/:domainId": "domain",
+    "/gebaeudedaten-rechte/:domainId": "source_domain", "/berechtigungen/pruefungen/quellen/:reviewId": "source_review",
+}
+
 # Each parameter is resolved from its own scenario, including the three distinct run IDs.
 FAMILIES = {
     "work": {
@@ -986,11 +992,7 @@ FAMILIES = {
         "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
     },
     # Group P6 (#1519): the record behind every parameter of the settings, permission, data-domain and source pages.
-    "p6": {
-        "/berechtigungen/teamrechte/:scopeId": "scope", "/kontaktdaten-rechte/:domainId": "domain",
-        "/gebaeudedaten-rechte/:domainId": "source_domain", "/berechtigungen/pruefungen/quellen/:reviewId": "source_review",
-        "/altquellen/:reviewId": "classification_review",
-    },
+    "p6": {"/altquellen/:reviewId": "classification_review"},
     "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
     "settlement": {"/abrechnungen/:runId": "draft"},
@@ -1353,6 +1355,7 @@ async def route_checks(browser_world, family, names):
     else:
         paths = dict(FAMILIES[family])
     if family == "p6":
+        paths.update(P6_SHARED)
         paths.update(dict.fromkeys(P6_ROUTES))
         paths.update(dict.fromkeys(P6_PUBLIC))
     if family == "p5":
