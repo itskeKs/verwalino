@@ -122,7 +122,8 @@ if value("-R") != "@REPO@":
     fail("fake gh: every call needs -R @REPO@", 99)
 area, verb = args[0], args[1]
 number = args[2] if len(args) > 2 and not args[2].startswith("-") else None
-stdin = sys.stdin.read() if (area, verb) == ("issue", "edit") and value("--body-file") == "-" else ""
+piped = (area, verb) in (("issue", "edit"), ("pr", "comment")) and value("--body-file") == "-"
+stdin = sys.stdin.read() if piped else ""
 if stdin:
     entry["stdin"] = stdin
 
@@ -158,7 +159,7 @@ elif (area, verb) == ("pr", "list"):
                       if pr["state"] == "OPEN" and pr["base"] == value("--base")]))
 elif (area, verb) == ("pr", "comment"):
     path = value("--body-file")
-    state.setdefault("comments", []).append(pathlib.Path(path).read_text())
+    state.setdefault("comments", []).append(stdin if path == "-" else pathlib.Path(path).read_text())
 elif (area, verb) == ("pr", "merge"):
     for forbidden in ("--squash", "--rebase", "--admin", "--auto", "--disable-auto"):
         if forbidden in args:
@@ -313,6 +314,7 @@ class MergePrCase(unittest.TestCase):
     def commit(self, repo, name, text, branch=None):
         if branch:
             self.git(repo, "checkout", "-q", branch)
+        (Path(repo) / name).parent.mkdir(parents=True, exist_ok=True)
         (Path(repo) / name).write_text(text)
         self.git(repo, "add", name)
         self.git(repo, "commit", "-q", "-m", f"add {name}")
@@ -461,7 +463,8 @@ class MergeTests(MergePrCase):
         self.assertLess(kinds.index("pr comment"), kinds.index("pr merge"))
         self.assertLess(kinds.index("pr merge"), kinds.index("issue edit"))
         self.assertEqual([kinds.count(k) for k in ("pr comment", "pr merge", "issue edit")], [1, 1, 1])
-        self.assertEqual(self.github()["comments"], [NOTE])
+        self.assertEqual(self.github()["comments"], [NOTE + "\n\nSecond CI wait: not needed, main was already in the branch "
+                                                     "and CI was waited for on its head.\n"])
         merge_call = self.calls_of("pr merge")[0]["args"]
         self.assertEqual(merge_call[merge_call.index("--match-head-commit") + 1], self.reviewed)
         self.assertEqual(merge_call.count("--merge"), 1)
@@ -490,7 +493,7 @@ class MergeTests(MergePrCase):
         self.assertFalse(self.merge_lock.exists())
 
     def test_merges_main_into_the_branch_in_a_temporary_worktree_and_pushes_that_commit_only(self):
-        main_tip = self.advance_main()
+        main_tip = self.advance_main("Makefile")
         refs_before = self.origin_refs()
         result = self.merge()
         self.assertMerged(result)
@@ -521,7 +524,7 @@ class MergeTests(MergePrCase):
         self.assertEqual(self.github()["rollup_calls"], 4)
 
     def test_ignores_the_old_head_that_github_still_reports_right_after_the_push(self):
-        self.advance_main()
+        self.advance_main("Makefile")
         self.change_github(lag={"head": self.reviewed, "calls": 2}, rollups=[PASSED])
         result = self.merge()
         self.assertMerged(result)
@@ -564,6 +567,92 @@ class MergeTests(MergePrCase):
         self.assertMerged(self.merge())
         self.assertEqual([kind for kind in self.kinds() if kind.startswith("issue")], [])
         self.assertEqual(self.github()["issues"]["12"]["state"], "OPEN")
+
+
+class SecondCiWaitTests(MergePrCase):
+    """Whether main goes into the branch and CI runs a second time (#1550). The fake's checks belong to the head."""
+
+    def merged_head(self):
+        call = self.calls_of("pr merge")[0]["args"]
+        return call[call.index("--match-head-commit") + 1]
+
+    def assertSkipped(self, result, main_tip, head):
+        self.assertMerged(result)
+        self.assertEqual(self.merged_head(), head)
+        # Two reads of the head's checks and no more: there is no wait.
+        self.assertEqual(len(self.ci_reads()), 2)
+        merge_commit = self.github()["prs"]["7"]["merge_commit"]
+        self.assertEqual(self.origin("rev-list", "--parents", "-n1", merge_commit).split()[1:], [main_tip, head])
+        note = self.github()["comments"][0]
+        self.assertTrue(note.startswith(NOTE))
+        self.assertIn(f"Second CI wait: skipped, CI is green on {head}", note)
+        self.assertEqual(self.scratch_dirs(), [])
+
+    def assertWaited(self, result, reason):
+        self.assertMerged(result)
+        head = self.merged_head()
+        self.assertNotEqual(head, self.reviewed)
+        self.assertIn(self.reviewed, self.origin("rev-list", "--parents", "-n1", head).split()[1:])
+        self.assertIn(f"Second CI wait: done, {reason}", self.github()["comments"][0])
+        self.assertEqual(self.scratch_dirs(), [])
+
+    def test_skips_when_main_gained_nothing_that_matters_and_pushes_nothing(self):
+        main_tip = self.advance_main("backend/app/other.py")
+        refs_before = self.origin_refs()
+        result = self.merge()
+        self.assertSkipped(result, main_tip, self.reviewed)
+        self.assertEqual(self.calls_of("pr merge")[0]["refs"].strip(), refs_before.strip())
+        self.assertFalse(self.worktree.exists())
+
+    def test_skips_when_the_earlier_merge_of_main_already_brought_the_migration(self):
+        self.advance_main("backend/migrations/versions/0999_earlier.py")
+        self.git(self.seed, "checkout", "-q", "feat/thing")
+        self.git(self.seed, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+        self.git(self.seed, "push", "-q", "origin", "feat/thing")
+        head = self.origin_tip("feat/thing")
+        main_tip = self.advance_main("backend/app/other.py")
+        self.assertSkipped(self.merge(), main_tip, head)
+
+    def test_waits_when_main_changed_a_file_the_pr_touches(self):
+        self.advance_main("feature.txt", "feature\n")
+        result = self.merge()
+        self.assertWaited(result, "main changed a file the PR touches (feature.txt)")
+        self.assertEqual(len(self.ci_reads()), 2)
+
+    def test_waits_when_main_gained_a_migration(self):
+        self.advance_main("backend/migrations/versions/0999_new.py")
+        self.assertWaited(self.merge(), "main changed a migration (backend/migrations/versions/0999_new.py)")
+
+    def test_waits_when_main_changed_a_workflow(self):
+        self.advance_main(".github/workflows/tests-on-pr.yaml")
+        self.assertWaited(self.merge(), "main changed a workflow file (.github/workflows/tests-on-pr.yaml)")
+
+    def test_waits_when_main_changed_shared_test_infrastructure(self):
+        for index, path in enumerate(("Makefile", "scripts/testdb-lock.sh", "backend/tests/conftest.py",
+                                      "backend/tests/bdd/conftest.py", "backend/tests/bdd/steps/common.py",
+                                      "backend/uv.lock", "frontend/package-lock.json")):
+            with self.subTest(path=path):
+                if index:
+                    self.doCleanups()
+                    self.setUp()
+                self.advance_main(path)
+                self.assertWaited(self.merge(), f"main changed shared test infrastructure ({path})")
+
+    def test_waits_when_one_of_several_new_commits_of_main_needs_it(self):
+        self.advance_main("backend/app/other.py")
+        self.advance_main("backend/migrations/versions/0999_new.py")
+        self.advance_main("backend/app/third.py")
+        self.assertWaited(self.merge(), "main changed a migration")
+
+    def test_waits_when_the_head_is_not_green(self):
+        for index, first in enumerate(([RUNNING], [FAILED], [PASSED, RUNNING], [[]])):
+            with self.subTest(first=first):
+                if index:
+                    self.doCleanups()
+                    self.setUp()
+                self.advance_main("backend/app/other.py")
+                self.change_github(rollups=first + [PASSED])
+                self.assertWaited(self.merge(), f"CI was not green on {self.reviewed}")
 
 
 class AfterTheMergeTests(MergePrCase):
@@ -832,7 +921,7 @@ class RefusalTests(MergePrCase):
         self.assertEqual(self.github()["issues"]["12"], {"state": "OPEN", "body": ISSUE_BODY})
 
     def test_refuses_a_push_the_remote_rejects_and_leaves_nothing_behind(self):
-        self.advance_main()
+        self.advance_main("Makefile")
         hook = self.base / "origin.git/hooks/pre-receive"
         hook.parent.mkdir(exist_ok=True)
         hook.write_text("#!/bin/sh\nexit 1\n")
@@ -949,6 +1038,7 @@ class SurfaceTests(MergePrCase):
         old = Path("/bin/bash")
         if not old.exists() or "version 3." not in run([str(old), "--version"], capture_output=True, text=True).stdout:
             self.skipTest("/bin/bash is not bash 3.x here")
+        self.advance_main("backend/app/other.py")  # through the comparison of main and the green head
         result = run([str(old), str(self.script_path), *self.arguments()], cwd=self.base, env=self.environment(),
                      capture_output=True, text=True, timeout=120)
         self.assertMerged(result)

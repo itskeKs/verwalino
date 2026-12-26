@@ -233,7 +233,8 @@ If `frontend/node_modules` is missing, eslint is skipped with a message.
 **Merging a reviewed PR.** `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` is the
 whole merge under the lock. `<sha>` is the full id of the commit the last review covered; the note
 file holds the merge comment (reviewed SHA, gates run on that SHA with results, user check outcome,
-follow-up issues) and is posted as written. The caller holds the maintainer lock
+follow-up issues) and is posted with one line appended, `Second CI wait: …`, that names the case of
+step 3. The caller holds the maintainer lock
 `/tmp/verwalino-maintainer.lock` (a directory whose `info` names a PR number and a time); the script
 neither takes nor releases it. In order, the script
 
@@ -245,11 +246,18 @@ neither takes nor releases it. In order, the script
    plus merges of `main`, which an earlier run left) and that no other open PR is based on its branch:
    deleting the branch at the merge would close that PR, so the script names it and stops; retarget
    it first (`gh pr edit <number> --base main`);
-3. merges `origin/main` into the branch in a temporary detached worktree under `/tmp`, stops on a
-   conflict, and pushes the branch when that produced a commit (the only push, never to `main`);
+3. looks at what `main` gained since the branch last contained it. It leaves the branch as it is and
+   skips step 4 when two reads show the same green checks on the head and those commits touch no file
+   the PR touches, no migration (`backend/migrations/`), no workflow file (`.github/workflows/`) and no
+   shared test infrastructure (`backend/tests/conftest.py`, `backend/tests/bdd/conftest.py`,
+   `backend/tests/bdd/steps/`, `scripts/`, `Makefile`, `uv.lock` and `package-lock.json` files).
+   Otherwise it merges `origin/main` into the branch in a temporary detached worktree under `/tmp`,
+   stops on a conflict, and pushes the branch when that produced a commit (the only push, never to
+   `main`);
 4. waits for CI on exactly that commit, in one bounded wait of 45 minutes: every check concluded
    success or skipped; a failed or neutral check, a moved head or the end of the wait stops it;
-5. posts the note file as a comment (a rerun after a refused merge posts it again);
+5. posts the note file, with the CI case of step 3, as a comment (a rerun after a refused merge posts
+   it again);
 6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
    --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
    merge commit on `origin/main`, and prints the merge commit;
@@ -327,14 +335,6 @@ The workflow has read-only repository permissions and never commits the refresh 
 Use a temporary download directory if a local timings file already exists, then copy the
 downloaded `.test_durations` to `backend/.test_durations` before reviewing the diff.
 
-## Where things live
-
-| Path | Contents |
-|---|---|
-| `backend/app/` | `api/` routes, `services/`, `engine/` (pure calculations), `models/`, `workers/` |
-| `backend/migrations/versions/` | Alembic migrations; committed ones are never edited |
-| `backend/tests/` | unit and API tests; `bdd/` binds scenarios, `bdd/browser.py` owns browser fixtures, `bdd/report.py` writes reports, `bdd/steps/browser_*.py` shares browser steps |
-| `features/` | API and `@browser` Gherkin scenarios (executable specs) |
 The browser scenarios are split the same way, `--splits 8` with least duration, with committed
 timings of their own in `backend/.test_durations_browser` (the backend file holds them only as
 skipped tests). `backend_test_shards.py check 8 --browser` fails when a `@browser` scenario is in no
@@ -354,6 +354,14 @@ gh run download RUN_ID -R itskeKs/verwalino -n browser-test-durations -D backend
 git diff -- backend/.test_durations_browser
 ```
 
+## Where things live
+
+| Path | Contents |
+|---|---|
+| `backend/app/` | `api/` routes, `services/`, `engine/` (pure calculations), `models/`, `workers/` |
+| `backend/migrations/versions/` | Alembic migrations; committed ones are never edited |
+| `backend/tests/` | unit and API tests; `bdd/` binds scenarios, `bdd/browser.py` owns browser fixtures, `bdd/report.py` writes reports, `bdd/steps/browser_*.py` shares browser steps |
+| `features/` | API and `@browser` Gherkin scenarios (executable specs) |
 | `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
 | `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |
