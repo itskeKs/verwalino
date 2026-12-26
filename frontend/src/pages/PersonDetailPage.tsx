@@ -18,14 +18,16 @@ import {
   createOwnerProfile,
   createTenantProfile,
   createVendor,
+  updatePerson,
   updateVendor,
 } from "../api/endpoints";
-import type { Person, OwnerProfile, TenantProfile, Vendor } from "../api/types";
+import type { Person, PersonCreate, OwnerProfile, TenantProfile, Vendor } from "../api/types";
 import { formatIban } from "../lib/format";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MasterDataEditor } from "../components/MasterDataEditor";
+import { PersonForm } from "../components/PersonForm";
 import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
@@ -43,6 +45,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const requestVersion = useRef(0);
+  const pageTop = useRef<HTMLDivElement>(null);
   const [person, setPerson] = useState<Person | null>(null);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
@@ -52,6 +55,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
+  // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
+  const [editOpening, setEditOpening] = useState(0);
 
   // Vendor form state
   const [showVendorForm, setShowVendorForm] = useState(false);
@@ -126,6 +131,25 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     }
   }
 
+  async function savePerson(body: PersonCreate) {
+    if (!personId) return;
+    setSuccess(null);
+    setActionLoading(true);
+    setActionError(null);
+    try {
+      setPerson(await updatePerson(personId, body));
+      setEditOpening(0);
+      setSuccess("Person gespeichert.");
+      // The form was tall and the user is far down it: show the top, so that the sticky confirmation does not cover the saved row.
+      requestAnimationFrame(() => pageTop.current?.scrollIntoView?.({ block: "start" }));
+      reload();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   async function handleVendorSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!personId) return;
@@ -160,18 +184,25 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const isAdmin = session?.role === "OWNER_ADMIN";
 
   return (
-    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+    <div ref={pageTop} className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
       <p>
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <div className={headerRow}>
         <h1>{person.first_name} {person.last_name}</h1>
-        {isWrite && person.can_prepare && <div className="actions"><MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} /></div>}
+        {isWrite && person.can_prepare && <div className="actions">
+          <button type="button" className="btn btn--small" onClick={() => { setSuccess(null); setEditOpening(n => n + 1); }}>Bearbeiten</button>
+          <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
+        </div>}
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
       {actionError && <Notice tone="error">{actionError}</Notice>}
       {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+
+      {isWrite && person.can_prepare && editOpening > 0 && (
+        <PersonForm key={editOpening} person={person} saving={actionLoading} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+      )}
 
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontaktdaten</h2>

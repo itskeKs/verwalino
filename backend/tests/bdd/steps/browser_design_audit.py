@@ -982,7 +982,7 @@ OPENERS = {
     ],
     "/offene-posten": ["Mahnlauf öffnen"],
     "/personen": ["+ Neue Person", "Bearbeiten"],
-    "/personen/:personId": ["Als Dienstleister kennzeichnen", "Archivieren"],
+    "/personen/:personId": ["Bearbeiten", "Als Dienstleister kennzeichnen", "Archivieren"],
     "/teilungserklaerung/import/:importId/review": ["Übernahme vorbereiten"],
     "/users": ["Problem melden", "Benutzer bearbeiten", "Passwort zurücksetzen", "Zweiten Faktor zurücksetzen"],
     "/vermoegensberichte": ["+ Neuer Vermögensbericht"],
