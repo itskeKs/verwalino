@@ -95,14 +95,14 @@ it("shows a preview row with the words of the screen: the kind in German, only t
   vi.spyOn(imports, "previewMasterImport").mockResolvedValue({ ...preview, rows: [
     { line: 2, kind: "property", key: "P1", values: filled({ kind: "property", key: "P1", name: "Haus", management_type: "WEG" }) },
     { line: 3, kind: "contact" as never, key: "C1", values: filled({ kind: "contact", key: "C1", last_name: "Test" }) },
-  ], errors: [{ line: 3, field: "kind", message: "Expected property, unit or person" }, { line: 1, field: "header", message: "Expected the exact, unique template header" }] });
+  ], errors: [{ line: 3, field: "kind", message: "Die Art des Datensatzes ist ungültig. Erlaubt sind property, unit und person." }, { line: 1, field: "header", message: "Die Kopfzeile stimmt nicht mit der Vorlage überein. Bitte übernehmen Sie die Kopfzeile der Vorlage unverändert." }] });
   show(); await cleanPreview();
   const table = screen.getByRole("table", { name: "CSV-Vorschau" });
   const [first, second] = within(table).getAllByRole("row").slice(1);
   expect(within(first).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["2", "Objekt", "P1", "NameHausVerwaltungsartWEG"]);
   expect(within(second).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3", "„contact“", "C1", "Nachname" + "Test"]);
   expect(within(table).queryByText("property")).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Zeilenfehler" })).toHaveTextContent("Zeile 3 · Art: Expected property, unit or person");
+  expect(screen.getByRole("region", { name: "Zeilenfehler" })).toHaveTextContent("Zeile 3 · Art: Die Art des Datensatzes ist ungültig. Erlaubt sind property, unit und person.");
   expect(screen.getByRole("region", { name: "Zeilenfehler" })).toHaveTextContent("Zeile 1 · Kopfzeile:");
   expect(screen.queryByText(/Weitere Angabe/)).not.toBeInTheDocument();
 });

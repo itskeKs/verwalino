@@ -278,7 +278,7 @@ it.each([
   [503, 'Vertragsdokument konnte nicht gespeichert oder geladen werden. Bitte versuchen Sie es erneut.'],
 ])('localizes document failure %s and keeps the draft', async (status, message) => {
   fetchMock.mockImplementation(async (_url: string, options?: RequestInit) => new Response(
-    options?.method === 'POST' ? JSON.stringify({ detail: 'Property data not accessible' }) : '[]',
+    options?.method === 'POST' ? JSON.stringify({ detail: 'Objektdaten nicht gefunden oder nicht zugänglich.' }) : '[]',
     { status: options?.method === 'POST' ? Number(status) : 200 },
   ));
   show();

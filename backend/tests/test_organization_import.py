@@ -2373,7 +2373,7 @@ async def test_import_keeps_a_csv_record_key_that_spells_a_renewed_identifier(
     its record: the keys here are the request key of their own batch, the request key of the receipt of the property it made,
     and the ids the records of an earlier import got, which the living source still holds and so the restore renews."""
     from tests.test_master_import import apply, body, preview
-    receipt_retains = 'An immutable creation or import receipt retains this record.'
+    receipt_retains = 'Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.'
     first, second = uuid.uuid4(), uuid.uuid4()
     first_keys = ['P1', str(first), str(uuid.uuid5(first, 'property:P1'))]
     first_rows = [

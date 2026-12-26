@@ -66,7 +66,7 @@ async def page_owners(query: PageQuery = Depends(page_query),
         Person.id.in_([item.person_id for item in items])))).all() if items else []
     names = {p.id: f'{p.last_name}, {p.first_name}' for p in people}
     if any(item.person_id not in names for item in items):
-        raise HTTPException(409, 'Contact access changed; reload the selector')
+        raise HTTPException(409, 'Die Kontakte oder die Zugriffsrechte darauf haben sich inzwischen geändert. Bitte laden Sie die Seite neu.')
     return Page(items=[OwnerChoice(**_to_out(item).model_dump(), display_name=names[item.person_id]) for item in items], next_cursor=cursor)
 
 
