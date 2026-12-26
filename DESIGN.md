@@ -2312,10 +2312,10 @@ A select in a filter row takes a column of the form grid as well: the filter car
 („WEG-Objekt“, „Abrechnungskreis“, „Aktualisieren“) and its form „Sonderumlage anlegen“ are form grids whose
 title, notices and buttons span the row.
 
-A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name` and
-running text (a resolution's wording, a note, a position label of a statement) in `.cell-text`
-(`ui/table.css`): both wrap anywhere, a name from 1024 px in a column of at most 10 rem, a text in the width its column
-gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
+A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name`
+(`ui/table.css`): it wraps anywhere, from 1024 px in a column of at most 10 rem. Running text (a resolution's wording, a
+note, a position label of a statement) goes through `BreakableText` like all free text: its words stay whole, a string of
+more than 30 characters breaks after any character, in the width its column gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
 the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
 The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
 (property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the

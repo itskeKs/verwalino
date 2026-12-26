@@ -31,9 +31,6 @@
    word that alone is longer wraps inside the column instead of widening the table past its card. */
 .table-wrap--wide .cell-name { overflow-wrap: anywhere; }
 @media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
-/* Running text in a cell of a wide table (a resolution's wording, a note): it wraps anywhere like a name, but takes the width
-   its column gets instead of the 10rem of a name. */
-.table-wrap--wide .cell-text { overflow-wrap: anywhere; }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */

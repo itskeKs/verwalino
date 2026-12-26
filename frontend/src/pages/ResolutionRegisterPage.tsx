@@ -24,6 +24,7 @@ import {
 import type { RegisterEntry, Property } from "../api/types";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { ApiError } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function ResolutionRegisterPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -222,7 +223,7 @@ export function ResolutionRegisterPage() {
                     <td>{formatDate(entry.entry_date)}</td>
                     <td><span className="cell-name">{entry.location || "—"}</span></td>
                     <td>
-                      <div className="cell-text whitespace-pre-wrap">{entry.wording}</div>
+                      <div className="whitespace-pre-wrap"><BreakableText>{entry.wording}</BreakableText></div>
                       {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
                     </td>
                     <td>
@@ -257,8 +258,8 @@ export function ResolutionRegisterPage() {
                       ) : (
                         <div className="grid gap-2 [&>*]:!my-0">
                           {entry.challenge_annotation ? (
-                            <span className="cell-text text-sm font-medium text-destructive">
-                              {entry.challenge_annotation}
+                            <span className="text-sm font-medium text-destructive">
+                              <BreakableText>{entry.challenge_annotation}</BreakableText>
                             </span>
                           ) : (
                             <span className="text-sm text-muted-foreground italic">
