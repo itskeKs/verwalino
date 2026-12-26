@@ -229,7 +229,7 @@ def _dec(value: str, field: str) -> Decimal:
             raise InvalidOperation
         return result
     except (InvalidOperation, TypeError):
-        raise HTTPException(status_code=422, detail=f"Der Wert {value!r} ist kein gültiger Betrag.")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 # ---------------------------------------------------------------------------
