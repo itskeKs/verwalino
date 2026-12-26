@@ -13,4 +13,4 @@ async def require_history_prepare(db, org_id, kind, row):
         "SELECT property_history_row_access(:org,:kind,CAST(:context AS jsonb),'prepare')"),
         {'org': org_id, 'kind': kind, 'context': json.dumps(context)})
     if not allowed:
-        raise HTTPException(status_code=404, detail="Relationship source access unavailable")
+        raise HTTPException(status_code=404, detail="Dieses Miet- oder Eigentumsverhältnis ist nicht zur Bearbeitung zugänglich.")

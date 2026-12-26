@@ -48,7 +48,7 @@ describe("AuthProvider", () => {
 
   it("handles an unauthenticated session probe without logging an error", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Invalid credentials" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401)));
 
     render(
       <MemoryRouter><AuthProvider>
@@ -65,7 +65,7 @@ describe("AuthProvider", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401))
         .mockResolvedValueOnce(jsonResponse(session))
         .mockResolvedValueOnce(new Response(null, { status: 204 })),
     );

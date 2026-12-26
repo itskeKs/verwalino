@@ -76,7 +76,7 @@ export function wegAccessDenied(error: unknown): boolean {
 const noAccess = "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.";
 const missingRun = "WEG-Abrechnung nicht gefunden.";
 const legacyDetails = new Map([
-  ["Forbidden", noAccess], ["Insufficient permissions", noAccess],
+  ["Forbidden", noAccess],
   ["WEG-Jahresabrechnung not found", missingRun], ["WEG settlement not found", missingRun],
   ["WEG settlement run not found", missingRun],
 ]);

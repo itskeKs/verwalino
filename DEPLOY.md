@@ -344,7 +344,8 @@ idle for over one day, in a separate transaction after the login outcome commits
 Lock/statement timeouts bound cleanup; its failure cannot undo a login outcome.
 There is no new scheduled worker or configurable threshold.
 
-All credential failures retain `401 {"detail":"Invalid credentials"}`, with no
+All credential failures retain
+`401 {"detail":"Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."}`, with no
 `Retry-After` or cookie, and run one Argon2 verification, including the locked path.
 A WARNING includes the HMAC key hash and a server-generated request id, never raw
 email/IP. HMAC-SHA256 uses a pepper derived from the existing `HV_SESSION_SECRET`;
@@ -2580,7 +2581,8 @@ Request correlation is always enabled, including when error tracking is off.
 Every HTTP response carries `X-Request-ID`. An incoming value is accepted only
 when it contains 8–128 ASCII letters, digits, dots, underscores or hyphens;
 otherwise the app generates a UUID. Do not put personal data into request IDs.
-Generic exceptions return `{"detail":"Internal Server Error","request_id":"…"}`;
+Generic exceptions return
+`{"detail":"Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.","request_id":"…"}`;
 HTTP 5xx exceptions keep their existing detail and headers and add `request_id`.
 HTTP 4xx bodies are unchanged. The existing frontend error messages show the
 header ID on server failures. No request IDs are added to URLs or stored in the DB.
