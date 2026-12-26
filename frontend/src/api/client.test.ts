@@ -26,6 +26,17 @@ describe("api client", () => {
     expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   });
 
+  it("marks a lost upload as unreachable like any other lost request", async () => {
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await expect(uploadFormData("/api/organizations/import", new FormData())).rejects.toBe(offline);
+    expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it("keeps the text of a lost reply that no request produced as it is", () => {
+    expect(errorMessage(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
+  });
+
   it("preserves cancellation", async () => {
     const abort = new DOMException("Cancelled", "AbortError");
     vi.mocked(fetch).mockRejectedValue(abort);

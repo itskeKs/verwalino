@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 
 const auth = vi.hoisted(() => ({ role: "OWNER_ADMIN" }));
-vi.mock("../api/client", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock("../api/client", async original => ({ ...await original<typeof import("../api/client")>(), api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: auth.role } }) }));
 beforeEach(() => { auth.role = "OWNER_ADMIN"; });
 afterEach(() => vi.resetAllMocks());

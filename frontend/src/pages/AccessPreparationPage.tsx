@@ -1,7 +1,7 @@
 import { formatDateTime } from "../lib/format";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { sourceSecurityLabels } from "../lib/sourceSecurity";
 import type { AccessPreparation } from "../api/types";
 import { useAuth } from "../auth/useAuth";
@@ -48,7 +48,7 @@ function Inventory() {
     api.get<AccessPreparation>("/api/access-preparation").then(result => {
       if (active) setData(result);
     }).catch(caught => {
-      if (active) setError(caught instanceof Error ? caught.message : "Die Bestandsübersicht ist nicht verfügbar.");
+      if (active) setError(errorMessage(caught));
     }).finally(() => { if (active) setPending(false); });
     return () => { active = false; };
   }, [revision]);

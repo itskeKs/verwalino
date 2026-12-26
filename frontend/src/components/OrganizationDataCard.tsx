@@ -1,7 +1,7 @@
 import { clearFileInput } from "./ui/form-control";
 import { FileField } from "./ui/file-field";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, uploadFormData } from "../api/client";
+import { api, ApiError, errorMessage, uploadFormData } from "../api/client";
 import { Button } from "./ui/button";
 import { Notice } from "./ui/notice";
 import { ImportCapacityNotice } from "./ImportCapacityNotice";
@@ -61,9 +61,7 @@ export function OrganizationDataCard() {
       setResult(`Import abgeschlossen: ${count} Datensätze aus dem Archiv verarbeitet.`);
       lifecycleChanged();
     } catch (reason) {
-      setImportError(reason instanceof ApiError ? reason : {
-        message: reason instanceof Error ? reason.message : "Der Import ist fehlgeschlagen.",
-      });
+      setImportError(reason instanceof ApiError ? reason : { message: errorMessage(reason) });
     } finally {
       setImporting(false);
     }
@@ -98,7 +96,7 @@ export function OrganizationDataCard() {
         setExportOutcome({
           source,
           status: "failed",
-          message: reason instanceof Error ? reason.message : "Export konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
+          message: errorMessage(reason),
         });
       }
     } finally {

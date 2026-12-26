@@ -11,7 +11,7 @@ import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { createUser, createUserInvitation, listUserInvitations, resetUserPassword, resetUserSecondFactor, resendUserInvitation, revokeUserInvitation, updateUser } from "../api/endpoints";
-import { api, ApiError, getLastErrorRequestId } from "../api/client";
+import { api, ApiError, errorMessage, getLastErrorRequestId } from "../api/client";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 import { formatDateTime } from "../lib/format";
 import { ROLE_LABELS } from "../lib/roles";
@@ -59,7 +59,7 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
       setEmail(""); setPassword(""); setDisplayName(""); setRole("CLERK");
       onSuccess();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setCreating(false);
@@ -121,7 +121,7 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
       setNotice(`Einladung an ${email} versendet.`);
       onSuccess();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setInviting(false);
@@ -181,7 +181,7 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
       setNotice(`Einladung an ${invitation.email} erneut gesendet.`);
       await reload();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
     }
@@ -196,7 +196,7 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
       setNotice(`Einladung an ${invitation.email} widerrufen.`);
       await reload();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
     }
@@ -277,7 +277,7 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setSaving(false);
@@ -343,7 +343,7 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
       onReset(user);
       onClose();
     } catch (err: unknown) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setSaving(false);

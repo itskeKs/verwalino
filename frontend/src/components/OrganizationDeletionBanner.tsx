@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { formatDateTime } from "../lib/format";
 import { ROLE_LABELS } from "../lib/roles";
 import { useAuth } from "../auth/useAuth";
@@ -26,7 +26,7 @@ export function OrganizationDeletionBanner() {
       await api.post("/api/organizations/deletion/cancel");
       setRevoked(organization?.deletion?.execute_after ?? "");
       setConfirming(false); lifecycleChanged();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Die Löschung konnte nicht widerrufen werden."); }
+    } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   }
   function close(open: boolean) { if (!open && !busy) { setConfirming(false); setError(null); } }

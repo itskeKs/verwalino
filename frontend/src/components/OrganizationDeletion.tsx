@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { formatDate } from "../lib/format";
 import type { ExceededLimit } from "../lib/importCapacity";
 import { ImportCapacityNotice } from "./ImportCapacityNotice";
@@ -66,7 +66,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
     setBusy(true); setError(null);
     setExportRequested(false);
     try { setPreview(await api.post<Preview>("/api/organizations/deletion")); setName(""); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Die Vorschau konnte nicht geladen werden."); }
+    catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   }
   async function confirm() {
@@ -75,7 +75,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
     try {
       await api.post("/api/organizations/deletion/confirm", { organization_name: name });
       setPreview(null); changed(); lifecycleChanged();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Die Löschung konnte nicht bestätigt werden."); }
+    } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   }
   return <>

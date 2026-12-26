@@ -98,6 +98,34 @@ it("clears the file and disables more imports after success even when the lifecy
   expect(uploadFormData).toHaveBeenCalledTimes(1);
 });
 
+// A request that the real client lost: the browser's rejection, marked as a lost connection.
+async function lostRequest() {
+  const { api: real } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  return real.get("/api/lost").catch((reason: unknown) => reason);
+}
+const UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+
+it("says that the server cannot be reached, not the browser's own text, when the import is lost", async () => {
+  vi.mocked(api.get).mockResolvedValue(AVAILABLE);
+  vi.mocked(uploadFormData).mockRejectedValue(await lostRequest());
+  render(<OrganizationDataCard />);
+  fireEvent.change(await screen.findByLabelText("Exportarchiv"), { target: { files: [new File(["archive"], "organisation.tar.gz")] } });
+  fireEvent.click(screen.getByRole("button", { name: "Daten importieren" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(UNREACHABLE);
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+});
+
+it("says that the server cannot be reached, not the browser's own text, when the export is lost", async () => {
+  vi.mocked(api.getDownload).mockRejectedValue(await lostRequest());
+  render(<OrganizationDataCard />);
+  fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(UNREACHABLE);
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+});
+
 it.each(["IMPORT_INTEGRITY_REFUSAL", "IMPORT_USER_ADDRESS_HELD"])("gives conditional transfer guidance only for an integrity refusal (%s)", async code => {
   vi.mocked(api.get).mockResolvedValue(AVAILABLE);
   vi.mocked(uploadFormData).mockRejectedValue(new ApiError(422,

@@ -2,7 +2,7 @@ import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { usePagedList } from "../hooks/usePagedList";
 import { MoreResults } from "../components/ListSearch";
@@ -38,7 +38,7 @@ function ObservationCard({ row }: { row: Observation }) {
     try {
       setReceipt(await api.post<Disposition>("/api/mandate-quarantine", body, { headers: { "Idempotency-Key": request.current.key } }));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Prüfvermerk konnte nicht gespeichert werden.");
+      setError(errorMessage(caught));
     } finally { inFlight.current = false; setBusy(false); }
   }
   return <section className="card grid min-w-0 gap-4 [&>*]:!my-0">

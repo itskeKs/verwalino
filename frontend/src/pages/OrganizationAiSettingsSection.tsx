@@ -1,7 +1,7 @@
 import { Select } from "../components/ui/select";
 import { useEffect, useState, type FormEvent } from 'react';
 import { getAiSettings, listAiModels, saveAiSettings } from '../api/endpoints';
-import { ApiError } from '../api/client';
+import { ApiError, errorMessage } from '../api/client';
 import type { AiModel, OrganizationAiSettings, OrganizationAiSettingsBody } from '../api/types';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -65,7 +65,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
       const result = await listAiModels(organizationId, key.trim() || undefined, settings?.provider, settings?.base_url);
       setModels(result.models);
       if (!result.models.length) setMessage('Der Anbieter hat für diesen Schlüssel keine Modelle zurückgegeben.');
-    } catch (error) { setError(error instanceof Error ? error.message : 'Die Modellliste konnte nicht geladen werden.'); }
+    } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
   }
   async function submit(event: FormEvent) {
@@ -84,7 +84,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
       setMessage('KI-Einstellungen gespeichert. Sie gelten ab dem nächsten Auftrag oder der nächsten Frage.', true);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ORGANIZATION_AI_CONFIRMATION_REQUIRED') setConfirmationError(error.message);
-      else setError(error instanceof Error ? error.message : 'Die KI-Einstellungen konnten nicht gespeichert werden.');
+      else setError(errorMessage(error));
     }
     finally { setBusy(false); }
   }
