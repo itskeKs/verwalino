@@ -5,6 +5,7 @@ Feature: Work overview, statements, reports and correspondence
     And a statement draft of a rental property whose Girokonto was saved without an Abrechnungskreis
     And the overview contains <count> due tasks and letter templates
     And the records of the work pages carry long unbreakable texts
+    And the browser has no hyphenation dictionary
     When the foundation is opened at <width> pixels
     Then the router paths of the "settlement" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction"
     And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction sticky columns"

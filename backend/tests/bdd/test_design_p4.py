@@ -72,6 +72,22 @@ def long_records(world):
     create(world, "/api/letters/issue", {"request_id": str(uuid4()), "as_of": "2026-03-01", "property_id": property_id, "template_id": words_template["id"]})
 
 
+@given("the browser has no hyphenation dictionary")
+@browser_step
+async def without_dictionary(browser_world):
+    """Free text breaks because the page lets it, not because the browser can guess a place.
+
+    A Chromium on macOS hyphenates even a token of capitals under `hyphens: auto` (headings), so a long name in a heading
+    passes there and widens the page on the Linux Chromium of CI, which ships no dictionary. Switch hyphenation off on every
+    machine: the checks then see what CI sees.
+    """
+    await browser_world.page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = '*, *::before, *::after { hyphens: manual !important }';
+      document.head.append(style);
+    })""")
+
+
 @then("the P4 confirmations pass the dialog and footer checks")
 @browser_step
 async def check_confirmations(browser_world):
@@ -229,6 +245,33 @@ async def long_texts_fit(browser_world, names):
     finally:
         await page.unroute(year_report)
         await page.unroute(anlage_report)
+
+    # Tasks of a property and a unit (the link of their pages): the fixed context names both in the sentence above the list.
+    await browser_world.visit(f"/aufgaben?property_id={data['property']['id']}&unit_id={data['units'][0]['id']}")
+    await expect(page.get_by_text("Fester Kontext:", exact=False)).to_be_visible()
+    await check("/aufgaben")
+
+    # The key figures of the work overview: the line above the figures names the property.
+    year, month = date.today().year, date.today().month
+    figures = {"property_id": data["property"]["id"], "property_name": LONG["property"], "year": year, "month": month,
+               "period_start": f"{year}-{month:02d}-01", "period_end": f"{year}-{month:02d}-28", "accounting_scope_id": None,
+               "occupancy_date": f"{year}-{month:02d}-28", "payment_basis": "assigned_rent_period", "expected_rent": "1000.00",
+               "received_rent": "900.00", "arrears": "100.00", "arrears_count": 1, "unit_count": 1, "occupied_units": 1, "vacant_units": 0,
+               "unassigned_rent_count": 0, "unassigned_rent_amount": "0.00", "footnote": "Stichtag."}
+    kpis = re.compile(r"/api/reports/dashboard-kpis\?")
+    context = re.compile(r"/api/fristen/context$")
+    await page.route(kpis, lambda route: route.fulfill(json=figures))
+    await page.route(context, lambda route: route.fulfill(json={"requires_accounting_scope": False}))
+    try:
+        await browser_world.visit("/")
+        region = page.get_by_role("region", name="Mietkennzahlen", exact=True)
+        await browser_world.select("Objekt für Mietkennzahlen", data["property"]["id"], region)
+        await region.get_by_role("button", name="Mietkennzahlen laden", exact=True).click()
+        await expect(region.get_by_text("Mietzeitraum", exact=False)).to_be_visible()
+        await check("/ (Mietkennzahlen)")
+    finally:
+        await page.unroute(kpis)
+        await page.unroute(context)
 
     # Deadlines: the reference and the note of a deadline have no place to break either.
     deadlines = [{"kind": "BK_ABRECHNUNG", "reference": LONG["subject"], "due_date": "2026-03-01", "status": "DUE", "is_statutory": True,
