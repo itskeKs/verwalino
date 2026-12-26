@@ -19,11 +19,16 @@ PREVIEW = json.loads(DEBT.read_text())["preview"]
 # `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
 P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
+# The pages of group P6 (#1519): settings, users, permissions, data domains, source pages and the public sign-in pages.
+P6_PAGES = (
+    "/einstellungen", "/users", "/berechtigungen", "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
+    "/login", "/signup", "/setup", "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung", "/zweiter-faktor",
+)
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
   const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS);
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -456,7 +461,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4 and P2 nothing is skipped (`P4_PAGES`, `P2_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -468,7 +473,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page || p2Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          if (parent.closest(p4Page || p2Page || p6Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -825,7 +830,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES))
 
 
 async def audit(page, names):
@@ -948,6 +953,13 @@ def foundation_routes():
     return routes + ["/login", *re.findall(r'pathname === "([^"]+)"', public)]
 
 
+# The routes of group P6 that have no parameter.
+P6_ROUTES = (
+    "/einstellungen", "/users", "/berechtigungen", "/berechtigungen/teamrechte", "/berechtigungen/bestand", "/berechtigungen/pruefungen",
+    "/berechtigungen/pruefungen/quellen", "/berechtigungen/pruefungen/mahnungen", "/berechtigungen/pruefungen/mandate",
+    "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
+)
+
 # Each parameter is resolved from its own scenario, including the three distinct run IDs.
 FAMILIES = {
     "work": {
@@ -960,6 +972,12 @@ FAMILIES = {
     },
     "p5": {
         "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
+    },
+    # Group P6 (#1519): the record behind every parameter of the settings, permission, data-domain and source pages.
+    "p6": {
+        "/berechtigungen/teamrechte/:scopeId": "scope", "/kontaktdaten-rechte/:domainId": "domain",
+        "/gebaeudedaten-rechte/:domainId": "source_domain", "/berechtigungen/pruefungen/quellen/:reviewId": "source_review",
+        "/altquellen/:reviewId": "classification_review",
     },
     "reminders": {"/mahnungen/:dunningId": "notice"},
     "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
@@ -977,10 +995,9 @@ FAMILIES = {
     },
     "inbox": {"/posteingang/:batchId": "batch"},
 }
-EXEMPT = {
-    # Legacy classification receipts have their own IDs, distinct from admission reviews.
-    "/altquellen/:reviewId": "P1",
-}
+# Routes without a record to walk: a path with a parameter that no scenario can fill is listed here with its group and is visited with a
+# made-up ID, where the page has to say that the record does not exist. Every route has a record now.
+EXEMPT: dict[str, str] = {}
 
 
 @given("declaration imports are configured for the design records")
@@ -1320,6 +1337,8 @@ async def route_checks(browser_world, family, names):
         paths = {}
     else:
         paths = dict(FAMILIES[family])
+    if family == "p6":
+        paths.update(dict.fromkeys(P6_ROUTES))
     if family == "p5":
         paths.update(dict.fromkeys((
             "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
