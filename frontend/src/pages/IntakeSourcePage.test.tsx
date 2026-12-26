@@ -92,7 +92,7 @@ it('keeps unreadable values and labels unknown categories in German', async () =
   withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
   expect(card('Bruttobetrag')).toHaveTextContent('ca. 312,00');
-  expect(screen.getByText(raw)).toHaveClass('break-words');
+  expect(screen.getByText(raw).querySelectorAll('wbr')).toHaveLength(raw.length - 1);
   expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
   expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
@@ -213,7 +213,7 @@ it('preserves an uncertain partition through a transient parent read failure', a
 
 it('does not offer assignment for a needs-review result without usable payload', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/partition')) return json({ current: { id: 'partition', logical_document_ids: [child.id] }, can_review: true, can_export: false });
+    if (url.endsWith('/partition')) return json({ current: { id: 'partition', logical_document_ids: [child.id], reason: 'Geprüfte Aufteilung' }, can_review: true, can_export: false });
     if (url.endsWith('/revision-1')) return json({ ...revision, payload: null, fields: [], error_code: 'incomplete_text' });
     return response(url);
   }));

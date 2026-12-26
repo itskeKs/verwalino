@@ -6,11 +6,12 @@ import { useEffect, useRef, useState } from 'react';
 import { AllocationProposalPanel } from './AllocationProposalPanel';
 import { ApiError } from '../../api/client';
 import { contextDecisionsApi, type ContextCommand, type ContextHistory, type ContextPreview, type ContextSnapshot } from '../../api/contextDecisions';
+import { BreakableText } from "../ui/BreakableText";
 
 type Draft = { preview: ContextPreview; review: string; expected: string | null; quotation: string; locator: string; note: string; acknowledged: boolean };
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 function Snapshot({ value }: { value: ContextSnapshot }) {
-  return <div className="min-w-0 grid gap-2 break-words"><p>{value.property.name} · {value.property.street} · {value.property.zip_code} {value.property.city}</p>
+  return <div className="min-w-0 grid gap-2"><p><BreakableText>{value.property.name}</BreakableText> · <BreakableText>{value.property.street}</BreakableText> · {value.property.zip_code} <BreakableText>{value.property.city}</BreakableText></p>
     <p>{value.scope.label} · {managementLabel(value.scope.scope_type)} · {value.scope.whole_property ? 'Gesamtes Objekt' : 'Teil des Objekts'}</p>
     <p>Gültig von {formatDate(value.scope.valid_from)} bis {value.scope.valid_to ? formatDate(value.scope.valid_to) : 'unbefristet'}</p></div>;
 }
@@ -93,8 +94,8 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
     {view && <>
       {view.history.items.map((decision, index) => <details key={decision.id} open={index === 0} className="min-w-0">
         <summary className="cursor-pointer">Manueller Kontextvergleich · Version {decision.revision_number} · {formatDateTime(decision.created_at)}</summary><div className="grid min-w-0 gap-4">
-        <Snapshot value={decision.snapshot} /><p className="break-words">Angegebene Fundstelle: {decision.page_number === null ? decision.xml_path : `Seite ${decision.page_number}`}</p>
-        <blockquote className="break-words">{decision.quotation}</blockquote><p className="break-words">{decision.comparison_note}</p>
+        <Snapshot value={decision.snapshot} /><p>Angegebene Fundstelle: {decision.page_number === null ? <BreakableText>{decision.xml_path ?? ''}</BreakableText> : `Seite ${decision.page_number}`}</p>
+        <blockquote><BreakableText>{decision.quotation}</BreakableText></blockquote><p><BreakableText>{decision.comparison_note}</BreakableText></p>
         <p>Gespeicherte menschliche Angabe; keine automatische Identitätsprüfung und keine Kostenfreigabe.</p>
         {(decision.assignment_proposal_id !== proposalId || decision.invoice_review_id !== reviewId || decision.snapshot_digest !== preview?.snapshot_digest) && <p>Frühere Grundlage; nicht automatisch auf den aktuellen Stand übertragbar.</p>}
       </div></details>)}

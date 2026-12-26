@@ -1,5 +1,6 @@
 import { forwardRef, useId, useState, type InputHTMLAttributes } from "react";
 import "./file-field.css";
+import { BreakableText } from "./BreakableText";
 
 type FileProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "defaultValue"> & {
   caption?: string;
@@ -25,7 +26,7 @@ export const FileField = forwardRef<HTMLInputElement, FileProps>(function FileFi
         }} />
       <span className="btn" aria-hidden="true">{multiple ? "Dateien auswählen" : "Datei auswählen"}</span>
     </span>
-    <span id={status} aria-live="polite">{selection || heldStatus || "Keine Datei ausgewählt"}</span>
+    <span id={status} aria-live="polite"><BreakableText>{selection || heldStatus || "Keine Datei ausgewählt"}</BreakableText></span>
   </span>;
   return caption ? <span className="ui-file-field"><label htmlFor={fieldId}>{caption}</label>{control}</span> : control;
 });

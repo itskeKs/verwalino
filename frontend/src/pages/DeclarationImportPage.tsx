@@ -26,6 +26,7 @@ import type {
   DeclarationImportMode,
   DeclarationImportStatus as ImportStatus,
 } from "../api/types";
+import { BreakableText } from "../components/ui/BreakableText";
 
 // An import that finishes while its page shows the steps stays on that page this long, so that the user sees every
 // step done, and then continues to the review.
@@ -478,7 +479,7 @@ export function DeclarationImportPage() {
                     </Select>
                   </label>
                 </div>
-                <p className="empty-hint empty-hint--flush" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
+                <p className="empty-hint empty-hint--flush" aria-live="polite"><BreakableText>{`${uploadStatusLabel(document.status)}${document.error ? `: ${document.error}` : ""}`}</BreakableText></p>
                 <div className="actions">
                   {document.status === "ready" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.filter((candidate) => candidate.localId !== document.localId))}>Vor Upload entfernen</button>}
                   {document.status === "error" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.map((candidate) => candidate.localId === document.localId ? { ...candidate, status: "ready", error: undefined } : candidate))}>Upload erneut vorbereiten</button>}

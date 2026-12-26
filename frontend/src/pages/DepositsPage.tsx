@@ -9,6 +9,7 @@ import { useAuth } from "../auth/useAuth";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function DepositsPage() {
   const { session } = useAuth();
@@ -85,8 +86,8 @@ export function DepositsPage() {
               </tr></thead>
               <tbody>{result.accounts.map(account => (
                 <tr key={account.lease_agreement_id}>
-                  <td>{account.tenant_name}<div className="muted text-xs">{leaseLabel(account.lease_agreement_id)}</div></td>
-                  <td>{account.property_name}</td><td>{account.unit_label}</td>
+                  <td><BreakableText>{account.tenant_name}</BreakableText><div className="muted text-xs">{leaseLabel(account.lease_agreement_id)}</div></td>
+                  <td><BreakableText>{account.property_name}</BreakableText></td><td><BreakableText>{account.unit_label}</BreakableText></td>
                   {[account.expected_amount, account.paid_amount, account.refunded_amount, account.held_amount].map((amount, index) => (
                     <td key={index} className="numeric">{formatMoney(centsFromDecimal(amount))}</td>
                   ))}

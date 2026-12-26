@@ -10,6 +10,7 @@ import { centsFromDecimal, formatMoney } from '../../lib/format';
 import { exactCents } from '../../api/allocationProposals';
 import { amountReader, type AmountReader } from '../../lib/germanAmount';
 import { allocationTreatmentsApi, distributionKeys, type TreatmentCommand, type TreatmentHistory, type TreatmentLine, type TreatmentPreview } from '../../api/allocationTreatments';
+import { BreakableText } from "../ui/BreakableText";
 
 type Line = { allocation_line_id: string; expense_intent: string; tax_intent: string; tenant_treatment: string; tenant_amount: string; tenant_distribution_key: string; owner_distribution_key: string; documentary_basis: string };
 type Draft = { preview: TreatmentPreview; expected: string | null; lines: Line[]; reason: string; acknowledged: boolean };
@@ -126,10 +127,10 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
     {view && <>
       {view.history.items.map((review, i) => <details className="min-w-0" key={review.id} open={i === 0}><summary className="cursor-pointer">Behandlungsprüfung · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">
         {review.allocation_proposal_id !== allocationId && <p>Frühere Kostenaufteilung; keine automatische Übernahme.</p>}
-        <ol className="grid gap-4">{review.lines.map(line => <li key={line.id} className="break-words"><p>{review.snapshot.lines.find(basis => basis.allocation_line_id === line.allocation_line_id)?.category.label} · {expenses[line.expense_intent]} · {taxes[line.tax_intent]}</p>
+        <ol className="grid gap-4">{review.lines.map(line => <li key={line.id}><p><BreakableText>{review.snapshot.lines.find(basis => basis.allocation_line_id === line.allocation_line_id)?.category.label ?? ''}</BreakableText> · {expenses[line.expense_intent]} · {taxes[line.tax_intent]}</p>
           <p>Mieter: {tenants[line.tenant_treatment]} · {line.tenant_amount != null ? formatMoney(centsFromDecimal(line.tenant_amount)) : 'Betrag ungeklärt'} · Schlüssel: {line.tenant_distribution_key ? distributionLabel(line.tenant_distribution_key) : 'keiner'}; Eigentümer: {line.owner_distribution_key === 'not_applicable' ? 'nicht anwendbar' : line.owner_distribution_key === 'unresolved' ? 'ungeklärt' : distributionLabel(line.owner_distribution_key)}</p>
           <p>{line.documentary_basis}</p><ul>{line.markers.map(marker => <li key={marker}>{markers[marker] ?? 'Weitere Prüfung erforderlich'}</li>)}</ul>
-          {!line.markers.length && <p>Angaben vollständig; keine rechtliche oder finanzielle Freigabe.</p>}</li>)}</ol><p className="break-words">{review.reason}</p></div></details>)}
+          {!line.markers.length && <p>Angaben vollständig; keine rechtliche oder finanzielle Freigabe.</p>}</li>)}</ol><p><BreakableText>{review.reason}</BreakableText></p></div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Behandlungsprüfungen angezeigt.</p>}
       {!canReview && <p>Eine aktuelle, berechtigte Kostenaufteilung wird benötigt.</p>}
       {draft && authorized && (canReview || submitted) && <>
@@ -137,7 +138,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
         <p>Eigentümer- und Mieterverteilung sind getrennte Sichtweisen. Der Eigentümerbetrag bleibt der volle Zeilenbetrag; er wird nicht um den Mieteranteil vermindert.</p>
         <fieldset disabled={blocked || submitted || !canReview} className="grid gap-4 min-w-0">
           {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 grid gap-4 rounded-md border border-border p-3"><h3>Behandlung · Zeile {index + 1}</h3>
-            <p className="break-words">{categoryLabel(basis.category)} · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
+            <p><BreakableText>{categoryLabel(basis.category)}</BreakableText> · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
             <details className="break-words"><summary>Kostenart zur Prüfung</summary><div className="grid min-w-0 gap-4"><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {apportionabilityLabel(basis.category.cost_group)} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>
               <p>Hinterlegte Vorgaben, nicht vorausgewählt: Mieter {apportionabilityLabel(basis.category.tenant_apportionability_default)}; Eigentümerabrechnung {basis.category.owner_billing_relevant_default ? 'relevant' : 'nicht relevant'}; Schlüssel Eigentümer {basis.category.owner_distribution_key_default ? distributionLabel(basis.category.owner_distribution_key_default) : 'keiner'}, Mieter {basis.category.tenant_distribution_key_default ? distributionLabel(basis.category.tenant_distribution_key_default) : 'keiner'}.</p></div></details>
             {select(index, 'expense_intent', 'Aufwandsart', expenses)}{select(index, 'tax_intent', 'Steuerbehandlung', taxes)}{select(index, 'tenant_treatment', 'Mieteranteil', tenants)}

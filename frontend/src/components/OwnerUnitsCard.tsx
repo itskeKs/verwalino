@@ -13,6 +13,7 @@ import type { OwnershipRecord, Property, Unit } from "../api/types";
 import { formatDate } from "../lib/format";
 import { formatMeaShare } from "../lib/mea";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
+import { BreakableText } from "./ui/BreakableText";
 
 interface Loaded {
   ownerships: OwnershipRecord[];
@@ -78,7 +79,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                     <td>
                       {unit && property ? (
                         <Link to={`/objekte/${unit.property_id}/einheiten/${unit.id}`} className="link">
-                          Einheit {unit.number} · {property.name}
+                          Einheit <BreakableText>{unit.number}</BreakableText> · <BreakableText>{property.name}</BreakableText>
                         </Link>
                       ) : "Einheit (Bezeichnung nicht verfügbar)"}
                     </td>

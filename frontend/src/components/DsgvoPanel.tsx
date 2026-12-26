@@ -25,6 +25,7 @@ import type { DsgvoStatus, DsgvoExport, DsgvoBinding } from "../api/types";
 import { ApiError } from "../api/client";
 import { Badge } from "./ui/badge";
 import { formatDate, formatIban } from "../lib/format";
+import { BreakableText } from "./ui/BreakableText";
 
 const BINDING_LABELS: Record<string, string> = {
   COST_ENTRY_VENDOR: "Kostenbeleg (als Dienstleister)",
@@ -221,7 +222,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                   {personRows(exportData.person).map(([k, v]) => (
                     <tr key={k}>
                       <th scope="row">{k}</th>
-                      <td>{v}</td>
+                      <td><BreakableText>{v}</BreakableText></td>
                     </tr>
                   ))}
                 </tbody>

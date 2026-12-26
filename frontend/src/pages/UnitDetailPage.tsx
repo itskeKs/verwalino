@@ -64,6 +64,7 @@ import { LeaseDocuments } from "../components/LeaseDocuments";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 interface OwnershipFormData {
   owner_profile_id: string;
@@ -356,10 +357,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   return (
     <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
       <p>
-        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="list-back-link link">&larr; {property.name}</Link>
+        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="list-back-link link">&larr; <BreakableText>{property.name}</BreakableText></Link>
       </p>
       <div className={headerRow}>
-        <h1>Einheit {unit.number}</h1>
+        <h1>Einheit <BreakableText>{unit.number}</BreakableText></h1>
         <div className="actions empty:hidden">
           {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
           {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
@@ -372,10 +373,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <h2>Einheitsdaten</h2>
         <DataTable>
           <tbody>
-            <tr><th scope="row">Nummer</th><td>{unit.number}</td></tr>
-            <tr><th scope="row">Lage</th><td>{unit.location || "—"}</td></tr>
+            <tr><th scope="row">Nummer</th><td><BreakableText>{unit.number}</BreakableText></td></tr>
+            <tr><th scope="row">Lage</th><td><BreakableText>{unit.location || "—"}</BreakableText></td></tr>
             <tr><th scope="row">Nutzungsart</th><td>{usageLabel(unit.usage_type)}</td></tr>
-            <tr><th scope="row">Gebäudeteil</th><td>{unit.building_part || "—"}</td></tr>
+            <tr><th scope="row">Gebäudeteil</th><td><BreakableText>{unit.building_part || "—"}</BreakableText></td></tr>
             <tr><th scope="row">Fläche</th><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
             <tr><th scope="row">Beheizte Fläche</th><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
             <tr><th scope="row">MEA</th><td>{formatLegalMea(unit.mea, property)}</td></tr>
@@ -483,8 +484,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {ownerships.map((o) => (
                 <tr key={o.id} className={o.corrected_at ? "muted" : undefined}>
                   <td data-label="Eigentümer">
-                    {ownerProfileLabel(o.owner_profile_id)}
-                    {o.corrected_at && <div><span className="badge badge--superseded">Korrigiert</span> <small>am {formatDateTime(o.corrected_at)} von {o.corrected_by_name ?? "unbekannt"}</small></div>}
+                    <BreakableText>{ownerProfileLabel(o.owner_profile_id)}</BreakableText>
+                    {o.corrected_at && <div><span className="badge badge--superseded">Korrigiert</span> <small>am {formatDateTime(o.corrected_at)} von <BreakableText>{o.corrected_by_name ?? "unbekannt"}</BreakableText></small></div>}
                   </td>
                   <td data-label="Von">{formatDate(o.valid_from)}</td>
                   <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
@@ -650,7 +651,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." /></div>
       ) : (
         <><div className="card grid gap-4 [&>*]:!my-0">
-          <DataTable wide>
+          <DataTable wide="xl">
             <thead>
               <tr>
                 <th>Mieter</th>
@@ -667,14 +668,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td><span className="cell-name">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
+                    <td><BreakableText>{tenantProfileLabel(la.tenant_profile_id)}</BreakableText></td>
                     <td>{formatDate(la.valid_from)}</td>
                     <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
                     <td className="numeric">{formatMoney(centsFromDecimal(la.base_rent))}</td>
                     <td className="numeric">{advanceCell(la)}</td>
                     <td className="numeric">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
                     <td className="numeric">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td data-label=""><div className="actions">
+                    <td data-label=""><div className="actions [&_button]:whitespace-nowrap">
                       {canWriteOwnership && <button className="btn" onClick={() => {
                         setEditingLease(la);
                         setLeaseFormError(null);
@@ -775,7 +776,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
       <DialogContent>
         <DialogTitle>Eigentum beenden</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
+          <BreakableText>{ownerLabel}</BreakableText> · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
           Der letzte Eigentumstag gilt einschließlich. Eigentümer, Beginn und MEA bleiben unverändert.
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
@@ -844,7 +845,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
       <DialogContent>
         <DialogTitle>Eintrag korrigieren</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
+          <BreakableText>{ownerLabel}</BreakableText> · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
           Der korrigierte Eintrag ersetzt diesen. Dieser bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.
           Finalisierte Abrechnungen und Wirtschaftspläne werden nicht neu berechnet. Besteht für den Zeitraum ein finalisierter
           Wirtschaftsplan, kann das Hausgeld-Soll danach abgelehnt werden, bis Sie unter „Wirtschaftspläne“ mit „Korrektur erstellen“
@@ -1085,7 +1086,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   const source = rateAt(validFrom);
   const contractLabel = `${tenantLabel} · ${formatDate(lease.valid_from)} bis ${lease.valid_to ? formatDate(lease.valid_to) : "offen"}`;
   return <section className="grid gap-4 [&>*]:!my-0" aria-label={`Mietänderungen: ${contractLabel}`}>
-    <h3>Mietänderungen · {contractLabel}</h3>
+    <h3>Mietänderungen · <BreakableText>{contractLabel}</BreakableText></h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
     <DataTable wide aria-label={`Miethistorie: ${contractLabel}`}>
       <thead><tr><th>Gültig ab</th><th className="numeric">Kaltmiete (EUR)</th><th className="numeric">Betriebskosten-Vorauszahlung (EUR)</th><th className="numeric">Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
@@ -1114,7 +1115,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>Indexmiete berechnen</DialogTitle>
         <DialogDescription>
-          {contractLabel}. VPI alt und VPI neu manuell aus Destatis angeben und die gleiche VPI-Basis verwenden; kein automatischer Abruf.
+          <BreakableText>{contractLabel}</BreakableText>. VPI alt und VPI neu manuell aus Destatis angeben und die gleiche VPI-Basis verwenden; kein automatischer Abruf.
           Voraussetzung sind eine schriftliche Indexmietvereinbarung und eine Erklärung in Textform; die rechtliche Prüfung liegt beim Betreiber.
           Das eingegebene Zugangsdatum ist kein Nachweis der Zustellung. Es erfolgt kein Versand und keine Erstellung einer Erklärung.
           Die neue Miete gilt ab dem ersten Tag des zweiten Monats nach Zugang (§ 557b BGB), frühestens nach einem Jahr unveränderter Miete.
@@ -1145,7 +1146,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>Miete ändern</DialogTitle>
         <DialogDescription>
-          {contractLabel}. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
+          <BreakableText>{contractLabel}</BreakableText>. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
         <form onSubmit={submit} noValidate className="select-caption-grid grid gap-4 [&>*]:!my-0">
           <label>Gültig ab<DateField className={inputClassName} value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
@@ -1166,7 +1167,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>Staffelmiete anlegen</DialogTitle>
         <DialogDescription>
-          {contractLabel}. Die erste Erhöhung gilt am Startdatum, weitere folgen im gewählten Monatsintervall, kalendarisch am Startdatum verankert.
+          <BreakableText>{contractLabel}</BreakableText>. Die erste Erhöhung gilt am Startdatum, weitere folgen im gewählten Monatsintervall, kalendarisch am Startdatum verankert.
           Grundlage ist die am Startdatum geltende Kaltmiete aus dem Verlauf; beide Vorauszahlungen bleiben unverändert.
           Mindestens zwölf Monate seit der letzten Mietänderung und zwischen den Stufen (§ 557a BGB).
           Prozent ist nur eine Rechenhilfe: Die schriftliche Vereinbarung muss Mieten oder Erhöhungen in Geldbeträgen ausweisen; eine rechtliche Prüfung der Miethöhe erfolgt hier nicht.

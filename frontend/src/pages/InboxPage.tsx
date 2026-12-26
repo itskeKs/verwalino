@@ -9,6 +9,7 @@ import { useAuth } from '../auth/useAuth';
 import { fileDigest, intakeApi, intakeMime, type IntakeCreate, type IntakeHeader } from '../api/intake';
 import './IntakeJourney.css';
 import { SearchChoice } from '../components/SearchChoice';
+import { BreakableText } from "../components/ui/BreakableText";
 
 function NewIntake() {
   const maxUploadBytes = useUploadLimit();
@@ -70,7 +71,7 @@ function NewIntake() {
       {scope && <p>{scope.label}</p>}
     </fieldset>
     <p className="text-sm text-muted-foreground">Der Hinweis ordnet keine Kosten zu und erteilt keine Freigabe. Der Eingang bleibt Ihnen mit Ihren aktuellen Rechten zugeordnet.</p>
-    {progress && <p role="status" className="break-words">{progress}</p>}
+    {progress && <p role="status"><BreakableText>{progress}</BreakableText></p>}
     {error && <p role="alert" className="error-text break-words">{error}</p>}
     {batch && <p><Link className="link" to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
     <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>

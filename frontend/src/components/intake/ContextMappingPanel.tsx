@@ -5,6 +5,7 @@ import { DateField } from "../ui/date-field";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { contextMappingsApi, type ContextMapping, type MappingCommand, type MappingOption, type MappingOptions } from '../../api/contextMappings';
+import { BreakableText } from "../ui/BreakableText";
 
 type Draft = { target: string; option: MappingOption; start: string; end: string; reason: string; consent: boolean };
 const denied = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
@@ -57,17 +58,17 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
     <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }} empty={null} />
     {receipt && authorized && receiptTarget === target && <Notice tone="success" sticky onClose={() => { setReceipt(null); setReceiptTarget(null); }}>Speicherung bestätigt, Version {receipt.revision_number}. <a className="link underline" href={`/zuordnungen/${receipt.id}`}>Aktuellen Zustand prüfen oder widerrufen</a></Notice>}
     {view && authorized && <>
-      <p className="break-words">Ziel: {view.scope_label ?? 'übernommener Abrechnungskreis'}</p>
+      <p>Ziel: <BreakableText>{view.scope_label ?? 'übernommener Abrechnungskreis'}</BreakableText></p>
       {(!view.can_activate || !view.options.length) && <p>Auf dieser Grundlage kann derzeit keine unterstützte Kennung gespeichert werden.</p>}
       {view.options.map((option, index) => <div className="grid gap-2" key={`${option.kind}:${option.value}:${index}`}>
-        <p className="break-words">{option.kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'} · Seite {option.page_number}: „{option.quotation}“</p>
+        <p>{option.kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'} · Seite {option.page_number}: „<BreakableText>{option.quotation}</BreakableText>“</p>
         {option.current && <a className="link" href={`/zuordnungen/${option.current.id}`}>Gespeicherte Version {option.current.revision_number} öffnen ({option.current.state === 'active' ? 'aktiv' : 'widerrufen'})</a>}
         <button className="btn" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
       </div>)}
     </>}
     {draft && authorized && <>
       {stale && !submitted && <p>Grundlage geändert. Wählen Sie eine aktuelle Kennung erneut aus.</p>}
-      <p className="break-words">Ausgewählt: {draft.option.value}</p>
+      <p>Ausgewählt: <BreakableText>{draft.option.value}</BreakableText></p>
       {draft.option.kind === 'meter_number' && <p>Eine Zählernummer belegt keine frühere Installation oder Zuständigkeit für das gesamte Objekt.</p>}
       <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !view?.can_activate}>
         <label className="block">Leistungszeitraum gültig ab<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value, consent: false })} /></label>

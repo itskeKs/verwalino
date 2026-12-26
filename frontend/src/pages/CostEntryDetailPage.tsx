@@ -47,6 +47,7 @@ import {
   fromDbApportionability,
   toDbApportionability,
 } from "../lib/costVocabulary";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const STATUS_LABELS: Record<string, string> = {
   draft_extracted: "Entwurf (extrahiert)",
@@ -396,7 +397,7 @@ export function CostEntryDetailPage() {
                       to={`/objekte/${entry.property_id}`}
                       className="link"
                     >
-                      {getPropertyName(entry.property_id)}
+                      <BreakableText>{getPropertyName(entry.property_id)}</BreakableText>
                     </Link>
                   </td>
                 </tr>
@@ -437,7 +438,7 @@ export function CostEntryDetailPage() {
                 {entry.document_number && (
                   <tr>
                     <th scope="row">Belegnummer</th>
-                    <td>{entry.document_number}</td>
+                    <td><BreakableText>{entry.document_number}</BreakableText></td>
                   </tr>
                 )}
                 <tr>
@@ -957,7 +958,7 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname"><span className="cell-name"><FileName name={doc.original_filename ?? "—"} /></span></td>
+                  <td data-label="Dateiname"><FileName name={doc.original_filename ?? "—"} /></td>
                   <td data-label="Version">v{doc.version}</td>
                   <td data-label="Status">
                     <span

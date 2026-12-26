@@ -2846,9 +2846,17 @@ alternatives lists every alternative as its own block of rows („Fassung 1 · Z
 „Fassung 2 · Klärungsbedarf“, …) under a heading that names the number of readings.
 The row lists of a rule (`.declaration-rule-details`, `.knowledge-rule-details`) wrap: a label
 keeps its 180 px column and never breaks inside a word, and a value that does not fit beside
-it drops below the label. A tenant name in the lease table of a unit (`.cell-name`) stays
-whole from 1024 px up (at most 10 rem wide, wrapping between words) and breaks only a word
-that is wider than its card.
+it drops below the label. A tenant name in the lease table of a unit goes through
+`BreakableText` like all free text of the master data and declaration pages (properties, units, persons, mandates,
+deposits, attachments, meters, the knowledge page and the review of a declaration import): the words stay whole and a
+string of more than 30 characters without a space breaks after any character. `features/design/p1.feature` seeds one such
+value (40 to 100 characters) per kind of free text, three of them ending in an ordinary long word („Mietkautionskonto“,
+„Schwarzenberger“, „Wohngebäudeversicherungsprämie“), and measures the lists and details of the properties, units, persons, mandates and
+deposits, the import and review of a declaration with the knowledge page (its API answers are replaced by long texts) and the
+ownership table of a WEG unit at 1280, 1024 and 360 px. The scenarios switch the browser's hyphenation dictionary off, so the
+result does not depend on the machine, and the `words` check has no `.cell-name` exemption on these pages (and on the
+cost, receipt and inbox pages). The lists of the persons and of the mandates and the lease table of a unit hold several
+columns of such words and are `wide="xl"` tables: they stack below 1280 px, and the buttons of a lease row keep their label on one line.
 The knowledge page titles each rule topic through `ruleTopicLabel` (an unknown topic reads
 „Weitere Regelungen“), lists rules of topics that read alike under one heading and states
 a rule's scope as a sentence (`lib/ruleDisplay.ts`). Its source viewer footer holds the
@@ -3595,10 +3603,11 @@ like the line under the title of the inbox pages. The link to the documents of a
 und Vorschläge ansehen“), its download, upload and retry are one `.actions` row, not two containers. The confirmation of a
 revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice` with „Schließen“ like „Speicherung bestätigt“.
 
-Free text wraps wherever it is shown. A cell of a `wide` list holds a name in `.cell-name` (a name wider than 10 rem wraps inside
-the cell, so a name without a break point no longer widens the table past its card between 1024 and 1150 px): the file names
-of the receipt list and of the linked receipts, the property of the cost list (a 95-character name made that table 1328 px wide
-in a 1208 px card) and the property of the property list (`/objekte`, a link inside `.cell-name`, which the scenario „The property list
+Free text wraps wherever it is shown. A cell of a `wide` list holds a name through `BreakableText` (a word of up to 30 characters
+stays whole, a longer string breaks after any character, so a name without a break point no longer widens the table past its card
+between 1024 and 1150 px): the file names of the receipt list and of the linked receipts (`FileName` breaks the beginning of a
+name and keeps its end in one piece), the property of the cost list (a 95-character name made that table 1328 px wide
+in a 1208 px card) and the property of the property list (`/objekte`, which the scenario „The property list
 holds the long name of a property“ measures at 1280, 1024 and 360 px). The other cells of the group's tables are dates, amounts, badges, hashes and the fixed vocabulary of the cost
 plan (category, distribution key), which cannot grow; the key/value tables are not `wide` and break any token
 (`overflow-wrap: anywhere`), as do the headings, labels and cards of the group. `features/design/p3.feature` measures the lists and

@@ -33,6 +33,7 @@ import { useAuth } from "../auth/useAuth";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge, type BadgeTone } from "../components/ui/badge";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const MANDATE_TYPE_LABELS: Record<Mandate["mandate_type"], string> = {
   WEG: "WEG-Verwaltung",
@@ -175,7 +176,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
       </Link>
 
       <div className="flex flex-wrap items-center gap-4 [&>*]:!my-0">
-        <h1>{mandate.label || "Mandat"}</h1>
+        <h1><BreakableText>{mandate.label || "Mandat"}</BreakableText></h1>
         <Badge tone={mandate.mandate_type === "WEG" ? "primary" : mandate.mandate_type === "MIET" ? "success" : "warning"}>
           {MANDATE_TYPE_LABELS[mandate.mandate_type]}
         </Badge>
@@ -197,7 +198,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
           <DataTable>
             <tbody>
               <tr><th scope="row">Art</th><td>{MANDATE_TYPE_LABELS[mandate.mandate_type]}</td></tr>
-              <tr><th scope="row">Bezeichnung</th><td>{mandate.label || "—"}</td></tr>
+              <tr><th scope="row">Bezeichnung</th><td><BreakableText>{mandate.label || "—"}</BreakableText></td></tr>
               <tr><th scope="row">Beginn</th><td>{formatDate(mandate.start_date)}</td></tr>
               <tr><th scope="row">Ende</th><td>{mandate.end_date ? formatDate(mandate.end_date) : "laufend"}</td></tr>
             </tbody>
@@ -296,14 +297,14 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                         <div className="flex items-center gap-2">
                           <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                           <span className="font-medium">
-                            {d.title || d.original_filename || "Dokument"}
+                            <BreakableText>{d.title || d.original_filename || "Dokument"}</BreakableText>
                           </span>
                         </div>
                         {d.title && d.original_filename && (
-                          <span className="text-xs text-muted-foreground">{d.original_filename}</span>
+                          <span className="text-xs text-muted-foreground"><BreakableText>{d.original_filename}</BreakableText></span>
                         )}
                       </td>
-                      <td>{formatFileSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · {d.archive_reason}</span>}</td>
+                      <td>{formatFileSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · <BreakableText>{d.archive_reason ?? ""}</BreakableText></span>}</td>
                       <td>{d.uploaded_at ? formatDateTime(d.uploaded_at) : "—"}</td>
                       <td>
                         <div className="actions justify-end">
