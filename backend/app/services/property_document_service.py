@@ -67,7 +67,7 @@ class PropertyDocumentService:
         await self._require_export(document_id)
         document = await self._documents.get_active_for_property(property_id, document_id)
         if document is None:
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
         return self._read_verified_content(document, store=store)
 
     async def get_review_draft_content(
@@ -81,14 +81,14 @@ class PropertyDocumentService:
         await self._require_export(document_id)
         document = await self._imports.get_active_review_draft_document(import_id, document_id)
         if document is None:
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
         return self._read_verified_content(document, store=store)
 
     async def _require_export(self, document_id: uuid.UUID) -> None:
         # Holds the organization ACL through the single verified storage read.
         if not await self._session.scalar(text("SELECT property_source_export_access(:org,:document,'SOURCE')"),
             {'org': self._org_id, 'document': document_id}):
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
 
     @staticmethod
     def _read_verified_content(
@@ -127,9 +127,9 @@ class PropertyDocumentService:
         from app.core.uploads import require_upload_size
         require_upload_size(len(file_bytes), max_bytes=settings.declaration_max_pdf_bytes)
         if mime_type not in PDF_MIME_TYPES:
-            raise HTTPException(status_code=422, detail="Only PDF documents are supported")
+            raise HTTPException(status_code=422, detail="Es können nur PDF-Dateien hochgeladen werden.")
         if not file_bytes.startswith(b"%PDF-"):
-            raise HTTPException(status_code=422, detail="File content is not a PDF")
+            raise HTTPException(status_code=422, detail="Die Datei ist keine PDF-Datei. Bitte wählen Sie eine gültige PDF-Datei aus.")
         if document_role not in DOCUMENT_ROLES:
             raise HTTPException(status_code=422, detail="Der Dokumenttyp ist ungültig. Bitte wählen Sie einen der angebotenen Dokumenttypen.")
         if sequence_no < 1:
@@ -137,7 +137,7 @@ class PropertyDocumentService:
         if len(original_filename) > MAX_DOCUMENT_TEXT_LENGTH:
             raise HTTPException(
                 status_code=422,
-                detail="original_filename must be at most 255 characters",
+                detail="Der Dateiname darf höchstens 255 Zeichen lang sein. Bitte benennen Sie die Datei um.",
             )
 
         await self._imports.lock_acl()

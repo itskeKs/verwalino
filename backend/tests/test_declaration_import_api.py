@@ -1510,7 +1510,9 @@ async def test_upload_rejects_overlong_filename_before_creating_blob_or_document
     )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "original_filename must be at most 255 characters"
+    assert response.json()["detail"] == (
+        "Der Dateiname darf höchstens 255 Zeichen lang sein. Bitte benennen Sie die Datei um."
+    )
     assert list(tmp_path.rglob("*.bin")) == []
     await _set_organization(app_rw_session, seed_data["org_a_id"])
     document_count = await app_rw_session.scalar(text("SELECT count(*) FROM property_document"))

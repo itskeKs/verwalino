@@ -50,7 +50,7 @@ async def create(body:LogicalDocumentCreate,idempotency_key:uuid.UUID=Header(),
 async def children(document_ref_id:uuid.UUID,auth:AuthContext=Depends(get_current_user),db:AsyncSession=Depends(get_live_member_db)):
     params={'org':auth.organization_id,'ref':document_ref_id}
     if await db.scalar(text('SELECT id FROM document_ref WHERE organization_id=:org AND id=:ref'),params) is None:
-        raise HTTPException(404,'Original reference inaccessible')
+        raise HTTPException(404,'Original nicht gefunden oder nicht zugänglich.')
     rows=(await db.execute(text(f'SELECT {FIELDS} FROM logical_document WHERE organization_id=:org AND document_ref_id=:ref ORDER BY created_at,id LIMIT 200'),params)).mappings()
     return {'items':[dict(row) for row in rows]}
 

@@ -59,10 +59,10 @@ async def content(original_id:uuid.UUID,auth:AuthContext=Depends(get_current_use
                 raise ValueError('Stored original size changed')
             chunks.append(chunk)
     except (OSError,ValueError):
-        raise HTTPException(409,'Stored original unavailable or changed') from None
+        raise HTTPException(409,'Das gespeicherte Original ist nicht verfügbar oder wurde verändert und wird nicht ausgeliefert. Bitte informieren Sie den Betreiber der Installation.') from None
     data=b''.join(chunks)
     if total!=original['content_byte_size'] or hashlib.sha256(data).hexdigest()!=original['content_sha256']:
-        raise HTTPException(409,'Stored original integrity mismatch')
+        raise HTTPException(409,'Das gespeicherte Original stimmt nicht mit der empfangenen Datei überein. Bitte informieren Sie den Betreiber der Installation.')
     return Response(data,media_type=original['mime_type'],headers={
         'Content-Disposition':attachment_content_disposition(original['filename']),
         'X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'",
