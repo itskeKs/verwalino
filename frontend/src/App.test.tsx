@@ -44,6 +44,8 @@ async function renderRoutes(path: string, role?: string, setupStatus: { required
     if (url === "/api/access-preparation/runtime-budget") return Promise.resolve({ policy: { enabled: false, max_cost_usd: "1.00", window_minutes: 60, reservation_seconds: 120 }, policy_digest: "a".repeat(64), review: null, matches_reviewed_policy: false });
     if (url === "/api/accounting-scopes/control") return Promise.resolve({ mode: "compatibility", event: null });
     if (url === "/api/organizations/legal-assents") return Promise.resolve([]);
+    if (url === "/api/accounting-scopes/scope-1") return Promise.resolve({ id: "scope-1", property_id: "property-1", label: "Haus", scope_type: "MIET", whole_property: true, valid_from: "2026-01-01", valid_to: null });
+    if (url === "/api/property-source-admission-reviews/review-1") return Promise.resolve({ id: "review-1", property_id: "property-1", document_id: "document-1", content_sha256: "a".repeat(64), draft_revision: 1, reason: "Geprüft", created_at: "2026-01-01T10:00:00Z" });
     return Promise.resolve({ items: [], next_cursor: null });
   });
   vi.spyOn(endpoints, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });

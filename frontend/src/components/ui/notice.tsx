@@ -10,7 +10,9 @@ const tones = {
   error: { role: "alert", icon: CircleAlert },
 };
 
-type Props = { tone: keyof typeof tones; children: ReactNode } & (
+type Props = { tone: keyof typeof tones; children: ReactNode; id?: string;
+  // The message of a public form takes the focus when it appears and when its text changes, so a refused submission is read first.
+  autoFocus?: boolean } & (
   // `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page. It sits over
   // the content below it, so it always has the way out: the „Schließen“ button, and the next edit of any field closes it too.
   // Every save confirmation of a page is `sticky` with `onClose` (DESIGN.md "Notices"). The button leaves with the notice: when
@@ -18,7 +20,7 @@ type Props = { tone: keyof typeof tones; children: ReactNode } & (
   { sticky: true; onClose: () => void } | { sticky?: false; onClose?: () => void }
 );
 
-export function Notice({ tone, sticky, onClose, children }: Props) {
+export function Notice({ tone, sticky, onClose, children, id, autoFocus }: Props) {
   const { role, icon: Icon } = tones[tone];
   const notice = useRef<HTMLDivElement>(null);
   const close = useEffectEvent(() => onClose?.());
@@ -39,7 +41,10 @@ export function Notice({ tone, sticky, onClose, children }: Props) {
       document.removeEventListener("change", edited, true);
     };
   }, [sticky]);
-  return <div ref={notice} role={role} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined} data-closable={onClose ? true : undefined}>
+  useEffect(() => {
+    if (autoFocus) notice.current?.focus();
+  }, [autoFocus, children]);
+  return <div ref={notice} id={id} role={role} tabIndex={autoFocus ? -1 : undefined} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined} data-closable={onClose ? true : undefined}>
     <Icon aria-hidden="true" size={20} />
     <div>{children}</div>
     {onClose && <button type="button" className="notice-close" onClick={() => { onClose(); setTimeout(focusPageHeading); }}>

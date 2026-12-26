@@ -31,7 +31,7 @@ it("downloads the real archive only on explicit request", async () => {
   expect(api.getDownload).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(screen.getByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect(screen.getByText(HANDOFF).closest("[role=status]")).not.toBeNull();
   expect(api.getDownload).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:organization");
 });
@@ -88,7 +88,7 @@ it("clears the file and disables more imports after success even when the lifecy
   expect(input.files?.[0].name).toBe("organisation.tar.gz");
   fireEvent.click(submit);
   const outcome = await screen.findByText("Import abgeschlossen: 5 Datensätze aus dem Archiv verarbeitet.");
-  expect(outcome).toHaveAttribute("role", "status");
+  expect(outcome.closest("[role=status]")).not.toBeNull();
   expect(submit.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(input).toHaveValue("");
   expect(input.files).toHaveLength(0);
@@ -188,7 +188,7 @@ it("states under the button that an export above the import capacity cannot be i
   render(<OrganizationDataCard />);
   expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  expect(await screen.findByText(STATEMENT)).toHaveAttribute("role", "status");
+  expect((await screen.findByText(STATEMENT)).closest("[role=note]")).not.toBeNull();
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Daten exportieren" }).compareDocumentPosition(screen.getByText(STATEMENT)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
@@ -239,7 +239,7 @@ it("announces the download handoff in the deletion preview without a capacity no
   fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
-  expect(await within(dialog).findByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect((await within(dialog).findByText(HANDOFF)).closest("[role=status]")).not.toBeNull();
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(within(dialog).queryByText(STATEMENT)).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");

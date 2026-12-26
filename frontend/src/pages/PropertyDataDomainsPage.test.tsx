@@ -25,7 +25,7 @@ it("retains the creation key after a lost response and explains when the grants 
   fireEvent.change(screen.getByLabelText("Bezeichnung"), { target: { value: "Shared house" } });
   fireEvent.change(screen.getByLabelText("Begründung"), { target: { value: "Reviewed audience" } });
   fireEvent.click(screen.getByRole("button", { name: "Datenbereich vorbereiten" }));
-  await screen.findByText("Error: Reply lost");
+  await screen.findByText("Reply lost");
   fireEvent.click(screen.getByRole("button", { name: "Datenbereich vorbereiten" }));
   await screen.findByRole("link", { name: /Shared house – Teamfreigaben/ });
   expect(post.mock.calls[0][2]?.headers).toEqual(post.mock.calls[1][2]?.headers);
@@ -50,7 +50,7 @@ it("retries a grant with one key, then reloads durable revocation", async () => 
   chooseOption(screen.getByLabelText("Teammitglied", { selector: '[role="combobox"]' }), "member");
   fireEvent.change(screen.getByLabelText("Begründung"), { target: { value: "Reviewed audience" } });
   fireEvent.click(screen.getByRole("button", { name: "Teamfreigabe vorbereiten" }));
-  await screen.findByText("Error: Reply lost");
+  await screen.findByText("Reply lost");
   fireEvent.click(screen.getByRole("button", { name: "Teamfreigabe vorbereiten" }));
   await screen.findByText("Vorbereitet ohne Ablauf");
   expect(post.mock.calls[0][2]?.headers).toEqual(post.mock.calls[1][2]?.headers);

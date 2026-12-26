@@ -3,7 +3,7 @@ import { FileField } from "./ui/file-field";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, uploadFormData } from "../api/client";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader } from "./ui/card";
+import { Notice } from "./ui/notice";
 import { ImportCapacityNotice } from "./ImportCapacityNotice";
 import { OrganizationDeletion } from "./OrganizationDeletion";
 import { readExceededLimits, type ExceededLimit } from "../lib/importCapacity";
@@ -14,15 +14,15 @@ type ExportOutcome = { source: ExportSource } & (
   { status: "preparing" | "handed-off" } | { status: "failed"; message: string }
 );
 
-function ExportFeedback({ outcome }: { outcome: ExportOutcome | null }) {
+function ExportFeedback({ outcome, onClose }: { outcome: ExportOutcome | null; onClose?: () => void }) {
   const handedOff = outcome?.status === "handed-off";
   const preparing = outcome?.status === "preparing";
   return <>
-    <p role={preparing || handedOff ? "status" : undefined} aria-live="polite" aria-atomic="true" className={handedOff ? "break-words text-sm" : "sr-only"}>
-      {preparing && "Export wird vorbereitet …"}
-      {handedOff && "Das Archiv wurde zum Download an Ihren Browser übergeben."}
-    </p>
-    {outcome?.status === "failed" && <p role="alert" className="break-words text-sm text-destructive">{outcome.message}</p>}
+    {handedOff ? (onClose
+      ? <Notice tone="success" sticky onClose={onClose}>Das Archiv wurde zum Download an Ihren Browser übergeben.</Notice>
+      : <Notice tone="success">Das Archiv wurde zum Download an Ihren Browser übergeben.</Notice>)
+      : <p role={preparing ? "status" : undefined} aria-live="polite" aria-atomic="true" className="sr-only">{preparing && "Export wird vorbereitet …"}</p>}
+    {outcome?.status === "failed" && <Notice tone="error">{outcome.message}</Notice>}
   </>;
 }
 
@@ -35,6 +35,7 @@ export function OrganizationDataCard() {
   const [file, setFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [resultShown, setResultShown] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
   // What the last export says about the import: null while it can be imported (nothing is shown).
   const [exceeded, setExceeded] = useState<ExceededLimit[] | null>(null);
@@ -56,6 +57,7 @@ export function OrganizationDataCard() {
       const count = Object.values(response.row_counts).reduce((sum, value) => sum + value, 0).toLocaleString("de-DE");
       clearFileInput(fileInput.current);
       setFile(null);
+      setResultShown(true);
       setResult(`Import abgeschlossen: ${count} Datensätze aus dem Archiv verarbeitet.`);
       lifecycleChanged();
     } catch (reason) {
@@ -104,48 +106,63 @@ export function OrganizationDataCard() {
     }
   }
 
+  const importBlocked = !file || importing || busy || result !== null;
+  const blockedReason = importing ? "Der Import läuft." : result !== null ? "Der Import ist abgeschlossen." : busy ? "Der Import ist erst möglich, wenn der Export beendet ist." : "Wählen Sie zuerst ein Exportarchiv aus.";
   const technicalDetails = importError && [
     importError.code ? `Fehlercode: ${importError.code}` : undefined,
     importError.technicalDetails,
   ].filter(Boolean).join("\n\n");
 
-  return <Card role="region" aria-labelledby="organization-data-title">
-    <CardHeader><h2 id="organization-data-title" tabIndex={-1} className="text-base font-semibold">Organisationsdaten</h2></CardHeader>
-    <CardContent className="space-y-4">
-      <p className="text-sm text-muted-foreground">Der Export enthält die für Sie freigegebenen Daten und Originaldokumente. Daten mit eingeschränkten Freigaben können fehlen. Bewahren Sie das Archiv geschützt auf.</p>
-      {lifecycleError && <p role="alert" className="text-sm text-destructive">Organisationsstatus konnte nicht geladen werden.</p>}
-      <div className="space-y-2">
-        <Button type="button" variant="outline" size="lg" disabled={busy || importing} onClick={() => void download("card")}>
-          {busy ? "Export wird vorbereitet …" : "Daten exportieren"}
-        </Button>
-        <ExportFeedback outcome={exportOutcome} />
+  return <section className="card grid gap-6 [&>*]:!my-0" role="region" aria-labelledby="organization-data-title">
+    <div className="grid gap-4 [&>*]:!my-0">
+      <div className="grid gap-2 [&>*]:!my-0">
+        <h2 id="organization-data-title" tabIndex={-1}>Organisationsdaten</h2>
+        <p className="muted">Der Export enthält die für Sie freigegebenen Daten und Originaldokumente. Daten mit eingeschränkten Freigaben können fehlen. Bewahren Sie das Archiv geschützt auf.</p>
+      </div>
+      {lifecycleError && <Notice tone="error">Organisationsstatus konnte nicht geladen werden.</Notice>}
+      <div className="grid gap-2 [&>*]:!my-0">
+        <div className="actions">
+          <Button type="button" variant="outline" disabled={busy || importing} onClick={() => void download("card")}>
+            {busy ? "Export wird vorbereitet …" : "Daten exportieren"}
+          </Button>
+        </div>
+        <ExportFeedback outcome={exportOutcome?.source === "card" ? exportOutcome : null} onClose={() => setExportOutcome(null)} />
       </div>
       <ImportCapacityNotice limits={exceeded} />
-      {organization?.import_available && organization.deletion?.status !== "cooling_off" && <div className="space-y-3 border-t pt-4">
-        <p className="text-sm text-muted-foreground">Importieren Sie ein Verwalino-Exportarchiv. Der Import ist nur in eine leere Organisation möglich. Fehlende Abhängigkeiten oder ungültige Prüfsummen verhindern den gesamten Import.</p>
-        <FileField caption="Exportarchiv" ref={fileInput} accept=".tar.gz,application/gzip" onChange={event => setFile(event.target.files?.[0] ?? null)} disabled={importing || result !== null} />
-        <Button type="button" variant="outline" size="lg" disabled={!file || importing || busy || result !== null} onClick={() => void restore()}>{importing ? "Import wird ausgeführt …" : "Daten importieren"}</Button>
-        <p role={result ? "status" : undefined} aria-live="polite" aria-atomic="true" className={result ? "break-words rounded-md border border-border bg-secondary/40 p-3 text-sm font-medium" : "sr-only"}>{result}</p>
-        {importError && <div role="alert" className="space-y-2 break-words text-sm text-destructive">
+    </div>
+    {organization?.import_available && organization.deletion?.status !== "cooling_off" && <div className="grid gap-4 border-t pt-6 [&>*]:!my-0">
+      <p className="muted">Importieren Sie ein Verwalino-Exportarchiv. Der Import ist nur in eine leere Organisation möglich. Fehlende Abhängigkeiten oder ungültige Prüfsummen verhindern den gesamten Import.</p>
+      <FileField caption="Exportarchiv" ref={fileInput} accept=".tar.gz,application/gzip" onChange={event => setFile(event.target.files?.[0] ?? null)} disabled={importing || result !== null} />
+      <div className="grid gap-2 [&>*]:!my-0">
+        <div className="actions">
+          <Button type="button" variant="outline" disabled={importBlocked} aria-describedby={importBlocked ? "import-disabled-reason" : undefined} onClick={() => void restore()}>{importing ? "Import wird ausgeführt …" : "Daten importieren"}</Button>
+        </div>
+        {importBlocked && <p id="import-disabled-reason" className="muted">{blockedReason}</p>}
+      </div>
+      {result && resultShown && <Notice tone="success" sticky onClose={() => setResultShown(false)}>{result}</Notice>}
+      {importError && <Notice tone="error">
+        <div className="grid gap-2 [&>*]:!my-0">
           <p>{importError.message}</p>
           {importError.code === "IMPORT_INTEGRITY_REFUSAL" && <>
             <p>Falls Sie Bereiche wiederherstellen und die Quellorganisation bereits gelöscht wurde, verwenden Sie dieselbe Anmeldeadresse wie das Administratorkonto, das die Bereiche angelegt hat.</p>
             <p>Im selbst gehosteten Betrieb gibt es keine Selbstregistrierung. Bitten Sie den Betreiber, eine leere Zielorganisation mit dem passenden Administratorkonto einzurichten.</p>
           </>}
-        </div>}
-        {technicalDetails && <details className="min-w-0 text-sm"><summary className="cursor-pointer">Technische Details</summary><pre className="whitespace-pre-wrap break-all">{technicalDetails}</pre></details>}
-      </div>}
-      {organization && organization.deletion?.status !== "cooling_off" && <section aria-labelledby="organization-deletion-title" className="space-y-3 border-t border-destructive/30 pt-4">
-        <h3 id="organization-deletion-title" className="text-sm font-semibold">Organisation löschen</h3>
-        <p className="text-sm text-muted-foreground">Die Vorschau zeigt zuerst, was aufbewahrt werden muss. Erst nach Ihrer Bestätigung beginnt die siebentägige Widerrufsfrist.</p>
-        <OrganizationDeletion
-          changed={refresh}
-          download={() => download("preview")}
-          exporting={busy}
-          exportFeedback={<ExportFeedback outcome={exportOutcome?.source === "preview" ? exportOutcome : null} />}
-          exceeded={exceeded}
-        />
-      </section>}
-    </CardContent>
-  </Card>;
+        </div>
+      </Notice>}
+      {technicalDetails && <details className="min-w-0"><summary>Technische Details</summary><pre className="whitespace-pre-wrap break-all">{technicalDetails}</pre></details>}
+    </div>}
+    {organization && organization.deletion?.status !== "cooling_off" && <section aria-labelledby="organization-deletion-title" className="grid gap-4 border-t border-destructive/30 pt-6 [&>*]:!my-0">
+      <div className="grid gap-2 [&>*]:!my-0">
+        <h3 id="organization-deletion-title">Organisation löschen</h3>
+        <p className="muted">Die Vorschau zeigt zuerst, was aufbewahrt werden muss. Erst nach Ihrer Bestätigung beginnt die siebentägige Widerrufsfrist.</p>
+      </div>
+      <OrganizationDeletion
+        changed={refresh}
+        download={() => download("preview")}
+        exporting={busy}
+        exportFeedback={<ExportFeedback outcome={exportOutcome?.source === "preview" ? exportOutcome : null} />}
+        exceeded={exceeded}
+      />
+    </section>}
+  </section>;
 }

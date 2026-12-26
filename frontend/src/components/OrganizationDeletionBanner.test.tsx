@@ -15,7 +15,7 @@ const REVOKE_SENTENCE = "Bis zur Durchführung können Sie die Löschung widerru
 it("tells the administrator the deadline and the revoke option", async () => {
   vi.mocked(api.get).mockResolvedValue(COOLING_OFF);
   render(<OrganizationDeletionBanner />);
-  const banner = await screen.findByRole("status");
+  const banner = await screen.findByRole("note");
   expect(banner).toHaveTextContent("Ihre Organisation ist schreibgeschützt");
   expect(banner).toHaveTextContent("frühestens ab 07.11.2026");
   expect(banner).toHaveTextContent(REVOKE_SENTENCE);
@@ -26,7 +26,7 @@ it.each(["CLERK", "READ_ONLY"])("does not offer %s a revocation it cannot perfor
   auth.role = role;
   vi.mocked(api.get).mockResolvedValue(COOLING_OFF);
   render(<OrganizationDeletionBanner />);
-  const banner = await screen.findByRole("status");
+  const banner = await screen.findByRole("note");
   expect(banner).toHaveTextContent("frühestens ab 07.11.2026");
   expect(banner).not.toHaveTextContent(REVOKE_SENTENCE);
   expect(within(banner).queryByRole("button")).not.toBeInTheDocument();
@@ -45,7 +45,7 @@ it("asks before revoking, revokes only on confirmation and states the outcome", 
   fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(api.post).not.toHaveBeenCalled();
-  expect(screen.getByRole("status")).toHaveTextContent("frühestens ab 07.11.2026");
+  expect(screen.getByRole("note")).toHaveTextContent("frühestens ab 07.11.2026");
 
   fireEvent.click(screen.getByRole("button", { name: "Löschung widerrufen" }));
   vi.mocked(api.post).mockResolvedValue({ status: "cancelled" });
@@ -56,7 +56,7 @@ it("asks before revoking, revokes only on confirmation and states the outcome", 
   expect(outcome.closest("[role=status]")).not.toHaveTextContent("frühestens ab");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Löschung widerrufen" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Hinweis schließen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 

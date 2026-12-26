@@ -1,6 +1,9 @@
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
+import { BreakableText } from "./ui/BreakableText";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 import { sourceSecurityLabels as names, type SourceSecurityMode as Mode } from "../lib/sourceSecurity";
 export interface ActivationDecision { id: string; snapshot_id: string; manifest_digest: string; assessment_digest: string }
@@ -83,25 +86,27 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
       } else setError("Umstellung nicht bestätigt. Erneut versuchen; derselbe Auftrag wird wiederverwendet.");
     } finally { inFlight.current = false; setBusy(false); }
   }
-  return <section id="zugriffsmodus" className="card min-w-0 space-y-4" aria-label="Zugriffsmodus steuern">
-    <h2>Zugriffsmodus</h2>
-    {loading && <p role="status">Zugriffsmodus wird geladen…</p>}
-    {state && <p>{verified ? "Aktueller Modus" : "Zuletzt gelesener Modus"}: <strong>{names[state.mode]}</strong></p>}
-    <p>Die Aktivierung setzt die geprüften Daten- und Quellenrechte durch. Eine Rückkehr zum bisherigen Zugriff ist danach ausgeschlossen. Pausieren stoppt Aktionen und behält die eingeschränkten Leserechte bei.</p>
+  return <section id="zugriffsmodus" className="card grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Zugriffsmodus steuern">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h2>Zugriffsmodus</h2>
+      {state && <p>{verified ? "Aktueller Modus" : "Zuletzt gelesener Modus"}: <strong>{names[state.mode]}</strong></p>}
+      <p>Die Aktivierung setzt die geprüften Daten- und Quellenrechte durch. Eine Rückkehr zum bisherigen Zugriff ist danach ausgeschlossen. Pausieren stoppt Aktionen und behält die eingeschränkten Leserechte bei.</p>
+    </div>
+    {loading && <ListState flush loading error={null} empty={null} />}
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={reload}>Zugriffsmodus erneut laden</button>
     </div>
-    {!pause && <>{decision ? <p className="break-all">Ausgewählter Prüfstand: {decision.snapshot_id}</p>
+    {!pause && <>{decision ? <p>Ausgewählter Prüfstand: <BreakableText>{decision.snapshot_id}</BreakableText></p>
       : <p>Zum Aktivieren oder Wiederaufnehmen unten einen aktuellen Prüfstand prüfen, die Altbestandsentscheidung speichern und als Grundlage auswählen.</p>}
       {state?.mode === "PAUSED" && <p>Die Wiederaufnahme benötigt einen neuen Prüfstand nach der letzten Pause.</p>}</>}
-    <label>Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
+    <label className="select-caption-stack">Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
     <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy || loading || !allowed} onChange={event => setAck(event.target.checked)} /><span>{pause
       ? "Ich bestätige die Pause der Aktionen bei weiterhin eingeschränkten Leserechten."
       : "Ich bestätige die Umstellung anhand des ausgewählten Prüfstands und die dauerhafte Durchsetzung der geprüften Zugriffsregeln."}</span></label>
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading || !allowed || !ack || !reason.trim()} onClick={() => void submit()}>{action}</button>
     </div>
-    {receipt && <p role="status">Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · {receipt.reason}. Der aktuelle Modus wird gesondert angezeigt.</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · <BreakableText>{receipt.reason}</BreakableText>. Der aktuelle Modus wird gesondert angezeigt.</Notice>}
+    {error && <Notice tone="error">{error}</Notice>}
   </section>;
 }

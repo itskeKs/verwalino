@@ -1,4 +1,9 @@
 import { Select } from "../components/ui/select";
+import { BreakableText } from "../components/ui/BreakableText";
+import { DataTable } from "../components/ui/table";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { AdminOnlyNotice } from "../components/AdminOnlyNotice";
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -62,26 +67,26 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="card" style={{ marginBottom: "1rem" }}>
+    <form onSubmit={handleSubmit} className="card grid gap-4 [&>*]:!my-0">
       <h3>Neuen Benutzer anlegen</h3>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       <fieldset disabled={creating} className="m-0 min-w-0 border-0 p-0">
-        <div className="select-caption-grid form-grid">
-          <label className="min-w-0">E-Mail *
-            <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
+        <div className="select-caption-grid form-grid [&>*]:!my-0">
+          <label className="select-caption-stack">E-Mail *
+            <input type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
           </label>
-          <label className="min-w-0">Name
-            <input className="min-w-0 w-full" type="text" placeholder="Name" value={displayName} onChange={e => setDisplayName(e.target.value)} />
+          <label className="select-caption-stack">Name
+            <input type="text" placeholder="Name" value={displayName} onChange={e => setDisplayName(e.target.value)} />
           </label>
-          <label className="min-w-0">Startpasswort *
-            <input className="min-w-0 w-full" type="password" autoComplete="new-password" minLength={12} maxLength={128} placeholder="Startpasswort *" value={password} onChange={e => setPassword(e.target.value)} required />
+          <label className="select-caption-stack">Startpasswort *
+            <input type="password" autoComplete="new-password" minLength={12} maxLength={128} placeholder="Startpasswort *" value={password} onChange={e => setPassword(e.target.value)} required />
           </label>
-          <label className="min-w-0">Rolle
-            <Select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
+          <label className="select-caption-stack">Rolle
+            <Select value={role} onChange={e => setRole(e.target.value)}>
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select>
           </label>
-          <div className="form-actions">
+          <div className="form-actions form-full-width">
             <Button type="submit" disabled={creating}>
               {creating ? "Erstelle…" : "Benutzer anlegen"}
             </Button>
@@ -124,22 +129,24 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="card" style={{ marginBottom: "1rem" }}>
-      <h3>Benutzer einladen</h3>
-      {error && <p role="alert" className="error-text">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
+    <form onSubmit={handleSubmit} className="card grid gap-4 [&>*]:!my-0">
+      <div className="grid gap-2 [&>*]:!my-0">
+        <h3>Benutzer einladen</h3>
+        <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
       <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
-        <div className="select-caption-grid form-grid">
-          <label className="min-w-0">E-Mail *
-            <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
+        <div className="select-caption-grid form-grid [&>*]:!my-0">
+          <label className="select-caption-stack">E-Mail *
+            <input type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
           </label>
-          <label className="min-w-0">Rolle
-            <Select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
+          <label className="select-caption-stack">Rolle
+            <Select value={role} onChange={e => setRole(e.target.value)}>
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select>
           </label>
-          <div className="form-actions">
+          <div className="form-actions form-full-width">
             <Button type="submit" disabled={inviting}>
               {inviting ? "Lade…" : "Einladung senden"}
             </Button>
@@ -195,22 +202,22 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
     }
   }
 
-  return <div className="card" style={{ marginBottom: "1rem" }}>
+  return <div className="card grid gap-4 [&>*]:!my-0">
     <h3>Offene Einladungen</h3>
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {invitations.length === 0 ? <p>Keine offenen Einladungen.</p> : <table className="data-table">
+    {error && <Notice tone="error">{error}</Notice>}
+    {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+    {invitations.length === 0 ? <ListState flush loading={false} error={null} empty="Keine offenen Einladungen." /> : <DataTable wide="xl">
       <thead><tr><th>E-Mail</th><th>Rolle</th><th>Link gültig bis</th><th>Aktion</th></tr></thead>
       <tbody>{invitations.map(invitation => <tr key={invitation.id}>
-        <td>{invitation.email}</td>
+        <td><BreakableText>{invitation.email}</BreakableText></td>
         <td>{roles.find(option => option.value === invitation.role)?.label ?? invitation.role}</td>
         <td>{formatDateTime(invitation.expires_at)}</td>
-        <td><div className="actions">
-          <button type="button" onClick={() => void resend(invitation)}>Erneut senden</button>
-            <button type="button" onClick={() => void revoke(invitation)}>Widerrufen</button>
+        <td><div className="actions [&>*]:!my-0">
+          <button type="button" className="btn" onClick={() => void resend(invitation)}>Erneut senden</button>
+          <button type="button" className="btn" onClick={() => void revoke(invitation)}>Widerrufen</button>
         </div></td>
       </tr>)}</tbody>
-    </table>}
+    </DataTable>}
   </div>;
 }
 
@@ -280,33 +287,31 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (busyRef.current) event.preventDefault(); }}>
       <DialogTitle>{title}</DialogTitle>
-      <DialogDescription>{user.display_name || "Ohne Namen"} · {user.email}</DialogDescription>
-      <form onSubmit={submit}>
-        {error && <p role="alert" className="error-text">{error}</p>}
-        <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
+      <DialogDescription className="break-words"><BreakableText>{user.display_name || "Ohne Namen"}</BreakableText> · <BreakableText>{user.email}</BreakableText></DialogDescription>
+      <form onSubmit={submit} className="grid gap-4 [&>*]:!my-0">
+        {error && <Notice tone="error">{error}</Notice>}
+        <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           {mode === "edit" ? <>
-            <div className="flex flex-wrap items-end gap-2 md:items-center">
-              <div className="min-w-0 max-w-full">
-                <label className="select-caption-row">Rolle<Select value={role} disabled={self} onChange={event => {
-                  const value = event.target.value;
-                  if (isUserRole(value)) setRole(value);
-                }}>
-                  {!initialRole && <option value="" disabled>Keine bekannte Rolle</option>}
-                  {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </Select></label>
-              </div>
-              <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
-            </div>
+            <label className="select-caption-stack">Rolle<Select value={role} disabled={self} onChange={event => {
+              const value = event.target.value;
+              if (isUserRole(value)) setRole(value);
+            }}>
+              {!initialRole && <option value="" disabled>Keine bekannte Rolle</option>}
+              {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </Select></label>
+            <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
             {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung (409).</p>}
-            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: {user.email} verliert den Zugang.</label>}
+            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: <BreakableText>{user.email}</BreakableText> verliert den Zugang.</label>}
           </> : <>
-            <label>Neues Passwort<input type="password" autoComplete="new-password" value={password} minLength={12} maxLength={128} required onChange={event => setPassword(event.target.value)} /></label>
-            <p>12 bis 128 Zeichen. Das Passwort wird nicht angezeigt oder automatisch zugestellt.</p>
+            <div className="grid gap-2 [&>*]:!my-0">
+              <label className="select-caption-stack">Neues Passwort<input type="password" autoComplete="new-password" value={password} minLength={12} maxLength={128} required onChange={event => setPassword(event.target.value)} /></label>
+              <p>12 bis 128 Zeichen. Das Passwort wird nicht angezeigt oder automatisch zugestellt.</p>
+            </div>
             {self && <p>Das Zurücksetzen des eigenen Passworts beendet die aktuelle Sitzung. Danach ist eine erneute Anmeldung erforderlich.</p>}
           </>}
           <div className="actions">
-            <button type="submit" disabled={saving || !valid}>{mode === "edit" ? "Änderungen speichern" : "Passwort zurücksetzen"}</button>
-            <button type="button" disabled={saving} onClick={close}>Abbrechen</button>
+            <Button type="submit" disabled={saving || !valid}>{mode === "edit" ? "Änderungen speichern" : "Passwort zurücksetzen"}</Button>
+            <Button type="button" variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
           </div>
         </fieldset>
       </form>
@@ -349,15 +354,15 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
     <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (busyRef.current) event.preventDefault(); }}>
       <DialogTitle>Zweiten Faktor zurücksetzen</DialogTitle>
       <DialogDescription>
-        Der zweite Faktor von {user.display_name || user.email} wird entfernt, die bisherigen Wiederherstellungscodes verfallen.
+        Der zweite Faktor von <BreakableText>{user.display_name || user.email}</BreakableText> wird entfernt, die bisherigen Wiederherstellungscodes verfallen.
         Bei der nächsten Anmeldung richtet die Person den Faktor neu ein. Im gehosteten Angebot enden ihre bestehenden Sitzungen sofort.
         Die Aktion wird im Prüfprotokoll festgehalten.
-        {!user.is_active && <span className="mt-2 block">Das Konto von {user.display_name || user.email} ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</span>}
+        {!user.is_active && <> Das Konto von <BreakableText>{user.display_name || user.email}</BreakableText> ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</>}
       </DialogDescription>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error ? <Notice tone="error">{error}</Notice> : null}
       <DialogFooter>
-        <Button variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
         <Button disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
+        <Button variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
@@ -421,14 +426,16 @@ function ProblemReportDialog({ onClose }: { onClose: () => void }) {
         Funktionsschalter, sichtbare Datenbank-Zählwerte und technische Fehlerangaben mit Request-IDs.
         Namen, E-Mails, Adressen, Zugangsdaten, Konfigurationswerte und Anfrageinhalte sind ausgeschlossen.
       </DialogDescription>
-      <p className="text-sm">Es wird nichts automatisch gesendet. Prüfen Sie das Paket und hängen Sie es Ihrer Meldung im Issue-Tracker oder einer E-Mail manuell an. Beschreiben Sie Ihre Schritte sowie das erwartete und tatsächliche Verhalten.</p>
-      <p className="text-sm text-muted-foreground">Die Fehlerangaben stammen aus den laufenden API-Prozessen dieses Servers und Ihrer Organisation. Nach dem Neustart eines API-Prozesses können dessen Fehlerangaben fehlen. Containerzustände sind nur im Paket des Installers enthalten.</p>
-      {requestId && <p className="break-all text-sm">Letzter Fehler – Request-ID: <code>{requestId}</code></p>}
-      {supportUrl && <a className="text-sm text-primary underline" href={supportUrl} target="_blank" rel="noreferrer">Problem im Issue-Tracker melden</a>}
-      {linkError && <p role="alert" className="text-sm text-destructive">{linkError}</p>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {downloaded && <p role="status" className="text-sm">Der Download wurde gestartet. Senden Sie das Paket bei Bedarf manuell.</p>}
-      <Button disabled={busy} onClick={() => void download()}>{busy ? "Diagnosepaket wird erstellt…" : "Diagnosepaket herunterladen"}</Button>
+      <div className="grid gap-4 [&>*]:!my-0">
+        <p>Es wird nichts automatisch gesendet. Prüfen Sie das Paket und hängen Sie es Ihrer Meldung im Issue-Tracker oder einer E-Mail manuell an. Beschreiben Sie Ihre Schritte sowie das erwartete und tatsächliche Verhalten.</p>
+        <p className="muted">Die Fehlerangaben stammen aus den laufenden API-Prozessen dieses Servers und Ihrer Organisation. Nach dem Neustart eines API-Prozesses können dessen Fehlerangaben fehlen. Containerzustände sind nur im Paket des Installers enthalten.</p>
+        {requestId && <p>Letzter Fehler – Request-ID: <code><BreakableText>{requestId}</BreakableText></code></p>}
+        {supportUrl && <p><a className="link" href={supportUrl} target="_blank" rel="noreferrer">Problem im Issue-Tracker melden</a></p>}
+        {linkError && <Notice tone="error">{linkError}</Notice>}
+        {error && <Notice tone="error">{error}</Notice>}
+        {downloaded && <Notice tone="success">Der Download wurde gestartet. Senden Sie das Paket bei Bedarf manuell.</Notice>}
+        <div className="actions"><Button disabled={busy} onClick={() => void download()}>{busy ? "Diagnosepaket wird erstellt…" : "Diagnosepaket herunterladen"}</Button></div>
+      </div>
     </DialogContent>
   </Dialog>;
 }
@@ -438,27 +445,26 @@ function UserAdministration({ actorId }: { actorId: string }) {
   const [action, setAction] = React.useState<UserAction | null>(null);
   const [notice, setNotice] = React.useState("");
   return <>
-    <div className="mb-4"><ProblemReport /></div>
+    <div className="actions"><ProblemReport /></div>
     <InvitationSection />
     <CreateUserForm onSuccess={page.reload} />
     <ListSearch label="Benutzer suchen" onSearch={page.setQuery} />
-    {page.error && <p className="error-text">{page.error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {page.loading && page.items.length === 0 ? <p>Lade…</p> : <div className="card paged-table">
-      <table className="data-table action-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
+    {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+    <div className="card grid gap-4 [&>*]:!my-0">
+      {(page.error || page.items.length === 0) && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Benutzer gefunden." />}
+      {page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
-          <td data-label="Name">{user.display_name || "—"}</td><td data-label="E-Mail">{user.email}</td>
-          <td data-label="Rolle">{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
-          <td data-label="Status">{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
-          <td><div className="actions">
-            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
-              <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>
-              <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset-second-factor" }); }}>Zweiten Faktor zurücksetzen</button>
+          <td>{user.display_name ? <BreakableText>{user.display_name}</BreakableText> : "—"}</td><td><BreakableText>{user.email}</BreakableText></td>
+          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
+          <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
+          <td><div className="actions [&>*]:!my-0">
+            <button type="button" className="btn" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
+            <button type="button" className="btn" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>
+            <button type="button" className="btn" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset-second-factor" }); }}>Zweiten Faktor zurücksetzen</button>
           </div></td>
         </tr>)}</tbody>
-      </table>
-      {page.items.length === 0 && <p>Keine Benutzer gefunden.</p>}
-    </div>}
+      </DataTable>}
+    </div>
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
     {action?.mode === "reset-second-factor"
       ? <ResetSecondFactorDialog user={action.user} onClose={() => setAction(null)}
@@ -479,6 +485,6 @@ export function UsersPage() {
     }
   }, [hash, ownerAdmin]);
 
-  return <div className="paged-list"><h1>Benutzer</h1>{session?.role === "OWNER_ADMIN"
-    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p className="mb-4"><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>}</div>;
+  return <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2"><h1>Benutzer</h1>{session?.role === "OWNER_ADMIN"
+    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <AdminOnlyNotice />}</div>;
 }

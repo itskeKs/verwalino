@@ -2,6 +2,10 @@ import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { visualDisclosureApi, type VisualDisclosure } from '../api/visualDisclosures';
+import { managementLabel } from '../lib/domainLabels';
+import { BreakableText } from './ui/BreakableText';
+import { ListState } from './ui/list-state';
+import { Notice } from './ui/notice';
 
 type Props = { endpoint: string; onWithdrawn?: () => void; refreshGeneration?: number; enabled?: boolean; mutationDisabled?: boolean; onPendingChange?: (pending: boolean) => void };
 type Withdrawal = { target: string; reason: string; key: string };
@@ -46,13 +50,13 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
       } else setError('Keine bestätigte Antwort erhalten. Denselben Widerruf erneut senden.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="space-y-3" aria-label="Freigabeverlauf">
+  return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabeverlauf">
     <div className="actions">
       <button className="btn" disabled={loading || sending} onClick={() => { setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
     </div>
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {loading ? <p role="status">Lade Freigaben…</p> : items.length === 0 ? <p>Keine Freigaben auf dieser Ergebnisseite.</p> : <ul className="space-y-3">{items.map(item => <li key={item.receipt.id} className="rounded-md border p-3 space-y-2 break-words">
-      <p>{item.destination ? `${item.destination.label} · ${item.destination.scope_type}` : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
+    {error && <Notice tone="error">{error}</Notice>}
+    {loading ? <ListState flush loading error={null} empty={null} /> : items.length === 0 ? <ListState flush loading={false} error={null} empty="Keine Freigaben auf dieser Ergebnisseite." /> : <ul className="grid gap-4 [&>*]:!my-0">{items.map(item => <li key={item.receipt.id} className="card grid gap-2 [&>*]:!my-0">
+      <p>{item.destination ? <><BreakableText>{item.destination.label}</BreakableText> · {managementLabel(item.destination.scope_type)}</> : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
       <p>{formatDateTime(item.receipt.created_at)} · {item.current.available ? 'Freigegeben' : 'Widerrufen'}</p>
       {item.current.can_download && <div className="actions">
         <a className="btn" href={visualDisclosureApi.content(item.receipt.id)} target="_blank" rel="noreferrer">Freigegebenen Auszug öffnen</a>
@@ -65,10 +69,10 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
     {next && <div className="actions">
       <button className="btn" disabled={loading || sending || !!pending} onClick={() => { setSelected(null); setCursor(next); }}>Weitere Freigaben</button>
     </div>}
-    {(selected || pending) && <div className="rounded-md border p-3 space-y-3" role="group" aria-label="Widerruf prüfen">
+    {(selected || pending) && <div className="card grid gap-4 [&>*]:!my-0" role="group" aria-label="Widerruf prüfen">
       <p>Der Widerruf sperrt den weiteren Abruf dieser Freigabe. Bereits heruntergeladene Dateien bleiben bei ihren Empfängern.</p>
-      <fieldset disabled={sending || !!pending} className="space-y-3">
-        <label className="block">Grund des Widerrufs<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <fieldset disabled={sending || !!pending} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+        <label className="select-caption-stack">Grund des Widerrufs<input maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
       </fieldset>
       <div className="actions">
@@ -76,6 +80,6 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
         {!pending && <button className="btn" disabled={sending} onClick={() => setSelected(null)}>Abbrechen</button>}
       </div>
     </div>}
-    {receipt && <p role="status">Widerruf gespeichert. {receipt.current.kind === 'withdrawn' ? 'Diese Freigabe ist derzeit gesperrt.' : 'Inzwischen besteht ein neuerer Freigabestand. Bitte erneut laden.'}</p>}
+    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Widerruf gespeichert. {receipt.current.kind === 'withdrawn' ? 'Diese Freigabe ist derzeit gesperrt.' : 'Inzwischen besteht ein neuerer Freigabestand. Bitte erneut laden.'}</Notice>}
   </section>;
 }
