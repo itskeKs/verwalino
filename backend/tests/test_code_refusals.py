@@ -228,7 +228,7 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
      "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. Wird der MEA-Nenner geändert, "
      "müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein."),
     ("MIXED_MEA_DENOMINATOR", "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts."),
-    ("MEA_TOTAL_INVALID", "Die Summe der Miteigentumsanteile ist größer als der MEA-Nenner."),
+    ("MEA_TOTAL_INVALID", "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein."),
     ("APPROVAL_SCHEMA_UNSUPPORTED", GENERAL_CONFLICT),
     ("TARGET_PROPERTY_NOT_FOUND", GENERAL_CONFLICT),
 ])
