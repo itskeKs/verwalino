@@ -1,12 +1,20 @@
-"""Contracts for backend shard coverage and duration merging (no database)."""
+"""Contracts for backend and browser shard coverage and duration merging (no database)."""
 
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
-from backend_test_shards import merge_durations, verify_partition
+from backend_test_shards import BROWSER_SELECTION, merge_durations, verify_partition
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def workflow_job(name):
+    workflow = (ROOT / ".github/workflows/tests-on-pr.yaml").read_text()
+    return re.search(rf"(?ms)^  {name}:\n.*?(?=^  \S|\Z)", workflow)[0]
 
 
 class BackendShardTests(unittest.TestCase):
@@ -44,6 +52,27 @@ class BackendShardTests(unittest.TestCase):
                 merge_durations([first], expected=2)
             with self.assertRaises(ValueError):
                 merge_durations([first, second], expected=1)
+
+
+class BrowserShardWiringTests(unittest.TestCase):
+    """`check N --browser` proves that N groups hold every scenario once; CI has to run exactly those groups."""
+
+    def test_ci_runs_every_group_of_the_checked_browser_split(self):
+        shards = workflow_job("browser-shards")
+        count = int(re.search(r"backend_test_shards\.py check (\d+) --browser", workflow_job("backend-checks"))[1])
+        self.assertEqual(re.search(r"shard: \[(.*)\]", shards)[1], ", ".join(map(str, range(1, count + 1))))
+        self.assertIn(f"--splits {count} --group ${{{{ matrix.shard }}}} --splitting-algorithm least_duration", shards)
+        result = workflow_job("browser")
+        self.assertIn("needs: [browser-shards]", result)
+        self.assertIn(f"--expected {count} backend/.test_durations_browser ", result)
+
+    def test_the_check_splits_what_the_shards_run(self):
+        self.assertEqual(BROWSER_SELECTION,
+                         ("tests/bdd", "-m", "browser", "--durations-path", ".test_durations_browser"))
+        self.assertIn("pytest tests/bdd --run-browser -m browser $(PYTEST_ARGS)", (ROOT / "Makefile").read_text())
+        shards = workflow_job("browser-shards")
+        self.assertIn("cp backend/.test_durations_browser ", shards)
+        self.assertIn("make test-browser PYTEST_ARGS=", shards)
 
 
 if __name__ == "__main__":
