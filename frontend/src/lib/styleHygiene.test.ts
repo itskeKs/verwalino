@@ -73,7 +73,7 @@ const referenced = new Set<string>();
 
 beforeAll(async () => {
   for (const { path, css, root: authored } of authoredStyles) {
-    if (path !== "../styles/legacy-aliases.css") authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
+    authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
     const compiled = css.includes("@tailwind") ? (await postcss([tailwindcss("./tailwind.config.cjs")]).process(css, { from: path })).root : authored;
     compiled.walkRules((rule) => selectorClasses(rule.selector).forEach((name) => defined.add(name)));
     compiled.walkDecls((declaration) => {

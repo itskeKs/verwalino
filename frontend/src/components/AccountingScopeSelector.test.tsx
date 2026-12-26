@@ -2,6 +2,7 @@ import { chooseOption, nativeSelect } from "../test/select";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 
 const scope = (id: string) => ({ id, label: id, scope_type: "WEG", valid_from: "2025-01-01", valid_to: null });
@@ -38,6 +39,12 @@ it("requests exact preparable choices, preserves searched selection and clears i
   expect(screen.getByText("No scope selected")).toBeInTheDocument();
 });
 
+it.each([["MIET", "Mietobjekt"], ["WEG", "WEG"], ["SEV", "SEV"], ["MISCH", "Mischobjekt"]])("shows the type %s of a scope as „%s“, never as the code", async (code, label) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [{ ...scope("scope-a"), scope_type: code }], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} />);
+  expect((await screen.findByRole("option", { hidden: true, name: /scope-a/ })).textContent).toBe(`scope-a · ${label} · 01.01.2025 – offen`);
+});
+
 it("names the choice by the label of its form when one is given", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [scope("scope-a")], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(<AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} kind="WEG" label="Abrechnungskreis der Sonderumlage" />);
@@ -45,4 +52,18 @@ it("names the choice by the label of its form when one is given", async () => {
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis der Sonderumlage" })).toBeVisible();
   expect(screen.getByRole("searchbox", { name: "Abrechnungskreis der Sonderumlage suchen" })).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Abrechnungskreis" })).toBeNull();
+});
+
+it("tells why nothing is on offer where a page asks for it, and stays silent once a scope is available", async () => {
+  const answer = (items: unknown[]) => vi.fn(async () => new Response(JSON.stringify({ items, next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", answer([]));
+  const { unmount } = render(<MemoryRouter><AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} capability="read" explainNone /></MemoryRouter>);
+  expect(await screen.findByText(/Es steht kein Abrechnungskreis zur Auswahl/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Teamrechte" })).toHaveAttribute("href", "/berechtigungen/teamrechte");
+  expect(screen.getByText(/das Recht „Lesen“/)).toBeVisible();
+  unmount();
+  vi.stubGlobal("fetch", answer([scope("scope-a")]));
+  render(<MemoryRouter><AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} explainNone /></MemoryRouter>);
+  await screen.findByRole("option", { hidden: true, name: /scope-a/ });
+  expect(screen.queryByText(/Es steht kein Abrechnungskreis zur Auswahl/)).toBeNull();
 });

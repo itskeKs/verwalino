@@ -1,24 +1,22 @@
-.bank-review .today-workspace { margin-block: 16px; }
+/* The page is one column as wide as the main area, whatever a value is long: the queue, its table and the dossier divide that width,
+   and a long unbroken value wraps inside its panel instead of widening the page past the screen. */
+.bank-review { grid-template-columns: minmax(0, 1fr); }
+.bank-review .bank-review-dossier, .bank-review .bank-transaction-context, .bank-review-head { overflow-wrap: anywhere; }
+.bank-review-head { grid-template-columns: minmax(0, 1fr); }
 .bank-review .today-workspace > * { min-width: 0; }
-.bank-review .bank-review-table { width: 100%; table-layout: fixed; }
-.bank-review .bank-review-table th, .bank-review .bank-review-table td { min-width: 0; padding-inline: 5px; }
-.bank-review .bank-review-table td { overflow-wrap: anywhere; }
-.bank-review .bank-review-table th:last-child { width: 54px; }
-.bank-review .bank-review-table th:nth-child(3) { width: 27%; }
-.bank-review .bank-review-table tr[data-selected="true"] { box-shadow: inset 3px 0 hsl(var(--primary)); }
-.bank-review .bank-review-table button[aria-current="true"] { color: white; background: hsl(var(--primary)); }
 .bank-review .bank-review-dossier { position: sticky; top: 0; max-height: 80dvh; overflow-y: auto; }
 .bank-review[data-receipt="true"] .bank-review-dossier { position: static; max-height: none; overflow-y: visible; }
-.bank-review .bank-review-dossier h3 { margin-block: 10px 4px; }
-.bank-review .bank-review-dossier ul { margin-block: 5px; padding-inline-start: 18px; }
-.bank-transaction-context { border-bottom: 1px solid hsl(var(--ui-border)); padding-bottom: 8px; margin-bottom: 8px; }
-.bank-review-actions { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid hsl(var(--ui-border)); }
-/* Room for the focus ring of the button below, which reaches 6 px beyond its box. */
-.bank-review-actions > div > p { margin-bottom: 8px; }
-.bank-split-dialog .bank-selected-target { overflow-wrap: anywhere; margin-top: -6px; }
 .bank-review[data-layout="mobile"] .bank-review-dossier { position: static; max-height: none; overflow-y: visible; }
-.bank-review[data-layout="mobile"] .bank-review-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.bank-review[data-layout="mobile"] .bank-review-table tbody { display: block; }
-.bank-review[data-layout="mobile"] .bank-review-table tr { display: grid; grid-template-columns: minmax(0, 1fr) 44px; padding: 6px 0 6px 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
-.bank-review[data-layout="mobile"] .bank-review-table td { grid-column: 1; padding-block: 1px; border: 0; }
-.bank-review[data-layout="mobile"] .bank-review-table td:last-child { grid-column: 2; grid-row: 1 / span 5; align-self: center; padding: 0; }
+.bank-review .bank-review-dossier ul { padding-inline-start: 18px; }
+.bank-transaction-context { border-bottom: 1px solid hsl(var(--ui-border)); padding-bottom: 8px; }
+.bank-review-actions { display: grid; gap: 16px; padding-top: 16px; border-top: 1px solid hsl(var(--ui-border)); }
+.bank-review-actions > div { display: grid; gap: 8px; }
+.bank-review-actions > div > p { padding: 0; }
+.bank-split-dialog .bank-selected-target { overflow-wrap: anywhere; }
+.bank-review .today-workspace { gap: 24px; }
+.bank-review .today-dossier { display: flex; flex-direction: column; gap: 16px; }
+.bank-review .today-dossier > * { flex-shrink: 0; }
+.bank-review .today-queue { display: grid; gap: 16px; }
+.bank-review .today-queue[hidden] { display: none; }
+.bank-review .today-dossier .bank-transaction-context { display: grid; gap: 8px; }
+.bank-split-dialog .dialog-body > form { grid-template-columns: minmax(0, 1fr); }

@@ -71,7 +71,7 @@ it("tracks month pickers even when they already show names", () => {
 });
 
 it("retires the legacy table layouts with their groups", () => {
-  const styles = import.meta.glob<string>(["../**/*.css", "!../components/ui/table.css"],
+  const styles = import.meta.glob<string>(["../**/*.css", "!../components/ui/table.css", "!../components/ui/table-xl.css"],
     { eager: true, import: "default", query: "?raw" });
   const expected: Counts = {};
   for (const group of Object.values(groups)) {

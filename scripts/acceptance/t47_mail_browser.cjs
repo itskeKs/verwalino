@@ -364,17 +364,14 @@ let browser;
   const draft = await detailSnapshot('draft');
   assert.deepEqual(draft, notice, 'Reload preserves complete draft DTO and frozen interest');
   let confirmedIssue = false;
-  page.once('dialog', async dialog => {
-    try {
-      assert.equal(dialog.type(), 'confirm');
-      assert.equal(dialog.message(), 'Mahnung ausgeben? Nach der Ausgabe ist die Mahnung unveraenderbar (GoBD). '
-        + 'Der Entwurf wird endgültig als Mahnung gespeichert. Die Ausstellung weist keine Zustellung nach.');
-      confirmedIssue = true;
-      await dialog.accept();
-    } catch (error) { errors.push(`Issue dialog: ${error.message}`); await dialog.dismiss(); }
-  });
-  const { json: issued } = await uiWrite('POST', `/api/dunning/${notice.id}/issue`,
-    () => button(page, 'Mahnung ausgeben').click(), 200);
+  const { json: issued } = await uiWrite('POST', `/api/dunning/${notice.id}/issue`, async () => {
+    await button(page, 'Mahnung ausgeben').click();
+    const dialog = page.getByRole('dialog', { name: 'Mahnung ausgeben?', exact: true });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText('Nach der Ausgabe ist die Mahnung unveränderbar (GoBD).', { exact: false }).count(), 1);
+    confirmedIssue = true;
+    await dialog.getByRole('button', { name: 'Mahnung ausgeben', exact: true }).click();
+  }, 200);
   assert.equal(confirmedIssue, true);
   assertNotice(issued, 'issued');
   assert.deepEqual(issued.interest_snapshot, draft.interest_snapshot, 'Issuance does not recalculate interest');

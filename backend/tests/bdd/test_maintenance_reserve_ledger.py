@@ -5,7 +5,7 @@ import pytest
 from pytest_bdd import given, when, then, scenarios
 
 from tests.weg_statement import statement_block
-from tests.bdd.steps.browser_common import capture_amount_form, choose, native
+from tests.bdd.steps.browser_common import capture_amount_form, choose, confirm_in_app, native, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -464,10 +464,10 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
         await expect(release).to_be_visible()
         await release.scroll_into_view_if_needed()
         await capture(f'round10-release-after-{width}.png')
-        page.once('dialog', lambda dialog: dialog.accept())
         await release.click()
+        await confirm_in_app(page, 'Zuordnung lösen')
         await expect(page).to_have_url(f"{browser_world.session.base_url}/bankkonten/{w['bank_giro']}/umsaetze")
-        new_status = page.get_by_role('cell', name='Neu', exact=True)
+        new_status = value_cell(page, 'Neu')
         await expect(new_status).to_be_visible()
         await new_status.scroll_into_view_if_needed()
         await expect(new_status).to_be_in_viewport()
@@ -912,8 +912,8 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
         await page.get_by_role('button', name='Speichern', exact=True).click()
         await expect(page.get_by_role('button', name='Buchen', exact=True)).to_be_visible()
-        page.once('dialog', lambda dialog: dialog.accept())
         await page.get_by_role('button', name='Buchen', exact=True).click()
+        await confirm_in_app(page, 'Buchen')
         await expect(page.get_by_role('button', name='Buchen', exact=True)).to_have_count(0)
         await expect(page.get_by_role('link', name=cost['document_number'], exact=True)).to_have_attribute('href', f"/kosten/{cost['id']}")
         await expect(page.get_by_role('link', name=f"Beschluss Nr. {register['sequence_number']} · {resolution['wording']}", exact=True)).to_have_attribute(

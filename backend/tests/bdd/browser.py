@@ -251,7 +251,9 @@ class BrowserWorld:
         await self.select(label, scope_id or self.world.data["scope"]["id"], target)
 
     async def row(self, label, value):
-        row = self.page.get_by_role("row").filter(has=self.page.get_by_role("cell", name=label, exact=True))
+        key = self.page.get_by_role("rowheader", name=label, exact=True).or_(
+            self.page.get_by_role("cell", name=label, exact=True))
+        row = self.page.get_by_role("row").filter(has=key)
         await expect(row).to_contain_text(value)
 
 

@@ -87,8 +87,9 @@ form-grid spacing and responsive behaviour apply.
 ### Colour
 
 `index.css` defines HSL channels on `:root`. Use `hsl(var(--primary))` and corresponding
-semantic tokens so portals share the page palette. `styles/legacy-aliases.css` supports
-remaining inline styles. The CSS guard checks every source stylesheet and rejects stale
+semantic tokens so portals share the page palette. No page reads the old `--color-primary`,
+`--text-muted` or `--mono` names any more, and `lib/designFoundation.test.ts` keeps the alias stylesheet
+out until code needs it again. The CSS guard checks every source stylesheet and rejects stale
 exceptions in `lib/design-debt/`.
 
 | Tokens | Rendered value | Use |
@@ -775,6 +776,79 @@ so the target is named although the first row is selected on a desktop without a
 | Before | [Overview](docs/assets/design/work-overview/before-1440.png) | [Overview](docs/assets/design/work-overview/before-360.png) |
 | After | [Overview](docs/assets/design/work-overview/after-1440.png) | [Overview](docs/assets/design/work-overview/after-360.png) · [Dossier](docs/assets/design/work-overview/akte-360.png) |
 
+### Payments, bank accounts and reminders (#1515)
+
+The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“, „Offene Posten“ and
+„Mahnungen“, the import and SEPA previews and the reminder run use `DataTable`.
+At 360 px each value appears under its column heading. A detail table pairs a row
+header with its value. The account list groups its links and editing controls in
+one `.actions` cell. IBANs are grouped in fours and wrap between the groups; the buttons of an account stay on one line each.
+Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
+never break between the number and „€“ (a cell with an amount and a direction word, „Guthaben 600,00 €“, is an amount cell too); the audit check `amounts` keeps it and
+fails on the old form with the word in brackets after the amount („-600,00 € (Guthaben)“), the check `direction` on a minus beside a direction word. Property
+searches keep the server's order by lowercased name and ID, without German collation.
+
+Free text never widens a table, a card or the page, whatever its length, and an ordinary word is never taken apart.
+A counterparty, purpose, reference, bank, account, scope, tenant, property or unit in a cell of
+the payment, reminder and bank lists, the import and SEPA previews, the reminder run and the detail tables
+goes through `BreakableText`: „Mietkautionskonto“, „Schwarzenberger“ or „Wohngebäudeversicherungsprämie“ (30
+characters) stay whole, and only an unbreakable string of more than 30 characters (a mandate reference of 35
+capitals, a file name, a pasted ID) wraps inside its column. No column carries a width cap for text and the pages
+do not use `.cell-name`. A column then is as wide as its longest word, and the wider tables do not hold such words in the
+883 px of a card at 1024 px (the queue of transactions has 638 px beside its „Umsatzakte“): the lists of payments, reminders, bank accounts and transactions, the import preview and the reminder run
+(`<DataTable wide="xl">`) stack below 1280 px instead of 1024 px (`ui/table-xl.css`); the SEPA preview stays
+side by side. From 1280 px the payments and the reminders hold a word of up to 24
+characters in each name column. The design walk keeps „Hausgeldkonto“ and „Mietkautionskonto“ whole beside such rows.
+Detail tables, key/value
+lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
+reminder pages and the bank review head do too, and so does the SEPA panel, whose grids
+have one `grid-cols-1` column and whose bank and tenant choices may shrink. The buttons of a mandate read
+„Historie speichern“ and „Mandat widerrufen“: its reference has up to 35 characters and stands in the summary
+line above, so the buttons carry it in their accessible name („Mandat widerrufen WWWW…“), not in the visible
+label that would run off a phone. The design walk registers a mandate whose reference is 35 W, loads the panel
+and opens the preview. The „Umsätze“ page is one column as wide
+as the main area (`grid-template-columns: minmax(0, 1fr)`), so the table, its queue and the
+„Umsatzakte“ divide that width and the dossier never lies over a row. The design walk of
+group P2 uses names, labels, a note, a file name and a receipt of 70 characters without a
+space (50 for a unit number, the column's limit), each name ending in an ordinary long word („Schwarzenberger“,
+„Mietkautionskonto“, „Wohngebäudeversicherungsprämie“), and a receipt of ordinary long words only, at 1280, 1024
+and 360 px; `tablefit` and `bounds` fail when one of them widens a table or the page, `words` fails when a word
+of up to 30 characters breaks inside the word anywhere on the page, and `reach` fails when the
+centre of a row action is not hit by the action itself.
+
+The page owns 24 px between sections. Forms and cards own 16 px between fields,
+with 6 px from caption to field and 8 px between related controls. „Listensaldo“
+and its explanation form one group. The reminder run separates the preview,
+selection controls and table. Its confirmation puts „Mahnentwürfe anlegen“ first.
+Booking, reversing, releasing or discarding a payment and issuing or discarding a
+reminder use the app confirmation dialog. A booked payment explains the GoBD
+restriction in a warning notice. Save notices with „Schließen“ clear on the next edit.
+The line under a heading's title („Offene Posten“: property, unit and contract date) is
+a line of its own 8 px under the title; the audit check `headings` keeps it. The notice
+of a draft „Rücklagenentnahme“ without evidence stands above the action row. A failed
+list or lookup shows the server's sentence in the error notice with the one retry button
+„Erneut laden“ (`ListState`), without a prefix of its own.
+
+The „Abrechnungskreis“ choice of a filter or form row stands in a row of its own
+(`form-full-width`; `empty:hidden` where the choice waits for an Objekt, so an empty row adds no gap),
+so no short field sits beside its search field and choice; „Zeitraum
+von“ and „Zeitraum bis“ share the next row, and on „Mietkonto“ „Fällig am“ shares the row
+with „Abrufen“. The open SEPA panel is a card with 16 px between its parts and 24 px from
+the filter row.
+
+A period reads „März 2027“, or just the year when no month is assigned. Every month
+field is a `MonthSelect` and stands before its year: the bank split, the optional „Periode
+Monat“ of a new payment („Ohne Monat“ first) and „Monat“ of a payment draft (the update
+ignores a blank month, so a month that is set offers no empty choice), and „Monat *“ of
+the SEPA export, which starts with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
+„Abrechnungskreis“. An „Abrechnungskreis“ choice that offers nothing says where scopes
+are created and which right it needs (`explainNone` of `AccountingScopeSelector`). The
+payment form keeps its inputs and displays a submission refusal inside the form. A refusal of the SEPA export comes into view (`scroll-mt-2`), because the button that caused it lies far below it. A year takes a whole number in a range with the step 1, like „Baujahr“ (the shared refusal names the range): „Periode Jahr“ of a payment and the bank split, „Jahr“ of a payment draft and of the SEPA export. The empty text of a list says what is empty: the ledger of „Mietkonto“ lists every item of the period, so it reads „Keine Posten in diesem Zeitraum vorhanden.“, while „Offene Posten“ reads „Keine offenen Posten vorhanden.“. Amount
+feedback sits at „Betrag“: a payment takes a positive amount (the database holds
+`amount > 0`, the direction carries the sign), so „0“, „0,00“ and „-5“ are refused at the
+field before anything is sent with „Betrag: Bitte einen positiven Betrag wie 1.234,56 mit
+höchstens zwei Nachkommastellen eingeben.“ (`positive` of `amountReader`).
+
 ### Bank transaction review (#1402)
 
 The account-specific Umsatzliste uses the Heute shell, Source Sans 3, colors,
@@ -1204,6 +1278,7 @@ A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
 control. In payment reconciliation, Hausgeld booking and the dunning batch the label
 (`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
 and starts its box at the 12 px inset of the header and cell text.
+In a stacked row the label lies under the cell's heading „Auswahl“, where the cell has one (the cells of the dunning batch and of Hausgeld booking carry `data-label=""` and show none), and keeps the width of the cell, so heading and box never overlap; the `touching` check of the browser audit fails an element inside a cell that reaches into its heading.
 The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
@@ -2225,10 +2300,11 @@ single-line stacked rows, whether or not the first one ends in a link); `table.t
 The `bounds` check measures every stacked cell (`td[data-label], td[data-header]`); the
 „Versand-PDF öffnen“ link in the dispatch history of a meeting is its case at 360 px, and the
 design scenario seeds one mail attempt for it. A stacked cell that holds a choice (`.choice-cell`, the months
-of „Hausgeld buchen“) is at least 44 px tall, as tall as the label that lies over it, and shows no caption: its
+of „Hausgeld buchen“) is at least 44 px tall, as tall as its label, and shows no caption: its
 cell carries `data-label=""`, so the screen-reader heading „Auswahl“ is not copied above the checkbox, which keeps
 its own accessible name („Januar 2027 auswählen“). The `captions` check refuses a captioned choice cell. The
-reserve ledger takes the labels of its cells from the table header.
+reserve ledger takes the labels of its cells from the table header, and the date of an entry stays on one line (a `whitespace-nowrap` span in its cell), however narrow the
+column becomes beside a unit number of 50 characters.
 The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
 Cent gerundet“), never as the code `HALF_UP`.
 
@@ -2454,7 +2530,7 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `confirm-dialog.tsx`, `useConfirm.ts` | `ConfirmProvider`, `useConfirm` | Primary or destructive | Confirm a single action |
 | `notice.tsx` | `Notice` | info, success, warning, error | Explanations and outcomes |
 | `list-state.tsx` | `ListState` | Loading, error, empty | A paged list with retry |
-| `month-select.tsx` | `MonthSelect` | Januar through Dezember | Named months with values 1–12 |
+| `month-select.tsx` | `MonthSelect` | Januar through Dezember; `emptyLabel` adds a leading empty choice | Named months with values 1–12; „Ohne Monat“ for an optional month, „Bitte ausdrücklich wählen“ for one that must be chosen on purpose |
 | `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection |
 | `input.tsx`, `label.tsx` | `Input`, `inputClassName`, `Label` | Shared field and caption | Associate by id or wrap the control |
 
@@ -2555,7 +2631,9 @@ imports and on a design token nothing reads.
   button fills the row. An empty cell without a label disappears. Headings and button labels
   never break inside a word; values may. A table whose columns do not fit before 1024 px
   (`<DataTable wide>`: the reminder and unit lists, the lease table of a unit and the rent history nested in
-  its rows, which stack together) stacks below 1024 px instead of 900 px.
+  its rows, which stack together) stacks below 1024 px instead of 900 px. A table with several columns of names, whose
+  words stay whole (`<DataTable wide="xl">`: the payment, reminder and bank account lists, the statement import preview and
+  the reminder run), stacks below 1280 px (`ui/table-xl.css`, kept equal to the stacked rules by `ui/table.test.ts`).
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
   Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters
@@ -2645,7 +2723,7 @@ imports and on a design token nothing reads.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
-  searches, errors as `role="alert"`, "Weitere laden" for more pages. The full property list
+  searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. The full property list
   uses German numeric collation; the paged property and accounting scope selectors retain server
   ordering across pages pending a backend change.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
@@ -2960,6 +3038,16 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 | Quantity input | accept `1234,5`, `1.234,5` and `1234.5` (up to six decimals, no sign), send `1234.5` as typed, without padding; a stored quantity pre-fills as `1.234,5000` | `parseGermanQuantity`, `amountReader().quantity` and `quantityInputValue` in `lib/germanAmount.ts` (see below) |
 
+An amount with a direction shows the word and the unsigned amount, lists included: a credit `Guthaben 144,60 €`, what is due and
+unpaid `Rückstand 100,00 €`, a settlement `Nachzahlung 2.730,00 €`, a balance that also holds what is not yet due `Offen 1.900,00 €`;
+never `-144,60 €`, never a minus beside the word and never the word in brackets after the amount (`formatBalance`,
+`formatDirectedMoney` with `OPEN_BALANCE_WORDS` or `OWED_PLAIN_WORDS`, all in `lib/format.ts`; the audit
+checks `amounts` and `direction` fail on each). The word is the one that is true of the amount: „Rückstand“ only for what is due,
+„Offen“ for a balance that mixes both. A figure whose label already names its direction shows no word on the owed side: the column
+„Offen“ and the row „noch nicht fällig“ keep a positive amount plain, and read `Guthaben 50,00 €` when it is a credit. Zero is
+plain, `0,00 €`. A neutral figure keeps its sign: a running balance, a bank transaction (the sign is the direction of the
+booking) and a column that sums both directions.
+
 ### German amounts in the money forms
 
 Every money input reads what the user typed with the one parser `parseGermanAmount` (`lib/germanAmount.ts`) and
@@ -2971,8 +3059,8 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   three decimals (`0.001`), `1,234.56`, a euro sign, spaces and any other text. Typing `abc` or `6.000,0x` keeps
   the text in the field, sends nothing and shows “Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit
   höchstens zwei Nachkommastellen eingeben.” with the label of the field in front (“nichtnegative Zahl” for a
-  field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
-  field has its own message line.
+  field that does not take a minus, “positiven Betrag” for a payment, which refuses `0,00` too); the invalid input
+  is `aria-invalid` and described by the message where the field has its own message line.
 - **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
   account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The “Kontostand” of
   an asset report is not optional: while one account is empty, “Berechnen”, “Finalisieren” and “Datengrundlage
@@ -3168,13 +3256,16 @@ Saldo has no arrears suffix or warning colour. A tenant account whose lease was 
 paid into accounts of other accounting scopes adds the row “davon Zahlungen aus anderen
 Abrechnungskreisen” directly below “Ist gesamt”, one signed amount through `formatMoney`
 and without any payment, account or date; it is absent when no such payment counts. Two rows follow:
-“davon fällig” (positive: “Rückstand”, destructive token; negative: “Guthaben”,
-emerald) and “noch nicht fällig” (neutral). Signed amounts render through `formatMoney`
-(`-600,00 €`). The detail rows keep the same amounts
+“davon fällig” (positive: “Rückstand 100,00 €”; negative: “Guthaben 100,00 €”) and “noch nicht fällig”
+(a credit reads “Guthaben 50,00 €”; a positive amount is plain, the label says it is owed). “Saldo” holds due and
+not yet due amounts, so a positive one is no arrears and reads “Offen 1.900,00 €”, a credit “Guthaben 600,00 €”. The “Offen” column of the
+detail rows is plain when positive and reads “Guthaben 50,00 €” for a credit (`OWED_PLAIN_WORDS`); “Soll”, “Ist” and the other-scope line
+keep their sign through `formatMoney`. The detail rows keep the same amounts
 and show the backend due classification
 below the period: “fällig” or “noch nicht fällig” for nonzero signed amounts,
 “ausgeglichen” for zero. Positive open amounts remain neutral; credits
-never carry an arrears label.
+never carry an arrears label. “Offene Posten” reads its period balance like the “Saldo”, “Zeitraumsaldo: Offen 755,40 €” or
+“Zeitraumsaldo: Guthaben 144,60 €” (it includes what is not yet due, as its note says), and its “Offen” column like the detail rows.
 Unit rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 

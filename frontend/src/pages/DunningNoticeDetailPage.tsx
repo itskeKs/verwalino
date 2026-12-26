@@ -1,4 +1,11 @@
+import { headerRow, keyTerm } from "../lib/utils";
+import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatIban, formatMoney, formatMonthYear } from "../lib/format";
+import { dunningLevelLabels, dunningStatusLabels } from "../lib/domainLabels";
+import { ListState } from "../components/ui/list-state";
+import { useConfirm } from "../components/ui/useConfirm";
+import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
@@ -31,7 +38,6 @@ import type {
   OwnerProfile,
   Person,
 } from "../api/types";
-import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../lib/format";
 import { api, ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -46,12 +52,6 @@ import { OpenItemsBackLink } from "../components/OpenItemsBackLink";
  * The twin of `is_dated_yearless` in `backend/app/engine/dunning.py`.
  */
 const datedWithoutYear = (item: DunningIncludedItem) => item.period_year === null && Boolean(item.due_date);
-
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Entwurf",
-  issued: "Ausgestellt",
-  cancelled: "Verworfen",
-};
 
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
@@ -79,12 +79,6 @@ const SHOWN_REFUSALS = [
   "SCOPE_INPUTS_UNCLASSIFIED",
 ];
 
-const LEVEL_LABELS: Record<number, string> = {
-  1: "Zahlungserinnerung",
-  2: "Mahnung",
-  3: "Letzte Mahnung",
-};
-
 /**
  * Why a notice shows no interest: its interest is calculated when the draft is made and only when the organization's
  * "Verzugszinsen automatisch berechnen" is on at that moment (a notice without a stored calculation, `interest_snapshot`,
@@ -110,6 +104,7 @@ function premiumRule(premium: 5 | 9) {
 }
 
 export function DunningNoticeDetailPage() {
+  const confirm = useConfirm();
   const { dunningId } = useParams<{ dunningId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -251,10 +246,12 @@ export function DunningNoticeDetailPage() {
 
   async function handleIssue() {
     if (!dunningId || !canIssue) return;
-    const confirmed = window.confirm(
-      "Mahnung ausgeben? Nach der Ausgabe ist die Mahnung unveränderbar (GoBD). " +
+    const confirmed = await confirm({
+      title: "Mahnung ausgeben?",
+      action: "Mahnung ausgeben",
+      description: "Nach der Ausgabe ist die Mahnung unveränderbar (GoBD). " +
         "Der Entwurf wird endgültig als Mahnung gespeichert. Die Ausstellung weist keine Zustellung nach.",
-    );
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -299,11 +296,13 @@ export function DunningNoticeDetailPage() {
 
   async function handleDelete() {
     if (!dunningId || !canDiscard) return;
-    const confirmed = window.confirm(
-      notice?.accounting_scope_id
-        ? "Entwurf verwerfen? Er bleibt mit seiner Zuordnung nachvollziehbar und kann nicht mehr ausgestellt werden."
-        : "Entwurf löschen? Nur nicht ausgestellte Mahnungen können gelöscht werden.",
-    );
+    const action = notice?.accounting_scope_id ? "Entwurf verwerfen" : "Entwurf löschen";
+    const confirmed = await confirm({
+      title: `${action}?`, action, destructive: true,
+      description: notice?.accounting_scope_id
+        ? "Er bleibt mit seiner Zuordnung nachvollziehbar und kann nicht mehr ausgestellt werden."
+        : "Nur nicht ausgestellte Mahnungen können gelöscht werden.",
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -335,185 +334,147 @@ export function DunningNoticeDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade…</p>;
-  if (error) return <p role="alert" className="error-text">{error} <button className="btn" onClick={reload}>Erneut laden</button></p>;
-  if (!notice) return <p className="error-text">Mahnung nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
+  if (error) return <ListState loading={false} error={error} retry={reload} empty={null} />;
+  if (!notice) return <Notice tone="error">Mahnung nicht gefunden.</Notice>;
 
   const includedItems = notice.included_items ?? [];
   const issuedAt = notice.issued_at ? formatDateTime(notice.issued_at) : null;
 
   return (
-    <div className="today dunning-journey">
+    <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
       {source && <p><OpenItemsBackLink source={source} /></p>}
-      <p style={{ marginBottom: "0.5rem" }}>
-        <ListBackLink to="/mahnungen" className="link">
+      <p>
+        <ListBackLink to="/mahnungen" className="link underline">
           &larr; Alle Mahnungen
         </ListBackLink>
       </p>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 ref={headingRef} tabIndex={-1} style={{ margin: 0 }}>
-          {LEVEL_LABELS[notice.level] ?? `Stufe ${notice.level}`}{" "}
+      <div className={headerRow}>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {dunningLevelLabels[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}
-            style={{ verticalAlign: "middle" }}
           >
-            {STATUS_LABELS[notice.status] ?? notice.status}
+            {dunningStatusLabels[notice.status] ?? "—"}
           </span>
         </h1>
       </div>
 
       {actionError && (
-        <div
-          ref={actionErrorRef}
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
+        <div ref={actionErrorRef}><Notice tone="error">
           <strong>Fehler:</strong> {actionError}
-        </div>
+        </Notice></div>
       )}
 
       {/* GoBD notice for issued dunning notices */}
       {isIssued && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
+        <Notice tone="warning">
           <strong>GoBD:</strong> Diese Mahnung ist ausgestellt und unveränderbar.
           Die gespeicherten Inhalte dürfen nicht nachträglich geändert werden. Die Ausstellung allein ist kein Zustellnachweis.
           {notice.issued_at && (
-            <div style={{ marginTop: "0.25rem", fontSize: "14px" }}>
+            <div className="text-sm">
               Ausgestellt am: {issuedAt}
             </div>
           )}
-        </div>
+        </Notice>
       )}
 
       {isDraft && <p className="muted">Dieser Entwurf ist noch nicht ausgestellt. Mit „Mahnung ausgeben“ wird die Mahnung unveränderbar gespeichert. Der E-Mail-Versand ist ein eigener Schritt nach der Ausgabe.</p>}
-      {selection && <section className="card dunning-context">
+      {selection && <section className="card dunning-context grid gap-4 [&>*]:!my-0">
         <h2>Auswahl beim Anlegen</h2>
         <dl>
-          <dt>Mietvertrag</dt><dd>{selectionDetails?.unit ?? "Mietvertrag wird geladen…"}</dd>
-          <dt>Abrechnungskreis</dt><dd>{selectionDetails?.scope ?? "Abrechnungskreis wird geladen…"}</dd>
+          <dt>Mietvertrag</dt><dd><BreakableText>{selectionDetails?.unit ?? "Mietvertrag wird geladen…"}</BreakableText></dd>
+          <dt>Abrechnungskreis</dt><dd><BreakableText>{selectionDetails?.scope ?? "Abrechnungskreis wird geladen…"}</BreakableText></dd>
           <dt>Zeitraum</dt><dd>{formatDate(selection.periodStart)} – {formatDate(selection.periodEnd)}</dd>
           {selection.referenceDate && <><dt>Gewählter Stichtag</dt><dd>{formatDate(selection.referenceDate)}</dd></>}
           {source && source.leaseId === selection.leaseId && source.scopeId === selection.scopeId && source.periodStart === selection.periodStart && source.periodEnd === selection.periodEnd && <><dt>Zeitraumsaldo der Liste</dt><dd>{source.periodBalance}</dd></>}
         </dl>
       </section>}
       {/* Detail card */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
             <tr>
-              <td>Empfänger</td>
-              <td>{getRecipientLabel()}</td>
+              <th scope="row"><span className={keyTerm}>Empfänger</span></th>
+              <td><BreakableText>{getRecipientLabel()}</BreakableText></td>
             </tr>
             <tr>
-              <td>Stufe</td>
+              <th scope="row"><span className={keyTerm}>Stufe</span></th>
               <td>
-                Stufe {notice.level} ({LEVEL_LABELS[notice.level] ?? "—"})
+                Stufe {notice.level} ({dunningLevelLabels[notice.level] ?? "—"})
               </td>
             </tr>
             <tr>
-              <td>{isDraft ? "Vorgesehenes Ausstellungsdatum" : "Ausstellungsdatum"}</td>
+              <th scope="row"><span className={keyTerm}>{isDraft ? "Vorgesehenes Ausstellungsdatum" : "Ausstellungsdatum"}</span></th>
               <td>{formatDate(notice.issue_date)}</td>
             </tr>
             <tr>
-              <td>Zahlungsfrist</td>
+              <th scope="row"><span className={keyTerm}>Zahlungsfrist</span></th>
               <td>{formatDate(notice.due_date)}</td>
             </tr>
             <tr>
-              <td>Status</td>
+              <th scope="row"><span className={keyTerm}>Status</span></th>
               <td>
                 <span className={`badge ${STATUS_CSS[notice.status] ?? ""}`}>
-                  {STATUS_LABELS[notice.status] ?? notice.status}
+                  {dunningStatusLabels[notice.status] ?? "—"}
                 </span>
               </td>
             </tr>
             {notice.issued_at && (
               <tr>
-                <td>Ausgestellt am</td>
+                <th scope="row"><span className={keyTerm}>Ausgestellt am</span></th>
                 <td>{issuedAt}</td>
               </tr>
             )}
             {notice.note && (
               <tr>
-                <td>Notiz</td>
-                <td>{notice.note}</td>
+                <th scope="row"><span className={keyTerm}>Notiz</span></th>
+                <td><BreakableText>{notice.note}</BreakableText></td>
               </tr>
             )}
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {/* Amounts summary */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Beträge</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
             <tr>
-              <td>Hauptforderung (Rückstand)</td>
-              <td
-                style={{
-                  fontFamily: "var(--mono)",
-                  fontWeight: 600,
-                  fontSize: "1.05rem",
-                }}
-              >
-                {formatMoney(centsFromDecimal(notice.principal_amount))}
+              <th scope="row"><span className={keyTerm}>Hauptforderung (Rückstand)</span></th>
+              <td>
+                <span className="amount">{formatMoney(centsFromDecimal(notice.principal_amount))}</span>
               </td>
             </tr>
             <tr>
-              <td>{notice.fee_resolved_on ? `Mahngebühr (Beschluss vom ${formatDate(notice.fee_resolved_on)})` : "Mahngebühr"}</td>
-              <td style={{ fontFamily: "var(--mono)" }}>
-                {formatMoney(centsFromDecimal(notice.fee_amount))}
+              <th scope="row"><span className={keyTerm}>{notice.fee_resolved_on ? `Mahngebühr (Beschluss vom ${formatDate(notice.fee_resolved_on)})` : "Mahngebühr"}</span></th>
+              <td>
+                <span className="amount">{formatMoney(centsFromDecimal(notice.fee_amount))}</span>
               </td>
             </tr>
             <tr>
-              <td>Verzugszinsen</td>
+              <th scope="row"><span className={keyTerm}>Verzugszinsen</span></th>
               {notice.interest_snapshot
-                ? <td style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(notice.interest_amount))}</td>
+                ? <td><span className="amount">{formatMoney(centsFromDecimal(notice.interest_amount))}</span></td>
                 : <td>nicht berechnet</td>}
             </tr>
             <tr>
-              <td>
+              <th scope="row"><span className={keyTerm}>
                 <strong>Gesamtsumme</strong>
-              </td>
-              <td
-                style={{
-                  fontFamily: "var(--mono)",
-                  fontWeight: 700,
-                  fontSize: "1.1rem",
-                  color: "#b71c1c",
-                }}
-              >
-                {formatMoney(centsFromDecimal(notice.total_amount))}
+              </span></th>
+              <td>
+                <span className="amount">{formatMoney(centsFromDecimal(notice.total_amount))}</span>
               </td>
             </tr>
           </tbody>
-        </table>
-        {!notice.interest_snapshot && <p className="muted" style={{ marginTop: "0.75rem" }}>{noInterestReason(notice.status)}</p>}
+        </DataTable>
+        {!notice.interest_snapshot && <p className="muted">{noInterestReason(notice.status)}</p>}
       </div>
 
-      {notice.interest_snapshot && <section className="card" style={{ marginBottom: "1.5rem" }}>
+      {notice.interest_snapshot && <section className="card grid gap-4 [&>*]:!my-0">
         <h2>Eingefrorene Zinsberechnung</h2>
         {notice.interest_snapshot.premium
           ? <>
@@ -533,25 +494,25 @@ export function DunningNoticeDetailPage() {
               <span>{formatMoney(centsFromDecimal(item.principal))}</span>
               {item.interest_start && ["KALTMIETE", "NK_VORAUSZAHLUNG"].includes(item.payment_type) &&
                 <div className="text-xs font-normal">Zinsbeginn:<br />{formatDate(item.interest_start)}</div>}
-            </td><td className="numeric">{formatMoney(centsFromDecimal(item.interest))}</td>
-            <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
-            <td>{item.period_year === null ? "—" : `${item.period_year}${item.period_month === null ? "" : `/${String(item.period_month).padStart(2, "0")}`}`}</td>
+            </td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(item.interest))}</span></td>
+            <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}</td>
+            <td>{item.period_year === null ? "—" : formatMonthYear(item.period_month, item.period_year)}</td>
             <td>{formatDate(item.due_date)}</td><td className="numeric">{item.days}</td>
           </tr>)}</tbody>
         </DataTable>
-        {notice.interest_snapshot.premium && <div className="mt-4">
+        {notice.interest_snapshot.premium && <div className="grid gap-4 [&>*]:!my-0">
           <h3>Zinsabschnitte</h3>
           <DataTable>
             <thead><tr><th>Zinszeitraum</th><th className="numeric">Zinsen</th><th className="numeric">Hauptforderung</th><th className="numeric">Jahreszinssatz</th><th className="numeric">Basiszinssatz</th><th className="numeric">Tage</th><th>Typ</th></tr></thead>
             <tbody>{notice.interest_snapshot.items.flatMap((item, index) => item.segments?.map(segment =>
               <tr key={`${index}-${segment.start}`}>
                 <td>{formatDate(segment.start)} bis {formatDate(segment.end)}</td>
-                <td className="numeric">{formatMoney(centsFromDecimal(segment.interest))}</td>
-                <td className="numeric">{formatMoney(centsFromDecimal(segment.principal))}</td>
-                <td className="numeric">{segment.annual_rate.replace(".", ",")} %</td>
-                <td className="numeric">{segment.base_interest_rate.replace(".", ",")} %</td>
+                <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(segment.interest))}</span></td>
+                <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(segment.principal))}</span></td>
+                <td className="numeric">{formatDecimal(segment.annual_rate)} %</td>
+                <td className="numeric">{formatDecimal(segment.base_interest_rate)} %</td>
                 <td className="numeric">{segment.days}</td>
-                <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
+                <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}</td>
               </tr>) ?? [])}</tbody>
           </DataTable>
         </div>}
@@ -559,7 +520,7 @@ export function DunningNoticeDetailPage() {
 
       {/* Included items (Rückstandsaufstellung) */}
       {includedItems.length > 0 && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Rückstandsaufstellung</h2>
           <DataTable>
               <thead>
@@ -573,33 +534,26 @@ export function DunningNoticeDetailPage() {
               </thead>
               <tbody>
                 {includedItems.map((item, idx) => {
-                  const hasOpenAmount = /[1-9]/.test(item.open_amount);
                   return (
                     <tr key={idx}>
                       <td className="numeric">
-                        <span
-                          style={{
-                            fontFamily: "var(--mono)",
-                            fontWeight: 600,
-                            color: !hasOpenAmount ? undefined : item.open_amount.startsWith("-") ? "#2e7d32" : "#b71c1c",
-                          }}
-                        >
+                        <span className="amount font-semibold">
                           {formatMoney(centsFromDecimal(item.open_amount))}
                         </span>
                       </td>
                       <td className="numeric">
-                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.soll))}</span>
+                        <span className="amount font-semibold">{formatMoney(centsFromDecimal(item.soll))}</span>
                       </td>
                       <td className="numeric">
-                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.ist))}</span>
+                        <span className="amount font-semibold">{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td>
                         {item.period_year
-                          ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
+                          ? formatMonthYear(item.period_month, item.period_year)
                           : datedWithoutYear(item) ? `Fällig am ${formatDate(item.due_date!)}` : "—"}
                       </td>
                       <td>
-                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
+                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}
                       </td>
                     </tr>
                   );
@@ -612,7 +566,7 @@ export function DunningNoticeDetailPage() {
       {isIssued && notice.id === dunningId && <MailDispatch kind="dunning" documentId={notice.id} />}
 
       {canIssue && bankChoices && (
-        <div className="select-caption-stack" style={{ marginBottom: "1rem", maxWidth: "32rem" }}>
+        <div className="select-caption-stack max-w-lg">
           <label htmlFor="dunning-bank-account" style={{ display: "block" }}>
             Zielkonto für die Zahlung
           </label>
@@ -620,11 +574,11 @@ export function DunningNoticeDetailPage() {
             id="dunning-bank-account"
             value={selectedBankId}
             onChange={(event) => setSelectedBankId(event.target.value)}
-            style={{ width: "100%", marginBottom: "0.25rem" }}
+            className="w-full"
           >
             {bankChoices.map((account) => (
               <option key={account.id} value={account.id}>
-                {account.label} (IBAN: {account.iban})
+                {account.label} (IBAN: {formatIban(account.iban)})
               </option>
             ))}
           </Select>
@@ -635,9 +589,7 @@ export function DunningNoticeDetailPage() {
       {isDraft && canWrite && grants?.failed && <p role="alert" className="error-text">Berechtigungen konnten nicht vollständig geprüft werden. Laden Sie die Seite erneut.</p>}
       {isDraft && !canIssue && !canDiscard && (!canWrite || (grants && !grants.failed)) && <p className="muted">Sie können diesen Entwurf einsehen.</p>}
       {/* Action buttons */}
-      <div className="actions"
-        style={{
-          marginBottom: "1.5rem" }}>
+      <div className="actions [&>*]:!my-0">
         {canIssue && (
             <button
               className="btn btn--primary"
@@ -649,10 +601,9 @@ export function DunningNoticeDetailPage() {
         )}
         {canDiscard && (
             <button
-              className="btn"
+              className="btn btn--danger"
               onClick={handleDelete}
               disabled={actionLoading}
-              style={{ color: "#b71c1c" }}
             >
               {notice.accounting_scope_id ? "Entwurf verwerfen" : "Entwurf löschen"}
             </button>

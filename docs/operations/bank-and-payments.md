@@ -322,7 +322,7 @@ a payment list balance of 650 EUR and a cost gross total of 125 EUR including ex
 
 Choose the rental accounting scope and dates in **Offene Posten** and select
 „Offene Posten laden“. „Zeitraumsaldo“ sums the open amounts in that period,
-including rent due later. Use „Zum Mietkonto“ and „Fällig am“ to distinguish
+including rent due later; it reads „Offen 755,40 €“ or, for a credit, „Guthaben 144,60 €“. Use „Zum Mietkonto“ and „Fällig am“ to distinguish
 „davon fällig“ from „noch nicht fällig“. Readers can inspect the account.
 
 For a positive balance, writers with preparation access can choose

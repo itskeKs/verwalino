@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, fill_date, ledger, ledger_row, value_cell
+from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, euro, field, fill_date, ledger, ledger_row, value_cell
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 
@@ -45,7 +45,7 @@ async def changed_ledger(browser_world):
     await ledger(browser_world)
     await browser_world.row("Soll gesamt", "10.650,00 €")
     # Representative boundary months plus the full 24-row year.
-    for period, amount in (("2026/01", "700.00"), ("2026/03", "700.00"), ("2026/04", "750.00"), ("2026/12", "750.00")):
+    for period, amount in (("Januar 2026", "700.00"), ("März 2026", "700.00"), ("April 2026", "750.00"), ("Dezember 2026", "750.00")):
         await ledger_row(browser_world, period, "Kaltmiete", [amount, "0.00", amount])
         await ledger_row(browser_world, period, "Betriebskosten-Vorauszahlung", ["150.00", "0.00", "150.00"])
     table = browser_world.page.get_by_role("table").filter(has=browser_world.page.get_by_role("columnheader", name="Offen", exact=True))
@@ -123,8 +123,8 @@ async def deposit_payment(browser, direction, amount, day):
     await browser.select("Mietvertrag", browser.world.data["leases"][0]["id"])
     await button(page, "Anlegen").click()
     await browser.row("Status", "Entwurf")
-    page.once("dialog", lambda dialog: dialog.accept())
     await button(page, "Buchen").click()
+    await confirm_in_app(page, "Buchen")
     await browser.row("Status", "Gebucht")
     await browser.row("Richtung", "Eingang" if direction == "IN" else "Ausgang")
     await browser.row("Betrag", euro(amount))
@@ -199,8 +199,8 @@ async def combined_history(browser_world):
 async def combined_ledger(browser_world):
     await ledger(browser_world, start="2026-04-01", end="2026-04-30")
     await browser_world.row("Soll gesamt", "990,00 €")
-    await ledger_row(browser_world, "2026/04", "Kaltmiete", ["750.00", "0.00", "750.00"])
-    await ledger_row(browser_world, "2026/04", "Betriebskosten-Vorauszahlung inkl. Heizkosten",
+    await ledger_row(browser_world, "April 2026", "Kaltmiete", ["750.00", "0.00", "750.00"])
+    await ledger_row(browser_world, "April 2026", "Betriebskosten-Vorauszahlung inkl. Heizkosten",
         ["240.00", "0.00", "240.00"])
     table = browser_world.page.get_by_role("table").filter(
         has=browser_world.page.get_by_role("columnheader", name="Offen", exact=True))
