@@ -104,7 +104,7 @@ def browser_listed(browser_world, name, zip_code):
         # The list is paged by name and the shared database holds many properties: look the new one up.
         await field(page, "Objekte suchen").fill(name)
         await button(page.get_by_role("search"), "Suchen").click()
-        await expect(page.get_by_text(f"Sonnenweg 5, {zip_code}, Teststadt").locator("visible=true").first).to_be_visible()
+        await expect(page.get_by_text(f"Sonnenweg 5, {zip_code} Teststadt").locator("visible=true").first).to_be_visible()
 
     browser_world.run(look())
     # The API calls of the World run their own loop: never from inside the browser's.

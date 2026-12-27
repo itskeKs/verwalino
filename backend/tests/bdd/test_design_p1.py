@@ -6,7 +6,7 @@ from uuid import uuid4
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then
 
-from tests.bdd.steps.browser_common import browser_step, choose, confirm_in_app, value_cell
+from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, field, value_cell
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_rent import deposit_overview
 from tests.bdd.steps.browser_setup import create
@@ -50,6 +50,44 @@ async def check_rows(browser_world):
     tenant = page.get_by_role("combobox", name="Mieter *", exact=True)
     await choose(tenant, label=data["people"][0].name)
     await expect(tenant).to_contain_text(data["people"][0].name)
+
+
+@then("a refused unit save shows its reason in view above the buttons")
+@browser_step
+async def refused_unit_save(browser_world):
+    """A refusal without a field stands in the form above its buttons, so the press that caused it shows it without scrolling."""
+    page = browser_world.page
+    reason = "Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern."
+
+    async def refuse(route):
+        await route.fulfill(status=409, json={"detail": reason})
+
+    created = re.compile(r"/api/units$")
+    await page.route(created, refuse)
+    await browser_world.visit(f"/objekte/{browser_world.world.data['property']['id']}")
+    await button(page, "+ Neue Einheit").click()
+    await field(page, "Nummer *").fill("99")
+    await button(page, "Speichern").click()
+    await expect(page.get_by_role("alert").filter(has_text=reason)).to_be_in_viewport(ratio=1)
+    await page.unroute(created)
+
+
+@then("the boxes of the page choices share the left edge of the fields")
+@browser_step
+async def choices_hang(browser_world):
+    page = browser_world.page
+
+    async def same_edge(box, caption):
+        await expect(box).to_be_visible()
+        await expect(caption).to_be_visible()
+        edges = [(await box.bounding_box())["x"], (await caption.bounding_box())["x"]]
+        assert abs(edges[0] - edges[1]) <= 1, f"{page.url}: box at {edges[0]}, field at {edges[1]}"
+
+    await browser_world.visit("/objekte")
+    await button(page, "+ Neues Objekt").click()
+    await same_edge(page.get_by_role("checkbox", name="Datenbereich anlegen"), field(page, "Name *"))
+    await browser_world.visit(f"/objekte/{browser_world.world.data['property']['id']}")
+    await same_edge(page.get_by_role("checkbox", name="Archivierte anzeigen", exact=True), field(page, "Dokumenttitel"))
 
 
 async def unobscured(cell):
