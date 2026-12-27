@@ -9,6 +9,7 @@ from pytest_bdd import given, parsers, scenarios, then
 
 from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app
 from tests.bdd.steps.browser_design_audit import audit
+from tests.bdd.test_design_p3 import own_checks
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.meetings import register_meeting_with_resolution
 from tests.bdd.steps.reports import recipient_asset_report
@@ -155,6 +156,7 @@ async def editors(browser_world, names):
         await page.wait_for_load_state("networkidle")
         checks = names if dialog else names.removesuffix(" dialog footer")
         failures.extend(f"{state}: {error}" for error in await audit(page, checks))
+        failures.extend(f"{state}: {error}" for error in await own_checks(page))
 
     async def visit(path):
         await browser_world.visit(path)
@@ -278,6 +280,13 @@ async def previous_plan(browser_world, names):
     await button(page, "Vorjahres-Ist prüfen").click()
     await expect(page.get_by_role("region", name="Vorjahresvorschlag")).to_be_visible()
     failures = await audit(page, names.removesuffix(" dialog footer"))
+    # Each button of the card stands in an actions row: as wide as its text at desktop width, as wide as the row on a phone.
+    for name in ("Plan aus Vorjahres-Ist", "Vorjahres-Ist prüfen", "Plan aus Vorjahr anlegen"):
+        row, own = await button(page, name).evaluate(
+            "b => [b.closest('.actions')?.getBoundingClientRect().width ?? 0, b.getBoundingClientRect().width]")
+        fills = abs(row - own) <= 1
+        if not row or fills != (page.viewport_size["width"] < 640):
+            failures.append(f"„{name}“: {own} px in an actions row of {row} px")
     await button(page, "Plan aus Vorjahr anlegen").click()
     await expect(page.get_by_role("dialog")).to_be_visible()
     failures.extend(await audit(page, names))
@@ -295,7 +304,7 @@ async def calculated_correction(browser_world, names):
     await browser_world.visit(f"/weg-abrechnungen/{browser_world.world.data['draft']}")
     await expect(page.get_by_role("button", name=re.compile(r"^Einheit W1W+ ·")).first).to_be_visible()
     await page.wait_for_load_state("networkidle")
-    failures = await audit(page, names)
+    failures = [*await audit(page, names), *await own_checks(page)]
     assert not failures, "\n".join(failures)
 
 

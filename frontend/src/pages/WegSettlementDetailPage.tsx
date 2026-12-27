@@ -553,7 +553,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               <div className="actions">
                 <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
                   className="btn" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
-                  <BreakableText>{unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}</BreakableText>
+                  <span><BreakableText>{unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}</BreakableText></span>
                 </button>
               </div>
             </div>;
@@ -676,7 +676,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
           {paidOwners.length > 0 && <div className="form-grid select-caption-grid">
-            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}><BreakableText>{paidLabel(id)}</BreakableText>
+            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}><span><BreakableText>{paidLabel(id)}</BreakableText></span>
               <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
             </label>)}
           </div>}

@@ -104,14 +104,10 @@ it('states the direction of a reverse-oriented replacement in summary and retain
   expect(screen.getByText(/Paarvergleich · Version 1 · Vergleichsbeleg soll Ausgangsbeleg ersetzen/)).toBeInTheDocument();
 });
 
-it('names a differing field the page does not know in German and breaks a long document number', async () => {
-  const number = 'N'.repeat(60);
-  const odd = { ...candidate, document_number: number, evidence: { ...evidence, field_disagreements: ['new_field'] } };
+it('names a differing field the page does not know in German', async () => {
+  const odd = { ...candidate, evidence: { ...evidence, field_disagreements: ['new_field'] } };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url, { ...page, items: [odd] })));
   render(<DuplicateComparisonPanel {...props} />);
-  const open = await screen.findByRole('button', { name: `Belege gegenüberstellen · ${number}` });
-  expect(open.querySelector('.breakable-token')).toHaveTextContent(number);
-  expect(open).not.toHaveClass('btn--data');
-  fireEvent.click(open);
+  fireEvent.click(await screen.findByRole('button', { name: 'Belege gegenüberstellen · R-123' }));
   expect(await screen.findByText(/Abweichende Felder: weiteres Feld\./)).toBeInTheDocument();
 });

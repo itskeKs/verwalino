@@ -366,6 +366,44 @@ async def file_name_end(browser_world):
             assert lines == 1, (path, width, lines)
 
 
+# A choice is one row: the box, 8 px, the text, at least 44 px high; a text of several lines starts each line at the same place.
+# Returns every visible choice that breaks this.
+CHOICE_LABELS = r"""() => {
+  const off = [];
+  for (const label of document.querySelectorAll('label')) {
+    const box = label.querySelector(':scope > input[type=checkbox], :scope > input[type=radio]');
+    if (!box || !box.getClientRects().length) continue;
+    const lines = new Map(), walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      for (const rect of range.getClientRects()) {
+        const line = Math.round((rect.top + rect.bottom) / 16);
+        lines.set(line, Math.min(rect.left, lines.get(line) ?? Infinity));
+      }
+    }
+    if (!lines.size) continue;
+    const lefts = [...lines.values()], gap = Math.min(...lefts) - box.getBoundingClientRect().right;
+    const height = label.getBoundingClientRect().height;
+    if (height < 43.5 || Math.abs(gap - 8) > 0.5 || Math.max(...lefts) - Math.min(...lefts) > 1)
+      off.push(`choice "${label.textContent.trim().slice(0, 60)}": height ${height}, gap ${gap}, line starts ${lefts.map(Math.round)}`);
+  }
+  return off;
+}"""
+
+# `BreakableText` wraps an unbreakable token in a span. Directly inside a flex or grid box that span is an item of its own, so the
+# words before it stand beside or above the token instead of reading as one text. Returns every such place.
+SPLIT_TEXT = r"""() => Array.from(document.querySelectorAll('.breakable-token'))
+  .filter(token => /flex|grid/.test(getComputedStyle(token.parentElement).display) && token.parentElement.childNodes.length > 1
+    && Array.from(token.parentElement.childNodes).some(node => node !== token && node.textContent.trim()))
+  .map(token => `text split in ${token.parentElement.tagName.toLowerCase()}.${token.parentElement.className}: ${token.parentElement.textContent.trim().slice(0, 50)}`)"""
+
+
+async def own_checks(page):
+    """The checks of this package beside the shared audit."""
+    return [*await page.evaluate(CHOICE_LABELS), *await page.evaluate(SPLIT_TEXT)]
+
 # The free text of the inbox pages by its field, 95 characters without a place to break.
 LONG_TOKEN = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
 FREE_TEXT = ("scope_label", "property_name", "seller_name", "document_number", "reason", "quotation", "comparison_note", "documentary_basis",
@@ -415,6 +453,7 @@ async def long_inbox_texts(browser_world, names):
     async def check(where):
         await page.wait_for_load_state("networkidle")
         failures.extend(f"{where}: {item}" for item in await audit(page, names))
+        failures.extend(f"{where}: {item}" for item in await own_checks(page))
 
     api = re.compile(r"/api/(?!auth/)")
     duplicates = re.compile(rf"/api/invoice-reviews/{review['id']}/duplicate-candidates")
