@@ -511,6 +511,22 @@ async def test_handover_records_exact_readings_and_replays_without_duplicates(re
         assert (await api.get(row['pdf_url'])).content == original.content
 
 
+async def test_handover_lists_the_meters_by_their_number_in_german_order(rent_world, rent_db):
+    import json
+    w = rent_world
+    async with api_client(w) as api:
+        meters = [await unit_meter(api, w, number) for number in ('M1', 'M2', 'M3')]
+        # The numbers are given so that the order of the ids is the reverse of the order of the numbers.
+        for meter, number in zip(sorted(meters, key=lambda m: m['id']), ('Zulauf', 'Ärmel', 'Adler')):
+            await mutate(text('UPDATE meter SET meter_number=:number WHERE id=:id'), {'number': number, 'id': meter['id']})
+        response = await api.post(f"/api/leases/{w['lease']}/handover", json=handover_body())
+        assert response.status_code == 201, response.text
+        saved = (await rent_db.execute(text('SELECT body FROM letter_document WHERE id=:id'), {'id': response.json()['id']})).scalar_one()
+        assert [meter['number'] for meter in json.loads(saved)['meters']] == ['Adler', 'Ärmel', 'Zulauf']
+        content = pdf_text((await api.get(response.json()['pdf_url'])).content)
+        assert content.index('Adler') < content.index('Ärmel') < content.index('Zulauf')
+
+
 async def test_handover_reuses_an_omitted_prefilled_reading_without_a_duplicate(rent_world, rent_db):
     import json
     w = rent_world

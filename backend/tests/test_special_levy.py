@@ -203,6 +203,22 @@ async def split_among_thirds(levy_db, ids, unit_index, mea):
     return sorted(owners)
 
 
+async def test_coowners_of_a_unit_come_by_name(levy_db, levy_fixture):
+    ids = levy_fixture
+    owners = await split_among_thirds(levy_db, ids, 0, 300)
+    # The names are given so that the order of the owner ids is the reverse of the German order of the names.
+    for owner, name in zip(owners, ("Zimmer", "Özdemir", "Adler")):
+        await levy_db.execute(text("UPDATE person SET last_name=:name WHERE id=(SELECT person_id FROM owner_profile WHERE id=:owner)"),
+                              {"owner": uuid.UUID(owner), "name": name})
+    await levy_db.commit()
+    async with client(ids) as api:
+        levy = await create(api, ids)
+        listed = (await api.get("/api/special-levies", params=query(ids))).json()[0]
+    for shown in (levy, listed):
+        cells = [a["owner_profile_id"] for a in shown["allocations"] if a["unit_id"] == str(ids["units"][0])]
+        assert cells == owners[::-1]
+
+
 async def test_a_levy_among_thirds_is_not_refused_for_remainder_cents(levy_db, levy_fixture):
     # MEA 100 (one owner), 200 and 200 (three owners of a third each): 3,000.00 / 500 MEA = 6.00 per MEA, so 600.00 for the
     # first unit and 1,200.00 for each of the others, 400.00 per owner. The weights 200 * 33.3333 / 99.9999 rounded to

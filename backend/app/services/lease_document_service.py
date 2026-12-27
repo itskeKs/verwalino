@@ -146,10 +146,10 @@ class LeaseDocumentService:
         if len(submitted) != len(body.readings) or not set(submitted) <= {meter.id for meter in meters}:
             raise HTTPException(422, 'Bitte jeden Zähler der Einheit genau einmal ablesen.')
         values = {reading.meter_id: reading.value for reading in body.readings}
-        rows = []
+        recorded = {}
         service = MeterReadingService(self.db, self.auth)
         reading_repo = MeterReadingRepository(self.db, self.org)
-        for meter in sorted(meters, key=lambda m: m.id):
+        for meter in sorted(meters, key=lambda m: m.id):  # the meters are locked in id order
             await repo.get_by_id_for_update(meter.id)
             preceding = await reading_repo.preceding_reading(meter.id, body.date)
             if meter.id in values:
@@ -161,8 +161,9 @@ class LeaseDocumentService:
                 reading = reading_out(preceding)
             else:
                 raise HTTPException(422, 'Bitte jeden Zähler ohne vorhandene Ablesung zur Übergabe ablesen.')
-            rows.append({'meter_id': str(meter.id), 'reading_id': reading['id'], 'number': meter.meter_number,
-                         'type': meter.meter_type, 'value': reading['value']})
+            recorded[meter.id] = {'meter_id': str(meter.id), 'reading_id': reading['id'], 'number': meter.meter_number,
+                                  'type': meter.meter_type, 'value': reading['value']}
+        rows = [recorded[meter.id] for meter in meters]  # the protocol lists them by number, as `meters` comes
         variables = {'protokoll.art': body.type, 'datum': body.date.strftime('%d.%m.%Y'),
             'objekt.name': prop.name, 'objekt.adresse': f'{prop.street}\n{prop.zip_code} {prop.city}',
             'einheit.nummer': unit.number, 'protokoll.parteien': body.parties,

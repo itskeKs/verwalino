@@ -30,11 +30,14 @@ TEXTS = {column.name for table in Base.metadata.tables.values() for column in ta
 # Text columns that hold a code, a key or a digest: nobody looks a row up by reading down a list of them.
 CODES = set("""
     account_type code entity_type field_key field_path key mode model model_name payment_type period printed_page quote relation_type
-    request_key result role run_type section section_ref sequence_type severity source source_kind stable_key stage status subject_key
-    subject_kind tenant_apportionable value_fingerprint
+    request_key result role run_type section section_ref sequence_type severity source source_kind stage status subject_kind
+    tenant_apportionable value_fingerprint
 """.split())
+# Keys whose text holds what a user reads, such as the number of a unit („unit:10“): their text order is no order of that,
+# so like an id they may end an order but not start it.
+READ_KEYS = {"stable_key", "subject_key"}
 # Every other text column of the models counts as a name, and so do two fields that only the answers have.
-NAMES = TEXTS - CODES | {"property_name", "unit_number"}
+NAMES = TEXTS - CODES - READ_KEYS | {"property_name", "unit_number"}
 # What raw SQL orders by beside the columns of the models: tables without a model, functions and the catalog. No names.
 UNMODELLED = set("""
     assented_at attnum data document entity field_name kind ord ordinality relname revision_number sequence until_date
@@ -162,7 +165,7 @@ FROZEN_SORTS = {
     "diagnostics.py:collect_database": "table names in a support report",
 }
 
-# Orders that start with an id: stable, but in no order that a reader can follow.
+# Orders that start with an id or a key of `READ_KEYS`: stable, but in no order that a reader can follow.
 ID_ORDERS = {
     "looked up by key, used as a set or summed up": """
         repositories/accounting_scope_repo.py:AccountingScopeRepository.units
@@ -185,8 +188,11 @@ ID_ORDERS = {
     """,
     "order of the row locks, the writes and the spare cents": """
         repositories/declaration_review_repo.py:DeclarationReviewRepository.lock_candidates
+        repositories/declaration_review_repo.py:DeclarationReviewRepository.lock_all_candidates
         repositories/declaration_review_repo.py:DeclarationReviewRepository.lock_evidence_for
         repositories/property_knowledge_repo.py:PropertyKnowledgeRepository.apply_existing
+        repositories/property_repo.py:PropertyRepository.list_effective_rules_for_update
+        repositories/property_repo.py:PropertyRepository.list_assignments_for_update
         repositories/property_repo.py:PropertyRepository.list_document_relations_for_update
         repositories/unit_repo.py:UnitRepository.list_by_property_for_update
         services/special_levy_service.py:SpecialLevyService.create
@@ -216,6 +222,9 @@ ID_ORDERS = {
     """,
     "no page shows them": """
         repositories/property_knowledge_query_repo.py:PropertyKnowledgeQueryRepository.list_rule_relations
+    """,
+    "no route lists it": """
+        repositories/declaration_candidate_repo.py:DeclarationCandidateRepository.list_by_import
     """,
 }
 
@@ -573,7 +582,8 @@ class Module:
     def keys(self, node, seen=()):
         """(kind, text) of everything that the SQL sort key `node` orders by, through the variables, labels and functions of the file.
 
-        `name`: a text column in the database's default order; `german`: a text in German order; `id`; `value`: any other
+        `name`: a text column in the database's default order; `german`: a text in German order; `id`: also a key of
+        `READ_KEYS`; `value`: any other
         column; `parameter`: whatever the caller passes (`Passed`); `unread`: this file does not show it."""
         text, unread = ast.unparse(node), [("unread", ast.unparse(node))]
         if node in seen:
@@ -641,7 +651,7 @@ class Module:
         """`keys` of the column or label `name`."""
         keys = [key for call in self.calls("label") if call.args and getattr(call.args[0], "value", None) == name
                 for key in self.keys(call.func.value, seen)]
-        if name == "id" or name.endswith("_id"):
+        if name == "id" or name.endswith("_id") or name in READ_KEYS:
             return [*keys, ("id", text)]
         return [*keys, *([("name" if name in NAMES else "value", text)] if name in COLUMNS else [])] or [("unread", text)]
 
@@ -697,7 +707,8 @@ class Module:
         return given
 
     def ordered_by_id(self, passed=()):
-        """Places whose order can start with an id: the same rows on every read, but in no order that a reader can follow."""
+        """Places whose order can start with an id or a key of `READ_KEYS`: the same rows on every read, but in no order that a
+        reader can follow."""
         return {self.place(node) for node, first, _ in self.orders(passed) if any(kind == "id" for kind, _ in first)}
 
     def byte_ordered(self, passed=()):
@@ -1169,6 +1180,9 @@ def test_the_guard_accepts_the_function_of_the_same_name_of_another_repository()
     "leases.matching_targets(home, start, end, order=LeaseAgreement.id)",
     "text('SELECT a FROM t ORDER BY t.id LIMIT 5')",
     "text('SELECT a FROM t ORDER BY unit_id, day')",
+    "select(DeclarationCandidate).order_by(DeclarationCandidate.stable_key, DeclarationCandidate.id)",
+    "select(T).order_by(T.subject_key, T.id)",
+    "text('SELECT a FROM t ORDER BY stable_key, id')",
 ])
 def test_the_guard_sees_an_order_that_starts_with_an_id(line):
     module, passed = _source(["from sqlalchemy import func, select, text", "def _by_id():", "    return T.unit_id, T.id"], line)
@@ -1180,6 +1194,7 @@ def test_the_guard_sees_an_order_that_starts_with_an_id(line):
     "select(T).order_by(T.reverses_id.is_not(None), T.id)",
     "repo.list_all(LeaseAgreement.valid_from)",
     "text('SELECT a FROM t ORDER BY day, id')",
+    "select(T).order_by(T.created_at, T.stable_key)",
 ])
 def test_the_guard_accepts_an_order_that_starts_with_something_else(line):
     module, passed = _source(["from sqlalchemy import select, text"], line)

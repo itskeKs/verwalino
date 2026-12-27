@@ -279,6 +279,73 @@ def _allocation_rule_payload(kind: str) -> dict:
     }
 
 
+def _headed_candidate(
+    item: DeclarationImport, candidate_type: str, stable_key: str, subject_key: str, proposed: dict
+) -> DeclarationCandidate:
+    return DeclarationCandidate(
+        organization_id=item.organization_id, import_id=item.id, stable_key=stable_key, candidate_type=candidate_type,
+        subject_key=subject_key, field_key="area" if candidate_type == "UNIT_FIELD" else None, operation="CREATE",
+        proposed_value_json=proposed, confidence=Decimal("0.99"), risk_class="LOW", requires_individual_review=False,
+        review_status="PENDING",
+    )
+
+
+def _text(value: str) -> dict:
+    return {"kind": "TEXT", "value": value}
+
+
+async def _candidate_keys(client, review_import) -> list[str]:
+    response = await client.get(f"/api/declaration-imports/{review_import.item.id}/candidates")
+    assert response.status_code == 200, response.text
+    return [row["stable_key"] for row in response.json()]
+
+
+@pytest.mark.asyncio
+async def test_unit_proposals_come_in_the_natural_order_of_the_number_their_heading_shows(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Einheit 2“ comes before „Einheit 10“, for new units and for the fields of existing ones (#1538)."""
+    item = review_import.item
+    review_session.add_all([
+        *(_unit_create_candidate(item, f"unit-create:unit:{number}", f"unit:{number}", number, 100)
+          for number in ("10", "3", "1", "12", "2", "11")),
+        # An existing unit's field is headed by the unit of its subject, a conflicting number by its first reading.
+        _headed_candidate(item, "UNIT_FIELD", "fact:unit:4:area", "unit:4", _text("70")),
+        _headed_candidate(item, "UNIT_CREATE", "unit-create:unit:00", "unit:00",
+                          {"number": {"alternatives": [_text("5"), _text("6")]}}),
+    ])
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if "unit:" in key and ":location" not in key] == [
+        "unit-create:unit:1", "unit-create:unit:2", "unit-create:unit:3", "fact:unit:4:area", "unit-create:unit:00",
+        "unit-create:unit:10", "unit-create:unit:11", "unit-create:unit:12"]
+
+
+@pytest.mark.asyncio
+async def test_rules_and_assignments_come_by_their_headings_and_the_other_proposals_by_key(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """Titles in German order, designations with their numbers by value; what no name heads keeps the key order, last."""
+    item = review_import.item  # already holds the rule „Zutritt“, a property field and two unit fields
+    review_session.add_all([
+        _headed_candidate(item, "ASSIGNMENT", "assignment:a", "assignment:a", {"designation": _text("Stellplatz 10")}),
+        _headed_candidate(item, "ASSIGNMENT", "assignment:b", "assignment:b", {"designation": _text("Stellplatz 2")}),
+        _headed_candidate(item, "RULE", "rule:a", "rule:a",
+                          {"alternatives": [{"title": "Aufzug"}, {"title": "Aufzug neu"}]}),
+        _headed_candidate(item, "RULE", "rule:z", "rule:z", {"title": "Änderung"}),
+        _headed_candidate(item, "LEGAL_REFERENCE", "legal-reference:a", "legal_reference:a",
+                          {"reference_type": _text("GRUNDBUCH")}),
+    ])
+    await review_session.commit()
+
+    assert await _candidate_keys(client_a_clerk, review_import) == [
+        "fact:unit:2:location", "fact:unit:1:location",  # „Einheit blocker“, „Einheit safe“
+        "rule:z", "rule:a", "rule:maintenance", "assignment:b", "assignment:a",
+        "fact:property:new:street", "legal-reference:a"]
+
+
 @pytest.mark.asyncio
 async def test_rule_candidate_requires_individual_review(client_a_clerk, review_import) -> None:
     response = await client_a_clerk.post(

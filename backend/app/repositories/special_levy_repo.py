@@ -1,10 +1,12 @@
 """Tenant-scoped levy authority and frozen allocation reads under native RLS."""
 from sqlalchemy import and_, select, text
 
+from app.models.owner_profile import OwnerProfile
 from app.models.owners_meeting import OwnersMeeting
 from app.models.resolution import Resolution
 from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, counting_allocation
 from app.models.unit import Unit
+from app.repositories.person_repo import person_name_order
 from app.repositories.unit_repo import unit_number_order
 
 
@@ -28,17 +30,22 @@ class SpecialLevyRepository:
         await self.db.refresh(levy)
 
     async def allocations(self, levy_id):
-        """The counting shares of a levy by unit number in natural order, as the list shows them.
+        """The counting shares of a levy by unit number in natural order, co-owners of a unit by name, as the list shows them.
 
-        The unit number is what an export and an import keep; the ids are new after an import and only end the order.
+        The number and the name are what an export and an import keep; the ids are new after an import and only end the order.
         """
+        # A subquery, not a join: no share may drop out of a levy because of its owner's person.
+        person = select(OwnerProfile.person_id).where(
+            OwnerProfile.organization_id == SpecialLevyAllocation.organization_id,
+            OwnerProfile.id == SpecialLevyAllocation.owner_profile_id,
+        ).correlate(SpecialLevyAllocation).scalar_subquery()
         return list((await self.db.scalars(select(SpecialLevyAllocation).join(Unit, and_(
             Unit.organization_id == SpecialLevyAllocation.organization_id, Unit.id == SpecialLevyAllocation.unit_id,
         )).where(
             SpecialLevyAllocation.organization_id == self.org, SpecialLevyAllocation.special_levy_id == levy_id,
             counting_allocation(),
-        ).order_by(unit_number_order(), SpecialLevyAllocation.unit_id, SpecialLevyAllocation.owner_profile_id,
-                   SpecialLevyAllocation.id))).all())
+        ).order_by(unit_number_order(), SpecialLevyAllocation.unit_id, person_name_order(person),
+                   SpecialLevyAllocation.owner_profile_id, SpecialLevyAllocation.id))).all())
 
     async def resolution(self, resolution_id, property_id):
         return await self.db.scalar(select(Resolution).join(OwnersMeeting,

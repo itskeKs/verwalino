@@ -6,7 +6,7 @@ import uuid
 import json
 from collections.abc import Sequence
 
-from sqlalchemy import select, text
+from sqlalchemy import case, collate, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.declaration_candidate import (
@@ -16,6 +16,32 @@ from app.models.declaration_candidate import (
 )
 from app.models.declaration_import import DeclarationImport
 from app.repositories.declaration_import_repo import DeclarationImportRepository
+from app.repositories.pagination import GERMAN_COLLATION
+from app.repositories.unit_repo import natural_order
+
+
+def _reading(field):
+    """What a proposal reads for `field`; where the readings conflict, the first of them."""
+    value = DeclarationCandidate.proposed_value_json
+    return func.coalesce(value[(field, "value")].astext, value[(field, "alternatives", "0", "value")].astext)
+
+
+def _heading_order():
+    """ORDER BY key of the review list: the heading a proposal is shown under, digit runs by value, in German order.
+
+    Follows `candidateView` of the frontend for the kinds whose heading names something: a unit by its number (so „Einheit 2“
+    stands before „Einheit 10“), a rule by its title, an assignment by its designation. The others have no key here and follow
+    by stable key. The title of a document relation is one of them: the review role may not read the documents.
+    """
+    kind, value = DeclarationCandidate.candidate_type, DeclarationCandidate.proposed_value_json
+    title = func.coalesce(value["title"].astext, value[("alternatives", "0", "title")].astext)
+    heading = case(
+        (kind == "UNIT_CREATE", literal("Einheit ") + _reading("number")),
+        (kind == "UNIT_FIELD", literal("Einheit ") + func.regexp_replace(DeclarationCandidate.subject_key, "^[^:]*:", "")),
+        (kind == "RULE", literal("Regel ") + title),
+        (kind == "ASSIGNMENT", literal("Zuordnung ") + _reading("designation")),
+    )
+    return collate(natural_order(heading), GERMAN_COLLATION)
 
 
 class DeclarationReviewRepository:
@@ -103,7 +129,7 @@ class DeclarationReviewRepository:
             select(DeclarationCandidate)
             .where(DeclarationCandidate.organization_id == self._organization_id)
             .where(DeclarationCandidate.import_id == import_id)
-            .order_by(DeclarationCandidate.stable_key, DeclarationCandidate.id)
+            .order_by(_heading_order(), DeclarationCandidate.stable_key, DeclarationCandidate.id)
         )
         return result.scalars().all()
 

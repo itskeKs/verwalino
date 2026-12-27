@@ -104,7 +104,10 @@ order as the pages:
   order (2 before 10);
 - letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
   oldest first;
-- the sources of a rule or fact of the building knowledge and the links between its documents by document title.
+- the sources of a rule or fact of the building knowledge and the links between its documents by document title;
+- the proposals of a declaration import by their heading: units by number in natural order, rules by title,
+  assignments by designation; document relations and proposals without a name follow;
+- the co-owners of one unit in a special levy by name, the meters of a handover protocol by meter number.
 
 Last names with the same base letters count as equal, and the first name decides: „adler“ and „Adler“,
 „Schäfer“ and „Schafer“, „Straße“ and „Strasse“. „Schaefer“ is another spelling and comes before „Schäfer“.
@@ -124,7 +127,8 @@ of another file, however it is used. The guard fails, unless the place is listed
   `ORDER BY` of its own; a statement it cannot follow counts as one without an order;
 - `order_by()`, an SQL `ORDER BY` or a call of such a function that sorts a name by the database's default order. Every
   text column of the models is a name unless `CODES` in the guard lists it as a code or key;
-- one of these whose first key is or can be an id, foreign keys included, also in a statement that locks its rows;
+- one of these whose first key is or can be an id, foreign keys included, or a stable or subject key, whose text
+  holds such things as `unit:10`; also in a statement that locks its rows;
 - a `sorted()` or `.sort()` whose key, or whose elements where it has no key, reach a name or fold a text;
 - a route that calls a repository function listed as an exemption.
 
