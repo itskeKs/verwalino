@@ -116,6 +116,25 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
+def _add_cost(cur, org, property_id, user_id, code, gross, owner_key="MEA", *, paid=True):
+    """One confirmed cost of 2025 in the category `code`; `paid` adds the outgoing bank line of the year."""
+    ce = uuid.uuid4()
+    cur.execute("SELECT id FROM cost_category WHERE code=%s AND plan_version=1", (code,))
+    category = cur.fetchone()[0]
+    cur.execute(
+        "INSERT INTO cost_entry (id, organization_id, property_id, cost_category_id, cost_category_plan_version, "
+        "invoice_date, service_period_from, service_period_to, gross_amount, owner_distribution_key, "
+        "tenant_distribution_key, tenant_apportionable, status, source, confirmed_at, confirmed_by) "
+        "VALUES (%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,'confirmed','MANUAL',now(),%s)",
+        (str(ce), str(org), str(property_id), str(category), date(2025, 6, 1), date(2025, 1, 1), date(2025, 12, 31),
+         gross, owner_key, "MEA", "NICHT_UMLAGEFAEHIG", str(user_id)),
+    )
+    if paid:
+        # The statement charges a cost in the year it was paid (#903).
+        pay_cost_sync(cur, ce)
+    return ce
+
+
 def _seed_weg(seed_data, paid=True, iban=None):
     import psycopg2
 
@@ -136,10 +155,6 @@ def _seed_weg(seed_data, paid=True, iban=None):
     conn.autocommit = False
     try:
         cur = conn.cursor()
-
-        def cat(code):
-            cur.execute("SELECT id FROM cost_category WHERE code=%s AND plan_version=1", (code,))
-            return cur.fetchone()[0]
 
         cur.execute(
             "INSERT INTO property (id, organization_id, name, management_type) VALUES (%s,%s,%s,%s)",
@@ -188,23 +203,8 @@ def _seed_weg(seed_data, paid=True, iban=None):
         #   Gartenpflege 4000 UMLAGEFAEHIG ; Verwalter 3000 NICHT_UMLAGEFAEHIG ;
         #   Ruecklagen-Zufuehrung 6000 (ERHALTUNGSRUECKLAGE, reserve_relevant).
         def add_cost(code, gross, owner_key="MEA"):
-            ce = uuid.uuid4()
-            cur.execute(
-                "INSERT INTO cost_entry (id, organization_id, property_id, cost_category_id, cost_category_plan_version, "
-                "invoice_date, service_period_from, service_period_to, gross_amount, owner_distribution_key, "
-                "tenant_distribution_key, tenant_apportionable, status, source, confirmed_at, confirmed_by) "
-                "VALUES (%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,'confirmed','MANUAL',now(),%s)",
-                (
-                    str(ce), org, str(ids["property"]), str(cat(code)),
-                    date(2025, 6, 1), date(2025, 1, 1), date(2025, 12, 31),
-                    gross, owner_key, "MEA", "NICHT_UMLAGEFAEHIG",
-                    str(seed_data["user_a_admin_id"]),
-                ),
-            )
-            if paid and code != "ERHALTUNGSRUECKLAGE":
-                # The statement charges a cost in the year it was paid (#903): an outgoing bank line of the year.
-                pay_cost_sync(cur, ce)
-            return ce
+            return _add_cost(cur, org, ids["property"], seed_data["user_a_admin_id"], code, gross, owner_key,
+                             paid=paid and code != "ERHALTUNGSRUECKLAGE")
 
         ids["ce_garten"] = add_cost("GARTENPFLEGE", Decimal("4000.00"))
         ids["ce_verwalter"] = add_cost("WEG_VERWALTERKOSTEN", Decimal("3000.00"))
@@ -4020,3 +4020,55 @@ async def test_refund_reversal_returns_to_the_same_group_and_idle_unit_stays_abs
     blocks = _statement_blocks(following)
     assert [b['unit_number'] for b in blocks] == ['1', '2', '3']
     assert (blocks[1]['paid'], blocks[1]['since']) == ('50.00', '2020-01-01')
+
+
+def _add_insurance(seed, *, paid):
+    # „Gebaeudeversicherung“ is the label the seeded category is stored with.
+    import psycopg2
+
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cur:
+        _add_cost(cur, seed["org_a_id"], seed["property"], seed["user_a_admin_id"], "GEBAEUDEVERSICHERUNG",
+                  Decimal("1000.00"), paid=paid)
+
+
+async def _draft_statement(client, seed):
+    plan_id = await _create_and_finalize_plan(client, seed)
+    response = await client.post("/api/weg-settlements", json={
+        "property_id": seed["property"], "economic_plan_id": plan_id,
+        "period_start": "2025-01-01", "period_end": "2025-12-31",
+    })
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_a_statement_spells_a_seeded_category_and_a_finalized_one_keeps_its_wording(client_a_admin, m4_seed, monkeypatch):
+    _add_insurance(m4_seed, paid=True)
+    run_id = await _draft_statement(client_a_admin, m4_seed)
+    await attest_fixture(client_a_admin, "settlement", run_id, weg_values(m4_seed))
+    computed = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert computed.status_code == 200, computed.text
+    labels = {line["label"] for line in computed.json()["lines"]}
+    assert "Gebäudeversicherung" in labels and "Gebaeudeversicherung" not in labels
+
+    # A statement finalized before the spelling was mapped froze the stored label; it and its hash stay as they are.
+    with monkeypatch.context() as earlier:
+        earlier.setattr("app.models.cost_category._SEEDED_LABEL_SPELLINGS", {})
+        frozen = (await finalize_weg_fixture(client_a_admin, run_id, m4_seed)).json()
+    assert "Gebaeudeversicherung" in {line["label"] for line in frozen["lines"]}
+    again = (await client_a_admin.get(f"/api/weg-settlements/{run_id}")).json()
+    assert (again["snapshot_sha256"], again["lines"]) == (frozen["snapshot_sha256"], frozen["lines"])
+    refused = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert refused.status_code == 409, refused.text
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_the_refusal_of_an_unpaid_cost_spells_its_category(client_a_admin, m4_seed):
+    _add_insurance(m4_seed, paid=False)
+    run_id = await _draft_statement(client_a_admin, m4_seed)
+    await attest_fixture(client_a_admin, "settlement", run_id, weg_values(m4_seed))
+    response = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert response.status_code == 422, response.text
+    assert "„Gebäudeversicherung“" in response.json()["detail"]["message"]

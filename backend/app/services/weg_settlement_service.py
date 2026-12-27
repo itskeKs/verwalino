@@ -1097,7 +1097,7 @@ class WegSettlementService:
             charge = frozen.of(entry.id)
             base = dict(
                 cost_entry_id=entry.id, category_id=entry.cost_category_id, category_code=category.code,
-                label=category.label, gross_amount=entry.gross_amount,
+                label=category.display_label, gross_amount=entry.gross_amount,
                 service_period_from=entry.service_period_from, service_period_to=entry.service_period_to,
                 # The owner sphere reads owner_distribution_key (m4 section 4.2).
                 owner_distribution_key=entry.owner_distribution_key or category.owner_distribution_key_default,
@@ -1119,7 +1119,7 @@ class WegSettlementService:
                 if declaration is None:
                     if entry.invoice_date <= end:
                         unknown.append({
-                            'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.label,
+                            'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.display_label,
                             'document_number': entry.document_number, 'invoice_date': entry.invoice_date.isoformat(),
                             'gross_amount': str(entry.gross_amount), 'remainder': str(abs(remainder))})
                 elif declaration.paid_on is not None and start <= declaration.paid_on <= end:
