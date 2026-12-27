@@ -1,4 +1,5 @@
 import postcss from "postcss";
+import ts from "typescript";
 import { expect, it } from "vitest";
 
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"],
@@ -98,4 +99,64 @@ it("keeps every table-styling rule in the table kit", () => {
 
 it.each(['<dialog>', '<div role="dialog">', '<div role={"alertdialog"}>', "{ role: 'dialog' }"])("counts %s", source => {
   expect(counts("page.tsx", source)).toEqual({ dialogs: 1 });
+});
+
+// Text sizes the 14 px check of `designFoundation.test.ts` cannot weigh: the keywords below the floor (`smaller` and `larger`
+// depend on their surroundings) and a size put together at run time, in a style value or in a `text-[…]` utility.
+const sizeKeyword = /(?<![\w-])(?:xx-small|x-small|small|smaller|larger)(?![\w-])/;
+const sizeName = /^(fontSize|font-size|font)$/;
+
+function unweighedSizes(file: string, source: string) {
+  const found: string[] = [];
+  if (file.endsWith(".css")) {
+    postcss.parse(source).walkDecls(/^font(-size)?$/, declaration => {
+      if (sizeKeyword.test(declaration.value)) found.push(`${file} ${declaration.prop}: ${declaration.value}`);
+    });
+    return found;
+  }
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const report = (node: ts.Node) => found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+  (function value(node: ts.Node) {
+    const weigh = (given: ts.Expression) => {
+      if (ts.isStringLiteralLike(given)) { if (sizeKeyword.test(given.text)) report(given); }
+      else if (ts.isTemplateExpression(given)) report(given);
+      else if (ts.isParenthesizedExpression(given) || ts.isAsExpression(given)) weigh(given.expression);
+      else if (ts.isConditionalExpression(given)) { weigh(given.whenTrue); weigh(given.whenFalse); }
+    };
+    if (ts.isPropertyAssignment(node) && sizeName.test(node.name.getText().replace(/["']/g, ""))) weigh(node.initializer);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isPropertyAccessExpression(node.left) && sizeName.test(node.left.name.text)) weigh(node.right);
+    ts.forEachChild(node, value);
+  })(tree);
+  for (const match of source.matchAll(/\btext-\[(?:length:)?(\$\{|[^\]]+\])/g)) {
+    if (match[1] === "${" || sizeKeyword.test(match[1])) found.push(`${file} ${match[0]}`);
+  }
+  return found;
+}
+
+it("writes no text size as a keyword or a computed value", () => {
+  const styles = import.meta.glob<string>("../**/*.css", { eager: true, import: "default", query: "?raw" });
+  expect(Object.keys(styles).length).toBeGreaterThan(3);
+  expect(Object.entries({ ...styles, ...sources }).flatMap(([path, source]) => unweighedSizes(path.slice(3), source))).toEqual([]);
+});
+
+it.each([
+  ["a.css", ".a { font-size: small }"],
+  ["a.css", ".a { font: larger/1.5 serif }"],
+  ["a.tsx", "const s = { fontSize: \"x-small\" };"],
+  ["a.tsx", "const s = { \"font-size\": wide ? \"1rem\" : \"smaller\" };"],
+  ["a.tsx", "const s = { fontSize: `${size}px` };"],
+  ["a.ts", "element.style.font = `${size}px serif`;"],
+  ["a.tsx", "const a = <p className=\"text-[small]\">x</p>;"],
+  ["a.tsx", "const a = <p className={`text-[${size}px]`}>x</p>;"],
+])("finds a size it cannot weigh: %s %s", (file, source) => {
+  expect(unweighedSizes(file, source)).toHaveLength(1);
+});
+
+it.each([
+  ["a.css", ".a { font: small-caps 1rem/1.5 serif; font-variant: small-caps }"],
+  ["a.tsx", "const s = { fontSize: \"0.9375rem\", size: \"small\" };"],
+  ["a.tsx", "const a = <Button size=\"small\" className=\"text-sm\">x</Button>;"],
+])("accepts it: %s %s", (file, source) => {
+  expect(unweighedSizes(file, source)).toEqual([]);
 });
