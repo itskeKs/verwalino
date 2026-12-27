@@ -1026,6 +1026,28 @@ async def test_named_master_data_write_visible_before_response(bank_seed, app_rw
     assert observed == [marker], f'{kind}: saved value not committed at http.response.start'
 
 
+async def test_several_matching_targets_are_listed_by_name(bank_seed, bank_db):
+    api, ids = bank_seed
+    # Three people share the IBAN of the receipt. The smaller an id, the later the name, so the ids give the wrong order.
+    for id_, (first, last) in zip(sorted([ids["lease"], *(uuid.uuid4() for _ in range(2))]),
+                                  [("Emil", "Zimmermann"), ("Zoe", "ärmel"), ("Ada", "Ärmel")], strict=True):
+        if id_ == ids["lease"]:
+            await bank_db.execute(text("UPDATE person SET first_name=:first,last_name=:last WHERE id=:person"),
+                                  {**ids, "first": first, "last": last})
+            continue
+        other = {**ids, "lease": id_, "person": uuid.uuid4(), "tenant": uuid.uuid4(), "first": first, "last": last}
+        other["unit"] = await add_unit(bank_db, ids, last, owned=False)
+        await bank_db.execute(text("INSERT INTO person(id,organization_id,first_name,last_name,iban) "
+                                   "VALUES (:person,:org,:first,:last,'DE89370400440532013000')"), other)
+        await bank_db.execute(text("INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (:tenant,:org,:person)"), other)
+        await bank_db.execute(text("INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,base_rent,"
+                                   "advance_payment) VALUES (:lease,:org,:unit,:tenant,'2025-01-01',700,150)"), other)
+    await transaction(bank_db, ids)
+    found, = (await listing(api, ids)).json()["items"]
+    assert [row["target_name"] for row in found["suggestions"]] == ["Ada Ärmel", "Zoe ärmel", "Emil Zimmermann"]
+    assert {row["confidence"] for row in found["suggestions"]} == {"MEDIUM"}
+
+
 async def test_bank_list_reads_matching_targets_once_per_account_and_year(bank_seed, bank_db, monkeypatch):
     from collections import Counter
     from app.repositories.lease_agreement_repo import LeaseAgreementRepository
@@ -1037,9 +1059,9 @@ async def test_bank_list_reads_matching_targets_once_per_account_and_year(bank_s
     calls = Counter()
     original = LeaseAgreementRepository.matching_targets
 
-    async def observe(repo, property_id, start, end):
+    async def observe(repo, property_id, start, end, order):
         calls[property_id, start] += 1
-        return await original(repo, property_id, start, end)
+        return await original(repo, property_id, start, end, order)
 
     monkeypatch.setattr(LeaseAgreementRepository, "matching_targets", observe)
     response = await api.get(BASE)

@@ -538,6 +538,20 @@ async def test_the_recipients_of_an_issued_unit_notice_are_its_frozen_owners(own
             (ids["bernd_person"], "Bernd Brandt"), (ids["carla_person"], "Carla Brandt")])
 
 
+async def test_the_mail_lists_the_owners_of_a_unit_notice_by_name(ownership_world):
+    w = ownership_world
+    async with ownership_client(w) as api:
+        ids = await cut_world(api, w)
+        # The owner with the smaller id gets the later name: neither the ids nor the code points give the German order.
+        for owner, last in zip(sorted(("bernd", "carla"), key=ids.get), ("Zimmermann", "Ärmel"), strict=True):
+            renamed = await api.put(f"/api/persons/{ids[owner + '_person']}", json={"last_name": last})
+            assert renamed.status_code == 200, renamed.text
+        issued = await issue_notice(api, ids, "2")
+        info = await api.get(f"/api/mail/dunning/{issued['id']}")
+        assert info.status_code == 200, info.text
+        assert [row["name"].split(" ")[1] for row in info.json()["recipients"]] == ["Ärmel", "Zimmermann"]
+
+
 @pytest.mark.no_db
 async def test_the_import_follows_the_owner_ids_inside_the_frozen_address_copies():
     """The archive of an organization names the owners of an issued notice twice: as `owner_profile_ids` and in each copy."""

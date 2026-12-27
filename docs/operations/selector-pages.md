@@ -96,8 +96,10 @@ Lists and pickers without paging come in a stated order from the server, names i
 order as the pages:
 
 - persons, tenants, owners and service providers by last name, then first name;
-- leases, deposits, open items and reminder candidates by the tenant's name, SEPA previews and the
-  owner inputs of a WEG statement by name;
+- leases, deposits, open items and reminder candidates by the tenant's name; the SEPA tenant picker and
+  preview, the e-mail recipients of a document, the owners and pages of an invitation and the owner inputs
+  of a WEG statement by name;
+- the suggestions for one bank receipt by confidence, then by name;
 - properties, management mandates, bank accounts, meters and users by name, unit numbers in natural
   order (2 before 10);
 - letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
@@ -108,6 +110,9 @@ Last names with the same base letters count as equal, and the first name decides
 Case, umlauts and ß decide only between people whose first names are equal too; the id ends every order.
 All these lists use one key, `person_name_order()` in `backend/app/repositories/person_repo.py`. A company
 stands under the last name of its contact.
+
+The SEPA file keeps the order of the tenant ids, and an issued unit reminder keeps the order of owners it
+was issued with.
 
 `backend/tests/test_list_order_guard.py` reads the backend source. It fails for a statement that is read as
 more than one row and has no `ORDER BY` of its own, unless the function is listed there with the reason; for a

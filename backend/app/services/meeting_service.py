@@ -507,7 +507,7 @@ class MeetingService:
     # Name resolution for PDF
     # ------------------------------------------------------------------
     async def _invitation_owners(self, meeting: OwnersMeeting) -> list[tuple[object, str]]:
-        """One (person, display name) per owner profile at meeting date, using existing [from, to) history.
+        """One (person, display name) per owner profile at meeting date, by name, using existing [from, to) history.
 
         Check the complete source graph before enumeration. Resolve contacts
         individually so RLS-hidden profiles cannot produce a partial mailing.
@@ -529,8 +529,9 @@ class MeetingService:
             person = await self._persons.get_by_id(profile.person_id) if profile else None
             if person is None:
                 raise HTTPException(status_code=404, detail="Meeting contact export access unavailable")
-            owners.append((person, person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))))
-        return owners
+            owners.append(person)
+        return [(person, person.company_name or " ".join(filter(None, [person.first_name, person.last_name])))
+                for person in await self._persons.in_name_order(owners)]
 
     @staticmethod
     def _has_invitation_address(person, name: str) -> bool:
@@ -557,8 +558,7 @@ class MeetingService:
         if not incomplete:
             return None
         return {"code": "owner_address_missing", "owners": [
-            {"person_id": person_id, "name": name}
-            for person_id, name in sorted(incomplete.items(), key=lambda item: (item[1].casefold(), item[0]))]}
+            {"person_id": person_id, "name": name} for person_id, name in incomplete.items()]}
 
     async def resolve_property_display(self, property_id: uuid.UUID) -> tuple[str, str]:
         """Return (name, address) for a property."""

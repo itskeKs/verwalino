@@ -121,8 +121,9 @@ class DocumentMailService:
                 for history in await OwnershipHistoryRepository(self.db, self.org).owners_at_date(unit.id, source.meeting_date):
                     owner_ids.add(history.owner_profile_id)
             people = [await self._person("owner_profile", owner) for owner in sorted(owner_ids)]
-            people = await PersonRepository(self.db, self.org).in_name_order(people)
-        return MailDocument(source, list({p.id: p for p in people}.values()), blocker)
+        # The ids above are the order of the row locks; the picker lists the recipients by name.
+        people = await PersonRepository(self.db, self.org).in_name_order(list({p.id: p for p in people}.values()))
+        return MailDocument(source, people, blocker)
 
     @staticmethod
     def recipient(person):

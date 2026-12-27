@@ -282,7 +282,5 @@ def suggest_matches(
                            requires_review=True, reasons=match.reasons + ("Mehrere passende Ziele – bitte auswählen.",))
                    for match in matches]
     rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
-    return tuple(sorted(matches, key=lambda match: (
-        rank[match.confidence], str(match.lines[0].lease_agreement_id or match.lines[0].owner_profile_id),
-        match.lines[0].period_year, match.lines[0].period_month,
-    )))
+    # Python sorts by code point, so the caller passes the targets by name; that order stays within one confidence.
+    return tuple(sorted(matches, key=lambda match: rank[match.confidence]))

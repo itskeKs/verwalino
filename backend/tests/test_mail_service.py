@@ -421,6 +421,14 @@ async def test_mail_invitation_history_lists_every_incomplete_owner_by_name(clie
     assert body["blocker"] == {"code": "owner_address_missing", "owners": [
         {"person_id": data["people"][0]["id"], "name": "Anna Eigentümer"},
         {"person_id": data["people"][1]["id"], "name": "Berta Miteigentümer"}]}
+    # By last name in German order, like the recipients beside it; the name on the page starts with the first name.
+    for person, last in zip(data["people"], ("Zimmermann", "Ärmel")):
+        answer = await client_a_admin.put(f"/api/persons/{person['id']}", json={"last_name": last})
+        assert answer.status_code == 200, answer.text
+    body = (await client_a_admin.get(f"/api/mail/invitation/{data['meeting']['id']}")).json()
+    names = ["Berta Ärmel", "Anna Zimmermann"]
+    assert [owner["name"] for owner in body["blocker"]["owners"]] == names
+    assert [person["name"] for person in body["recipients"]] == names
 
 
 @pytest.mark.asyncio

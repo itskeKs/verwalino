@@ -139,12 +139,19 @@ def test_invalid_money_is_rejected_not_rounded(amount):
         suggest_matches(row(amount=amount), [tenant()])
 
 
-def test_shared_identity_is_deterministic_but_never_high_confidence():
-    targets = [tenant(lease_id=uuid.UUID(int=9)), tenant()]
+def test_shared_identity_keeps_the_order_of_the_targets_but_is_never_high_confidence():
+    # The service passes the targets in German name order; the smaller id does not move Zoe up.
+    targets = [tenant(lease_id=uuid.UUID(int=9), name="Ada Müller"), tenant(name="Zoe Müller")]
     first = suggest_matches(row(), targets)
-    assert first == suggest_matches(row(), list(reversed(targets)))
-    assert len(first) == 2
+    assert [match.target_name for match in first] == ["Ada Müller", "Zoe Müller"]
+    assert [match.target_name for match in suggest_matches(row(), targets[::-1])] == ["Zoe Müller", "Ada Müller"]
     assert all(match.requires_review and match.confidence == "MEDIUM" for match in first)
+
+
+def test_a_surer_suggestion_comes_first_whatever_the_order_of_the_targets():
+    partial = tenant(lease_id=uuid.UUID(int=9), base="800.00", name="Ada Müller")
+    matches = suggest_matches(row(), [partial, tenant(name="Zoe Müller")])
+    assert [(match.target_name, match.confidence) for match in matches] == [("Zoe Müller", "MEDIUM"), ("Ada Müller", "LOW")]
 
 
 def test_cent_values_remain_exact_without_rounding():
