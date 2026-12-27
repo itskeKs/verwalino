@@ -34,12 +34,25 @@ AUDIT = r"""names => {
   const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
   const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS), masterPage = onPages(MASTER_PAGE_PATHS);
   const failures = [], debt = [];
-  const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
-    && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
-  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
-  const elements = all("body, body *");
   const rect = e => e.getBoundingClientRect();
   const style = e => getComputedStyle(e);
+  // A `display: contents` element (`.breakable-token`, a wrapper that hands its children to a grid) has no box of its own: what it
+  // holds is drawn in the box around it. It is never measured, holds no button group and clips and scrolls nothing; its text is read
+  // and measured where it is drawn, and its children stand in its place among the children of that box (`laidOut`).
+  const boxless = e => style(e).display === 'contents';
+  const boxOf = e => { while (boxless(e)) e = e.parentElement; return e; };
+  const around = e => boxOf(e.parentElement);
+  const laidOut = parent => [...parent.children].flatMap(e => boxless(e) ? laidOut(e) : [e]);
+  // What an element holds is on screen (`drawn`); it also has a box of its own to measure (`visible`).
+  const drawn = e => {
+    const box = boxOf(e);
+    return box.checkVisibility({opacityProperty:true, visibilityProperty:true}) && box.getClientRects().length
+      && !e.closest('.sr-only, [hidden], script, style, option');
+  };
+  const visible = e => !boxless(e) && drawn(e);
+  const scrolls = (e, axis) => !boxless(e) && ['auto','scroll'].includes(style(e)[axis]);
+  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
+  const elements = [...document.querySelectorAll("body, body *")].filter(drawn);
   const text = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(" ").trim();
   const palette = /^(?:[\w-]+:)*(?:bg|text|border|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+/;
   let name;
@@ -60,14 +73,17 @@ AUDIT = r"""names => {
   const buttons = controls.filter(e => e.matches(button));
   const groups = new Map();
   for (const e of buttons) {
-    if (!groups.has(e.parentElement)) groups.set(e.parentElement, []);
-    groups.get(e.parentElement).push(e);
+    if (!groups.has(around(e))) groups.set(around(e), []);
+    groups.get(around(e)).push(e);
   }
-  function content(e) {
+  function contents(e) {
     const range = document.createRange();
     range.selectNodeContents(e);
-    return range.getBoundingClientRect();
+    return range;
   }
+  const content = e => contents(e).getBoundingClientRect();
+  // What to ask for an element's rectangles: itself, or what it holds when it has no box.
+  const measured = e => boxless(e) ? contents(e) : e;
   // The boxes of a text node's glyphs, without the spaces around them.
   function glyphs(node) {
     const from = node.textContent.search(/\S/);
@@ -81,7 +97,7 @@ AUDIT = r"""names => {
   function textLines(element) {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const boxes = [], lines = [];
-    for (let node; (node = walker.nextNode());) if (visible(node.parentElement)) boxes.push(...glyphs(node));
+    for (let node; (node = walker.nextNode());) if (drawn(node.parentElement)) boxes.push(...glyphs(node));
     for (const box of boxes.sort((a, b) => a.top - b.top || a.left - b.left)) {
       const line = lines.at(-1);
       if (line && box.top < line.bottom - 2) {
@@ -103,9 +119,10 @@ AUDIT = r"""names => {
         if (style(e).appearance !== 'none') fail(e,'native choice',style(e).appearance);
       for (const e of all('.ui-file-field, label:has(> .ui-file), .ui-file:not(.ui-file-field > *, label > *)')) {
         const prev = e.previousElementSibling;
-        if (!prev || !visible(prev)) continue;
-        const gap = rect(e).top - rect(prev).bottom;
-        if (rect(prev).left < rect(e).right && rect(prev).right > rect(e).left && gap < 8)
+        if (!prev || !drawn(prev)) continue;
+        const above = measured(prev).getBoundingClientRect();
+        const gap = rect(e).top - above.bottom;
+        if (above.left < rect(e).right && above.right > rect(e).left && gap < 8)
           fail(e,'upload gap',gap);
       }
       // Chromium returns the host's computed style for this internal pseudo-element.
@@ -179,21 +196,22 @@ AUDIT = r"""names => {
         const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
-        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
+        if (mobile && around(e).matches('.actions,.form-actions,.property-actions,.header-row')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css): a table is stacked
         // below 900 px, a `wide` one below 1024 px and a `wide="xl"` one below 1280 px.
         const cell = e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))');
         if (cell && style(cell).display === 'block') continue;
         // A button with a record's own text (`.btn--data`) that wraps stands as wide as the row it is limited by: the lines of its
         // label end short of the box by less than one character.
-        const holder = e.parentElement, box = style(holder);
+        const holder = around(e), box = style(holder);
         if (e.matches('.btn--data') && r.width >= holder.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) - 1) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
       // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
-      if (mobile) for (const e of all('.header-row > :is(.actions, .btn, button:not([class]))')) {
-        const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
-        if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
+      if (mobile) for (const row of all('.header-row')) {
+        const inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
+        for (const e of laidOut(row).filter(e => visible(e) && e.matches('.actions, .btn, button:not([class])')))
+          if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
       }
     },
     cardbuttons() {
@@ -341,8 +359,7 @@ AUDIT = r"""names => {
         fail(e,'listStyleType',style(e).listStyleType);
     },
     overflow() {
-      for (const block of all('.card.grid > *')) {
-        const card = block.parentElement;
+      for (const card of all('.card.grid')) for (const block of laidOut(card).filter(visible)) {
         if (rect(block).right > rect(card).right + .5 || rect(block).left < rect(card).left - .5)
           fail(block, 'card bounds', [rect(block).width, rect(card).width]);
       }
@@ -362,9 +379,9 @@ AUDIT = r"""names => {
       // The popover of an open calendar is bounded on purpose (`max-height`) and scrolls itself: the walk up from its day grid
       // ends there, so the grid still has to fit its popover.
       for (const e of all('table')) {
-        if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',[rect(e).width, e.parentElement.clientWidth]);
+        if (rect(e).width > around(e).clientWidth + .5) fail(e,'width',[rect(e).width, around(e).clientWidth]);
         for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
-          if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
+          if (scrolls(p, 'overflowX')) fail(p,'overflowX',style(p).overflowX);
       }
     },
     reach() {
@@ -393,7 +410,7 @@ AUDIT = r"""names => {
       // own at a step of the scale from the title. Inline, it runs into the title's last word.
       const scale = [6, 8, 16, 24];
       for (const heading of all('h1,h2,h3,h4,h5,h6')) {
-        const parts = [...heading.children].filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
+        const parts = laidOut(heading).filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
           parseFloat(style(part).fontSize) < parseFloat(style(heading).fontSize));
         for (const part of parts) {
           if (/^inline/.test(style(part).display)) { fail(part, 'inline sub-line', part.innerText.slice(0, 30)); continue; }
@@ -443,7 +460,7 @@ AUDIT = r"""names => {
       // The rows of a list have a rule between neighbours, none after the last row: it would float above the edge of the card.
       // A row with a rule above and below counts too; only a row that is boxed on every side (a tile) is not a ruled row.
       for (const list of all('ul, ol')) {
-        const last = [...list.children].filter(visible).at(-1);
+        const last = laidOut(list).filter(visible).at(-1);
         if (!last) continue;
         const s = style(last);
         if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderLeftWidth))
@@ -454,7 +471,8 @@ AUDIT = r"""names => {
       // The cards of one page that hold a section (they start with a heading, or with a header row that holds it) have one inset,
       // whatever they hold. A tile of figures (the counts of a batch) has no heading and is smaller on purpose.
       const insets = new Map();
-      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3), :scope > .header-row > :is(h2, h3)')))
+      const titled = card => laidOut(card).some(e => e.matches('h2, h3') || (e.matches('.header-row') && laidOut(e).some(t => t.matches('h2, h3'))));
+      for (const card of all('.card').filter(titled))
         insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
       if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
     },
@@ -467,7 +485,7 @@ AUDIT = r"""names => {
         const links = [...paragraph.querySelectorAll('a[href]:not(.btn)')];
         const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
         for (let node; (node = walker.nextNode());) {
-          if (!/[\p{L}\p{N}]/u.test(node.textContent) || !visible(node.parentElement) || links.some(link => link.contains(node))) continue;
+          if (!/[\p{L}\p{N}]/u.test(node.textContent) || !drawn(node.parentElement) || links.some(link => link.contains(node))) continue;
           if (links[0].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING
               || links.at(-1).compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) return true;
         }
@@ -535,15 +553,20 @@ AUDIT = r"""names => {
           if (rect(label).right <= box.left && rect(label).bottom > box.top) continue;
           bottom = rect(label).bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth);
         } else {
-          // A grid's anonymous text item has a line box, unlike the glyphs in a Range.
+          // A grid's anonymous text item has a line box, unlike the glyphs in a Range. The item goes on through the text of a boxless
+          // element (`BreakableText`), so that whole run is wrapped.
           if (s.display === 'flex' && s.flexDirection === 'row' && rect(wrapper).left > rect(label).left) continue;
-          const caption = [...label.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
-          if (caption) {
-            const span = document.createElement('span');
-            caption.replaceWith(span);
-            span.append(caption);
+          const nodes = [...label.childNodes];
+          const running = n => n.nodeType === 3 || (n.nodeType === 1 && boxless(n) && !n.contains(wrapper));
+          const from = nodes.findIndex(n => running(n) && n.textContent.trim());
+          if (from >= 0) {
+            let to = from + 1;
+            while (to < nodes.length && running(nodes[to])) to++;
+            const run = nodes.slice(from, to), span = document.createElement('span');
+            run[0].before(span);
+            span.append(...run);
             bottom = rect(span).bottom;
-            span.replaceWith(caption);
+            span.replaceWith(...run);
           } else {
             const child = [...label.children].find(n => !n.contains(wrapper) && n.innerText && visible(n));
             if (!child) continue;
@@ -588,7 +611,7 @@ AUDIT = r"""names => {
             // than the line the button can offer: the pieces on the lines add up to its width.
             const data = parent.closest('.btn--data');
             if (data) {
-              const holder = data.parentElement, box = style(holder), own = style(data);
+              const holder = around(data), box = style(holder), own = style(data);
               const line = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
                 - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
               if (lines.reduce((sum, r) => sum + r.width, 0) > line + .5) continue;
@@ -616,7 +639,7 @@ AUDIT = r"""names => {
         if (!label.width) continue;
         let left = 0, right = innerWidth;
         for (let p = e.parentElement; p; p = p.parentElement) {
-          if (style(p).overflowX === 'visible') continue;
+          if (boxless(p) || style(p).overflowX === 'visible') continue;
           left = Math.max(left, rect(p).left + p.clientLeft);
           right = Math.min(right, rect(p).left + p.clientLeft + p.clientWidth);
         }
@@ -653,8 +676,6 @@ AUDIT = r"""names => {
       const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
       // `.theme-option`: the two design previews of the settings page keep their own drawing until step R retires them.
       const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date,.theme-option';
-      // The children as the layout sees them: a `display: contents` child is replaced by its own children.
-      const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
       // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
       const occupies = e => e.checkVisibility() && !e.closest('.sr-only, [hidden], script, style, option');
       // The resolved tracks of a grid container as [start, end] pairs in viewport pixels, or null.
@@ -763,9 +784,9 @@ AUDIT = r"""names => {
         for (const parent of all(`${containers},:is(${containers}) *,:has(> .actions, > label),${boxed}`)) {
           if (parent.matches('label,table,thead,tbody,tr,select,.ui-date,.ui-select')) continue;
           const inside = parent.closest(containers);
-          const blocks = [...parent.children].filter(e => visible(e) && rect(e).height &&
+          const blocks = laidOut(parent).filter(e => visible(e) && rect(e).height &&
             !e.matches('.ui-select-carrier,.ui-date-carrier') &&
-            !['inline','contents'].includes(style(e).display) && !['absolute','fixed'].includes(style(e).position));
+            style(e).display !== 'inline' && !['absolute','fixed'].includes(style(e).position));
           for (let i=1;i<blocks.length;i++) {
             const prev=blocks[i-1], next=blocks[i], a=rect(prev), b=rect(next);
             const field = inside || next.matches(fields + ',.actions,.form-actions') || prev.matches(fields);
@@ -783,9 +804,9 @@ AUDIT = r"""names => {
           const box = rect(badge);
           for (const side of ['previousSibling', 'nextSibling']) {
             let other = badge[side];
-            while (other && (other.nodeType === 3 ? !other.textContent.trim() : other.nodeType !== 1 || !visible(other))) other = other[side];
+            while (other && (other.nodeType === 3 ? !other.textContent.trim() : other.nodeType !== 1 || !drawn(other))) other = other[side];
             if (!other) continue;
-            const boxes = other.nodeType === 3 ? glyphs(other) : [...other.getClientRects()];
+            const boxes = other.nodeType === 3 ? glyphs(other) : [...measured(other).getClientRects()];
             const near = side === 'previousSibling' ? boxes.at(-1) : boxes[0];
             if (!near || Math.min(box.bottom, near.bottom) - Math.max(box.top, near.top) <= 2) continue;
             const gap = Math.max(box.left - near.right, near.left - box.right);
@@ -798,7 +819,7 @@ AUDIT = r"""names => {
         // Within a pane keep testing even the rows below the fold.
         const boxes = interactive.map(e => {
           let pane = e.parentElement;
-          while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+          while (pane && !scrolls(pane, 'overflowY')) pane = pane.parentElement;
           const full = [...e.getClientRects()];
           const clipped = pane ? full.map(r => ({
             left:r.left, right:r.right, top:Math.max(r.top,rect(pane).top), bottom:Math.min(r.bottom,rect(pane).bottom)
@@ -844,7 +865,7 @@ AUDIT = r"""names => {
       const sets = new Map();
       for (const row of all('*')) {
         if (!/grid/.test(style(row).display)) continue;
-        const cells = [...row.children].filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
+        const cells = laidOut(row).filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
         if (cells.length < 2) continue;
         const first = rect(cells[0]);
         if (cells.some(c => rect(c).top >= first.bottom || rect(c).bottom <= first.top)) continue;
@@ -912,7 +933,7 @@ AUDIT = r"""names => {
       const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
       for (const bar of bars) {
         let pane = bar.parentElement;
-        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        while (pane && !scrolls(pane, 'overflowY')) pane = pane.parentElement;
         pane ??= document.scrollingElement;
         const top = pane.scrollTop;
         for (const e of interactive) {

@@ -437,3 +437,52 @@ async def check_lazy_disclosure(page):
     errors = await opened_checks(page, "/objekte/:propertyId", "radius")
     assert "unclassified control 'Unbekannt'" in errors, errors
     assert await page.locator("details[open]").count() == 0
+
+
+# A `display: contents` element has no box of its own: the long token of `BreakableText`, a wrapper that hands its children to a grid. What
+# it holds is drawn in the box around it, so the audit reads its text, measures its lines and sees its children where the layout puts them.
+BREAKABLE_TEXT = Path(__file__).resolve().parents[3] / "frontend/src/components/ui/BreakableText.css"
+TOKEN = '<span class="breakable-token">kollegin-' + "x" * 40 + "@example.invalid</span>"
+WRAPPER = '<div style="display:contents">'
+ROW = '<div class="row">' + WRAPPER
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "width", "markup", "fails"), [
+    # A choice whose text runs on behind a long token starts every line at one x; a field keeps 6 px under the last line of its caption.
+    ("captions", 1280, '<label style="display:flex;align-items:center;gap:8px;width:240px;min-height:44px"><input type="checkbox" style="margin:0;flex:none">'
+                       "<span>Deaktivierung von " + TOKEN + " verliert sofort den Zugang zu allen Objekten</span></label>", False),
+    ("captions", 1280, '<label style="display:grid;gap:6px;width:240px">Abrechnung ' + TOKEN + "<input></label>", False),
+    ("captions", 1280, '<label style="display:grid;gap:4px;width:240px">' + TOKEN + "<input></label>", True),
+    ("keyvalue", 1280, '<table style="width:900px;table-layout:fixed"><tr style="height:44px"><th scope="row" style="width:140px">' + TOKEN + "</th><td>3</td></tr></table>", True),
+    ("linkline", 1280, "<p>" + TOKEN + ' <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a></p>', True),
+    ("touching", 1280, "<p>" + TOKEN + '<span class="badge">Beendet</span></p>', True),
+    ("codes", 1280, '<p><span class="breakable-token">SEHR_LANGER_UNUEBERSETZTER_ZUSTANDSCODE</span></p>', True),
+    ("textsize", 1280, '<p>Text <span style="display:contents;font-size:12px">Hinweis</span></p>', True),
+    ("ownControls", 1280, '<div style="display:grid"><span class="breakable-token">Vertrag</span><span class="ui-file-field">Datei</span></div>', True),
+    # The children of a wrapper are the neighbours, cells, rows and blocks of the box around it.
+    ("touching", 1280, '<div class="card">' + WRAPPER + '<div style="height:20px">A</div><div style="height:20px">B</div></div></div>', True),
+    ("columns", 1280, "<style>.row {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>"
+                      + ROW + "<span>Frist</span><span>Vorgang</span></div></div>" + ROW + "<span>Schwarzenberger</span><span>Prüfen</span></div></div>", True),
+    ("headings", 1280, '<h2 style="font-size:20px">Erika' + WRAPPER + '<span style="font-size:14px">Seestraße 1</span></div></h2>', True),
+    ("lastrule", 1280, "<ul>" + WRAPPER + '<li style="border-bottom:1px solid">A</li></div></ul>', True),
+    ("overflow", 1280, '<div class="card grid" style="display:grid;width:100px">' + WRAPPER + '<div style="width:300px">A</div></div></div>', True),
+    ("cardinset", 1280, '<div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px">' + WRAPPER + "<h2>B</h2></div></div>", True),
+    ("stretch", 360, '<div class="header-row">' + WRAPPER + "<button>A</button></div></div>", True),
+    ("words", 1280, '<div style="width:200px">' + WRAPPER + '<button class="btn btn--data" style="width:40px;overflow-wrap:anywhere">Ergebnis</button></div></div>', True),
+    # A wrapper is no parent of the layout: it holds no button group, has no width to overflow, and clips and scrolls nothing.
+    ("groups", 1280, '<div class="actions">' + WRAPPER + "<button>A</button><button>B</button></div></div>", False),
+    ("stretch", 360, '<div class="actions" style="display:flex">' + WRAPPER + '<button style="flex:1">A</button></div></div>', False),
+    ("tablefit", 1280, '<div style="display:contents;overflow:auto"><table><tr><td>A</td></tr></table></div>', False),
+    ("bounds", 360, '<div style="display:contents;overflow:hidden"><button>Edit</button></div>', False),
+    ("touching", 1280, '<div style="display:contents;overflow:auto"><a href="/">Link</a></div><button>Next</button>', True),
+])
+def test_boxless_content_is_read_where_it_is_drawn(browser_world, name, width, markup, fails):
+    browser_world.run(check_boxless(browser_world.page, name, width, markup, fails))
+
+
+async def check_boxless(page, name, width, markup, fails):
+    await page.set_viewport_size({"width": width, "height": 800})
+    await page.set_content(f"<!doctype html><style>body {{margin:0; font:16px/20px monospace}} {BREAKABLE_TEXT.read_text()}</style><main>{markup}</main>")
+    failures = (await page.evaluate(AUDIT, [name]))["failures"]
+    assert bool(failures) is fails and all(item.startswith(name + " ") for item in failures), failures
