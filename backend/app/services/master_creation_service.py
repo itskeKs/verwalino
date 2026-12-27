@@ -240,7 +240,10 @@ def _parse_mea_numerator(value: str) -> Decimal:
                        f"Schreiben Sie ihn als ganze Zahl ohne Punkt: {typed.replace('.', '')}.",
         })
     if not re.fullmatch(r"[0-9]+", typed):
-        raise HTTPException(status_code=422, detail="MEA_MUST_BE_INTEGER")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_MUST_BE_INTEGER",
+            "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250.",
+        })
     return Decimal(typed)
 
 
@@ -287,9 +290,17 @@ def _validate_mea_total(
 ) -> None:
     denominator = Decimal(prop.mea_denominator)
     if proposed > denominator:
-        raise HTTPException(status_code=422, detail="MEA_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_EXCEEDS_DENOMINATOR",
+            "message": "Der MEA-Anteil ist größer als der Nenner der MEA-Skala des Objekts. "
+                       "Bitte geben Sie einen kleineren Anteil ein.",
+        })
     total = sum((unit.mea or Decimal(0) for unit in units), Decimal(0))
     if replacing_unit is not None and replacing_unit.mea is not None:
         total -= replacing_unit.mea
     if total + proposed > denominator:
-        raise HTTPException(status_code=409, detail="MEA_TOTAL_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=409, detail={
+            "code": "MEA_TOTAL_EXCEEDS_DENOMINATOR",
+            "message": "Die MEA-Anteile aller Einheiten wären zusammen größer als der Nenner der MEA-Skala. "
+                       "Bitte prüfen Sie die Anteile.",
+        })

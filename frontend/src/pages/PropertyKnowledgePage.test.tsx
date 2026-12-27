@@ -155,7 +155,8 @@ describe("Dokumente & Wissen", () => {
       property_id: "property-1", normalized_query: "Heizkosten", limit: 20, include_history: false,
       hits: [{ ...overview.rules_by_topic.REPAIRS[0], id: "rule-heating", topic: "HEATING", title: "Heizkosten", sources: [source] }],
     } satisfies KnowledgeSearchResponse);
-    vi.spyOn(knowledgeApi, "queryPropertyKnowledge").mockRejectedValue(new ApiError(503, "QA_DISABLED"));
+    vi.spyOn(knowledgeApi, "queryPropertyKnowledge").mockRejectedValue(
+      new ApiError(503, "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet.", "QA_DISABLED"));
     renderPage();
     await screen.findByRole("heading", { name: "Dokumente & Wissen" });
 
@@ -167,6 +168,19 @@ describe("Dokumente & Wissen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
     expect(await screen.findByText(/vorübergehend nicht verfügbar/i)).toBeVisible();
     expect(screen.getByText("Heizkosten")).toBeVisible();
+  });
+
+  it("shows the server's German sentence when a question is refused for the budget", async () => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
+    const message = "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: { code: "QA_BUDGET_EXCEEDED", message } }),
+      { status: 429, headers: { "Content-Type": "application/json" } })));
+    renderPage();
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frage an Gebäudewissen" }), { target: { value: "Heizkosten?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/QA_BUDGET_EXCEEDED/)).not.toBeInTheDocument();
   });
 
   it("renders Q&A answers as text with cited source metadata", async () => {

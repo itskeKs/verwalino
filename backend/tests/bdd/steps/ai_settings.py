@@ -312,7 +312,9 @@ def import_with_extraction_model_only(world):
 def import_refused_without_reading_model(world):
     response = world.act('POST', '/api/declaration-imports', json={'mode': 'NEW_PROPERTY'})
     assert response.status_code == 503, world.describe_response()
-    assert response.json()['detail'] == 'DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING'
+    assert response.json()['detail'] == {'code': 'DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING', 'message': (
+        'Für den Import fehlt das Modell zum Einlesen von Dokumenten. Bitte wenden Sie sich an Ihre Administration: '
+        'In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden.')}
 
 
 @when("the administrator chooses a reading model")

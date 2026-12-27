@@ -62,6 +62,10 @@ QUESTION = KnowledgeProviderRequest(
 PRICED_KINDS = ("openai", "anthropic")
 
 
+UNAVAILABLE = {"code": "QA_TEMPORARILY_UNAVAILABLE",
+               "message": "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut."}
+
+
 def knowledge_provider_for(kind: str, base_url: str, *, timeout: int | None = None):
     """The real knowledge transport of ``kind`` aimed at ``base_url``; the OpenAI one over a real SDK client."""
     if kind == "openai":
@@ -312,7 +316,7 @@ async def test_repeated_questions_at_an_address_nobody_listens_on_do_not_use_up_
         assert Decimal("0.015") < row.reserved_cost_usd <= Decimal("0.02")
         assert row.provider == type(provider).__name__ and row.model == MODELS[kind]
     # Every question reached the provider (none was refused for the limit) and says the provider could not be reached.
-    assert [(answer.status_code, answer.json()["detail"]) for answer in answers] == [(503, "QA_TEMPORARILY_UNAVAILABLE")] * 3
+    assert [(answer.status_code, answer.json()["detail"]) for answer in answers] == [(503, UNAVAILABLE)] * 3
     assert len(rows) == 3
 
 
@@ -320,7 +324,7 @@ async def test_repeated_questions_at_an_address_nobody_listens_on_do_not_use_up_
 async def test_repeated_questions_at_an_unpriced_compatible_endpoint_are_answered_as_unreachable_at_zero(question):
     for _ in range(3):
         answer = await question.ask(knowledge_provider_for("openai_compatible", f"http://127.0.0.1:{closed_port()}/v1"))
-        assert (answer.status_code, answer.json()["detail"]) == (503, "QA_TEMPORARILY_UNAVAILABLE"), answer.text
+        assert (answer.status_code, answer.json()["detail"]) == (503, UNAVAILABLE), answer.text
     rows = await ledger_rows(question.graph)
     assert [(row.status, row.estimated_cost_usd, row.outcome) for row in rows] == [("FINALIZED", Decimal("0"), "PROVIDER_UNAVAILABLE")] * 3
 
@@ -373,4 +377,4 @@ async def test_the_service_books_zero_only_for_a_request_that_never_left(error, 
     expected = {"zero": Decimal("0"), "reserved": row.reserved_cost_usd, "usage": Decimal("0.000017")}[booked]
     assert (row.status, row.estimated_cost_usd) == ("FINALIZED", expected)
     if booked == "zero":
-        assert (answer.status_code, answer.json()["detail"]) == (503, "QA_TEMPORARILY_UNAVAILABLE")
+        assert (answer.status_code, answer.json()["detail"]) == (503, UNAVAILABLE)

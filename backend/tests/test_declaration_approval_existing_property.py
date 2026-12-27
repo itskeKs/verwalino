@@ -569,7 +569,7 @@ async def test_existing_property_approval_is_atomic_traceable_and_idempotent(
         f"/api/declaration-imports/{item.id}/approve",
         json={"draft_revision": item.draft_revision, "idempotency_key": "existing-property-approval-other"},
     )
-    assert conflict.status_code == 409 and conflict.json()["detail"] == {"code": "ALREADY_APPLIED"}
+    assert conflict.status_code == 409 and conflict.json()["detail"] == {"code": "ALREADY_APPLIED", "message": "Dieser Import wurde bereits übernommen."}
 
 
 @pytest.mark.asyncio
@@ -825,7 +825,9 @@ async def test_existing_historical_graph_collisions_fail_before_canonical_writes
             json={"draft_revision": item.draft_revision, "idempotency_key": f"historical-{candidate_type.lower()}"},
         )
         assert response.status_code == 409, response.text
-        assert response.json()["detail"] == {"code": expected_code}
+        assert response.json()["detail"] == {"code": expected_code, "message": (
+            "Der Import kann in diesem Stand nicht übernommen werden. "
+            "Bitte laden Sie die Seite neu und prüfen Sie die Angaben und Entscheidungen des Entwurfs.")}
 
         async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as session:
             await session.execute(text("SELECT set_config('app.current_org_id', :org, false)"), {"org": str(seed_data["org_a_id"])})

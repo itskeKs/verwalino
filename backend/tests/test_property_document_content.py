@@ -16,6 +16,9 @@ from tests.conftest import MIGRATOR_URL
 
 
 PDF_BYTES = b"%PDF-1.7\ncontent route fixture\n%%EOF"
+INTEGRITY_FAILED = {"code": "DOCUMENT_INTEGRITY_FAILED", "message": (
+    "Die gespeicherte Originaldatei fehlt oder stimmt nicht mit dem erfassten Original überein und wird nicht angezeigt. "
+    "Bitte informieren Sie den Betreiber der Installation.")}
 
 
 async def _migrator_execute(statement: str, parameters: dict) -> None:
@@ -397,13 +400,13 @@ async def test_missing_or_corrupt_content_fails_before_response(
     )
     sha_response = await client_a_readonly.get(path)
     assert sha_response.status_code == 409
-    assert sha_response.json()["detail"] == "DOCUMENT_INTEGRITY_FAILED"
+    assert sha_response.json()["detail"] == INTEGRITY_FAILED
 
     # A short object exercises the exact byte-count guard as well.
     isolated_document_store.put(content_graph.storage_uri, b"%PDF-short", content_type="application/pdf")
     size_response = await client_a_readonly.get(path)
     assert size_response.status_code == 409
-    assert size_response.json()["detail"] == "DOCUMENT_INTEGRITY_FAILED"
+    assert size_response.json()["detail"] == INTEGRITY_FAILED
 
     class MissingStore:
         def get(self, key: str) -> bytes:
@@ -413,7 +416,7 @@ async def test_missing_or_corrupt_content_fails_before_response(
     storage.set_store(MissingStore())
     missing_response = await client_a_readonly.get(path)
     assert missing_response.status_code == 409
-    assert missing_response.json()["detail"] == "DOCUMENT_INTEGRITY_FAILED"
+    assert missing_response.json()["detail"] == INTEGRITY_FAILED
 
 
 @pytest.mark.asyncio
