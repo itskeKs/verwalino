@@ -165,7 +165,7 @@ function UnitSpitzeBlock({ unit, resolvedOn }: { unit: WegOwnerUnitSpitze; resol
   if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, directedAmount(unit.amount)]);
   return (
     <section className="weg-owner-balance" aria-label={`Abrechnungsspitze Einheit ${unit.unit_number}`}>
-      <h4>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
+      <h4>Einheit <BreakableText>{unit.unit_number}</BreakableText>: Eigentümer am {formatDate(unit.key_date)}</h4>
       <dl>
         {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
@@ -217,7 +217,7 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
         <label className="select-caption-stack">Beschluss einmalig zuordnen
           <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
-            <option value="">-- Angenommenen Beschluss wählen --</option>
+            <option value="">Angenommenen Beschluss wählen</option>
             {(choices ?? []).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </Select>
         </label>
@@ -549,11 +549,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             const name = ownerName(item.ownerId === "—" ? null : item.ownerId);
             const unit = item.unit ? `Einheit ${item.unit}` : null;
             return <div key={key} className="grid min-w-0 gap-4 [&>*]:!my-0">
-              {item.ownerId !== "—" && <div className="min-w-0 break-words">{name}</div>}
+              {item.ownerId !== "—" && <div className="min-w-0"><BreakableText>{name}</BreakableText></div>}
               <div className="actions">
                 <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
-                  className="btn btn--data" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
-                  {unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}
+                  className="btn" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
+                  <BreakableText>{unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}</BreakableText>
                 </button>
               </div>
             </div>;
@@ -564,16 +564,16 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         {engineVersionAtLeast(run.engine_version, "m4.15.0") && <p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.</p>}
         {ownerIds.filter(oid => !selected || selected.ownerId === oid).map((oid) => (
           <div className="card grid gap-4 weg-owner-statement [&>*]:!my-0" key={oid}>
-            <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined}>{ownerName(oid === "—" ? null : oid)}</h3>
+            <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined}><BreakableText>{ownerName(oid === "—" ? null : oid)}</BreakableText></h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
               <div className="grid gap-4 [&>*]:!my-0" key={o.owner_profile_id}>
-              {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für {context.owner} und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
+              {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für <BreakableText>{context.owner}</BreakableText> und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
               {o.units?.filter(u => selected?.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
-                {o.units == null && <p>Kostenanteil (Ist){ownerScope}: {eur(o.owner_cost_total)}</p>}
+                {o.units == null && <p>Kostenanteil (Ist)<BreakableText>{ownerScope}</BreakableText>: {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o, run.resolution_date, !!selected).map(([label, value]) => <div key={label}>
-                    <dt>{label}{ownerScope}</dt><dd>{value}</dd>
+                    <dt>{label}<BreakableText>{ownerScope}</BreakableText></dt><dd>{value}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
@@ -583,7 +583,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                     <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit {onTheDay ? "am Tag des Beschlusses" : `am Stichtag ${formatDate(run.period_end)}`} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                     {o.ownership_periods
                       .filter(p => onTheDay ? !o.units!.some(u => u.unit_number === p.unit_number) : p.valid_to < run.period_end)
-                      .map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(onTheDay ? run.resolution_date! : run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
+                      .map((p, i) => <p key={i}>Einheit <BreakableText>{p.unit_number}</BreakableText>: Am {formatDate(onTheDay ? run.resolution_date! : run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
                   </>}
                 {o.plan_soll == null
                   ? <p>Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, nur die Abrechnungsspitze.</p>
@@ -596,7 +596,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
                 {o.plan_soll != null && <>
                   <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
-                  {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
+                  {o.ownership_periods.map((p, i) => <p key={i}>Einheit <BreakableText>{p.unit_number}</BreakableText>: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
                 </>}
               </section>
               </div>
@@ -607,8 +607,8 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             </div>}
             {(!selected || evidence) && <>
               {selected && <>
-                <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung{ownerScope}</h4>
-                <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : oid === "—" ? "Gespeicherte Positionen der Rücklage." : "Gespeicherte Positionen"}</p>
+                <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung<BreakableText>{ownerScope}</BreakableText></h4>
+                <p><BreakableText>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : oid === "—" ? "Gespeicherte Positionen der Rücklage." : "Gespeicherte Positionen"}</BreakableText></p>
                 <div className="actions">
                   <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
                 </div>
@@ -657,7 +657,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <dl className="weg-overview">
-          <dt className={keyTerm}>Objekt</dt><dd className={keyValue}><Link to={`/objekte/${run.property_id}`} className="link">{context.property}</Link></dd>
+          <dt className={keyTerm}>Objekt</dt><dd className={keyValue}><Link to={`/objekte/${run.property_id}`} className="link"><BreakableText>{context.property}</BreakableText></Link></dd>
           <dt className={keyTerm}>Zeitraum</dt><dd className={keyValue}>{context.period}</dd>
           {run.total_cost != null && <><dt className={keyTerm}>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.total_cost)}</dd></>}
           {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.balance)}</dd></>}
@@ -676,7 +676,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
           {paidOwners.length > 0 && <div className="form-grid select-caption-grid">
-            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}>{paidLabel(id)}
+            {paidOwners.map((id) => <label className="weg-paid-owner select-caption-stack" key={id}><BreakableText>{paidLabel(id)}</BreakableText>
               <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
             </label>)}
           </div>}

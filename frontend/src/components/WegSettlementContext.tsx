@@ -1,13 +1,17 @@
 import { Link } from "react-router-dom";
 import { canWriteWegStatement, type wegSettlementContext } from "../lib/wegSettlementContext";
+import { BreakableText } from "./ui/BreakableText";
 
-export function WegSettlementContext({ context, status }: { context: ReturnType<typeof wegSettlementContext>; status: string }) {
+type Context = ReturnType<typeof wegSettlementContext>;
+
+/** A value that is not chosen yet (the creation form) has no row; one that is unknown reads „—“. */
+export function WegSettlementContext({ context, status }: { context: Pick<Context, "property"> & Partial<Context>; status: string }) {
   return <section className="card grid gap-4 settlement-context [&>*]:!my-0" aria-label="Abrechnungskontext">
     <dl>
-      <dt>WEG-Objekt</dt><dd>{context.property}</dd>
-      <dt>Abrechnungszeitraum</dt><dd>{context.period}</dd>
-      <dt>Einheit</dt><dd>{context.unit}</dd>
-      <dt>Eigentümer</dt><dd>{context.owner}</dd>
+      <dt>WEG-Objekt</dt><dd><BreakableText>{context.property}</BreakableText></dd>
+      {context.period !== undefined && <><dt>Abrechnungszeitraum</dt><dd>{context.period}</dd></>}
+      {context.unit !== undefined && <><dt>Einheit</dt><dd><BreakableText>{context.unit}</BreakableText></dd></>}
+      {context.owner !== undefined && <><dt>Eigentümer</dt><dd><BreakableText>{context.owner}</BreakableText></dd></>}
       <dt>Status</dt><dd>{status}</dd>
     </dl>
   </section>;

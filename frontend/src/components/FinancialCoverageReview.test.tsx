@@ -106,3 +106,27 @@ it.each([200, 403])('keeps validated selections across pagination only while acc
     expect(screen.getByLabelText(/Alle angezeigten Beträge/)).not.toBeChecked(); expect(save).toBeDisabled();
   }
 });
+
+it("counts one receipt as one and keeps long numbers and file names breakable", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ items: [
+    { id: "a", document_number: `RE-${"2".repeat(60)}`, original_filename: "a.pdf", version: 1 },
+    { id: "b", document_number: null, original_filename: "Heizkostenabrechnung-der-Stadtwerke-fuer-das-Jahr-2026.pdf", version: 2 },
+  ], next_cursor: null }, 200)));
+  const view = render(<FinancialCoverageReview kind="settlement" subjectId="run" values={{}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Freigegebene Belege auswählen" }));
+  fireEvent.click(await screen.findByLabelText(/^RE-2/));
+  expect(screen.getByText("1 Belegnachweis ausgewählt.")).toBeVisible();
+  expect(view.container.querySelector(".breakable-token")).toHaveTextContent(`RE-${"2".repeat(60)}`);
+  expect(view.container.querySelector(".file-name")).toHaveTextContent("Heizkostenabrechnung-der-Stadtwerke-fuer-das-Jahr-2026.pdf");
+});
+
+it("says in German that the server could not be reached", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  render(<FinancialCoverageReview kind="settlement" subjectId="run" values={{}} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Geprüft" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+});
