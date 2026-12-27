@@ -8,6 +8,7 @@ from app.models.person import Person
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.person_repo import PersonRepository
 from tests.test_rent_changes import rent_db  # noqa: F401
+from tests.test_reserve_ledger import ledger_of, reserve_world
 
 # Byte order would give Adler, Oswald, Zimmermann, Ärmel, Özdemir.
 SORTED = ["Adler", "Ärmel", "Oswald", "Özdemir", "Zimmermann"]
@@ -63,6 +64,17 @@ async def test_units_of_the_whole_organization_come_in_natural_order(client_a_ad
         for number in ("10", "2", "1")}
 
     assert await _listed(client_a_admin, "/api/units", units) == ["1", "2", "10"]
+
+
+@pytest.mark.asyncio
+async def test_units_of_the_reserve_correction_come_in_natural_order(client_a_admin, seed_data):
+    world = await reserve_world(client_a_admin, seed_data)
+    units = {(await _post(client_a_admin, "/api/units", {
+        "property_id": world["property"], "number": number, "usage_type": "WOHNUNG"}))["id"]: number
+        for number in ("110", "102", "21")}
+
+    options = (await ledger_of(client_a_admin, world["run"]))["contribution_headroom"]
+    assert [units[row["unit_id"]] for row in options if row["unit_id"] in units] == ["21", "102", "110"]
 
 
 @pytest.mark.asyncio

@@ -2792,8 +2792,8 @@ imports and on a design token nothing reads.
   searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. Options keep the
   server's order: German alphabetical order, persons by last name then first name, unit numbers
   naturally ([order](docs/operations/selector-pages.md#order-of-unpaged-lists-and-pickers)). The full
-  property list is sorted in the browser with German numeric collation; in paged selectors digits
-  compare one at a time.
+  property list is sorted in the browser with German numeric collation. Paged selectors differ in two
+  points: persons with the same last name follow no order by first name, and digits compare one at a time.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
   button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
