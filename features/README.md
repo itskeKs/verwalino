@@ -116,7 +116,7 @@ fixtures and Mailpit sit in the pytest process's reach.
 | Where | selfhost | hosted |
 |---|---|---|
 | Developer machine | `make test-bdd`, `make test-browser`, `make test-scenarios-report` | `make test-bdd-hosted` (API scenarios), `HV_DEPLOYMENT_MODE=hosted make test-browser` and `HV_DEPLOYMENT_MODE=hosted make test-scenarios-report` |
-| PR CI (`tests-on-pr.yaml`) | `Backend shard n/8` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
+| PR CI (`tests-on-pr.yaml`) | `Backend shard n/8` (`make test-backend`, including the `@selfhost` scenarios) and `Browser shard n/8` (`make test-browser`, split by `backend/.test_durations_browser`; result job `Browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
 | Nightly (`nightly-scenarios.yaml`) | leg `selfhost`: all API and browser features against the installer's stack; `@hosted` scenarios skip by mode and the ones that need local fixtures skip by target (see [external targets](#external-disposable-targets)) | leg `hosted`: all API and browser features through `make test-scenarios-report` on the local stack in hosted mode, with Postgres and Mailpit |
 
 The `save_lifecycle.feature` browser journey saves units, people, profiles, leases and bank
@@ -511,9 +511,11 @@ starts. The [dunning journey](journeys/dunning_notice.feature) and the
 [operating cost draft journey](journeys/operating_cost_draft.feature) assert that the
 first detail read succeeds without reload. External targets use their ordinary server.
 
-**CI decision:** the separate browser job runs `make test-browser` on PRs. The locked
+**CI decision:** separate browser jobs run `make test-browser` on PRs, in eight shards with a database,
+API and Vite stack each ([how they are split](../CONTRIBUTING.md#pull-requests)); a scenario must not
+depend on another one having run before it. The locked
 Chromium download and `playwright install --with-deps chromium` give a deterministic,
-short setup, with no host Chrome dependency; the job uses the same disposable
+short setup, with no host Chrome dependency; each job uses the same disposable
 Postgres container and frontend lockfile as local runs. The ordinary backend job
 continues to run only API scenarios.
 

@@ -1421,7 +1421,8 @@ list horizontally. A grouped search keeps its legend and search control clear.
 In dialogs the top-layer list can extend past the dialog edge. It stays within
 the visible viewport with 8 px to spare and scrolls independently.
 It follows scrolling and resizing and closes without a change when its trigger scrolls out
-of view. An empty list says „Keine Einträge“.
+of view. Moving the pointer over the rows neither moves nor closes it, even when content that
+loads later has pushed the trigger away. An empty list says „Keine Einträge“.
 
 Mouse press and touch tap open the app's list; a label click focuses the field.
 Clicking a group heading or list background leaves the selection and list intact.
