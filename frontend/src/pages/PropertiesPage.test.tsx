@@ -218,14 +218,15 @@ it("keeps what was typed when the button of the open form is pressed again, and 
 });
 
 it("returns the focus to the row's button after the property is saved", async () => {
-  showList();
-  vi.spyOn(api, "put").mockResolvedValue(house);
-  vi.spyOn(api, "patch").mockResolvedValue(house);
+  // The refreshed list renames the property, so the test sees when the reload has reached the page.
+  let saved = false;
+  vi.spyOn(api, "get").mockImplementation(async () => ({ items: [saved ? { ...house, name: "Neues Haus" } : house], next_cursor: null }) as never);
+  vi.spyOn(api, "put").mockImplementation(async () => { saved = true; return house as never; });
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   const edit = await screen.findByRole("button", { name: "Bearbeiten" });
   fireEvent.click(edit);
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Speichern" })).not.toBeInTheDocument());
-  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  await screen.findByRole("link", { name: "Neues Haus" });
   expect(edit).toBeInTheDocument();
   expect(edit).toHaveFocus();
 });
