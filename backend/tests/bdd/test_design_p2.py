@@ -1,4 +1,5 @@
 """Payment, bank and reminder states beyond the initial routes."""
+import asyncio
 import hashlib
 import re
 from pathlib import Path
@@ -87,6 +88,264 @@ async def ordinary_labels_whole(browser_world):
             return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
         })""")
         assert lines and set(lines) == {1}, f"{label} breaks inside the word at {page.viewport_size['width']} px: lines per account {lines}"
+
+
+@given("two ended bank accounts and a reversed rent payment")
+def ended_and_reversed(world):
+    data = world.data
+    payment = create(world, "/api/payments", {
+        "accounting_scope_id": data["scope"]["id"], "bank_account_id": data["account"]["id"],
+        "lease_agreement_id": data["leases"][0]["id"], "tenant_profile_id": data["tenants"][0]["id"],
+        "payment_type": "KALTMIETE", "direction": "IN", "amount": "700.00",
+        "value_date": "2026-01-01", "period_year": 2026, "period_month": 1,
+    })
+    for action, status in (("book", 200), ("reverse", 201)):
+        response = world.act("POST", f"/api/payments/{payment['id']}/{action}")
+        assert response.status_code == status, world.describe_response()
+    data["payment"] = payment
+    suffix = hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8]
+    # A short name shares its line with the badge; a name of 72 characters leaves the badge the next line.
+    for label in ("Altkonto", unbroken("Altkonto", suffix)):
+        account = create(world, "/api/bank-accounts", {
+            "property_id": data["property"]["id"], "accounting_scope_id": data["scope"]["id"],
+            "account_type": "LAUFEND", "label": label, "iban": "DE75512108001245126199"})
+        response = world.act("PATCH", f"/api/bank-accounts/{account['id']}", json={"is_active": False})
+        assert response.status_code == 200, world.describe_response()
+
+
+# For every badge of the selection: its distance from the element or text before it, on the same line or on the line below.
+BADGES = """elements => elements.map(badge => {
+  let previous = badge.previousSibling;
+  while (previous && !previous.textContent.trim()) previous = previous.previousSibling;
+  let box;
+  if (previous.nodeType === Node.TEXT_NODE) {
+    const range = document.createRange();
+    range.setStart(previous, 0);
+    range.setEnd(previous, previous.textContent.trimEnd().length);
+    box = [...range.getClientRects()].at(-1);
+  } else box = previous.getBoundingClientRect();
+  const own = badge.getBoundingClientRect();
+  const below = own.top >= box.bottom - 0.5;
+  return { text: badge.textContent, below, lines: badge.getClientRects().length,
+    gap: Math.round((below ? own.top - box.bottom : own.left - box.right) * 10) / 10,
+    centre: below ? 0 : Math.round(Math.abs(own.top + own.bottom - box.top - box.bottom) / 2 * 10) / 10 };
+})"""
+
+
+def apart(badges, expected):
+    assert [badge["text"] for badge in badges] == expected, badges
+    wrong = [badge for badge in badges if badge["gap"] < 7.5 or badge["centre"] > 1 or badge["lines"] != 1]
+    assert not wrong, f"badges touch or leave the line: {wrong}"
+
+
+@then("the badges of the ended accounts and the reversed payment stand 8 px apart")
+@browser_step
+async def badges_apart(browser_world):
+    page = browser_world.page
+    data = browser_world.world.data
+    await browser_world.visit(f"/bankkonten?property_id={data['property']['id']}")
+    badges = page.locator("td:first-child .badge")
+    await expect(badges).to_have_count(2)
+    apart(await badges.evaluate_all(BADGES), ["Beendet", "Beendet"])
+    await capture(page, "p2-ended-accounts")
+    await browser_world.visit("/zahlungen/" + data["payment"]["id"])
+    heading = page.get_by_role("heading", level=1, name="Zahlung Gebucht Storniert", exact=True)
+    await expect(heading).to_be_visible()
+    apart(await heading.locator(".badge").evaluate_all(BADGES), ["Gebucht", "Storniert"])
+    await capture(page, "p2-reversed-payment")
+
+
+# The longest IBAN the field takes (34 characters).
+LONG_IBAN = "XX00123456789012345678901234567890"
+
+# The text lines of an element, and the groups of its text that a line break cuts.
+TEXT_LINES = """element => {
+  const tops = new Set(), cut = [];
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) for (const group of node.data.matchAll(/\\S+/g)) {
+    const range = document.createRange();
+    range.setStart(node, group.index);
+    range.setEnd(node, group.index + group[0].length);
+    const lines = new Set([...range.getClientRects()].map(box => Math.round(box.top)));
+    if (lines.size > 1) cut.push(group[0]);
+    for (const top of lines) tops.add(top);
+  }
+  return { lines: tops.size, cut };
+}"""
+
+
+@given("that account holds an IBAN of 34 characters")
+def long_iban(world):
+    response = world.act("PATCH", f"/api/bank-accounts/{world.data['account']['id']}", json={"iban": LONG_IBAN})
+    assert response.status_code == 200, world.describe_response()
+
+
+@then("the IBAN of the account list wraps only between groups and stands on one line from 1280 px")
+@browser_step
+async def iban_together(browser_world):
+    page = browser_world.page
+    await browser_world.visit(f"/bankkonten?property_id={browser_world.world.data['property']['id']}")
+    cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+    await expect(cell).to_have_count(1)
+    measured = await cell.evaluate(TEXT_LINES)
+    assert not measured["cut"], measured
+    if page.viewport_size["width"] >= 1280:
+        assert measured["lines"] == 1, f"the IBAN takes {measured['lines']} lines"
+    await check(page, "tablefit bounds words", "long-iban")
+
+
+@then("the IBAN of an import preview wraps only between groups and stands on one line from 1280 px")
+@browser_step
+async def preview_iban_together(browser_world):
+    page = browser_world.page
+    name = browser_world.world.data["people"][0].name
+    csv = f"Buchungstag;Wertstellung;Betrag;Name;IBAN;Verwendungszweck\n02.01.2026;03.01.2026;850,00;{name};{LONG_IBAN};Warmmiete Januar 2026\n"
+    await browser_world.visit(f"/bankkonten/{browser_world.world.data['account']['id']}/umsaetze?import=1")
+    await page.locator('input[type="file"]').set_input_files({"name": "iban.csv", "mimeType": "text/csv", "buffer": csv.encode()})
+    await button(page, "Vorschau erstellen").click()
+    cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+    await expect(cell).to_have_count(1)
+    measured = await cell.evaluate(TEXT_LINES)
+    assert not measured["cut"], measured
+    if page.viewport_size["width"] >= 1280:
+        assert measured["lines"] == 1, f"the IBAN of the preview takes {measured['lines']} lines"
+    await check(page, "tablefit bounds words", "long-iban-preview")
+
+
+@given("a WEG property for the reminder fees")
+def weg_property(world, seed_data):
+    suffix = hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8]
+    name = f"WEG Sonnenhof {suffix}"
+    world.data["property"] = create(world, "/api/properties", {
+        "name": name, "management_type": "WEG", "street": "Sonnenweg 5", "zip_code": "12345", "city": "Teststadt",
+        "data_audience": {"label": name, "reason": "Synthetic browser acceptance", "grants": [{
+            "user_id": str(seed_data["user_a_admin_id"]), "capabilities": ["read", "prepare"], "reason": "Synthetic browser acceptance"}]},
+    }, keyed=True)
+
+
+@then(parsers.parse("the save buttons of the reminder settings and the owner fees are {size}"))
+@browser_step
+async def save_buttons(browser_world, size):
+    page = browser_world.page
+    widths = """element => {
+      const form = element.closest('form').getBoundingClientRect(), own = element.getBoundingClientRect();
+      return { form: Math.round(form.width), own: Math.round(own.width), inset: Math.round(own.left - form.left) };
+    }"""
+
+    async def measure(name):
+        control = button(page, name)
+        await expect(control).to_be_visible()
+        box = await control.evaluate(widths)
+        assert box["inset"] == 0, f"{name} leaves the left edge of its form: {box}"
+        if size == "as wide as their form":
+            assert box["own"] == box["form"], f"{name} is not full width: {box}"
+        else:
+            assert box["own"] < box["form"] / 2, f"{name} is stretched: {box}"
+
+    await browser_world.visit("/mahnungen")
+    await page.get_by_text("Mahneinstellungen", exact=True).click()
+    await measure("Mahneinstellungen speichern")
+    await capture(page, "p2-dunning-settings")
+    await browser_world.visit("/objekte/" + browser_world.world.data["property"]["id"])
+    await measure("Mahngebühren speichern")
+    await capture(page, "p2-weg-fees")
+
+
+@then("the heading and the list keep their place while the account loads")
+@browser_step
+async def account_load_keeps_place(browser_world):
+    page = browser_world.page
+    account = browser_world.world.data["account"]
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route(f"**/api/bank-accounts/{account['id']}", hold)
+    await browser_world.visit(f"/bankkonten/{account['id']}/umsaetze")
+    heading = page.get_by_role("heading", level=1)
+    await expect(heading).to_have_text("Umsätze")
+    queue = page.get_by_role("heading", level=2, name="Umsätze", exact=True)
+    queue_before = (await queue.bounding_box())["y"] if await queue.count() else None
+    heading_before = (await heading.bounding_box())["y"]
+    release.set()
+    await expect(heading).to_have_text(f"Umsätze – {account['label']}")
+    await expect(queue).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    assert abs((await heading.bounding_box())["y"] - heading_before) <= 1, "the heading moved"
+    if queue_before is not None:
+        moved = (await queue.bounding_box())["y"] - queue_before
+        assert abs(moved) <= 1, f"the list was shown before the account and moved by {moved} px"
+    await capture(page, "p2-statement-loaded")
+
+
+# Narrow the element step by step: at no width may „€“ leave its digits, or „)“ its „€“. Cells of a table are not running text.
+LONE_SIGN = """element => {
+  const found = new Set(), style = element.getAttribute('style');
+  const measure = () => {
+    const chars = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      if (node.parentElement.closest('table, select, option, .sr-only')) continue;
+      for (let i = 0; i < node.data.length; i++) chars.push([node, i]);
+    }
+    const text = index => chars[index][0].data[chars[index][1]];
+    const top = index => {
+      const range = document.createRange();
+      range.setStart(chars[index][0], chars[index][1]);
+      range.setEnd(chars[index][0], chars[index][1] + 1);
+      return range.getClientRects()[0]?.top;
+    };
+    chars.forEach((_, index) => {
+      if (text(index) !== '€' || top(index) === undefined) return;
+      let digit = index - 1;
+      while (/\\s/.test(text(digit))) digit--;
+      const line = chars.slice(Math.max(0, index - 24), index + 2).map((c, i) => c[0].data[c[1]]).join('');
+      if (Math.abs(top(index) - top(digit)) > 4) found.add('„€“ alone after ' + line);
+      if (index + 1 < chars.length && text(index + 1) === ')' && Math.abs(top(index + 1) - top(index)) > 4) found.add('„)“ alone after ' + line);
+    });
+  };
+  const natural = Math.floor(element.getBoundingClientRect().width);
+  for (let width = natural; width >= 150; width -= 3) {
+    element.style.width = width + 'px';
+    element.style.maxWidth = width + 'px';
+    measure();
+  }
+  style === null ? element.removeAttribute('style') : element.setAttribute('style', style);
+  return { natural, found: [...found] };
+}"""
+
+
+async def no_lone_sign(locator, state):
+    await expect(locator).to_be_visible()
+    await expect(locator).to_contain_text("€")
+    measured = await locator.evaluate(LONE_SIGN)
+    assert measured["natural"] > 150 and not measured["found"], f"{state}: {measured}"
+
+
+@then("no line of the statement preview, the suggestion, the split dialog and the receipt holds a lone currency sign")
+@browser_step
+async def lone_signs(browser_world):
+    page = browser_world.page
+    account = browser_world.world.data["account"]
+    await browser_world.visit(f"/bankkonten/{account['id']}/umsaetze?import=1")
+    await field(page, "Kontoauszug").set_input_files({"name": "receipts.csv", "mimeType": "text/csv", "buffer": statement(browser_world.world)})
+    await button(page, "Vorschau erstellen").click()
+    await no_lone_sign(page.get_by_role("region", name="Kontoauszug importieren", exact=True), "preview")
+    await browser_world.visit(f"/bankkonten/{account['id']}/umsaetze")
+    dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
+    await expect(dossier).to_contain_text("offen:")
+    await no_lone_sign(dossier, "suggestion")
+    await button(dossier, "Aufteilen").click()
+    await expect(page.get_by_role("dialog")).to_contain_text("Restbetrag")
+    await no_lone_sign(page.get_by_role("dialog"), "split dialog")
+    await page.keyboard.press("Escape")
+    await return_to_transactions(page)
+    dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Januar 2026"))
+    await button(dossier, "Vorschlag übernehmen").click()
+    receipt = page.get_by_role("status").filter(has_text="Umsatz zugeordnet.")
+    await no_lone_sign(receipt, "receipt")
 
 
 async def check(page, names, state):
