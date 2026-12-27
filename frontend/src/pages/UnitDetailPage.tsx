@@ -688,7 +688,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                     <td className="numeric">{advanceCell(la)}</td>
                     <td className="numeric">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
                     <td className="numeric">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td data-label=""><div className="actions justify-end [&_button]:whitespace-nowrap">
+                    <td data-label=""><div className="actions justify-end xl:flex-nowrap [&_button]:whitespace-nowrap">
                       {canWriteOwnership && <button className="btn btn--small" onClick={event => {
                         if (pressLease(event.currentTarget, showLeaseForm && editingLease?.id === la.id)) return;
                         setLeaseStatus(null);

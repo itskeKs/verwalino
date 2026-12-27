@@ -56,7 +56,7 @@ export function MandatePage() {
   const [form, setForm] = useState<MandateCreate>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const { formRef, press: pressOpener } = useFormOpener<HTMLFormElement>(showForm);
+  const { formRef, press: pressOpener } = useFormOpener(showForm);
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -117,67 +117,69 @@ export function MandatePage() {
       {showForm && (
         <Card>
           <CardContent className="p-5">
-            <h2>Neues Mandat anlegen</h2>
-            {formError && <Notice tone="error">{formError}</Notice>}
-            <form ref={formRef} onSubmit={handleSubmit} className="select-caption-grid form-grid">
-              <label>
-                Art des Mandats *
-                <Select
-                  required
-                  value={form.mandate_type}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      mandate_type: e.target.value as Mandate["mandate_type"],
-                    })
-                  }
-                >
-                  <option value="WEG">WEG-Verwaltung</option>
-                  <option value="MIET">Mietverwaltung</option>
-                  <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
-                </Select>
-              </label>
-              <label>
-                Bezeichnung
-                <input
-                  type="text"
-                  placeholder="z. B. WEG Hauptstr. 5"
-                  value={form.label}
-                  onChange={(e) => setForm({ ...form, label: e.target.value })}
-                />
-              </label>
-              <label>
-                Beginn *
-                <DateField
-                  required
-                  value={form.start_date}
-                  onChange={(e) =>
-                    setForm({ ...form, start_date: e.target.value || todayIso() })
-                  }
-                />
-              </label>
-              <label>
-                Ende (optional)
-                <DateField
-                  value={form.end_date ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, end_date: e.target.value || null })
-                  }
-                />
-              </label>
-              <div className="actions form-full-width">
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Speichern…" : "Mandat anlegen"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowForm(false)}
-                >
-                  Abbrechen
-                </Button>
-              </div>
-            </form>
+            <div ref={formRef}>
+              <h2>Neues Mandat anlegen</h2>
+              <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
+                <label>
+                  Art des Mandats *
+                  <Select
+                    required
+                    value={form.mandate_type}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        mandate_type: e.target.value as Mandate["mandate_type"],
+                      })
+                    }
+                  >
+                    <option value="WEG">WEG-Verwaltung</option>
+                    <option value="MIET">Mietverwaltung</option>
+                    <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
+                  </Select>
+                </label>
+                <label>
+                  Bezeichnung
+                  <input
+                    type="text"
+                    placeholder="z. B. WEG Hauptstr. 5"
+                    value={form.label}
+                    onChange={(e) => setForm({ ...form, label: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Beginn *
+                  <DateField
+                    required
+                    value={form.start_date}
+                    onChange={(e) =>
+                      setForm({ ...form, start_date: e.target.value || todayIso() })
+                    }
+                  />
+                </label>
+                <label>
+                  Ende (optional)
+                  <DateField
+                    value={form.end_date ?? ""}
+                    onChange={(e) =>
+                      setForm({ ...form, end_date: e.target.value || null })
+                    }
+                  />
+                </label>
+                {formError && <div className="form-full-width"><Notice tone="error" inView>{formError}</Notice></div>}
+                <div className="actions form-full-width">
+                  <Button type="submit" disabled={saving}>
+                    {saving ? "Speichern…" : "Mandat anlegen"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowForm(false)}
+                  >
+                    Abbrechen
+                  </Button>
+                </div>
+              </form>
+            </div>
           </CardContent>
         </Card>
       )}

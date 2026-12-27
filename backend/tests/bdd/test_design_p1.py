@@ -72,6 +72,30 @@ async def refused_unit_save(browser_world):
     await page.unroute(created)
 
 
+@then("a second press and a taken unit number keep what they ask for in view")
+@browser_step
+async def asked_for_stays_in_view(browser_world):
+    """The form stands above the table, so a second press on a row's button comes from below its first field, and a refused
+    number from the buttons at its end."""
+    page = browser_world.page
+    data = browser_world.world.data
+    await browser_world.visit(f"/objekte/{data['property']['id']}")
+    row = page.get_by_role("row").filter(has=page.get_by_role("link", name=data["unit"]["number"], exact=True))
+    edit = button(row, "Bearbeiten")
+    number = field(page, "Nummer *")
+    await edit.click()
+    await edit.click()
+    await expect(number).to_be_focused()
+    await expect(number).to_be_in_viewport(ratio=1)
+    await button(page, "Abbrechen").click()
+    await button(page, "+ Neue Einheit").click()
+    await number.fill(data["unit"]["number"])
+    await button(page, "Speichern").click()
+    await expect(page.get_by_role("alert")).to_be_in_viewport(ratio=1)
+    await expect(number).to_be_focused()
+    await expect(number).to_be_in_viewport(ratio=1)
+
+
 @then("the boxes of the page choices share the left edge of the fields")
 @browser_step
 async def choices_hang(browser_world):

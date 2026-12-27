@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { PropertyDetailPage } from "./PropertyDetailPage";
@@ -510,6 +510,7 @@ it.each([
   "Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern.",
   "Eine Eingabe ist zu lang. Bitte kürzen Sie sie.",
 ])("shows the refusal of the unit form inside the form, above its buttons: %s", async message => {
+  const scroll = watchScrolls();
   renderMeaProperty("WEG", ["250.000000"], "CONFIRMED");
   vi.spyOn(endpoints, "createUnit").mockRejectedValueOnce(new ApiError(409, message));
   fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
@@ -520,6 +521,7 @@ it.each([
   expect(alert).toHaveTextContent(message);
   expect(save.closest("form")).toContainElement(alert);
   expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
 });
 
 it("limits the unit's texts to what the API stores", async () => {
@@ -531,6 +533,7 @@ it("limits the unit's texts to what the API stores", async () => {
 });
 
 it("shows the refusal of the MEA scale in its card", async () => {
+  const scroll = watchScrolls();
   renderMeaProperty("WEG", []);
   const message = "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.";
   refuseWrites(409, "MEA_SCALE_STATUS_CHANGED", message);
@@ -538,7 +541,9 @@ it("shows the refusal of the MEA scale in its card", async () => {
   fireEvent.change(screen.getByLabelText("Nenner *"), { target: { value: "1000" } });
   const confirm = screen.getByRole("button", { name: "MEA-Skala bestätigen" });
   fireEvent.click(confirm);
-  expect(confirm.closest(".card")).toContainElement(await screen.findByRole("alert"));
+  const alert = await screen.findByRole("alert");
+  expect(confirm.closest(".card")).toContainElement(alert);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
 });
 
 it("keeps what was typed when the button of the open unit form is pressed again, and returns the focus to it", async () => {
@@ -614,4 +619,44 @@ it("puts the buttons of a unit row at its right edge", async () => {
   renderMeaProperty("MIET", [null], "LEGACY_UNCONFIRMED", "CLERK");
   const edit = await screen.findByRole("button", { name: "Bearbeiten" });
   expect(edit.parentElement).toHaveClass("actions", "justify-end");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+// -- #1401: what a press asks for is on the screen ------------------------------------------
+
+it("brings the start of the open unit form to the top on the second press and focuses its first field", async () => {
+  const scroll = watchScrolls();
+  renderMeaProperty("MIET", [null]);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.click(edit);
+  const form = screen.getByRole("heading", { name: "Einheit bearbeiten" }).closest(".card");
+  expect(scroll.mock.contexts).toEqual([form]);
+  expect(scroll).toHaveBeenCalledWith({ block: "start" });
+  expect(screen.getByLabelText("Nummer *")).toHaveFocus();
+});
+
+it.each([
+  [409, "duplicate_unit_number", "Diese Nummer ist in diesem Objekt bereits vergeben.", "Nummer *"],
+  [422, "invalid_unit_area", "Bitte geben Sie die Fläche als Zahl ein.", "Fläche (m²)"],
+  [422, "unit_mea_thousands_dot", "Bitte schreiben Sie den Anteil ohne Punkt.", "MEA (Miteigentumsanteil)"],
+])("focuses the refused field of a unit save and brings its message into view: %s %s", async (status, code, message, label) => {
+  const scroll = watchScrolls();
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  vi.spyOn(endpoints, "createUnit").mockRejectedValue(new ApiError(status, message, code));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+  expect(screen.getByLabelText(label)).toHaveFocus();
 });

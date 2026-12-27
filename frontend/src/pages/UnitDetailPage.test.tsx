@@ -1444,5 +1444,61 @@ it("shows the action column of the lease list like that of the ownership list", 
   show();
   const lease = (await screen.findByRole("button", { name: "Bearbeiten / beenden" })).closest("table")!;
   expect(within(lease).getByRole("columnheader", { name: "Aktionen" }).querySelector(".sr-only")).toHaveTextContent("Aktionen");
-  expect(within(lease).getByRole("button", { name: "Bearbeiten / beenden" }).parentElement).toHaveClass("actions", "justify-end");
+  // At the width of the table both buttons of a lease stand on one line.
+  expect(within(lease).getByRole("button", { name: "Bearbeiten / beenden" }).parentElement).toHaveClass("actions", "justify-end", "xl:flex-nowrap");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+it("puts the buttons of an ownership row at its right edge", async () => {
+  ownershipSetup(); show();
+  expect((await screen.findByRole("button", { name: "Eigentum beenden" })).parentElement).toHaveClass("actions", "justify-end");
+});
+
+it("brings a refused lease amount into view on every press, with the focus on its field", async () => {
+  const scroll = watchScrolls();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  const deposit = screen.getByLabelText("Kaution (EUR)");
+  fireEvent.change(deposit, { target: { value: "abc" } });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(deposit).toHaveFocus();
+  scroll.mockClear();
+  deposit.blur();
+  fireEvent.click(save);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(deposit).toHaveFocus();
+});
+
+it("brings a refused ownership into view", async () => {
+  const scroll = watchScrolls();
+  ownershipSetup(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  chooseOwnerAndDate();
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Überschneidung" }), { status: 409 }));
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("leaves the focus alone when a field of an open form is refused before any save", async () => {
+  watchScrolls();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  const end = screen.getByLabelText("Vertragsende", { exact: true });
+  const notes = screen.getByLabelText("Notizen");
+  end.focus();
+  fireEvent.change(end, { target: { value: "31.02.2027" } });
+  notes.focus();
+  await screen.findByRole("alert");
+  expect(notes).toHaveFocus();
 });

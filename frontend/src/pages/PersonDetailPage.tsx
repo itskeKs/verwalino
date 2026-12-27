@@ -32,7 +32,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
-import { useFormOpener } from "../components/openForm";
+import { scrollBelowConfirmation, useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -59,6 +59,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [success, setSuccess] = useState<string | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const { formRef, press: pressOpener, keepView } = useFormOpener(editOpening > 0);
 
   // Vendor form state
@@ -139,25 +140,17 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     setSuccess(null);
     setActionLoading(true);
     setActionError(null);
+    setSaveError(null);
     try {
       setPerson(await updatePerson(personId, body));
       keepView();
       setEditOpening(0);
       setSuccess("Person gespeichert.");
       // The form was tall and the user is far down it: show the saved rows, below the sticky confirmation.
-      requestAnimationFrame(() => {
-        const card = contactCard.current;
-        if (!card) return;
-        const message = card.parentElement?.querySelector<HTMLElement>(":scope > .ui-notice[data-sticky]");
-        // The stuck confirmation sits the gutter of the scroll area below its edge; the area's own scroll padding is the gap to the card.
-        const area = card.closest(".app-main");
-        const gutter = area ? parseFloat(getComputedStyle(area).paddingTop) || 0 : 0;
-        card.style.scrollMarginTop = `${(message?.offsetHeight ?? 0) + gutter}px`;
-        card.scrollIntoView?.({ block: "start" });
-      });
+      requestAnimationFrame(() => { if (contactCard.current) scrollBelowConfirmation(contactCard.current); });
       reload();
     } catch (err) {
-      setActionError(errorMessage(err));
+      setSaveError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -211,7 +204,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       <div className={headerRow}>
         <h1><BreakableText>{`${person.first_name} ${person.last_name}`}</BreakableText></h1>
         {isWrite && person.can_prepare && <div className="actions">
-          <button type="button" className="btn" onClick={event => { setSuccess(null); if (!pressOpener(event.currentTarget, editOpening > 0)) setEditOpening(n => n + 1); }}>Bearbeiten</button>
+          <button type="button" className="btn" onClick={event => { setSuccess(null); if (!pressOpener(event.currentTarget, editOpening > 0)) { setSaveError(null); setEditOpening(n => n + 1); } }}>Bearbeiten</button>
           <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
         </div>}
       </div>
@@ -222,7 +215,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
 
       {isWrite && person.can_prepare && editOpening > 0 && (
         <div ref={formRef}>
-          <PersonForm key={editOpening} person={person} saving={actionLoading} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+          <PersonForm key={editOpening} person={person} saving={actionLoading} error={saveError} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
         </div>
       )}
 

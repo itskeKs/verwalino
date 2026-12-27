@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AuthCtx } from "../auth/useAuth";
@@ -70,4 +70,33 @@ it("says that the server cannot be reached when the mandates cannot be loaded", 
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
   renderPage("OWNER_ADMIN");
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+it("states a refused mandate above the buttons of the form and brings it into view", async () => {
+  const scroll = watchScrolls();
+  vi.spyOn(api, "get").mockResolvedValue([] as never);
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "Es besteht bereits ein aktives Mandat dieser Art."));
+  renderPage("OWNER_ADMIN");
+  const add = await screen.findByRole("button", { name: /Neues Mandat/ });
+  fireEvent.click(add);
+  const save = screen.getByRole("button", { name: "Mandat anlegen" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(save.closest("form")).toContainElement(alert);
+  expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  scroll.mockClear();
+  fireEvent.click(add);
+  // The second press shows the form from its title on.
+  const shown = scroll.mock.contexts[0] as HTMLElement;
+  expect(shown).toContainElement(screen.getByRole("heading", { name: "Neues Mandat anlegen" }));
+  expect(shown).toContainElement(save);
 });

@@ -154,6 +154,41 @@ it("returns the focus to the row's button after the person is saved", async () =
   expect(edit).toHaveFocus();
 });
 
+it("states a refused person save in the form above its buttons, in view, and drops it with the next form", async () => {
+  const scroll = watchScrolls();
+  const fetchMock = showPersons([anna]);
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fetchMock.mockResolvedValueOnce(json({ detail: "Kontakt wurde geändert; bitte neu laden" }, 409));
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(save.closest("form")).toContainElement(alert);
+  expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Person" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("gives the focus to the page heading when the button that opened the form is gone", async () => {
+  let rows: unknown[] = [anna];
+  vi.stubGlobal("fetch", vi.fn(async () => json({ items: rows, next_cursor: null })));
+  render(<AuthCtx.Provider value={clerk}><MemoryRouter><main><PersonsPage /></main></MemoryRouter></AuthCtx.Provider>);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  rows = [];
+  fireEvent.change(screen.getByLabelText("Personen suchen"), { target: { value: "Niemand" } });
+  fireEvent.click(screen.getByRole("button", { name: "Suchen" }));
+  await screen.findByText("Keine Personen für diese Suche gefunden.");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(screen.getByRole("heading", { level: 1, name: "Personen" })).toHaveFocus();
+});
+
+it("puts the button of a person row at its right edge", async () => {
+  showPersons([anna]);
+  expect((await screen.findByRole("button", { name: "Bearbeiten" })).parentElement).toHaveClass("actions", "justify-end");
+});
+
 it("shows the loading and empty hint below the open form, so that the form does not move", async () => {
   showPersons([]);
   const hint = await screen.findByText("Keine Personen vorhanden.");
@@ -171,3 +206,11 @@ it("says that the server cannot be reached when a person cannot be saved", async
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });

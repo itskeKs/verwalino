@@ -1,5 +1,5 @@
 import { chooseOption, nativeSelect } from "../test/select";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { PersonDetailPage } from "./PersonDetailPage";
@@ -279,9 +279,13 @@ it("brings the contact card to the top after the save, below the sticky confirma
   try {
     show(); const edit = await screen.findByRole("button", { name: "Bearbeiten" });
     fireEvent.click(edit);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
     fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
     await screen.findByRole("status");
     await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    // The page scrolls to the saved card itself; the focus must not scroll back to the button.
+    expect(focus.mock.contexts.at(-1)).toBe(edit);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
     const card = screen.getByRole("heading", { name: "Kontaktdaten" }).closest(".card") as HTMLElement;
     expect(scroll.mock.contexts[0]).toBe(card);
     expect(card.style.scrollMarginTop).toBe("90px");
@@ -315,8 +319,14 @@ it("keeps the typed values and names the refusal of the API when saving fails", 
   vi.spyOn(endpoints, "updatePerson").mockRejectedValue(new ApiError(409, "Kontakt wurde geändert; bitte neu laden"));
   show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Lindenweg 12" } });
-  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Kontakt wurde geändert; bitte neu laden");
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Kontakt wurde geändert; bitte neu laden");
+  expect(save.closest("form")).toContainElement(alert);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
   expect(screen.getByLabelText("Straße")).toHaveValue("Lindenweg 12");
   expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();

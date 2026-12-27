@@ -246,3 +246,38 @@ it("says that the server cannot be reached when a property cannot be saved", asy
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+it("states a refused property save in the form above its buttons and brings it into view", async () => {
+  const scroll = watchScrolls();
+  showList();
+  vi.spyOn(api, "put").mockRejectedValue(new ApiError(409, "Ein Objekt mit diesem Namen besteht bereits."));
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(save.closest("form")).toContainElement(alert);
+  expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("brings a refusal back into view when the same save is refused again with the same words", async () => {
+  const scroll = watchScrolls();
+  showList();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fireEvent.change(screen.getByLabelText("Gesamtfläche (m²)"), { target: { value: "abc" } });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  scroll.mockClear();
+  fireEvent.click(save);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});

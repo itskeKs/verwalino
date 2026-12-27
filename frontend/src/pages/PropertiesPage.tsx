@@ -177,7 +177,6 @@ export function PropertiesPage() {
 
       {isWrite && masterImportOpened && <div id="master-import-panel" hidden={!showMasterImport}><MasterImport onImported={reload} /></div>}
       <ListSearch label="Objekte suchen" initialValue={page.query} onSearch={page.setQuery} />
-      {error && <Notice tone="error">{error}</Notice>}
 
       {isWrite && showForm && (
         <div ref={formRef} className="card grid gap-4 [&>*]:!my-0">
@@ -270,6 +269,7 @@ export function PropertiesPage() {
               </label>}
               <p className="muted">Weitere Teamfreigaben können anschließend unter Gebäudedaten-Rechte eingerichtet werden.</p>
             </fieldset>}
+            {error && <div className="form-full-width"><Notice tone="error" inView>{error}</Notice></div>}
             <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>
                 {saving ? "Speichern…" : "Speichern"}

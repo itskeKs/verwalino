@@ -51,6 +51,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   function openCreate(button: HTMLElement) {
     setSuccess(null);
     if (!canWrite || pressOpener(button, showForm && !editing)) return;
+    setError(null);
     setEditing(null);
     setOpening(n => n + 1);
     setShowForm(true);
@@ -59,6 +60,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   function openEdit(p: Person, button: HTMLElement) {
     setSuccess(null);
     if (!canWrite || !p.can_prepare || pressOpener(button, showForm && editing?.id === p.id)) return;
+    setError(null);
     setEditing(p);
     setOpening(n => n + 1);
     setShowForm(true);
@@ -98,11 +100,11 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
       </div>
 
       <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery} />
-      {error && <Notice tone="error">{error}</Notice>}
 
       {canWrite && showForm && (
         <div ref={formRef}>
-          <PersonForm key={opening} person={editing} saving={saving} onSubmit={handleSubmit} onCancel={() => setShowForm(false)} />
+          <PersonForm key={opening} person={editing} saving={saving} error={error} onSubmit={handleSubmit}
+            onCancel={() => { setShowForm(false); setError(null); }} />
         </div>
       )}
 
@@ -135,9 +137,9 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                   <td><BreakableText>{p.phone ?? "—"}</BreakableText></td>
                   <td><BreakableText>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</BreakableText></td>
                   <td>
-                    {canWrite && <button className="btn btn--small" disabled={!p.can_prepare} onClick={event => openEdit(p, event.currentTarget)}>
-                      Bearbeiten
-                    </button>}
+                    {canWrite && <div className="actions justify-end">
+                      <button className="btn btn--small" disabled={!p.can_prepare} onClick={event => openEdit(p, event.currentTarget)}>Bearbeiten</button>
+                    </div>}
                   </td>
                 </tr>
               ))}
