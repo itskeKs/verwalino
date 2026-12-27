@@ -104,9 +104,11 @@ it("offers only available task pages, keeps the clicked button during loading an
 it("shows the organization separately above the work overview heading", async () => {
   vi.mocked(endpoints.getMyOrganization).mockResolvedValue({ id: "org", name: "Sabine Muster Hausverwaltung" });
   show();
-  const heading = await screen.findByRole("heading", { name: /^Arbeitsübersicht$/ });
+  // The heading is there before the organization has arrived.
+  const organization = await screen.findByText("Sabine Muster Hausverwaltung");
+  const heading = screen.getByRole("heading", { name: /^Arbeitsübersicht$/ });
   expect(heading).toBeVisible();
-  expect(screen.getByText("Sabine Muster Hausverwaltung").compareDocumentPosition(heading) & 4).toBeTruthy();
+  expect(organization.compareDocumentPosition(heading) & 4).toBeTruthy();
   expect(heading).not.toHaveTextContent("Sabine Muster Hausverwaltung");
 });
 it("names the read-only role as the top bar and the users page do", async () => {
@@ -132,12 +134,18 @@ it("hides the caption of the assignee in a row, never a long name", async () => 
   expect(within(assignee as HTMLElement).getByText(name)).toBeVisible();
 });
 it("shows tomorrow through seven calendar days inclusive, and removes only after server success", async () => {
+  // As the server does, the list drops the task only once it is completed.
+  let completed = false;
+  vi.mocked(endpoints.listTasks).mockImplementation(async () => ({ items: completed ? [] : [task], next_offset: null }));
+  vi.mocked(endpoints.updateTask).mockImplementation(async () => { completed = true; return { ...task, completed }; });
   show(); expect(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();
   const through = new Date(); through.setDate(through.getDate() + 7);
   expect(endpoints.listTasks).toHaveBeenCalledWith(expect.objectContaining({ completed: false, due_until: iso(through) }));
   fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
-  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith("task", { completed: true }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull());
+  // The empty hint appears once the save and the reload after it have ended.
+  await screen.findByText("Keine fälligen Vorgänge vorhanden.");
+  expect(endpoints.updateTask).toHaveBeenCalledWith("task", { completed: true });
+  expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull();
 });
 it("does not call unscoped financial GET when explicit scope is required, independently loads counts and tasks", async () => {
   vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
@@ -299,6 +307,7 @@ it("shows hosted usage and a warning at exactly ninety percent for any member", 
   vi.mocked(endpoints.getOrganizationQuota).mockResolvedValue({ plan: "free", usage: { storage_bytes: 1932735284, properties: 18, units: 180, ai_budget_usd: "0" }, limits: { storage_bytes: 2147483648, upload_bytes: 26214400, properties: 20, units: 200, ai_budget_usd: "0" } });
   show("READ_ONLY");
   const card = await screen.findByRole("region", { name: "Kontingent" });
+  await within(card).findByText("18 / 20");
   expect(card).toHaveTextContent("18 / 20");
   expect(card).toHaveTextContent("180 / 200");
   expect(card).toHaveTextContent("GiB");

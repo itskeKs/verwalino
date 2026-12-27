@@ -409,7 +409,7 @@ async def get_plan_pdf(
     if plan is None:
         raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
     if plan.status != "finalized":
-        raise HTTPException(status_code=409, detail="PDF is only available for a finalized plan")
+        raise HTTPException(status_code=409, detail="Das PDF ist erst nach dem Finalisieren verfügbar.")
     await FinancialScopeService(db, auth.organization_id, auth.user_id).require_export(plan)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)

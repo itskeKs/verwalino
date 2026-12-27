@@ -1,7 +1,7 @@
 import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { formatDateTime } from "../../lib/format";
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import { centsFromDecimal, formatMoney } from '../../lib/format';
@@ -48,14 +48,20 @@ export function ExceptionCompletionPanel({ caseId, item, parentBusy, parentGener
   const pending = useRef<{ body: CompletionCommand; expected: string; key: string } | null>(null);
   const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const receiptId = selectedReceiptId ?? item?.completion_id;
-  const retainedReviews = draft?.preview.members.map(member => member.invoice_review_id).join(',') ?? '';
+  // Read when a load starts, never a reason to start one: the load itself creates the draft, and loading
+  // again for it would take the panel off the screen right after it appeared.
+  const draftReviews = useEffectEvent(() => draft?.preview.members.map(member => member.invoice_review_id) ?? []);
   useEffect(() => {
     const controller = new AbortController(); setBusy(true); setPreview(null); setReceipt(null); setCurrentCase(null); setRetainedAuthorized(false);
+    const retained = draftReviews();
+    const check = (review: string) => api.get(`/api/invoice-reviews/${review}`, { signal: controller.signal });
     async function load() {
       const [current, effective] = await Promise.all([
         exceptionApi.completionPreview(caseId, controller.signal), exceptionApi.get(caseId, controller.signal),
-        ...retainedReviews.split(',').filter(Boolean).map(review => api.get(`/api/invoice-reviews/${review}`, { signal: controller.signal })),
+        ...retained.map(check),
       ]);
+      // A preview with a digest can become the draft: its other members are checked before it is shown.
+      if (current.preview_digest) await Promise.all(current.members.map(member => member.invoice_review_id).filter(review => !retained.includes(review)).map(check));
       const selected = selectedReceiptId ?? effective.completion_id;
       const recorded = selected ? await exceptionApi.completion(caseId, selected, controller.signal) : null;
       if (controller.signal.aborted) return;
@@ -69,7 +75,7 @@ export function ExceptionCompletionPanel({ caseId, item, parentBusy, parentGener
       setError('Abschlussprüfung derzeit nicht verfügbar. Bitte erneut laden.');
     }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [caseId, receiptId, selectedReceiptId, retainedReviews, generation, parentGeneration]);
+  }, [caseId, receiptId, selectedReceiptId, generation, parentGeneration]);
   const blocked = busy || parentBusy || sending;
   const eligible = !!preview?.can_complete && !!currentCase?.can_work && currentCase.workflow_state !== 'completed';
   const stale = conflict || !!draft && (draft.preview.preview_digest !== preview?.preview_digest || draft.preview.expected_event_id !== preview?.expected_event_id);

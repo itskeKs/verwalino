@@ -298,7 +298,9 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("offers the property's April per
   show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: action }));
   chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
-  chooseOption(await screen.findByRole("combobox", { name: "Abrechnungszeitraum" }), "2025-04-01");
+  // The combobox is there before the property's periods have arrived.
+  await screen.findByRole("option", { hidden: true, name: "2025/2026" });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungszeitraum" }), "2025-04-01");
   const start = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *");
   const end = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *");
   await waitFor(() => expect(dateValue(start)).toBe("2025-04-01"));
@@ -337,7 +339,9 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("prefills the backend's last end
   show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: action }));
   chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
-  await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/properties/property-1/settlement-periods"));
+  // The periods are asked for before they have arrived; the offered years show that they have.
+  await screen.findByRole("option", { hidden: true, name: "2024/2025" });
+  expect(api.get).toHaveBeenCalledWith("/api/properties/property-1/settlement-periods");
   expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *"))).toBe("2024-11-01");
   expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *"))).toBe("2025-10-31");
   expect(screen.getAllByRole("option", { hidden: true, name: /^202\d\/202\d$/ })).toHaveLength(2);

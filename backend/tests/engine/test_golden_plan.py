@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -338,15 +339,21 @@ class TestPlanCoOwnerShares:
         assert (caught.value.span_start, caught.value.span_end, caught.value.share_sum) == (
             date(2025, 7, 1), date(2025, 7, 1), Decimal("0.8"))
 
+    NO_POSITIVE_SHARE = ("Bei Einheit 2 fehlt zum Planbeginn für einen Miteigentümer ein MEA-Anteil größer als 0. "
+                         "Bitte ergänzen Sie ihn in der Eigentümer-Historie der Einheit.")
+    NO_POSITIVE_SUM = ("Einheit 2 hat zum Planbeginn mehrere Eigentümer, aber die Summe ihrer MEA-Anteile ist nicht "
+                       "größer als 0. Bitte ergänzen oder korrigieren Sie die Anteile in der Eigentümer-Historie "
+                       "der Einheit.")
+
     @pytest.mark.parametrize("shares,message", [
-        ((None, "0.5"), "non-positive mea_share"),
-        (("0.5", None), "non-positive mea_share"),
-        (("0.5", "0"), "non-positive mea_share"),
-        (("1.5", "-0.5"), "non-positive mea_share"),
-        ((None, None), "total mea_share is 0"),
+        ((None, "0.5"), NO_POSITIVE_SHARE),
+        (("0.5", None), NO_POSITIVE_SHARE),
+        (("0.5", "0"), NO_POSITIVE_SHARE),
+        (("1.5", "-0.5"), NO_POSITIVE_SHARE),
+        ((None, None), NO_POSITIVE_SUM),
     ])
     def test_missing_or_non_positive_shares_keep_their_own_error(self, shares, message):
-        with pytest.raises(WegValidationError, match=message) as caught:
+        with pytest.raises(WegValidationError, match=re.escape(message)) as caught:
             compute_wirtschaftsplan(_co_owned_plan([_whole_year(BERND, shares[0]), _whole_year(CARLA, shares[1])]))
         assert not isinstance(caught.value, weg_engine.WegShareSumError)
 
@@ -410,7 +417,9 @@ class TestPlanRoundsCommercially:
         assert sum(owner.monthly_rates, Decimal("0.00")) == owner.annual_advance
 
     def test_a_negative_planned_amount_is_refused_so_no_negative_half_cent_is_rounded(self):
-        with pytest.raises(WegValidationError, match="negative amount"):
+        refusal = ("Die Position „Heizung“ hat mit -0,125 € einen negativen Betrag. "
+                   "Bitte geben Sie einen Betrag ab 0,00 € an.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_wirtschaftsplan(self._plan("-0.125", "0.00", "0.00"))
 
 
@@ -688,5 +697,23 @@ class TestPlanFailLoud:
             units=units, owner_periods=owners, planned_costs=(),
             reserve_contribution_total=Decimal("-1.00"),
         )
-        with pytest.raises(WegValidationError, match="reserve"):
+        refusal = "Die Rücklagenzuführung darf nicht negativ sein, angegeben sind -1,00 €."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_wirtschaftsplan(inp)
+
+    @pytest.mark.parametrize("amount,shown", [
+        ("-9999999999999999999999999.995", "-9.999.999.999.999.999.999.999.999,995"),
+        ("-1" + "0" * 30, "-1" + "0" * 30),
+        ("-1.5E+30", "-1,5E+30"),
+        ("-1E+999999999", "-1E+999999999"),
+        ("-1E-999999999", "-1E-999999999"),
+    ])
+    def test_an_absurd_negative_amount_is_a_refusal_and_not_a_server_error(self, amount, shown):
+        plan = TestPlanRoundsCommercially()._plan
+        with pytest.raises(WegValidationError) as caught:
+            compute_wirtschaftsplan(replace(plan("0.00", "0.00", "0.00"), reserve_contribution_total=Decimal(amount)))
+        assert str(caught.value) == f"Die Rücklagenzuführung darf nicht negativ sein, angegeben sind {shown} €."
+        with pytest.raises(WegValidationError) as caught:
+            compute_wirtschaftsplan(plan(amount, "0.00", "0.00"))
+        assert str(caught.value) == (f"Die Position „Heizung“ hat mit {shown} € einen negativen Betrag. "
+                                     "Bitte geben Sie einen Betrag ab 0,00 € an.")

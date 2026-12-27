@@ -62,13 +62,18 @@ it("locks mutations synchronously and cannot cancel while saving", async () => {
 });
 it("renders notes as plaintext, completes, reopens and confirms deletion", async () => {
   show(); await screen.findByText(task.title); expect(screen.getByText(task.note)).toBeVisible();
+  // Controls stay disabled while a change is saved: each step waits for what only the reload after it shows.
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
-  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: true }));
-  chooseOption(screen.getByLabelText("Status"), "completed");
+  await screen.findByText("Keine Aufgaben vorhanden.");
+  expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: true });
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, completed: true }], next_offset: null });
-  fireEvent.click(await screen.findByRole("button", { name: "Erneut laden" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Wiederöffnen" }));
-  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false }));
+  chooseOption(screen.getByLabelText("Status"), "completed");
+  const reopen = await screen.findByRole("button", { name: "Wiederöffnen" });
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task], next_offset: null });
+  fireEvent.click(reopen);
+  await screen.findByRole("button", { name: "Erledigen" });
+  expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false });
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe löschen?" });
   expect(dialog).toHaveTextContent(task.title);
@@ -141,7 +146,9 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
   await act(async () => finish({ items: [{ ...task, title: "Private alte Antwort" }], next_offset: null }));
   expect(screen.queryByText("Private alte Antwort")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
-  await waitFor(() => expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ completed: true, offset: 50, limit: 50 })));
+  // „Zurück“ is disabled until the second page has arrived; its row shows that it has.
+  await screen.findByText("Erledigte Kontrolle");
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ completed: true, offset: 50, limit: 50 }));
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
   await waitFor(() => expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 })));
 });
@@ -184,7 +191,9 @@ it("shows only available task pages, preserves clicked controls while loading an
   expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
   expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
-  await screen.findByText(task.title);
+  // The first page's rows are back before its reload has ended; „Weiter“ is enabled only afterwards.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Weiter" })).toBeEnabled());
+  expect(screen.getByText(task.title)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
 });
 it("hides forward on refresh failure even when the last successful page had a next offset", async () => {

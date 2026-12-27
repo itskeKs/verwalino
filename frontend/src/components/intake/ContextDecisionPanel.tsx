@@ -27,14 +27,16 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
   const [conflict, setConflict] = useState(false); const [error, setError] = useState<string | null>(null);
   const pending = useRef<{ expected: string | null; body: ContextCommand; key: string } | null>(null);
   const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const draftProposal = draft?.preview.assignment_proposal_id ?? null;
+  // Only a draft of another proposal needs its own read check. The current one is read anyway, so
+  // starting its draft must not load everything a second time behind fields already shown as ready.
+  const retainedProposal = draft && draft.preview.assignment_proposal_id !== proposalId ? draft.preview.assignment_proposal_id : null;
   useEffect(() => {
     const controller = new AbortController(); setBusy(true);
     Promise.all([contextDecisionsApi.history(logicalId, controller.signal).catch(failure => {
       if (!controller.signal.aborted && failure instanceof ApiError && [401, 403, 404].includes(failure.status)) onDenied();
       throw failure;
     }), proposalId && reviewId ? contextDecisionsApi.preview(proposalId, controller.signal) : Promise.resolve(null),
-      proposalId && reviewId && draftProposal && draftProposal !== proposalId ? contextDecisionsApi.preview(draftProposal, controller.signal) : Promise.resolve(null)])
+      proposalId && reviewId && retainedProposal ? contextDecisionsApi.preview(retainedProposal, controller.signal) : Promise.resolve(null)])
       .then(([history, preview, retainedPreview]) => { if (!controller.signal.aborted) {
         setView({ history, preview, authorizedDraftProposal: retainedPreview?.assignment_proposal_id ?? preview?.assignment_proposal_id ?? null });
         if (preview?.invoice_review_id && preview.invoice_review_id === reviewId && ready) setDraft(prior => prior ?? fresh(preview, history));
@@ -45,7 +47,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         }
       } }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [logicalId, proposalId, reviewId, draftProposal, ready, generation, parentGeneration, onDenied]);
+  }, [logicalId, proposalId, reviewId, retainedProposal, ready, generation, parentGeneration, onDenied]);
   const blocked = busy || parentBusy || sending;
   const preview = view?.preview;
   const canReview = !!preview?.can_review && ready && !!reviewId && preview.invoice_review_id === reviewId
@@ -72,7 +74,9 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
     try {
       await contextDecisionsApi.create(logicalId, request.body, request.expected, request.key);
       if (!alive.current) return;
-      pending.current = null; setSubmitted(false); setDraft(null); setConflict(false); setGeneration(value => value + 1);
+      pending.current = null; setSubmitted(false); setDraft(null); setConflict(false);
+      // Busy in the same commit as the outcome: the reload must not start behind buttons already offered.
+      setBusy(true); setGeneration(value => value + 1);
     } catch (failure) {
       if (!alive.current) return;
       if (failure instanceof ApiError && [401, 403, 404, 409, 422, 428].includes(failure.status)) {
@@ -80,7 +84,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         if ([401, 403, 404].includes(failure.status)) { setView(null); setDraft(null); }
         if (failure.status === 409) setConflict(true);
         setError(failure.status === 409 ? 'Die Kontextgrundlage wurde geändert oder wird gerade bearbeitet. Ihre Eingaben bleiben erhalten.' : 'Kontextprüfung nicht gespeichert. Bitte Angaben und Berechtigung prüfen.');
-        setGeneration(value => value + 1);
+        setBusy(true); setGeneration(value => value + 1);
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Kontextprüfung erneut.');
     } finally { if (alive.current) setSending(false); }
   }

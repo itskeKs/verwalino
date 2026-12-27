@@ -1058,7 +1058,8 @@ it.each(PLACEMENT_REFUSALS)('opens the draft whose roster is refused (%s) and sh
     id => id === runId ? placementRefusal(code, message, extra) : json([seller, buyer]));
   show();
   expect(await screen.findByRole('heading', { name: /WEG-Jahresabrechnung/ })).toBeVisible();
-  const failure = screen.getByText(message).closest('div')!;
+  // The heading is there before the roster request has answered with its refusal.
+  const failure = (await screen.findByText(message)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   // The user can still delete the draft, calculate again and give the Datengrundlage; the page is not the error page.
   expect(screen.getByRole('button', { name: 'Entwurf löschen' })).toBeEnabled();
@@ -1272,7 +1273,7 @@ it.each([
   [403, "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration.", "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration."],
   [403, "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.", "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration."],
   [404, "Wirtschaftsplan nicht gefunden.", "Wirtschaftsplan nicht gefunden."],
-  [404, "WEG-Jahresabrechnung not found", "WEG-Abrechnung nicht gefunden."],
+  [404, "WEG-Abrechnung nicht gefunden.", "WEG-Abrechnung nicht gefunden."],
 ] as const)("retains the selected unit and localizes a refused prefill (%s %s)", async (status, detail, expected) => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
   const original = fetchMock.getMockImplementation()!;

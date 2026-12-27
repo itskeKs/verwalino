@@ -732,7 +732,7 @@ async def get_settlement_pdf(
     if run.status != "finalized":
         raise HTTPException(
             status_code=409,
-            detail="PDF is only available for a finalized settlement run",
+            detail="Das PDF ist erst nach dem Finalisieren verfügbar.",
         )
     await FinancialScopeService(db, auth.organization_id, auth.user_id).require_export(run)
     lines_repo = SettlementLineRepository(db, auth.organization_id)

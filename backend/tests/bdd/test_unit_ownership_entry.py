@@ -158,7 +158,7 @@ async def person_lists_unit(browser_world, number, name):
 
 @then(parsers.parse('the Hausgeld plan of "{name}" for {year:d} can be calculated'))
 def plan_computes(world, name, year):
-    """Without an owner of every unit the plan stops with "No owner for unit ... at plan start"."""
+    """Without an owner of every unit the plan stops with "Einheit ... hat zum Planbeginn am ... keinen Eigentümer"."""
     plan = create(world, '/api/economic-plans', {'property_id': world.data['entry_property']['id'], 'plan_year': year})
     inputs = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Garten', 'planned_amount': '1200.00'}],
               'reserve_contribution_total': '0.00'}
