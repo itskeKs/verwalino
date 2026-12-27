@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader } from "./ui/card";
+import { Notice } from "./ui/notice";
 import "./PublicAuthLayout.css";
 
 export function PublicAuthLayout({ title, description, children }: {
@@ -29,15 +30,11 @@ export function PublicAuthLayout({ title, description, children }: {
   );
 }
 
+/** The refusal (`alert`) or the receipt (`status`) of a public form: a `Notice` that takes the focus. */
 export function PublicAuthMessage({ children, id, role = "alert" }: {
   children: string;
   id?: string;
   role?: "alert" | "status";
 }) {
-  const message = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    message.current?.focus();
-  }, [children]);
-
-  return <p ref={message} id={id} role={role} tabIndex={-1} className={`public-auth-message public-auth-message--${role}`}>{children}</p>;
+  return <Notice tone={role === "alert" ? "error" : "success"} id={id} autoFocus>{children}</Notice>;
 }

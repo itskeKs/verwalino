@@ -8,7 +8,7 @@ const state = { policy, policy_digest: "a".repeat(64), review: null, matches_rev
 const receipt = { id: "review-1", reviewed_at: "2026-10-02T16:00:00Z", reason: "Reviewed limit", policy, policy_digest: state.policy_digest };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 async function confirm() {
-  await screen.findByText("0.000001 USD");
+  await screen.findByText("0,000001 USD");
   fireEvent.change(screen.getByLabelText("Begründung der Budgetprüfung"), { target: { value: "Reviewed limit" } });
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Budgetregel bestätigen" }));
@@ -18,7 +18,7 @@ it("shows exact configuration and requires explicit confirmation without automat
   vi.spyOn(api, "get").mockResolvedValue(state);
   const post = vi.spyOn(api, "post").mockResolvedValue(receipt);
   render(<RuntimeBudgetPanel />);
-  await screen.findByText("0.000001 USD");
+  await screen.findByText("0,000001 USD");
   expect(screen.getByText("Aus")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Budgetregel bestätigen" })).toBeDisabled();
   expect(post).not.toHaveBeenCalled();

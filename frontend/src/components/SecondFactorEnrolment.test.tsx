@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SecondFactorEnrolment } from "./SecondFactorEnrolment";
 import * as endpoints from "../api/endpoints";
 
@@ -11,6 +11,7 @@ const codes = ["AAAA-1111", "BBBB-2222", "CCCC-3333", "DDDD-4444", "EEEE-5555",
 beforeEach(() => {
   vi.restoreAllMocks();
 });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it("keeps the recovery codes visible until the user presses Fertig", async () => {
   vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "SECRETKEY", otpauth_uri: "otpauth://totp/x" });
@@ -36,9 +37,27 @@ it("spaces label, field and button like the other forms, also outside the public
   render(<SecondFactorEnrolment />);
   fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
   const field = await screen.findByLabelText("Aktueller 6-stelliger Code");
-  // Label and input share a grid with the 8 px gap of the kit pattern; the
-  // form separates its blocks by 20 px. Neither depends on the .public-auth wrapper.
-  expect(field.parentElement).toHaveClass("grid", "gap-2");
-  expect(field.closest("form")).toHaveClass("grid", "gap-5");
+  // Label and input share the caption stack (6 px); the form separates its blocks by 16 px.
+  // Neither depends on the .public-auth wrapper.
+  expect(field.parentElement).toHaveClass("select-caption-stack");
+  expect(field.closest("form")).toHaveClass("grid", "gap-4");
   expect(field.closest(".public-auth")).toBeNull();
+});
+
+it("says that the server cannot be reached when the start of the enrolment is lost", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  render(<SecondFactorEnrolment />);
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+});
+
+it("says that the server cannot be reached when the confirmation of the code is lost", async () => {
+  vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "SECRETKEY", otpauth_uri: "otpauth://totp/x" });
+  render(<SecondFactorEnrolment />);
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
+  fireEvent.change(await screen.findByLabelText("Aktueller 6-stelliger Code"), { target: { value: "123456" } });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor bestätigen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.getByLabelText("Aktueller 6-stelliger Code")).toHaveValue("123456");
 });
