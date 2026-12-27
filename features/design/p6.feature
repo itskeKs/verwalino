@@ -61,7 +61,8 @@ Feature: Settings, users, permissions, sources and the public sign-in pages
       | 360   |
 
   Scenario Outline: A refusal stands in view where the action that caused it stands
-    Given an administrator of "Verwaltung Alpha" is signed in
+    Given the records that earlier scenarios left are removed
+    And an administrator of "Verwaltung Alpha" is signed in
     And the names, labels and texts of the records are 70 characters long without a space
     And a rental bank account ready for a statement
     And declaration imports are configured for the design records

@@ -7,6 +7,7 @@ import re
 from uuid import uuid4
 
 from playwright.async_api import Error as PlaywrightError, expect
+import pytest
 from pytest_bdd import given, parsers, scenarios, then
 
 from tests.bdd.steps.browser_common import browser_step, button, choose, sign_in_context
@@ -38,6 +39,19 @@ def install_fake_mail(monkeypatch):
     FakeSMTP.messages, FakeSMTP.calls, FakeSMTP.error = [], [], None
     monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
     monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
+
+
+@given("the records that earlier scenarios left are removed")
+def earlier_records_removed():
+    """The access inventory, which this scenario captures and loads again, works out every reader of every record of the organization
+    while it holds the organization's access lock, and the server goes on with it when the page is gone. On what a whole run leaves in
+    the shared organization that takes longer than the button is waited for, and the scenarios after it find the lock held."""
+    from tests.bdd.conftest import reset_shared_hosted_records
+    from tests.bdd.world import target_url
+
+    if target_url():
+        pytest.skip("Removing the shared records needs the local database")
+    reset_shared_hosted_records()
 
 
 @given("the access records of the design walk carry long unbreakable texts")
@@ -518,6 +532,12 @@ async def refusals_in_view(browser_world):
         answer = await (await route.fetch()).json()
         await route.fulfill(json={**answer, "mail_available": True})
 
+    # The server goes on with a request whose page is closed, and it may hold a lock until it has answered.
+    unanswered = set()
+    page.on("request", lambda request: unanswered.add(request) if "/api/" in request.url else None)
+    for ended in ("requestfinished", "requestfailed"):
+        page.on(ended, lambda request: unanswered.discard(request))
+
     await page.route("**/api/meta", with_mail)
     try:
         # The AI settings: a long form with two actions and a confirmation that the server asks for.
@@ -606,7 +626,7 @@ async def refusals_in_view(browser_world):
         await lost("Entscheidungsgrundlage erneut laden", button(page, "Entscheidungsgrundlage erneut laden"),
                    "Entscheidungsgrundlage nicht verfügbar.")
         await page.get_by_role("checkbox", name=re.compile("^Ich habe diesen Stand")).check()
-        # The records that earlier scenarios of this module left make the snapshot longer than one page: it is reviewed as a whole.
+        # Every user that earlier scenarios left is an entry too: the snapshot can be longer than one page and is reviewed as a whole.
         confirm = button(page, "Stand als geprüft vermerken")
         more = button(page.get_by_role("region", name="Gespeicherter Prüfstand"), "Weitere laden").first
         for _ in range(300):
@@ -658,4 +678,9 @@ async def refusals_in_view(browser_world):
             await in_view(f"setup passwords differ, {attempt} attempt", refused("Die Passwörter stimmen nicht überein."))
     finally:
         await page.unroute_all(behavior="ignoreErrors")
+        # A failed step leaves nothing running into the next scenario.
+        for _ in range(600):
+            if not unanswered:
+                break
+            await page.wait_for_timeout(100)
     assert not failures, "\n".join(failures)
