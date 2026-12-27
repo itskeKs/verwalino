@@ -31,6 +31,16 @@ RuleStatus = Literal[
 ]
 _HISTORY_STATUSES = frozenset(("SUPERSEDED", "RETRACTED"))
 _PROPERTY_NOT_FOUND_DETAIL = "Objekt nicht gefunden."
+# What the query service's refusal codes tell the person.
+_QUESTION_REFUSALS = {
+    "QA_CONCURRENCY_EXCEEDED": "Derzeit werden zu viele Fragen gleichzeitig beantwortet. "
+                               "Bitte versuchen Sie es in Kürze erneut.",
+    "QA_BUDGET_EXCEEDED": "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. "
+                          "Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.",
+    "QA_DISABLED": "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet.",
+    "QA_TEMPORARILY_UNAVAILABLE": "Die automatisierte Antwort ist vorübergehend nicht verfügbar. "
+                                  "Bitte versuchen Sie es später erneut.",
+}
 _knowledge_provider_cache = None
 
 
@@ -125,7 +135,7 @@ async def search_property_knowledge(
     except PropertyKnowledgeNotFound as exc:
         raise HTTPException(status_code=404, detail=_PROPERTY_NOT_FOUND_DETAIL) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Query must not be blank") from exc
+        raise HTTPException(status_code=422, detail="Bitte geben Sie einen Suchbegriff ein.") from exc
 
 
 @router.post("/{property_id}/knowledge/query", response_model=KnowledgeAnswerOut)
@@ -148,12 +158,12 @@ async def query_property_knowledge_endpoint(
     except PropertyKnowledgeNotFound as exc:
         raise HTTPException(status_code=404, detail=_PROPERTY_NOT_FOUND_DETAIL) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid knowledge question") from exc
+        raise HTTPException(status_code=422, detail="Die Frage konnte so nicht verarbeitet werden. Bitte stellen Sie eine kürzere oder genauere Frage mit höchstens 1.000 Zeichen.") from exc
     except KnowledgeQueryBudgetExceeded as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
+        raise HTTPException(status_code=429, detail={"code": str(exc), "message": _QUESTION_REFUSALS[str(exc)]}) from exc
     except KnowledgeQueryUnavailable as exc:
         raise HTTPException(
             status_code=503,
-            detail=exc.code,
+            detail={"code": exc.code, "message": _QUESTION_REFUSALS[exc.code]},
             headers={"Retry-After": "30"} if exc.code == "QA_TEMPORARILY_UNAVAILABLE" else None,
         ) from exc

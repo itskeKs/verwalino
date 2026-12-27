@@ -76,10 +76,10 @@ it("does not offer profile writes for a readable contact without preparation rig
   expect(screen.getByText("private@example.test")).toBeVisible();
 });
 it("clears prior contact values when the next contact is inaccessible", async () => {
-  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValueOnce(person).mockRejectedValue(new Error("Contact not accessible"));
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValueOnce(person).mockRejectedValue(new Error("Kontakt nicht gefunden oder nicht zugänglich."));
   show(); await screen.findByRole("heading", { name: "Private Contact" });
   fireEvent.click(screen.getByRole("link", { name: "Other contact" }));
-  await screen.findByText("Error: Contact not accessible");
+  await screen.findByText("Error: Kontakt nicht gefunden oder nicht zugänglich.");
   expect(screen.queryByText("private@example.test")).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Private Contact" })).not.toBeInTheDocument();
 });

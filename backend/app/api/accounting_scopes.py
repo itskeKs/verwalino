@@ -54,7 +54,7 @@ async def create_scope(body: ScopeCreate, idempotency_key: uuid.UUID = Header(),
         async with db.begin_nested():
             return await AccountingScopeService(db, auth).create_scope(body, idempotency_key)
     except IntegrityError:
-        raise HTTPException(422, 'Scope definition conflicts with the property, mandate or ownership history') from None
+        raise HTTPException(422, 'Die Angaben zum Abrechnungskreis widersprechen dem Objekt, dem Mandat oder der Eigentümer-Historie.') from None
 
 
 @router.get('/control', response_model=ScopeControlState)

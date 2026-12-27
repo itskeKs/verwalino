@@ -44,7 +44,7 @@ class LeaseRentChangeService:
             raise HTTPException(404, "Mietvertrag nicht gefunden.")
         await require_history_prepare(self.session, self.org_id, "lease_agreement", lease)
         if valid_from < lease.valid_from or (lease.valid_to is not None and valid_from >= lease.valid_to):
-            raise HTTPException(422, "Rent change must be within the lease period")
+            raise HTTPException(422, "Jede Mietänderung muss innerhalb der Laufzeit des Mietvertrags liegen.")
         source = await self.rate_on(lease, valid_from)
         if base_rent is None:
             base_rent = source.base_rent
@@ -62,7 +62,7 @@ class LeaseRentChangeService:
                 await LeaseRentChangeRepository(self.session, self.org_id).create(row)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == "23505":
-                raise HTTPException(409, "A rent change already exists for this lease and date") from exc
+                raise HTTPException(409, "Für diesen Mietvertrag besteht zu diesem Datum bereits eine Mietänderung.") from exc
             raise
         await AuditRepository(self.session, self.org_id).create(AuditEvent(
             actor_user_id=self.user_id, entity_type="lease_agreement", entity_id=lease.id,
@@ -85,7 +85,7 @@ class LeaseRentChangeService:
         await require_history_prepare(self.session, self.org_id, "lease_agreement", lease)
         history = await LeaseRentChangeRepository(self.session, self.org_id).list_for_lease(lease_id)
         if any(row.valid_from >= start for row in history):
-            raise HTTPException(409, "Rent history already exists at or after the staffel start")
+            raise HTTPException(409, "Zum Beginn der Staffelmiete oder danach besteht bereits eine Mietänderung. Bitte wählen Sie ein späteres Startdatum.")
         source = next((row for row in reversed(history) if row.valid_from < start), lease)
         rent, advance = source.base_rent, source.advance_payment
         try:
@@ -94,9 +94,9 @@ class LeaseRentChangeService:
                 day=min(source.valid_from.day, monthrange(source.valid_from.year + 1, source.valid_from.month)[1]),
             )
         except ValueError as exc:
-            raise HTTPException(422, "Staffel dates exceed supported calendar range") from exc
+            raise HTTPException(422, "Die Termine der Staffelmiete liegen außerhalb des unterstützten Kalenderbereichs. Bitte prüfen Sie den Vertragsbeginn, die bisherigen Mietänderungen und die Angaben zur Staffelmiete.") from exc
         if start < earliest:
-            raise HTTPException(422, "Staffel rent must remain unchanged for at least one year")
+            raise HTTPException(422, "Die erste Staffel kann frühestens ein Jahr nach Vertragsbeginn und ein Jahr nach der letzten Mietänderung beginnen. Bitte wählen Sie ein späteres Startdatum.")
         planned = []
         for step in range(steps):
             # Anchor every date to the requested start, not to a previously clamped month.
@@ -106,13 +106,13 @@ class LeaseRentChangeService:
             try:
                 effective = date(year, month, min(start.day, monthrange(year, month)[1]))
             except ValueError as exc:
-                raise HTTPException(422, "Staffel dates exceed supported calendar range") from exc
+                raise HTTPException(422, "Die Termine der Staffelmiete liegen außerhalb des unterstützten Kalenderbereichs. Bitte prüfen Sie den Vertragsbeginn, die bisherigen Mietänderungen und die Angaben zur Staffelmiete.") from exc
             if effective < lease.valid_from or (lease.valid_to is not None and effective >= lease.valid_to):
-                raise HTTPException(422, "Rent change must be within the lease period")
+                raise HTTPException(422, "Jede Mietänderung muss innerhalb der Laufzeit des Mietvertrags liegen.")
             rent = (rent + increase_amount if increase_amount is not None else
                     rent * (Decimal("1") + increase_percent)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if rent >= Decimal("1000000000000"):
-                raise HTTPException(422, "Generated rent exceeds the supported amount")
+                raise HTTPException(422, "Die berechnete Miete übersteigt den unterstützten Höchstbetrag. Bitte verringern Sie die Erhöhung oder die Anzahl der Erhöhungen.")
             planned.append((effective, rent))
         rows = []
         for effective, rent in planned:
@@ -131,10 +131,10 @@ class LeaseRentChangeService:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if effective < lease.valid_from or (lease.valid_to is not None and effective >= lease.valid_to):
-            raise HTTPException(422, "Rent change must be within the lease period")
+            raise HTTPException(422, "Jede Mietänderung muss innerhalb der Laufzeit des Mietvertrags liegen.")
         history = await LeaseRentChangeRepository(self.session, self.org_id).list_for_lease(lease_id)
         if any(row.valid_from >= effective for row in history):
-            raise HTTPException(409, "Rent history already exists at or after the index rent date")
+            raise HTTPException(409, "Zum Wirksamkeitstermin der Indexmiete oder danach besteht bereits eine Mietänderung.")
         source = next((row for row in reversed(history) if row.valid_from < effective), lease)
         # §557b(2) excludes §560 advance-payment changes from the base-rent year.
         base_from, previous_base = lease.valid_from, lease.base_rent
@@ -159,7 +159,7 @@ class LeaseRentChangeService:
                                               declaration_received_on=declaration_received_on)
         if (preview.base_rent, preview.advance_payment, preview.previous_valid_from) != (
                 expected_base_rent, expected_advance_payment, expected_previous_valid_from):
-            raise HTTPException(409, "Index rent preview is stale; calculate again")
+            raise HTTPException(409, "Die Vorschau der Indexmiete ist nicht mehr aktuell. Bitte erstellen Sie die Vorschau erneut.")
         row = await self.create(lease_id, preview.valid_from, preview.advance_payment, base_rent=preview.base_rent,
                                 heating_advance_payment=preview.heating_advance_payment)
         await AuditRepository(self.session, self.org_id).create(AuditEvent(

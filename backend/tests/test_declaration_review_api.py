@@ -29,6 +29,10 @@ def enable_declaration_imports(configured_ai) -> None:
     """Keep retry endpoint coverage independent of the deploy-time default."""
 
 
+BUDGET_EXHAUSTED = {"code": "RETRY_BUDGET_EXHAUSTED", "message": (
+    "Für diesen Import sind keine weiteren Versuche möglich, weil die Höchstzahl der Versuche oder das Kostenlimit erreicht ist. "
+    "Bitte starten Sie einen neuen Import.")}
+
 
 @pytest_asyncio.fixture
 async def review_session(seed_data: dict):
@@ -286,7 +290,8 @@ async def test_rule_candidate_requires_individual_review(client_a_clerk, review_
         },
     )
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "INDIVIDUAL_REVIEW_REQUIRED"
+    assert response.json()["detail"] == {"code": "INDIVIDUAL_REVIEW_REQUIRED",
+                                         "message": "Mindestens ein Vorschlag muss einzeln geprüft werden."}
 
 
 @pytest.mark.asyncio
@@ -360,7 +365,8 @@ async def test_stale_and_unsafe_bulk_requests_are_atomic(
         },
     )
     assert stale.status_code == 409
-    assert stale.json()["detail"]["code"] == "STALE_DRAFT_REVISION"
+    assert stale.json()["detail"] == {"code": "STALE_DRAFT_REVISION",
+                                      "message": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut."}
     await review_session.refresh(review_import.street)
     assert review_import.street.review_status == "PENDING"
     assert review_import.street.corrected_value_json is None
@@ -664,12 +670,12 @@ async def test_retry_rejects_non_allowlisted_and_run_budget_and_cancel_rejects_a
     review_import.item.attempt_count = 0
     await _add_failed_runs(review_session, review_import.item, settings.declaration_max_attempts)
     await review_session.commit()
-    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == "RETRY_BUDGET_EXHAUSTED"
+    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == BUDGET_EXHAUSTED
 
     review_import.item.attempt_count = 0
     review_import.item.estimated_cost_usd = review_import.item.max_cost_usd
     await review_session.commit()
-    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == "RETRY_BUDGET_EXHAUSTED"
+    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == BUDGET_EXHAUSTED
 
     from fastapi import HTTPException
     from app.services.declaration_import_service import DeclarationImportService
@@ -677,8 +683,11 @@ async def test_retry_rejects_non_allowlisted_and_run_budget_and_cancel_rejects_a
         review_session, review_import.item.organization_id, review_import.item.initiated_by
     )
     service._get_for_update = AsyncMock(return_value=SimpleNamespace(status="APPLIED"))
-    with pytest.raises(HTTPException, match="IMPORT_CANNOT_BE_CANCELLED"):
+    with pytest.raises(HTTPException) as refused:
         await service.cancel(review_import.item.id)
+    assert (refused.value.status_code, refused.value.detail) == (409, {
+        "code": "IMPORT_CANNOT_BE_CANCELLED",
+        "message": "Der Import kann nicht mehr abgebrochen werden. Bitte laden Sie die Seite neu."})
 
 
 @pytest.mark.asyncio
@@ -1133,7 +1142,8 @@ async def test_approve_boundary_hides_foreign_and_rejects_incomplete_review(
         f"/api/declaration-imports/{review_import.item.id}/approve", json=payload
     )
     assert local.status_code == 409
-    assert local.json()["detail"]["code"] == "OPEN_BLOCKER"
+    assert local.json()["detail"] == {"code": "OPEN_BLOCKER", "message": (
+        "Der Import kann nicht übernommen werden, weil es noch gesperrte Hinweise gibt. Bitte klären Sie diese zuerst.")}
 
 
 @pytest.mark.asyncio

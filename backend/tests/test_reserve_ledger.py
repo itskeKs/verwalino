@@ -2544,7 +2544,8 @@ async def test_finalized_attestation_uses_reserve_code_only_for_reserve_fields(c
     refused = await attest(api, 'settlement', w['run'], values)
     assert refused.status_code == 409, refused.text
     assert refused.json()['detail'] == ({'code': 'RESERVE_PERIOD_FINALIZED',
-        'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'} if reserve_fields else 'Only draft inputs can be attested')
+        'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'} if reserve_fields
+        else 'Die Datengrundlage kann nur für Entwürfe bestätigt werden. Bitte laden Sie die Seite neu.')
 
 
 @pytest.mark.asyncio

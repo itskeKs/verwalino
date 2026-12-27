@@ -41,7 +41,9 @@ async def test_review_key_cannot_be_reused_for_changed_payload(committed_scope):
         assert first.status_code == 200, first.text
         changed = await api.patch(url, json={'draft_revision': 2, 'decision': 'REJECTED'}, headers=headers)
         assert changed.status_code == 409, changed.text
-        assert changed.json()['detail']['code'] == 'IDEMPOTENCY_KEY_CONFLICT'
+        assert changed.json()['detail'] == {'code': 'IDEMPOTENCY_KEY_CONFLICT', 'message': (
+            'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. '
+            'Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')}
 
 
 @pytest.mark.parametrize('bulk', [False, True])

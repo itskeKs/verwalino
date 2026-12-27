@@ -220,7 +220,11 @@ async def test_other_active_administrator_cannot_publish_creator_sources_even_vi
     actor=seed_data['user_a_clerk_id']
     await mutate(text("UPDATE membership SET role='OWNER_ADMIN' WHERE organization_id=:org AND user_id=:actor"),{'org':seed_data['org_a_id'],'actor':actor})
     try:
-        assert (await client_a_clerk.post(f'/api/declaration-imports/{item.id}/approve',json=command(seed_data,item))).status_code==404
+        refused=await client_a_clerk.post(f'/api/declaration-imports/{item.id}/approve',json=command(seed_data,item))
+        assert refused.status_code==404 and refused.json()['detail']==(
+            'Sie können die Gebäudedatenrechte bei diesem Import nicht festlegen. Das ist nur möglich, wenn Sie den Import selbst '
+            'gestartet und alle Dokumente selbst hochgeladen haben und keines der Dokumente zu einem anderen Import oder schon zu '
+            'einem Objekt gehört.')
         async with get_tenant_session(seed_data['org_a_id']) as db:
             await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),{'actor':str(actor)})
             with pytest.raises(DBAPIError,match='current creator and destination authority'):

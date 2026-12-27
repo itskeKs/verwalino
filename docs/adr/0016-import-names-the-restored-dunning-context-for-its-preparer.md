@@ -34,8 +34,9 @@ administrator made them.
 
 `property_creation_receipt` records which user's request created a property in the form, and
 `master_import_batch` which user's CSV master-data import created which properties, units and
-persons; `master_delete_reference_kind` (0137) refuses to delete a record one of them names ("An
-immutable creation or import receipt retains this record."). The insert policies
+persons; `master_delete_reference_kind` (0137) refuses to delete a record one of them names ("Ein
+unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag
+fest. Er kann deshalb nicht gelöscht werden."). The insert policies
 `property_creation_insert` (0061) and `master_import_insert` (0134) require `actor_user_id` to be
 the signed-in user. The import left both tables out (#689), so the restored records could be
 deleted; restoring them as the importer would record a request the importing administrator did not

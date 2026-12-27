@@ -252,7 +252,7 @@ def june_is_paid(browser_world, world):
     rows = world.act('GET', '/api/dunning', params={'tenant_profile_id': world.data['tenants'][0]['id']})
     assert rows.status_code == 200 and rows.json() == [], rows.text
     browser_world.run(expect(browser_world.page.get_by_text(
-        'No overdue items found for this tenant in the given period', exact=True)).to_be_visible())
+        'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.', exact=True)).to_be_visible())
 
 
 @when('the manager asks for July instead and submits the notice')

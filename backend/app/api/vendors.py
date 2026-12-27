@@ -102,9 +102,9 @@ async def update_vendor(
     await require_person_prepare(db, auth.organization_id, vendor.person_id)
     person = await PersonRepository(db, auth.organization_id).get_by_id(vendor.person_id)
     if person is None:
-        raise HTTPException(404, "Contact not accessible")
+        raise HTTPException(404, "Kontakt nicht gefunden oder nicht zugänglich.")
     if person.anonymized_at is not None or person.processing_restricted or person.deletion_requested_at is not None:
-        raise HTTPException(409, "Contact processing is restricted")
+        raise HTTPException(409, "Die Verarbeitung dieser Kontaktdaten ist eingeschränkt.")
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(vendor, key, value)
     await db.flush()

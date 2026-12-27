@@ -703,7 +703,7 @@ it.each([
   [new ApiError(404, "WEG-Abrechnung nicht gefunden."), "WEG-Abrechnung nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
   [new Error("Synthetic network failure"), "WEG-Abrechnung konnte nicht geladen werden."],
-  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnung konnte nicht geladen werden."],
+  [new ApiError(500, "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber."), "WEG-Abrechnung konnte nicht geladen werden."],
   [new ApiError(502, "Bad Gateway"), "WEG-Abrechnung konnte nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
@@ -1269,7 +1269,7 @@ it("labels every owner row as owner-wide when switching among three units", asyn
 
 it.each([
   [403, "Forbidden", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
-  [403, "Insufficient permissions", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [403, "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration.", "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration."],
   [403, "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.", "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration."],
   [404, "Wirtschaftsplan nicht gefunden.", "Wirtschaftsplan nicht gefunden."],
   [404, "WEG-Jahresabrechnung not found", "WEG-Abrechnung nicht gefunden."],

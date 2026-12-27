@@ -32,7 +32,7 @@ async def source_options(subject_kind:Literal['settlement','economic_plan'],subj
     from app.core.rbac import ScopeCapability
     repo=EconomicPlanRepository(db,auth.organization_id) if subject_kind=='economic_plan' else SettlementRunRepository(db,auth.organization_id)
     subject=await repo.get_by_id(subject_id)
-    if subject is None:raise HTTPException(404,'Financial subject not found')
+    if subject is None:raise HTTPException(404,'Abrechnung oder Wirtschaftsplan nicht gefunden.')
     await FinancialScopeService(db,auth.organization_id,auth.user_id).enter(subject,capability=ScopeCapability.CONFIRM,computation=True)
     rows=(await db.execute(text('''SELECT d.id,d.original_filename,d.version,c.document_number FROM invoice_document d
       JOIN cost_entry c ON c.organization_id=d.organization_id AND c.id=d.cost_entry_id
@@ -49,7 +49,7 @@ async def attest(body: Attestation, auth: AuthContext = Depends(require_write_de
     repo = EconomicPlanRepository(db, auth.organization_id) if body.subject_kind == "economic_plan" else SettlementRunRepository(db, auth.organization_id)
     subject = await repo.get_by_id_for_update(body.subject_id)
     if subject is None:
-        raise HTTPException(404, "Financial subject not found")
+        raise HTTPException(404, "Abrechnung oder Wirtschaftsplan nicht gefunden.")
     reject_derived_reserve_totals(subject, body.subject_kind, body.values)
     # Reuse the same typed adapters as compute/finalize; omitted fields stay unknown.
     try:
@@ -59,7 +59,7 @@ async def attest(body: Attestation, auth: AuthContext = Depends(require_write_de
         elif subject.run_type == "BK_MIETER":
             values = rental_values(subject)
             if normalize_values(body.values) != normalize_values(values):
-                raise HTTPException(409, "Advance payment input changed; reload before attesting")
+                raise HTTPException(409, "Die Vorauszahlungen wurden inzwischen geändert. Bitte laden Sie die Seite neu, bevor Sie die Datengrundlage bestätigen.")
         elif subject.run_type == "WEG_JAHRESABRECHNUNG":
             from app.api.weg_settlements import WegComputeRequest, _weg_extras
             from app.services.weg_settlement_service import WegSettlementService
@@ -71,9 +71,9 @@ async def attest(body: Attestation, auth: AuthContext = Depends(require_write_de
             from app.api.weg_settlements import AssetReportComputeRequest, _report_inputs
             values = _report_inputs(AssetReportComputeRequest.model_validate(body.values))
         else:
-            raise HTTPException(422, "Unsupported coverage subject")
+            raise HTTPException(422, "Für diese Abrechnungsart kann keine Datengrundlage bestätigt werden.")
     except (ValidationError, ValueError):
-        raise HTTPException(422, "All financial inputs must be explicit before coverage can be attested")
+        raise HTTPException(422, "Bitte geben Sie alle Angaben vollständig und gültig an, bevor Sie die Datengrundlage bestätigen.")
     try:
         declaration = await FinancialInputPolicy(db, auth.organization_id, auth.user_id).attest(
             subject, body.subject_kind, values, body.reason, [str(i) for i in body.source_document_ids])

@@ -84,5 +84,5 @@ async def withdraw(disclosure_id: uuid.UUID, body: WithdrawVisualDisclosure, ide
 async def content(disclosure_id: uuid.UUID, auth: AuthContext = Depends(get_current_user), db: AsyncSession = Depends(get_live_member_db)):
     data = await VisualDisclosureService(db, auth).content(disclosure_id)
     return Response(data, media_type='application/pdf', headers={
-        'Content-Disposition': 'inline; filename="reviewed-visual-extract.pdf"', 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline; filename="gepruefter-seitenauszug.pdf"', 'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "sandbox; default-src 'none'", 'Cache-Control': 'private, no-store'})

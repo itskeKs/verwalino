@@ -82,7 +82,7 @@ it.each([
   [new ApiError(404, "WEG-Abrechnungen konnten nicht geladen werden."), "WEG-Abrechnungen konnten nicht geladen werden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
   [new Error("Synthetic network failure"), "WEG-Abrechnungen konnten nicht geladen werden."],
-  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnungen konnten nicht geladen werden."],
+  [new ApiError(500, "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber."), "WEG-Abrechnungen konnten nicht geladen werden."],
   [new ApiError(502, "Bad Gateway"), "WEG-Abrechnungen konnten nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
@@ -148,7 +148,7 @@ it.each([
   [new ApiError(409, "Konflikt."), "Konflikt. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut."],
   [new ApiError(422, "Zeitraum fehlt."), "Zeitraum fehlt. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut."],
   [new ApiError(403, "Forbidden"), "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
-  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnung konnte nicht angelegt werden."],
+  [new ApiError(500, "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber."), "WEG-Abrechnung konnte nicht angelegt werden."],
   [new Error("Network failure"), "WEG-Abrechnung konnte nicht angelegt werden."],
 ] as const)("explains the plan prerequisite and a failed creation (%s)", async (failure, message) => {
   vi.spyOn(api, "get").mockImplementation(async path => {

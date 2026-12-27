@@ -27,20 +27,20 @@ async def master_delete_writer_db(
 
 
 _REASONS = {
-    "unit": "Property still has a unit (Einheit).",
-    "lease": "Unit still has a lease (Mietvertrag).",
-    "tenant_profile": "Person still has a tenant profile (Mieter-Profil).",
-    "owner_profile": "Person still has an owner profile (Eigentümer-Profil).",
-    "vendor": "Person still has a vendor profile (Lieferanten-Profil).",
-    "rent_history": "Lease still has rent history (Miethistorie).",
-    "financial": "Financial records still reference this master record.",
-    "audience": "Property still has a protected data audience or grant.",
-    "receipt": "An immutable creation or import receipt retains this record.",
-    "snapshot": "A retained financial snapshot references this record.",
-    "source": "Approved source evidence still references this record.",
-    "audit": "Retained audit history references this record.",
-    "privacy": "Privacy processing or retention protection prevents deletion.",
-    "reference": "A retained dependent record still references this master record.",
+    "unit": "Das Objekt hat noch Einheiten und kann deshalb nicht gelöscht werden.",
+    "lease": "Die Einheit hat noch einen Mietvertrag und kann deshalb nicht gelöscht werden.",
+    "tenant_profile": "Die Person hat ein Mieterprofil und kann deshalb nicht gelöscht werden.",
+    "owner_profile": "Die Person hat ein Eigentümerprofil und kann deshalb nicht gelöscht werden.",
+    "vendor": "Zu dieser Person gibt es ein aktives oder beendetes Dienstleisterprofil. Sie kann deshalb nicht gelöscht werden.",
+    "rent_history": "Der Mietvertrag hat eine Miethistorie und kann deshalb nicht gelöscht werden.",
+    "financial": "Finanzdaten, zum Beispiel Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne, verweisen noch auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.",
+    "audience": "Für das Objekt besteht noch ein geschützter Datenbereich oder eine Freigabe. Es kann deshalb nicht gelöscht werden.",
+    "receipt": "Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.",
+    "snapshot": "Eine aufbewahrte Abrechnung oder ein Wirtschaftsplan verweist auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.",
+    "source": "Freigegebene Quellnachweise verweisen noch auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.",
+    "audit": "Aufbewahrte Änderungsnachweise verweisen auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.",
+    "privacy": "Eine Datenschutzmaßnahme oder der Aufbewahrungsschutz verhindert das Löschen dieses Eintrags.",
+    "reference": "Ein anderer Datensatz, zum Beispiel ein Dokument, ein Zähler oder eine Aufgabe, verweist noch auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.",
 }
 _MODELS = {"property": Property, "unit": Unit, "person": Person, "lease_agreement": LeaseAgreement}
 
@@ -56,7 +56,7 @@ class MasterDeleteService:
             query = query.with_for_update().execution_options(populate_existing=True)
         row = await self.db.scalar(query)
         if row is None:
-            raise HTTPException(404, "Master record not found or not accessible")
+            raise HTTPException(404, "Eintrag nicht gefunden oder nicht zugänglich.")
         return row
 
     async def delete(self, kind, resource_id):
@@ -87,7 +87,7 @@ class MasterDeleteService:
             {"org": self.org, "kind": kind, "resource": resource_id})
         if reason is not None:
             if reason == "inaccessible":
-                raise HTTPException(404, "Master record not found or not accessible")
+                raise HTTPException(404, "Eintrag nicht gefunden oder nicht zugänglich.")
             raise HTTPException(409, _REASONS[reason])
         try:
             async with self.db.begin_nested():
@@ -95,7 +95,7 @@ class MasterDeleteService:
                     model.organization_id == self.org, model.id == resource_id,
                 ).returning(model.id).execution_options(synchronize_session=False))
                 if deleted != resource_id:
-                    raise HTTPException(409, "Source policy protects this record from deletion.")
+                    raise HTTPException(409, "Der Quellschutz verhindert das Löschen dieses Eintrags.")
                 # Include deferred FKs in the response decision, not only commit.
                 await self.db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         except IntegrityError as exc:

@@ -55,11 +55,11 @@ async def preview(body:SepaRequest,auth:AuthContext=Depends(get_current_user),
 async def export(body:SepaRequest,auth:AuthContext=Depends(get_current_user),
                  db:AsyncSession=Depends(get_live_member_db)):
     if body.expected_source_digest is None:
-        raise HTTPException(422,'Preview the exact monthly collection first')
+        raise HTTPException(422,'Bitte erstellen Sie zuerst eine Vorschau dieses Monatseinzugs.')
     service=SepaService(db,auth)
     preview,creditor,bank,rows,source,scope=await service.prepare(body)
     if preview['source_digest']!=body.expected_source_digest:
-        raise HTTPException(409,'Monthly rent, consent or configuration changed; preview again')
+        raise HTTPException(409,'Die Angaben zu diesem Einzug haben sich seit der Vorschau geändert.')
     content=render_sepa(body,creditor,bank,rows)
     await service.require_export(source,scope)
     # Privacy state can change independently from financial statement fields.

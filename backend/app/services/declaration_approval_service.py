@@ -28,6 +28,43 @@ from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.services.quota_service import lock_quota, require_counts
 
+# What each refused approval says; a conflict code of `declarations/approval.py` without its own sentence gets the general one.
+_CONFLICT_MESSAGE = ("Der Import kann in diesem Stand nicht übernommen werden. "
+                     "Bitte laden Sie die Seite neu und prüfen Sie die Angaben und Entscheidungen des Entwurfs.")
+_CONFLICT_MESSAGES = {
+    "IDEMPOTENCY_PAYLOAD_MISMATCH": "Dieser Vorgang wurde bereits mit anderen Angaben gesendet. "
+                                    "Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.",
+    "ALREADY_APPLIED": "Dieser Import wurde bereits übernommen.",
+    "IMPORT_NOT_REVIEWABLE": "Der Import steht derzeit nicht zur Prüfung bereit. Bitte laden Sie die Seite neu.",
+    "STALE_DRAFT_REVISION": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut.",
+    "OPEN_BLOCKER": "Der Import kann nicht übernommen werden, weil es noch gesperrte Hinweise gibt. "
+                    "Bitte klären Sie diese zuerst.",
+    "PENDING_REVIEW": "Mindestens ein Vorschlag ist noch offen oder hat Klärungsbedarf. "
+                      "Bitte akzeptieren oder korrigieren Sie jeden Vorschlag, oder lehnen Sie ihn ab.",
+    "RULE_NEEDS_CLARIFICATION": "Mindestens eine Regel ist klärungsbedürftig oder nicht mehr gültig und kann nicht übernommen werden.",
+    "EVIDENCE_REQUIRED": "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle.",
+    "INDIVIDUAL_REVIEW_REQUIRED": "Mindestens ein Vorschlag muss einzeln geprüft werden.",
+    "DOCUMENT_ARCHIVED": "Mindestens ein Dokument dieses Imports ist archiviert. "
+                         "Der Import kann deshalb nicht übernommen werden.",
+    "TARGET_CHANGED": "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
+                      "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.",
+    "DUPLICATE_UNIT_NUMBER": "Eine Einheitsnummer kommt mehrfach vor oder ist im Objekt bereits vergeben. "
+                             "Bitte prüfen Sie die Nummern der vorgeschlagenen Einheiten.",
+    "INVALID_MEA": "Mindestens ein Miteigentumsanteil fehlt oder ist ungültig. "
+                   "Bitte prüfen Sie die Miteigentumsanteile der vorhandenen und der vorgeschlagenen Einheiten.",
+    "INVALID_MEA_DENOMINATOR": "Der MEA-Nenner ist ungültig. Bitte prüfen Sie den vorgeschlagenen MEA-Nenner.",
+    "MEA_NOT_EXACTLY_CONVERTIBLE": "Mindestens ein Miteigentumsanteil lässt sich nicht ohne Rundung "
+                                   "auf den neuen MEA-Nenner umrechnen.",
+    "MEA_SCALE_TOO_LARGE": "Der gemeinsame MEA-Nenner der Miteigentumsanteile ist zu groß.",
+    "MEA_CANONICAL_SCALE_UNCONFIRMED": "Die MEA-Skala des Objekts ist noch nicht bestätigt. "
+        "Miteigentumsanteile und neue Einheiten können erst übernommen werden, wenn die MEA-Skala bestätigt ist "
+        "oder der Import den MEA-Nenner zugleich bestätigt.",
+    "MIXED_MEA_SCALE": "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. "
+        "Wird der MEA-Nenner geändert, müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein.",
+    "MIXED_MEA_DENOMINATOR": "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts.",
+    "MEA_TOTAL_INVALID": "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein.",
+}
+
 
 class DeclarationApprovalService:
     """Publish a reviewed import atomically in the request-owned transaction."""
@@ -58,7 +95,7 @@ class DeclarationApprovalService:
         capability = 'prepare' if item.mode == 'NEW_PROPERTY' and item.status != 'APPLIED' else 'approve'
         if not await self._session.scalar(text('SELECT property_import_runtime_access(:org,:job,:capability)'),
                 {'org': self._organization_id, 'job': item.id, 'capability': capability}):
-            raise HTTPException(404, "Declaration import not accessible")
+            raise HTTPException(404, "Dieser Import ist nicht zugänglich.")
         if item.status == "APPLIED":
             # Explicit publication receipts already require current authority in
             # PREPARATION; the runtime gate adds this requirement for legacy rows
@@ -66,7 +103,7 @@ class DeclarationApprovalService:
             if item.publication_domain_id is not None and not await self._session.scalar(text(
                     "SELECT property_source_access(:org,'declaration_import',:id,'approve')"),
                     {'org': self._organization_id, 'id': item.id}):
-                raise HTTPException(404, "Declaration import not accessible")
+                raise HTTPException(404, "Dieser Import ist nicht zugänglich.")
             if item.approval_idempotency_key == request.idempotency_key and item.approval_result_json is not None:
                 if (item.approval_request_digest is not None and item.approval_request_digest != digest
                         or item.approval_request_digest is None and request.new_property_audience is not None):
@@ -82,18 +119,18 @@ class DeclarationApprovalService:
         domain_service = PropertyDataDomainService(self._session, auth)
         if item.mode == 'NEW_PROPERTY' and audience is None and await self._session.scalar(text(
                 'SELECT property_source_security_mode(:org)'), {'org':self._organization_id}) != 'PREPARATION':
-            raise HTTPException(422, 'Explicit new-property audience required')
+            raise HTTPException(422, 'Für das neue Objekt müssen die Gebäudedatenrechte ausdrücklich festgelegt werden. Dafür sind Administratorrechte erforderlich.')
         if audience is not None:
             await domain_service._require_administration()
             if item.mode != "NEW_PROPERTY":
-                raise HTTPException(422, "New audience requires a new-property import")
+                raise HTTPException(422, "Gebäudedatenrechte können hier nur beim Import eines neuen Objekts festgelegt werden.")
             if item.initiated_by != self._user_id or not await self._session.scalar(text(
                 "SELECT property_source_access(:org,'declaration_import',:id,'prepare')"),
                 {"org": self._organization_id, "id": item.id}):
-                raise HTTPException(404, "Declaration import not accessible")
+                raise HTTPException(404, "Sie können die Gebäudedatenrechte bei diesem Import nicht festlegen. Das ist nur möglich, wenn Sie den Import selbst gestartet und alle Dokumente selbst hochgeladen haben und keines der Dokumente zu einem anderen Import oder schon zu einem Objekt gehört.")
             if not any(grant.user_id == self._user_id and {'read','prepare','approve'} <= grant.capabilities
                        for grant in audience.grants):
-                raise HTTPException(422, "Explicit publisher read, prepare and approve grant required")
+                raise HTTPException(422, "Bitte erteilen Sie sich selbst für das neue Objekt ausdrücklich die Rechte „Lesen“, „Bearbeiten“ und „Freigeben“.")
 
         await lock_quota(self._session, self._organization_id)
         candidates = await self._reviews.lock_all_candidates(import_id)
@@ -193,4 +230,5 @@ class DeclarationApprovalService:
 
 
 def _conflict(code: str) -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": code})
+    message = _CONFLICT_MESSAGES[code] if code in _CONFLICT_MESSAGES else _CONFLICT_MESSAGE
+    return HTTPException(status_code=409, detail={"code": code, "message": message})

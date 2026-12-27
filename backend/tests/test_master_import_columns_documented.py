@@ -30,7 +30,7 @@ def required_by_kind() -> dict[str, set[str]]:
     for kind in KIND_FIELDS:
         row = [kind, "K1"] + [""] * (len(FIELDS) - 2)
         errors = parse_csv(";".join(FIELDS) + "\n" + ";".join(row) + "\n")["errors"]
-        required[kind] = {error["field"] for error in errors if error["message"] == "A value is required"}
+        required[kind] = {error["field"] for error in errors if error["message"] == "Bitte geben Sie einen Wert an."}
     return required
 
 

@@ -647,18 +647,19 @@ download and the SEPA routes ask it through `FinancialScopeService.report_source
 property they concern, the SEPA routes with the capability `read` and the property of the bank
 account. The downloads of the levy's own property and of a property that has classified finance or
 a scope of its own are refused without the scope as the reads are, and so are the SEPA routes of an
-account bound to no scope on such a property (404 „Complete rent sources not accessible“); an
+account bound to no scope on such a property (404 „Die Mietdaten dieses Objekts sind nicht vollständig zugänglich.“); an
 account that is bound to a scope is served through that scope, as before. The function still
 refuses an unscoped export that names no property, and the same holds for a SEPA call that would
 name none, though none exists: every SEPA route names one bank account, and a bank account always
 belongs to a property. A caller without access to the levy's scope gets no levy data from any SEPA
 route: the page, the preview and the file of an account without a scope hold only that account, its
-tenants and their mandates, and the account bound to the levy's scope is not found (404 „Bank
-account not accessible“). The levy itself is exported only
+tenants and their mandates, and the account bound to the levy's scope is not found (404
+„Bankkonto nicht gefunden oder nicht zugänglich.“). The levy itself is exported only
 through its scope, with export access to it and to its sources, so a caller without that access gets
 no levy data: without the export right on the scope the answer is 404 „Abrechnungskreis nicht gefunden
-oder nicht zugänglich.“, and with it but without access to the scope's sources 404 „Complete report sources not
-exportable“ for the CSV exports and „Complete financial export sources not accessible“ for DATEV.
+oder nicht zugänglich.“, and with it but without access to the scope's sources 404 „Sie dürfen nicht alle Daten
+dieser Auswertung exportieren.“ for the CSV exports and „Sie dürfen nicht alle dafür benötigten Finanzdaten
+exportieren.“ for DATEV.
 Reads with the levy's scope are unchanged. The Hausgeld account of the
 unit counts the levy once as `SONDERZAHLUNG` in the
 due month, even without an economic plan; regularly booked special payments
