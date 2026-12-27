@@ -194,9 +194,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
               {entry.reason && !recordRow && <div><BreakableText>{entry.reason}</BreakableText></div>}
               {entry.owner_name && <div>Eigentümer: <BreakableText>{entry.owner_name}</BreakableText></div>}
-              {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}><span>Zahlung: <BreakableText>{entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</BreakableText></span></a></div>}
+              {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: <BreakableText>{entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</BreakableText></a></div>}
               {entry.unit_id && <div>Einheit: <BreakableText>{entry.unit_number ?? 'Nicht verfügbar'}</BreakableText></div>}
-              {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}><span>Kostenbeleg: <BreakableText>{entry.cost_document_number || 'Beleg öffnen'}</BreakableText></span></a></div>}
+              {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: <BreakableText>{entry.cost_document_number || 'Beleg öffnen'}</BreakableText></a></div>}
               {!readOnly && !locked && entry.id && entry.can_take_back && <div className="actions">{entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
