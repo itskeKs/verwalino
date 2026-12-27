@@ -13,7 +13,9 @@ import type { Person, PersonCreate } from "../api/types";
 import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
 import { PersonForm } from "../components/PersonForm";
-import { ApiError } from "../api/client";
+import { useFormOpener } from "../components/openForm";
+import { ListState } from "../components/ui/list-state";
+import { errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
@@ -34,6 +36,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   const loading = page.loading;
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const { formRef, press: pressOpener } = useFormOpener(showForm);
   const [editing, setEditing] = useState<Person | null>(null);
   const [opening, setOpening] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -45,17 +48,17 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
     setSuccess(null);
   }
 
-  function openCreate() {
+  function openCreate(button: HTMLElement) {
     setSuccess(null);
-    if (!canWrite) return;
+    if (!canWrite || pressOpener(button, showForm && !editing)) return;
     setEditing(null);
     setOpening(n => n + 1);
     setShowForm(true);
   }
 
-  function openEdit(p: Person) {
+  function openEdit(p: Person, button: HTMLElement) {
     setSuccess(null);
-    if (!canWrite || !p.can_prepare) return;
+    if (!canWrite || !p.can_prepare || pressOpener(button, showForm && editing?.id === p.id)) return;
     setEditing(p);
     setOpening(n => n + 1);
     setShowForm(true);
@@ -79,11 +82,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
       reload();
     } catch (err) {
       if (!active.current) return;
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setError(errorMessage(err));
     } finally {
       if (active.current) setSaving(false);
     }
@@ -93,27 +92,25 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
     <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2" style={{ overflowAnchor: "none" }}>
       <div className={headerRow}>
         <h1>Personen</h1>
-        {canWrite && <button className="btn btn--primary" onClick={openCreate}>
+        {canWrite && <button className="btn btn--primary" onClick={event => openCreate(event.currentTarget)}>
           + Neue Person
         </button>}
       </div>
 
-      <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery}
-        state={{
-          loading: loading && !persons.length,
-          error: page.error,
-          retry: page.retry,
-          empty: persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden.",
-        }} />
+      <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery} />
       {error && <Notice tone="error">{error}</Notice>}
 
       {canWrite && showForm && (
-        <PersonForm key={opening} person={editing} saving={saving} onSubmit={handleSubmit} onCancel={() => setShowForm(false)} />
+        <div ref={formRef}>
+          <PersonForm key={opening} person={editing} saving={saving} onSubmit={handleSubmit} onCancel={() => setShowForm(false)} />
+        </div>
       )}
 
       {success && !page.error && !error && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      <ListState flush loading={loading && !persons.length} error={page.error} retry={page.retry}
+        empty={persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden."} />
       {persons.length > 0 && (
-        <div className="card grid gap-4 [&>*]:!my-0 paged-table">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide="xl">
             <thead>
               <tr>
@@ -138,7 +135,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                   <td><BreakableText>{p.phone ?? "—"}</BreakableText></td>
                   <td><BreakableText>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</BreakableText></td>
                   <td>
-                    {canWrite && <button className="btn btn--small" disabled={!p.can_prepare} onClick={() => openEdit(p)}>
+                    {canWrite && <button className="btn btn--small" disabled={!p.can_prepare} onClick={event => openEdit(p, event.currentTarget)}>
                       Bearbeiten
                     </button>}
                   </td>

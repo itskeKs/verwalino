@@ -120,3 +120,54 @@ it("retries a failed next page at its cursor", async () => {
   expect(await screen.findByRole("link", { name: "Kontakt B" })).toBeVisible();
   expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes("cursor=next"))).toHaveLength(2);
 });
+
+const clerk = { loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
+const anna = { id: "anna", first_name: "Anna", last_name: "Beispiel", street: "Ringweg 2", zip_code: "10115", city: "Berlin", can_prepare: true };
+function showPersons(items: unknown[]) {
+  const fetchMock = vi.fn(async (_url: string, options?: RequestInit) => options?.method === "PUT" ? json(items[0]) : json({ items, next_cursor: null }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AuthCtx.Provider value={clerk}><MemoryRouter><PersonsPage /></MemoryRouter></AuthCtx.Provider>);
+  return fetchMock;
+}
+
+it("keeps what was typed when the button of the open form is pressed again, and returns the focus to it", async () => {
+  showPersons([anna]);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  const add = screen.getByRole("button", { name: "+ Neue Person" });
+  for (const opener of [edit, add]) {
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Neue Gasse 1" } });
+    fireEvent.click(opener);
+    expect(screen.getByLabelText("Straße")).toHaveValue("Neue Gasse 1");
+    expect(screen.getByLabelText("Vorname")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(opener).toHaveFocus();
+  }
+});
+
+it("returns the focus to the row's button after the person is saved", async () => {
+  showPersons([anna]);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await screen.findByRole("status");
+  expect(edit).toHaveFocus();
+});
+
+it("shows the loading and empty hint below the open form, so that the form does not move", async () => {
+  showPersons([]);
+  const hint = await screen.findByText("Keine Personen vorhanden.");
+  expect(document.querySelector(".paged-table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Person" }));
+  const form = screen.getByRole("heading", { name: "Neue Person anlegen" });
+  expect(form.compareDocumentPosition(screen.getByText("Keine Personen vorhanden.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(hint).toBeInTheDocument();
+});
+
+it("says that the server cannot be reached when a person cannot be saved", async () => {
+  const fetchMock = showPersons([anna]);
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});

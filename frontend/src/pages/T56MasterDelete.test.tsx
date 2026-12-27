@@ -89,7 +89,7 @@ it("deletes an empty unit then navigates to its property and remains deleted on 
   view.unmount(); const reloaded = show("/objekte/property"); expect(await screen.findByRole("heading", { name: "Testhaus" })).toBeVisible();
   expect(screen.queryByText("Einheit 42")).not.toBeInTheDocument();
   reloaded.unmount(); show();
-  expect(await screen.findByText("Error: Einheit wurde gelöscht.")).toBeVisible();
+  expect(await screen.findByText("Einheit wurde gelöscht.")).toBeVisible();
   expect(screen.queryByRole("heading", { name: "Einheit 42" })).not.toBeInTheDocument();
 });
 it.each([['/objekte/property', 'Objekt löschen', 'Objektübersicht', '/api/properties/property'], ['/personen/person', 'Person löschen', 'Personenübersicht', '/api/persons/person']])("deletes %s and navigates to overview", async (path, label, destination, url) => {
@@ -97,7 +97,8 @@ it.each([['/objekte/property', 'Objekt löschen', 'Objektübersicht', '/api/prop
 });
 it("deletes the explicitly identified ended lease and reloads history", async () => {
   leases = [lease]; fetchMock.mockImplementation(async () => { leases = []; return new Response(null, { status: 204 }); });
-  show(); const dialog = await open("Mietvertrag löschen"); expect(dialog).toHaveTextContent("lease"); expect(dialog).toHaveTextContent("01.01.2025");
+  show(); const dialog = await open("Mietvertrag löschen"); expect(dialog).toHaveTextContent("01.01.2025"); expect(dialog).toHaveTextContent("Einheit 42");
+  expect(dialog).not.toHaveTextContent("lease");
   confirm(); expect(await screen.findByText("Keine Mietverträge vorhanden.")).toBeVisible(); expect(fetchMock.mock.calls[0][0]).toBe("/api/leases/lease");
 });
 it.each(['/objekte/property', '/objekte/property/einheiten/unit', '/personen/person'])("hides new deletion controls for READ_ONLY at %s", async path => {
@@ -140,7 +141,7 @@ it("targets only the selected historical lease and preserves the other contract"
   leases = [lease, { ...lease, id: "lease-other", valid_from: "2024-01-01", valid_to: "2024-12-31" }];
   fetchMock.mockImplementation(async () => { leases = leases.filter(row => row.id !== "lease-other"); return new Response(null, { status: 204 }); });
   show(); const buttons = await screen.findAllByRole("button", { name: "Mietvertrag löschen" }); fireEvent.click(buttons[1]);
-  expect(await screen.findByRole("dialog")).toHaveTextContent("lease-other"); confirm();
+  expect(await screen.findByRole("dialog")).toHaveTextContent("01.01.2024"); confirm();
   expect(await screen.findByText("31.12.2025")).toBeVisible(); expect(screen.queryByText("31.12.2024")).not.toBeInTheDocument();
   expect(fetchMock.mock.calls[0][0]).toBe("/api/leases/lease-other");
 });
@@ -153,4 +154,39 @@ it("invalidates pending deletion when the same user receives a fresh session", a
   expect(screen.getByRole("button", { name: "Einheit löschen" })).toBeEnabled();
   await act(async () => resolve(new Response(null, { status: 204 })));
   expect(screen.getByRole("heading", { name: "Einheit 42" })).toBeVisible();
+});
+
+it.each([["/objekte/property", "Objekt löschen", "Aufgabe anlegen"], ["/objekte/property/einheiten/unit", "Einheit löschen", "Aufgabe anlegen"], ["/personen/person", "Person löschen", "Bearbeiten"]])(
+  "puts the destructive action of %s last in its group, in the destructive colour", async (path, label, before) => {
+    show(path);
+    const button = await screen.findByRole("button", { name: label });
+    expect(button).toHaveClass("btn", "btn--danger");
+    expect(button).not.toHaveClass("btn--small");
+    const actions = button.closest(".actions")!;
+    expect(actions.lastElementChild).toBe(button);
+    expect(within(actions as HTMLElement).getByText(before)).toBeVisible();
+  });
+
+it("keeps the lease row's delete action small, beside the other small button", async () => {
+  leases = [lease]; show();
+  const button = await screen.findByRole("button", { name: "Mietvertrag löschen" });
+  expect(button).toHaveClass("btn", "btn--small", "btn--danger");
+  expect(screen.getByRole("button", { name: "Bearbeiten / beenden" })).toHaveClass("btn--small");
+});
+
+it("asks in a dialog that starts on „Abbrechen“ and keeps the destructive button second", async () => {
+  show(); const dialog = await open();
+  const cancel = within(dialog).getByRole("button", { name: "Abbrechen" });
+  const remove = within(dialog).getByRole("button", { name: "Löschen bestätigen" });
+  expect(cancel).toHaveFocus();
+  expect(cancel).toHaveClass("btn--primary");
+  expect(remove).toHaveClass("btn--danger");
+  expect(cancel.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(cancel.parentElement).toHaveClass("dialog-footer");
+});
+
+it("says that the server cannot be reached when a deletion cannot be sent", async () => {
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  show(); await open(); confirm();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });

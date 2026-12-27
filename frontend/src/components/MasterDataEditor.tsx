@@ -1,3 +1,4 @@
+import { errorMessage } from "../api/client";
 import { Notice } from "./ui/notice";
 import { useConfirm } from "./ui/useConfirm";
 import { DateField } from "./ui/date-field";
@@ -49,7 +50,7 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
       setOpen(false);
       onSaved();
     } catch (err) {
-      if (generation.current === current) setError(err instanceof Error ? err.message : String(err));
+      if (generation.current === current) setError(errorMessage(err));
     } finally {
       if (generation.current === current) { busyRef.current = false; setBusy(false); }
     }

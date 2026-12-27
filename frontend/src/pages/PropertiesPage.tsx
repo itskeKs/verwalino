@@ -17,9 +17,10 @@ import { Link } from "react-router-dom";
 import { createProperty, updateProperty } from "../api/endpoints";
 import type { Property, PropertyCreate, ManagementType } from "../api/types";
 import { ListSearch, MoreResults } from "../components/ListSearch";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { MasterImport } from "../components/MasterImport";
+import { useFormOpener } from "../components/openForm";
 import { useOrganizationLifecycle } from "../hooks/useOrganizationLifecycle";
 import { COOLING_OFF_READ_ONLY_REASON } from "../api/organizationLifecycle";
 import { BreakableText } from "../components/ui/BreakableText";
@@ -53,13 +54,15 @@ export function PropertiesPage() {
   // During the cooling-off period of a pending deletion the API refuses every write: say so up front instead of on save.
   const { coolingOff } = useOrganizationLifecycle();
   const lock = coolingOff ? { disabled: true, "aria-describedby": "properties-read-only-reason" } : {};
-  const page = useHistoryPagedList<Property>("/api/properties/page");
+  // The rows stay mounted during the refresh after a save, so that the focus can go back to the row's button.
+  const page = useHistoryPagedList<Property>("/api/properties/page", { keepOnReload: true });
   const properties = page.items;
   const reload = page.reload;
   const loading = page.loading;
   const [error, setError] = useState<string | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const { formRef, press: pressOpener } = useFormOpener(showForm);
   const [showMasterImport, setShowMasterImport] = useState(false);
   const [masterImportOpened, setMasterImportOpened] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -74,8 +77,8 @@ export function PropertiesPage() {
   const invalidateGeneration = useCallback(() => { generation.current++; }, []);
   useEffect(() => { invalidateGeneration(); return invalidateGeneration; }, [invalidateGeneration]);
 
-  function openCreate() {
-    if (busyRef.current) return;
+  function openCreate(button: HTMLElement) {
+    if (busyRef.current || pressOpener(button, showForm && !editId)) return;
     setError(null);
     setZipError(null);
     setCreationKey(crypto.randomUUID());
@@ -86,8 +89,8 @@ export function PropertiesPage() {
     setShowForm(true);
   }
 
-  function openEdit(p: Property) {
-    if (busyRef.current) return;
+  function openEdit(p: Property, button: HTMLElement) {
+    if (busyRef.current || pressOpener(button, showForm && editId === p.id)) return;
     setError(null);
     setZipError(null);
     originalBuilding.current = { construction_year: p.construction_year ?? null, total_area: p.total_area ?? null };
@@ -144,10 +147,8 @@ export function PropertiesPage() {
       if (version !== generation.current) return;
       if (err instanceof ApiError && (err.payload as { field?: string } | undefined)?.field === "zip_code") {
         setZipError(err.message);
-      } else if (err instanceof ApiError) {
-        setError(err.message);
       } else {
-        setError(String(err));
+        setError(errorMessage(err));
       }
     } finally {
       if (version === generation.current) { busyRef.current = false; setSaving(false); }
@@ -167,7 +168,7 @@ export function PropertiesPage() {
             : <Link className="btn" to="/teilungserklaerung/import">
               Teilungserklärung importieren
             </Link>}
-          <button className="btn btn--primary" onClick={openCreate} {...lock}>
+          <button className="btn btn--primary" onClick={event => openCreate(event.currentTarget)} {...lock}>
             + Neues Objekt
           </button>
         </div>}
@@ -179,7 +180,7 @@ export function PropertiesPage() {
       {error && <Notice tone="error">{error}</Notice>}
 
       {isWrite && showForm && (
-        <div className="card grid gap-4 [&>*]:!my-0">
+        <div ref={formRef} className="card grid gap-4 [&>*]:!my-0">
           <h2>{editId ? "Objekt bearbeiten" : "Neues Objekt anlegen"}</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <fieldset disabled={saving} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
@@ -260,11 +261,11 @@ export function PropertiesPage() {
             </label>
             {!editId && session?.role === "OWNER_ADMIN" && <fieldset style={{ gridColumn: "1 / -1", minWidth: 0, display: "grid", gap: "16px" }}>
               <legend>Datenfreigabe für das neue Objekt</legend>
-              <label>
+              <label className="choice-hang">
                 <input type="checkbox" checked={withAudience} onChange={event => setWithAudience(event.target.checked)} />
                 <span>Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben</span>
               </label>
-              {withAudience && <label>Begründung der Freigabe
+              {withAudience && <label>Begründung der Freigabe *
                 <input required maxLength={2000} value={audienceReason} onChange={event => setAudienceReason(event.target.value)} />
               </label>}
               <p className="muted">Weitere Teamfreigaben können anschließend unter Gebäudedaten-Rechte eingerichtet werden.</p>
@@ -285,7 +286,7 @@ export function PropertiesPage() {
       <ListState flush loading={loading && !properties.length} error={page.error} retry={reload}
         empty={properties.length ? null : page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."} />
       {properties.length > 0 && (
-        <div className="card grid gap-4 [&>*]:!my-0 paged-table">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
             <thead>
               <tr>
@@ -309,9 +310,9 @@ export function PropertiesPage() {
                       {managementLabel(p.management_type)}
                     </span>
                   </td>
-                  <td><BreakableText>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</BreakableText></td>
+                  <td><BreakableText>{[p.street, [p.zip_code, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ") || "—"}</BreakableText></td>
                   <td>{settlementPeriodPattern(p.fiscal_year_start_month)}</td>
-                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEdit(p)} {...lock}>Bearbeiten</button>}</td>
+                  <td>{isWrite && <button className="btn btn--small" onClick={event => openEdit(p, event.currentTarget)} {...lock}>Bearbeiten</button>}</td>
                 </tr>
               ))}
             </tbody>

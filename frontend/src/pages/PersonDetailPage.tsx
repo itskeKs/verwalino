@@ -23,7 +23,7 @@ import {
 } from "../api/endpoints";
 import type { Person, PersonCreate, OwnerProfile, TenantProfile, Vendor } from "../api/types";
 import { formatIban } from "../lib/format";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MasterDataEditor } from "../components/MasterDataEditor";
@@ -32,6 +32,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -46,7 +47,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const requestVersion = useRef(0);
-  const pageTop = useRef<HTMLDivElement>(null);
+  const contactCard = useRef<HTMLDivElement>(null);
   const [person, setPerson] = useState<Person | null>(null);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
@@ -58,6 +59,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [success, setSuccess] = useState<string | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
+  const { formRef, press: pressOpener, keepView } = useFormOpener(editOpening > 0);
 
   // Vendor form state
   const [showVendorForm, setShowVendorForm] = useState(false);
@@ -89,7 +91,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
@@ -109,7 +111,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       setSuccess("Eigentümerprofil gespeichert.");
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -126,7 +128,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       setSuccess("Mieterprofil gespeichert.");
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -139,13 +141,20 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     setActionError(null);
     try {
       setPerson(await updatePerson(personId, body));
+      keepView();
       setEditOpening(0);
       setSuccess("Person gespeichert.");
-      // The form was tall and the user is far down it: show the top, so that the sticky confirmation does not cover the saved row.
-      requestAnimationFrame(() => pageTop.current?.scrollIntoView?.({ block: "start" }));
+      // The form was tall and the user is far down it: show the saved rows, below the sticky confirmation.
+      requestAnimationFrame(() => {
+        const card = contactCard.current;
+        if (!card) return;
+        const message = card.parentElement?.querySelector<HTMLElement>(":scope > .ui-notice[data-sticky]");
+        card.style.scrollMarginTop = `${(message?.offsetHeight ?? 0) + 8}px`;
+        card.scrollIntoView?.({ block: "start" });
+      });
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -170,14 +179,21 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       setVendorVatId("");
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
   }
 
   if (loading && !person) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!person) return <ListState loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!person) return (
+    <div className="grid gap-6">
+      <p><ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink></p>
+      <h1>Person</h1>
+      <ListState flush loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const hasOwner = ownerProfiles.length > 0;
   const hasTenant = tenantProfiles.length > 0;
@@ -185,14 +201,14 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const isAdmin = session?.role === "OWNER_ADMIN";
 
   return (
-    <div ref={pageTop} className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
       <p>
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <div className={headerRow}>
         <h1><BreakableText>{`${person.first_name} ${person.last_name}`}</BreakableText></h1>
         {isWrite && person.can_prepare && <div className="actions">
-          <button type="button" className="btn btn--small" onClick={() => { setSuccess(null); setEditOpening(n => n + 1); }}>Bearbeiten</button>
+          <button type="button" className="btn" onClick={event => { setSuccess(null); if (!pressOpener(event.currentTarget, editOpening > 0)) setEditOpening(n => n + 1); }}>Bearbeiten</button>
           <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
         </div>}
       </div>
@@ -202,10 +218,12 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
 
       {isWrite && person.can_prepare && editOpening > 0 && (
-        <PersonForm key={editOpening} person={person} saving={actionLoading} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+        <div ref={formRef}>
+          <PersonForm key={editOpening} person={person} saving={actionLoading} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+        </div>
       )}
 
-      <div className="card grid gap-4 [&>*]:!my-0">
+      <div ref={contactCard} className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontaktdaten</h2>
         <DataTable>
           <tbody>

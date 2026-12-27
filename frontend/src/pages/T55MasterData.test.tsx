@@ -174,8 +174,8 @@ it("property details display stored building data rather than a unit-derived sum
   setup(); mount("/objekte/house", <PropertyDetailPage />, "READ_ONLY", "/objekte/:propertyId");
   expect(await screen.findByText("Baujahr")).toBeVisible();
   expect(screen.getByText("1901")).toBeVisible();
-  expect(screen.getByText("Gesamtfläche (m²)")).toBeVisible();
-  expect(screen.getByText("123,45")).toBeVisible();
+  expect(screen.getByText("Gesamtfläche")).toBeVisible();
+  expect(screen.getByText("123,45 m²")).toBeVisible();
 });
 
 it.each([403, 409])("vendor and mandate editors preserve server error %s and allow retry", async failure => {
@@ -244,7 +244,7 @@ it("unknown building data displays dashes, not guessed values", async () => {
   setup({ unknownBuilding: true }); mount("/objekte/house", <PropertyDetailPage />, "READ_ONLY", "/objekte/:propertyId");
   const year = await screen.findByText("Baujahr");
   expect(year.closest("tr")).toHaveTextContent("—");
-  expect(screen.getByText("Gesamtfläche (m²)").closest("tr")).toHaveTextContent("—");
+  expect(screen.getByText("Gesamtfläche").closest("tr")).toHaveTextContent("—");
 });
 it("editor blocks duplicate writes and ignores a completion after its route generation unmounts", async () => {
   let finish!: () => void;
