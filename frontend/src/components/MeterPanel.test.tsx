@@ -221,3 +221,53 @@ it("patches descriptors without reparenting or changing loaded readings", async 
   expect(await screen.findByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 150,1250");
   expect(endpoints.listMeterReadings).toHaveBeenCalledTimes(1);
 });
+
+async function newMeter() {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+}
+function type(label: string, value: string) { fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } }); }
+function saveMeter() { fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" })); }
+
+it.each([
+  ["", "", "Bitte geben Sie Zählernummer und Zählertyp an.", ["Zählernummer *", "Zählertyp *"]],
+  ["W-9", " ", "Bitte geben Sie den Zählertyp an.", ["Zählertyp *"]],
+  ["", "Kaltwasser", "Bitte geben Sie die Zählernummer an.", ["Zählernummer *"]],
+])("names only what is missing of number %o and type %o, and marks those fields", async (number, kind, message, marked) => {
+  await newMeter();
+  type("Zählernummer *", number); type("Zählertyp *", kind); saveMeter();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(message);
+  expect(alert).not.toHaveTextContent("maximal");
+  for (const label of ["Zählernummer *", "Zählertyp *", "Standort"]) {
+    const field = screen.getByLabelText(label, { exact: true });
+    expect(field.getAttribute("aria-invalid")).toBe(String(marked.includes(label)));
+    if (marked.includes(label)) expect(field).toHaveAccessibleDescription(message);
+  }
+  expect(endpoints.createMeter).not.toHaveBeenCalled();
+});
+
+it("names the limit only of the text that is too long", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9"); type("Zählertyp *", "Kaltwasser"); type("Standort", "x".repeat(256)); saveMeter();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Standort (maximal 255 Zeichen) prüfen.");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Zählernummer");
+  expect(screen.getByLabelText("Standort", { exact: true })).toHaveAttribute("aria-invalid", "true");
+});
+
+it("writes readings and consumption with the thousands dot and four decimals", async () => {
+  vi.mocked(endpoints.listMeterReadings).mockResolvedValue([
+    { ...readings[0], value: "1000.0000" }, { ...readings[1], value: "13345.0000" },
+  ]);
+  show(); await history();
+  expect(await screen.findByRole("cell", { name: "13.345,0000" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 12.345,0000");
+});
+
+it("keeps what was typed when the button of the open form is pressed again", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveValue("W-9");
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveFocus();
+});

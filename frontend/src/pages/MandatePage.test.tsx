@@ -17,7 +17,7 @@ function renderPage(role: string) {
   );
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("lets an owner admin create a mandate and shows it in the reloaded list", async () => {
   vi.spyOn(api, "get").mockResolvedValueOnce([] as never).mockResolvedValue([mandate] as never);
@@ -52,4 +52,22 @@ it("shows the server error in the form and offers no create button to a clerk", 
   renderPage("CLERK");
   await screen.findByText(/Keine Mandate vorhanden/);
   expect(screen.queryByRole("button", { name: /Neues Mandat/ })).not.toBeInTheDocument();
+});
+
+it("keeps what was typed when „Neues Mandat“ is pressed again, and returns the focus to it", async () => {
+  vi.spyOn(api, "get").mockResolvedValue([] as never);
+  renderPage("OWNER_ADMIN");
+  const add = await screen.findByRole("button", { name: /Neues Mandat/ });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Bezeichnung"), { target: { value: "WEG Beispiel" } });
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Bezeichnung")).toHaveValue("WEG Beispiel");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(add).toHaveFocus();
+});
+
+it("says that the server cannot be reached when the mandates cannot be loaded", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  renderPage("OWNER_ADMIN");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });

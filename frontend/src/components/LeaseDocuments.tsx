@@ -139,7 +139,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
       {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer"><BreakableText>{row.subject}</BreakableText> · PDF öffnen</a></li>)}
     </ul>}
     <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Mietvertrag erstellen</DialogTitle>
         <DialogDescription>Vorlage; rechtliche Prüfung erforderlich. Bitte prüfen Sie die Parteien und ergänzen Sie die freien Vertragsbedingungen. Die Mietbeträge gelten zum gewählten Dokumentdatum. Liegt es nach Mietende, zeigt das PDF die Beträge vom letzten Miettag. Eigentümer bei Mietbeginn werden als Vermieter vorbelegt; fehlende Daten sind als Freitext markiert.</DialogDescription>
         <form id={`${leaseId}-submit`} onSubmit={event => { void submit(event); }}>
@@ -154,7 +154,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
       </DialogContent>
     </Dialog>
     <Dialog open={handoverOpen} onOpenChange={next => { if (!mutationLock.current) setHandoverOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Übergabeprotokoll</DialogTitle>
         <DialogDescription>Bitte prüfen Sie die letzten Zählerstände und tragen Sie die Ablesungen zur Übergabe ein. Speichern erstellt ein unveränderliches PDF und erfasst die Ablesungen. Die Namen sind keine elektronische Signatur.</DialogDescription>
         <form id={`${leaseId}-submitHandover`} onSubmit={event => { void submitHandover(event); }}>

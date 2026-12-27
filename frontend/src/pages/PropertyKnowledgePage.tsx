@@ -65,7 +65,12 @@ export function PropertyKnowledgePage() {
   }
 
   if (loading) return <ListState loading error={null} retry={load} empty={null} />;
-  if (error || !overview || !propertyId) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={load} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (error || !overview || !propertyId) return <div className="knowledge-page grid !gap-6 [&>*]:!my-0">
+    <p><Link to={`/objekte/${propertyId}`} className="link">← Zum Objekt</Link></p>
+    <h1>Dokumente &amp; Wissen</h1>
+    <ListState flush loading={false} error={error ?? "Objekt nicht gefunden."} retry={load} empty={null} />
+  </div>;
 
   // The topic is a free text of the reading model: rules of topics that read alike share one heading.
   const topics = new Map<string, PropertyRule[]>();

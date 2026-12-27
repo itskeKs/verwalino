@@ -8,7 +8,7 @@ import { api, ApiError } from "../api/client";
 
 const auth = vi.hoisted(() => ({ role: "OWNER_ADMIN", user_id: "actor" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: auth }) }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); auth.role = "OWNER_ADMIN"; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); auth.role = "OWNER_ADMIN"; });
 const csv = "kind;key;property_key\nproperty;house;\nunit;flat;house\nperson;contact;";
 const preview: imports.MasterImportPreview = {
   rows: [
@@ -162,10 +162,10 @@ it("requires explicit admin consent and reason, sends only actor read/prepare/ex
   const consent = screen.getByRole("checkbox", { name: /Datenbereich anlegen/ }); expect(consent).not.toBeChecked();
   fireEvent.click(consent); expect(screen.queryByRole("table", { name: "CSV-Vorschau" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Vorschau prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Begründung der Freigabe"), { target: { value: "Mein Verwaltungsauftrag" } });
+  fireEvent.change(screen.getByLabelText("Begründung der Freigabe *"), { target: { value: "Mein Verwaltungsauftrag" } });
   fireEvent.click(screen.getByRole("button", { name: "Vorschau prüfen" })); await screen.findByRole("table", { name: "CSV-Vorschau" });
   expect(post.mock.calls[1][0].data_audience).toEqual({ label: "CSV-Stammdatenimport", reason: "Mein Verwaltungsauftrag", grants: [{ user_id: "actor", capabilities: ["read", "prepare", "export"], reason: "Mein Verwaltungsauftrag" }] });
-  fireEvent.change(screen.getByLabelText("Begründung der Freigabe"), { target: { value: "Anderer Auftrag" } });
+  fireEvent.change(screen.getByLabelText("Begründung der Freigabe *"), { target: { value: "Anderer Auftrag" } });
   expect(screen.queryByRole("table", { name: "CSV-Vorschau" })).not.toBeInTheDocument();
 });
 it("does not allow clerks to self-grant and sends no silent audience", async () => {
@@ -243,4 +243,22 @@ it("reloads the paginated property list once after a successful import", async (
   fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" })); await screen.findByRole("region", { name: "Importergebnis" });
   await waitFor(() => expect(listGets(get)).toHaveLength(2));
   expect(listGets(get).every(([url]) => String(url).startsWith("/api/properties/page"))).toBe(true);
+});
+
+it("writes the values of a preview row at the regular weight and marks the reason as required", async () => {
+  vi.spyOn(imports, "previewMasterImport").mockResolvedValue(preview);
+  show(); await cleanPreview();
+  const values = screen.getByRole("table", { name: "CSV-Vorschau" }).querySelectorAll("dd");
+  expect(values.length).toBeGreaterThan(0);
+  for (const value of values) expect(value.className).not.toMatch(/font-semibold/);
+  for (const box of screen.getAllByRole("checkbox")) expect(box.closest("label")).toHaveClass("choice-hang");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Datenbereich anlegen/ }));
+  expect(screen.getByLabelText("Begründung der Freigabe *")).toBeRequired();
+});
+
+it("says that the server cannot be reached when the preview cannot be sent", async () => {
+  show(); await selectFile();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau prüfen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });
