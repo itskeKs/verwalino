@@ -389,7 +389,7 @@ async def mail_dispatch(browser_world):
     await button(section, "E-Mail-Versand bestätigen").click()
     await confirm_in_app(page, "E-Mail versenden")
     await expect(section.get_by_role("alert")).to_have_text(re.compile(
-        rf"Versandversuch: HTTP 502: {refused}\. Vor einem erneuten Versuch die Historie prüfen\."))
+        rf"Versandversuch: {refused}\. Vor einem erneuten Versuch die Historie prüfen\."))
 
 
 @then("the correction dialog of the reserve ledger shows its refusal without scrolling")

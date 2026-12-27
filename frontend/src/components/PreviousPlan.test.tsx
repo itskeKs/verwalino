@@ -133,7 +133,9 @@ it.each(["year", "unmount", "session"])("ignores late preview after %s", async c
 it.each([403, 422])("shows preview rejection %s without creating anything", async status => {
   render(app()); await select(); post.mockRejectedValueOnce(new ApiError(status, "Kein Zugriff oder ungültige Quelle"));
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(`HTTP ${status}`);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Kein Zugriff oder ungültige Quelle");
+  expect(alert).not.toHaveTextContent("HTTP");
   expect(screen.queryByRole("button", { name: "Plan aus Vorjahr anlegen" })).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
 });
 it.each(["", "-0.01", "6000.001", "Infinity", "6.000"])("blocks invalid reserve %s", async value => {
@@ -176,4 +178,38 @@ it("accepts prior actuals for an April property period", async () => {
   render(app()); await preview();
   expect(screen.getByDisplayValue("7.000,00")).toBeVisible();
   expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeEnabled();
+});
+it("names no legacy context and shows the scope hint only for a chosen property", async () => {
+  const hint = "Für dieses Objekt ist kein Abrechnungskreis nötig. Ob Sie den Plan anlegen dürfen, wird beim Prüfen festgestellt.";
+  const view = render(app()); await open();
+  expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(view.container).not.toHaveTextContent(/Legacy/);
+});
+it("puts every button of the card into a row of actions and announces the policy check", async () => {
+  get.mockReturnValueOnce(new Promise(() => {}));
+  render(app()); fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Berechtigungskontext wird geprüft…");
+  for (const name of ["Plan aus Vorjahres-Ist", "Vorjahres-Ist prüfen"]) expect(screen.getByRole("button", { name }).parentElement).toHaveClass("actions");
+});
+it("keeps the retry of the policy check and the adoption in rows of actions", async () => {
+  get.mockRejectedValueOnce(new ApiError(503, "Nicht erreichbar")); render(app()); await open();
+  expect((await screen.findByRole("button", { name: "Berechtigung erneut prüfen" })).parentElement).toHaveClass("actions");
+  get.mockResolvedValueOnce({ requires_accounting_scope: false }); fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
+  await act(async () => {});
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2027" } });
+  fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7.000,00");
+  expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" }).parentElement).toHaveClass("actions");
+});
+it("says in German that the server could not be reached", async () => {
+  get.mockRestore(); post.mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ requires_accounting_scope: false }), { status: 200 }))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch")));
+  render(app()); await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+  vi.unstubAllGlobals();
 });

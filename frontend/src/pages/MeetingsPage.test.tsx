@@ -1,6 +1,6 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
-import { chooseOption } from "../test/select";
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -70,4 +70,26 @@ it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %
   expect(screen.queryByRole("button", { name: "+ TOP hinzufügen" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "+ Beschluss" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Übernommen" })).toBeDisabled();
+});
+
+it("says in German that the server could not be reached on the meeting list", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  render(<ConfirmProvider><MemoryRouter><MeetingsPage /></MemoryRouter></ConfirmProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});
+
+it("asks for the property without dashes, breaks long names and places and names unknown codes in German", async () => {
+  const long = "M".repeat(60);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url === "/api/properties" ? [{ ...property, name: long }]
+    : [{ ...meeting, location: long, meeting_type: "VIRTUAL", status: "CANCELLED" }])));
+  const view = render(<ConfirmProvider><MemoryRouter><MeetingsPage /></MemoryRouter></ConfirmProvider>);
+  await screen.findByRole("link", { name: "Details" });
+  const cells = view.container.querySelectorAll("tbody td");
+  for (const cell of [cells[1], cells[3]]) expect(cell.querySelector(".breakable-token")).toHaveTextContent(long);
+  expect(view.container.querySelector(".cell-name")).toBeNull();
+  expect(cells[2]).toHaveTextContent("Unbekannter Typ");
+  expect(cells[4]).toHaveTextContent("Unbekannter Status");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Versammlung" }));
+  expect(nativeSelect(screen.getByLabelText(/WEG-Objekt/)).options[0].text).toBe("Objekt wählen");
 });

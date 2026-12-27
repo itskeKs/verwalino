@@ -13,7 +13,8 @@ import { formatDate } from "../lib/format";
 import { Link, useNavigate } from "react-router-dom";
 import { listWegRuns, listProperties, createAssetReport } from "../api/endpoints";
 import type { WegRun, AssetReportCreate, Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -42,7 +43,7 @@ export function AssetReportsPage() {
     setLoadError(null);
     Promise.all([listWegRuns("VERMOEGENSBERICHT"), listProperties()])
       .then(([r, pr]) => { setRuns(r); setProperties(pr); })
-      .catch((err) => setLoadError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)))
+      .catch((err) => setLoadError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)))
       .finally(() => setLoading(false));
   }, []);
 
@@ -61,7 +62,7 @@ export function AssetReportsPage() {
       setShowForm(false);
       navigate(`/vermoegensberichte/${created.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -83,7 +84,7 @@ export function AssetReportsPage() {
             <label>
               WEG-Objekt *
               <Select required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>)}
               </Select>
             </label>
@@ -112,8 +113,8 @@ export function AssetReportsPage() {
               {runs.map((r) => (
                 <tr key={r.id}>
                   <td data-label="Stichtag">{formatDate(r.period_end)}</td>
-                  <td data-label="Objekt">{propName(r.property_id)}</td>
-                  <td data-label="Status"><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{STATUS_LABELS[r.status] ?? r.status}</span></td>
+                  <td data-label="Objekt"><BreakableText>{propName(r.property_id)}</BreakableText></td>
+                  <td data-label="Status"><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{STATUS_LABELS[r.status] ?? "Unbekannter Status"}</span></td>
                   <td><Link to={`/vermoegensberichte/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ))}

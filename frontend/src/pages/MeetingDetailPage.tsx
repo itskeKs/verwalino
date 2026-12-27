@@ -44,7 +44,9 @@ import type {
   ResolutionCreate,
   Property,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
+import { parseGermanQuantity, quantityMessage } from "../lib/germanAmount";
 import { MailDispatch } from "../components/MailDispatch";
 import { formatDate } from "../lib/format";
 import { formatMeaNumber } from "../lib/mea";
@@ -68,6 +70,12 @@ const RESULT_LABELS: Record<string, string> = {
   ANGENOMMEN: "Angenommen",
   ABGELEHNT: "Abgelehnt",
 };
+
+const MEA_FIELDS = [
+  { field: "votes_yes_mea", label: "MEA Ja" },
+  { field: "votes_no_mea", label: "MEA Nein" },
+  { field: "votes_abstain_mea", label: "MEA Enthaltung" },
+] as const;
 
 const RESULT_CSS: Record<string, string> = {
   ANGENOMMEN: "badge--confirmed",
@@ -139,6 +147,8 @@ export function MeetingDetailPage() {
   );
   const [resSaving, setResSaving] = useState(false);
   const [showMeaFields, setShowMeaFields] = useState(false);
+  // The form holds the MEA votes as typed; the first one that is no number is named here and nothing is sent.
+  const [meaRefusal, setMeaRefusal] = useState<{ field: (typeof MEA_FIELDS)[number]["field"]; message: string } | null>(null);
 
   // Register transfer tracking (to disable button after success)
   const [registeredResolutions, setRegisteredResolutions] = useState<
@@ -165,7 +175,7 @@ export function MeetingDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -200,10 +210,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: Änderung nicht möglich. Nur das Protokoll kann nach Durchführung bearbeitet werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -225,10 +233,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: Nach Durchführung der Versammlung kann der Einladungstext nicht mehr geändert werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -252,10 +258,8 @@ export function MeetingDetailPage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setActionError("Fehler: Die Versammlung wurde bereits als durchgeführt markiert.");
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -278,11 +282,7 @@ export function MeetingDetailPage() {
       window.location.href = "/versammlungen";
     } catch (err) {
       // The API says in German why the meeting stays (held, or a Beschluss is in the Beschluss-Sammlung).
-      if (err instanceof ApiError) {
-        setActionError(err.message);
-      } else {
-        setActionError(String(err));
-      }
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -315,10 +315,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: TOPs können nach Durchführung der Versammlung nicht mehr hinzugefügt werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setTopSaving(false);
@@ -347,10 +345,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: TOPs können nach Durchführung der Versammlung nicht mehr bearbeitet werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -374,10 +370,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: TOPs können nach Durchführung der Versammlung nicht mehr gelöscht werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     }
   }
@@ -391,16 +385,39 @@ export function MeetingDetailPage() {
       agenda_item_id: agendaItemId ?? null,
     });
     setShowMeaFields(false);
+    setMeaRefusal(null);
     setShowResolutionForm(true);
     setActionError(null);
   }
 
+  /** A votes field of the resolution form: it keeps what was typed and drops its own refusal at the next keystroke. */
+  const meaInput = (field: (typeof MEA_FIELDS)[number]["field"]) => ({
+    value: resForm[field] ?? "",
+    "aria-invalid": meaRefusal?.field === field,
+    "aria-describedby": meaRefusal?.field === field ? "mea-refusal" : undefined,
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      setResForm({ ...resForm, [field]: e.target.value || null });
+      if (meaRefusal?.field === field) setMeaRefusal(null);
+    },
+  });
+
   async function handleCreateResolution(e: React.FormEvent) {
     e.preventDefault();
+    const body = { ...resForm };
+    for (const { field, label } of MEA_FIELDS) {
+      const typed = resForm[field]?.trim();
+      const votes = typed ? parseGermanQuantity(typed) : null;
+      if (typed && votes === null) {
+        setShowMeaFields(true);
+        setMeaRefusal({ field, message: quantityMessage(label) });
+        return;
+      }
+      body[field] = votes;
+    }
     setResSaving(true);
     setActionError(null);
     try {
-      await createResolution(resForm);
+      await createResolution(body);
       setShowResolutionForm(false);
       reload();
     } catch (err) {
@@ -408,10 +425,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: Beschlüsse können nach Durchführung nicht mehr hinzugefügt werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setResSaving(false);
@@ -435,10 +450,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: Beschlüsse können nach Durchführung nicht mehr gelöscht werden.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     }
   }
@@ -454,10 +467,8 @@ export function MeetingDetailPage() {
         setActionError(
           "Fehler: Dieser Beschluss wurde bereits in die Beschluss-Sammlung übernommen.",
         );
-      } else if (err instanceof ApiError) {
-        setActionError(err.message);
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -483,7 +494,14 @@ export function MeetingDetailPage() {
   // --- Render ---
 
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!meeting) return <ListState loading={false} error={error ?? "Versammlung nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!meeting) return (
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <p><ListBackLink to="/versammlungen" className="link">&larr; Alle Versammlungen</ListBackLink></p>
+      <h1>Versammlung</h1>
+      <ListState flush loading={false} error={error ?? "Versammlung nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   return (
     <div className="weg-page grid gap-6 [&>*]:!my-0">
@@ -496,7 +514,7 @@ export function MeetingDetailPage() {
       <h1>
         Versammlung {formatDate(meeting.meeting_date)}{" "}
         <span className={`badge align-middle ${STATUS_CSS[meeting.status] ?? ""}`}>
-          {STATUS_LABELS[meeting.status] ?? meeting.status}
+          {STATUS_LABELS[meeting.status] ?? "Unbekannter Status"}
         </span>
       </h1>
 
@@ -529,7 +547,7 @@ export function MeetingDetailPage() {
           <tbody>
             <tr>
               <th scope="row">Objekt</th>
-              <td>{getPropertyName(meeting.property_id)}</td>
+              <td><BreakableText>{getPropertyName(meeting.property_id)}</BreakableText></td>
             </tr>
             <tr>
               <th scope="row">Datum</th>
@@ -538,19 +556,18 @@ export function MeetingDetailPage() {
             <tr>
               <th scope="row">Typ</th>
               <td>
-                {MEETING_TYPE_LABELS[meeting.meeting_type] ??
-                  meeting.meeting_type}
+                {MEETING_TYPE_LABELS[meeting.meeting_type] ?? "Unbekannter Typ"}
               </td>
             </tr>
             <tr>
               <th scope="row">Ort</th>
-              <td>{meeting.location || "—"}</td>
+              <td><BreakableText>{meeting.location || "—"}</BreakableText></td>
             </tr>
             <tr>
               <th scope="row">Status</th>
               <td>
                 <span className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}>
-                  {STATUS_LABELS[meeting.status] ?? meeting.status}
+                  {STATUS_LABELS[meeting.status] ?? "Unbekannter Status"}
                 </span>
               </td>
             </tr>
@@ -600,7 +617,7 @@ export function MeetingDetailPage() {
           </div>
         ) : (
           <p className={meeting.invitation_text ? "whitespace-pre-wrap" : "whitespace-pre-wrap text-muted-foreground"}>
-            {meeting.invitation_text || "Kein Einladungstext hinterlegt."}
+            <BreakableText>{meeting.invitation_text || "Kein Einladungstext hinterlegt."}</BreakableText>
           </p>
         )}
       </div>
@@ -649,7 +666,7 @@ export function MeetingDetailPage() {
           </div>
         ) : (
           <p className={meeting.protocol_text ? "whitespace-pre-wrap" : "whitespace-pre-wrap text-muted-foreground"}>
-            {meeting.protocol_text || "Noch kein Protokoll erfasst."}
+            <BreakableText>{meeting.protocol_text || "Noch kein Protokoll erfasst."}</BreakableText>
           </p>
         )}
       </div>
@@ -754,11 +771,11 @@ export function MeetingDetailPage() {
                   </div>
                 ) : (
                   <div className="grid gap-4 [&>*]:!my-0">
-                    <div className="grid min-w-0 gap-2 break-words [&>*]:!my-0">
-                      <div className="min-w-0"><strong>TOP {item.item_number}:</strong> {item.title}</div>
+                    <div className="grid min-w-0 gap-2 [&>*]:!my-0">
+                      <div className="min-w-0"><strong>TOP {item.item_number}:</strong> <BreakableText>{item.title}</BreakableText></div>
                       {item.description && (
                         <div className="text-sm text-muted-foreground">
-                          {item.description}
+                          <BreakableText>{item.description}</BreakableText>
                         </div>
                       )}
                       {/* Resolutions under this TOP */}
@@ -766,14 +783,14 @@ export function MeetingDetailPage() {
                         <div className="grid gap-4 [&>*]:!my-0">
                           {resolutionsForTop(item.id).map((res) => (
                             <div
-                              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words [&>*]:!my-0"
+                              key={res.id} className="grid gap-2 border border-border p-4 text-sm [&>*]:!my-0"
                             >
                               <div>
                                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
-                                  {RESULT_LABELS[res.result] ?? res.result}
+                                  {RESULT_LABELS[res.result] ?? "Unbekanntes Ergebnis"}
                                 </span>
                               </div>
-                              <div className="whitespace-pre-wrap">{res.wording}</div>
+                              <div className="whitespace-pre-wrap"><BreakableText>{res.wording}</BreakableText></div>
                               <div className="text-sm text-muted-foreground">
                                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
                                 {res.votes_yes_mea && (
@@ -786,7 +803,7 @@ export function MeetingDetailPage() {
                                   <span> | MEA Enthaltung: {formatMeaNumber(res.votes_abstain_mea)}</span>
                                 )}
                                 {res.majority_type && (
-                                  <span> | Mehrheitsart: {res.majority_type}</span>
+                                  <span> | Mehrheitsart: <BreakableText>{res.majority_type}</BreakableText></span>
                                 )}
                               </div>
                               <div className="actions">
@@ -860,20 +877,20 @@ export function MeetingDetailPage() {
           <h2>Beschlüsse ohne TOP-Zuordnung</h2>
           {resolutionsWithoutTop().map((res) => (
             <div
-              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words [&>*]:!my-0"
+              key={res.id} className="grid gap-2 border border-border p-4 text-sm [&>*]:!my-0"
             >
               <div>
                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
-                  {RESULT_LABELS[res.result] ?? res.result}
+                  {RESULT_LABELS[res.result] ?? "Unbekanntes Ergebnis"}
                 </span>
               </div>
-              <div className="whitespace-pre-wrap">{res.wording}</div>
+              <div className="whitespace-pre-wrap"><BreakableText>{res.wording}</BreakableText></div>
               <div className="text-sm text-muted-foreground">
                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
                 {res.votes_yes_mea && <span> | MEA Ja: {formatMeaNumber(res.votes_yes_mea)}</span>}
                 {res.votes_no_mea && <span> | MEA Nein: {formatMeaNumber(res.votes_no_mea)}</span>}
                 {res.votes_abstain_mea && <span> | MEA Enthaltung: {formatMeaNumber(res.votes_abstain_mea)}</span>}
-                {res.majority_type && <span> | Mehrheitsart: {res.majority_type}</span>}
+                {res.majority_type && <span> | Mehrheitsart: <BreakableText>{res.majority_type}</BreakableText></span>}
               </div>
               <div className="actions">
                 {isHeld && (
@@ -906,7 +923,7 @@ export function MeetingDetailPage() {
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neuen Beschluss erfassen</h2>
           <p className="text-sm text-muted-foreground">
-            Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
+            Zu: <BreakableText>{getTopTitle(resForm.agenda_item_id ?? null)}</BreakableText>
           </p>
           <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
             <label className="form-full-width">
@@ -1030,51 +1047,19 @@ export function MeetingDetailPage() {
               <>
                 <label>
                   MEA Ja
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={resForm.votes_yes_mea ?? ""}
-                    onChange={(e) =>
-                      setResForm({
-                        ...resForm,
-                        votes_yes_mea: e.target.value || null,
-                      })
-                    }
-                    placeholder="z. B. 520.00"
-                  />
+                  <input type="text" inputMode="decimal" placeholder="z. B. 520" {...meaInput("votes_yes_mea")} />
                 </label>
                 <label>
                   MEA Nein
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={resForm.votes_no_mea ?? ""}
-                    onChange={(e) =>
-                      setResForm({
-                        ...resForm,
-                        votes_no_mea: e.target.value || null,
-                      })
-                    }
-                    placeholder="z. B. 180.00"
-                  />
+                  <input type="text" inputMode="decimal" placeholder="z. B. 180" {...meaInput("votes_no_mea")} />
                 </label>
                 <label>
                   MEA Enthaltung
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={resForm.votes_abstain_mea ?? ""}
-                    onChange={(e) =>
-                      setResForm({
-                        ...resForm,
-                        votes_abstain_mea: e.target.value || null,
-                      })
-                    }
-                    placeholder="z. B. 300.00"
-                  />
+                  <input type="text" inputMode="decimal" placeholder="z. B. 300" {...meaInput("votes_abstain_mea")} />
                 </label>
               </>
             )}
+            {showMeaFields && meaRefusal && <p id="mea-refusal" role="alert" className="error-text form-full-width">{meaRefusal.message}</p>}
 
             <div className="actions form-full-width">
               <button

@@ -14,7 +14,8 @@ import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listEconomicPlans, listProperties, createEconomicPlan } from "../api/endpoints";
 import type { EconomicPlan, EconomicPlanCreate, Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
 import { PreviousPlan } from "../components/PreviousPlan";
@@ -96,7 +97,7 @@ export function EconomicPlansPage() {
         setProperties(pr);
       })
       .catch((err) =>
-        setLoadError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)),
+        setLoadError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)),
       )
       .finally(() => setLoading(false));
   }, []);
@@ -120,7 +121,7 @@ export function EconomicPlansPage() {
       setShowForm(false);
       navigate(`/wirtschaftsplaene/${created.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -146,7 +147,7 @@ export function EconomicPlansPage() {
             <label>
               WEG-Objekt *
               <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {wegProps.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>
                 ))}
@@ -200,10 +201,10 @@ export function EconomicPlansPage() {
               {plans.map((p) => (
                 <tr key={p.id}>
                   <td>{p.plan_year}</td>
-                  <td><span className="cell-name">{propName(p.property_id)}</span></td>
+                  <td><BreakableText>{propName(p.property_id)}</BreakableText></td>
                   <td>{formatDate(p.period_start)} bis {formatDate(p.period_end)}</td>
                   <td className="numeric">{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
-                  <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? p.status}</span></td>
+                  <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? "Unbekannter Status"}</span></td>
                   <td><Link to={`/wirtschaftsplaene/${p.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ))}

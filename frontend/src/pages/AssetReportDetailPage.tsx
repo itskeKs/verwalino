@@ -26,7 +26,8 @@ import {
   listProperties,
 } from "../api/endpoints";
 import type { WegRun, AssetItemIn, AssetReportComputeRequest, Property, BankAccount } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
 import { bankAccountTypeLabels } from "../lib/domainLabels";
@@ -108,7 +109,7 @@ export function AssetReportDetailPage() {
           setBalances(Object.fromEntries((r.saved_bank_balances ?? []).map((saved) => [saved.bank_account_id, amountInputValue(saved.balance)])));
         }
       })
-      .catch((err) => { if (active) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)); })
+      .catch((err) => { if (active) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; pageGeneration.current += 1; };
   }, [runId, generation]);
@@ -149,7 +150,7 @@ export function AssetReportDetailPage() {
       if (pageGeneration.current === current) { setRun(result); setLedgerRefresh(v => v + 1); }
     } catch (err) {
       if (pageGeneration.current === current) {
-        setActionError(err instanceof ApiError ? err.message : String(err));
+        setActionError(errorMessage(err));
         setCorrectionDraft(correctionDraftRefusal(err));
       }
     } finally {
@@ -188,20 +189,26 @@ export function AssetReportDetailPage() {
 
   const reload = () => setGeneration(value => value + 1);
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!run) return <ListState loading={false} error={error ?? "Vermögensbericht nicht gefunden."} retry={reload} empty={null} />;
+  const back = <p><Link to="/vermoegensberichte" className="list-back-link link">&larr; Alle Vermögensberichte</Link></p>;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!run) return (
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      {back}
+      <h1>Vermögensbericht</h1>
+      <ListState flush loading={false} error={error ?? "Vermögensbericht nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
   return (
     <div className="weg-page grid gap-6 [&>*]:!my-0">
-      <p>
-        <Link to="/vermoegensberichte" className="list-back-link link">&larr; Alle Vermögensberichte</Link>
-      </p>
+      {back}
       <div className={headerRow}>
         <h1>
           Vermögensbericht{" "}
           <span className={`badge align-middle ${STATUS_CSS[run.status] ?? ""}`}>
-            {STATUS_LABELS[run.status] ?? run.status}
+            {STATUS_LABELS[run.status] ?? "Unbekannter Status"}
           </span>
         </h1>
         {isFinalized && (
@@ -215,7 +222,7 @@ export function AssetReportDetailPage() {
 
       {actionError && (
         <Notice tone="error">
-          <strong>Fehler:</strong> {actionError}
+          <strong>Fehler:</strong> <BreakableText>{actionError}</BreakableText>
           {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
         </Notice>
       )}
@@ -231,7 +238,7 @@ export function AssetReportDetailPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <DataTable><tbody>
-          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
+          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link"><BreakableText>{propName(run.property_id)}</BreakableText></Link></td></tr>
           <tr><th scope="row">Stichtag</th><td>{formatDate(run.period_end)}</td></tr>
           <tr><th scope="row">Engine-Version</th><td><code>{run.engine_version}</code></td></tr>
           {run.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(run.finalized_at)}</td></tr>}
@@ -260,12 +267,12 @@ export function AssetReportDetailPage() {
             {accounts.map((account) => {
               const refused = balanceRefusal?.field === balanceLabel(account);
               return <Fragment key={account.id}>
-                <label>{balanceLabel(account)}
+                <label><BreakableText>{balanceLabel(account)}</BreakableText>
                   <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
                     aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
                     onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
                 </label>
-                {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text form-full-width">{balanceRefusal.message}</p>}
+                {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text form-full-width"><BreakableText>{balanceRefusal.message}</BreakableText></p>}
               </Fragment>;
             })}
           </div>}
@@ -300,10 +307,10 @@ export function AssetReportDetailPage() {
                     {index === firstReserveIndex && <tr><th colSpan={2}>Erhaltungsrücklage</th></tr>}
                     <tr className={isClosing ? "font-bold" : undefined}>
                       <td>
-                        {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
+                        {reserveLabel ?? LINE_LABELS[l.line_type] ?? <BreakableText>{l.label}</BreakableText>}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]
-                          ? <span className="text-muted-foreground"> — {l.line_type === "BANK_BALANCE" ? bankLineName(l.label) : l.label}</span> : null}
-                        {note ? <div className="text-sm text-muted-foreground italic">{note}</div> : null}
+                          ? <span className="text-muted-foreground"> — <BreakableText>{l.line_type === "BANK_BALANCE" ? bankLineName(l.label) : l.label}</BreakableText></span> : null}
+                        {note ? <div className="text-sm text-muted-foreground italic"><BreakableText>{note}</BreakableText></div> : null}
                       </td>
                       <td className="numeric">{formatMoney(centsFromDecimal(l.amount))}</td>
                     </tr>
