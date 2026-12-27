@@ -155,3 +155,9 @@ it('shows only the error after a failed load and brings a failed reload into vie
     }
   } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
 });
+
+it('leaves the look of the link to the receipts to the shared rule of bare links', () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => reads(url)));
+  render(<MemoryRouter><VisualDisclosuresPage /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: 'Zu den Belegen' })).not.toHaveAttribute('class');
+});

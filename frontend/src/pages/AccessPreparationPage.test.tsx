@@ -84,3 +84,11 @@ it("brings a failed refresh into view, not the failed first load", async () => {
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });
+
+it("sets the groups beside each other only where their value columns stay readable", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(snapshot);
+  show();
+  const grid = (await screen.findByRole("link", { name: "Altquellen prüfen" })).closest("section")!.parentElement!;
+  expect(grid).toHaveClass("grid-cols-1", "2xl:grid-cols-2");
+  expect(grid).not.toHaveClass("lg:grid-cols-2");
+});

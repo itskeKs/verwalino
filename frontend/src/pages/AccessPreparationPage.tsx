@@ -75,7 +75,7 @@ function Inventory() {
         <p>Stand: {formatDateTime(data.generated_at)} · Modus beim Bestandsabruf: {sourceSecurityLabels[data.mode]}</p>
         <p>Die Kategorien können sich überschneiden. Finanzzahlen enthalten auch Entwürfe und aufbewahrte Einträge.</p>
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:!my-0">
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2 [&>*]:!my-0">
         {groups.map(group => <section className="card grid min-w-0 gap-4 [&>*]:!my-0" key={group.title}>
           <h2>{group.title}</h2>
           <DataTable staticRows aria-label={group.title}><tbody>{group.metrics.map(([key, label]) => <tr key={key}>
