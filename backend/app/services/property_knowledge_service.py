@@ -156,7 +156,7 @@ def clamp_retrieval_limit(limit: int) -> int:
 def _fact_title(subject_kind: str, field_key: str) -> str:
     if subject_kind == "DOCUMENT_RELATION":
         return "Dokumentbeziehung"
-    return f"{_FACT_SUBJECT_TITLES[subject_kind]}: {_FACT_FIELD_TITLES.get(field_key, field_key)}"
+    return f"{_FACT_SUBJECT_TITLES.get(subject_kind, subject_kind)}: {_FACT_FIELD_TITLES.get(field_key, field_key)}"
 
 
 class PropertyKnowledgeService:

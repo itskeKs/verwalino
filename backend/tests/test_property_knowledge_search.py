@@ -154,6 +154,8 @@ def test_a_fact_title_names_every_core_field_in_german() -> None:
     assert _fact_title("PROPERTY", "mea_denominator") == "Objekt: MEA-Nenner"
     assert _fact_title("LEGAL_REFERENCE", "district") == "Rechtlicher Bezug: Grundbuchbezirk"
     assert _fact_title("DOCUMENT_RELATION", "relation") == "Dokumentbeziehung"
+    # The database does not limit the subject kinds: a kind or field without a title shows as stored, it never raises.
+    assert _fact_title("LEASE_AGREEMENT", "x") == "LEASE_AGREEMENT: x"
     for subject, fields in FIXED_CORE_FIELDS.items():
         for field in fields:
             assert _fact_title(subject.upper(), field).endswith(": " + _FACT_FIELD_TITLES[field])

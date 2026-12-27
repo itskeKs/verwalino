@@ -128,6 +128,6 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
             if code=='42501':
                 raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.') from exc
             if code=='40001':
-                raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert. Bitte laden Sie die Liste neu.') from exc
+                raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert, oder der Import dieser Quelle wird noch verarbeitet. Bitte laden Sie die Liste neu und prüfen Sie das aktuelle Original erneut.') from exc
             raise
         return row
