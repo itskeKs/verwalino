@@ -30,7 +30,7 @@ it('shows the refusal of a period that another chain of the reserve holds and of
 });
 
 it('still treats any other conflict of a correction as an outcome that is not confirmed', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'This run has already been superseded' }, 409)));
+  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'Zu dieser Abrechnung gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.' }, 409)));
   render(<MemoryRouter><FinancialCorrectionControls run={run} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Korrekturentwurf anlegen' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Ausgang noch nicht bestätigt.');

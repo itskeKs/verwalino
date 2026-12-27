@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 import pytest
@@ -9,6 +10,13 @@ import pytest
 from app.engine.rounding import DistributionError, distribute_amount
 
 pytestmark = pytest.mark.no_db
+
+ZERO_SUM = re.escape("Die Verteilungswerte oder eingetragenen Beträge ergeben zusammen 0, deshalb lässt sich der Betrag "
+                     "nicht verteilen.")
+NO_ADDRESSEE = re.escape("Für die Verteilung gibt es keinen Empfänger, deshalb lässt sich der Betrag nicht verteilen.")
+NEGATIVE_WEIGHT = re.escape("Ein Verteilungswert oder ein eingetragener Betrag ist negativ, deshalb lässt sich der Betrag "
+                            "nicht verteilen.")
+FAILED_SPLIT = re.escape("Die centgenaue Verteilung ist fehlgeschlagen.")
 
 
 class TestDistributeAmountEdgeCases:
@@ -48,15 +56,15 @@ class TestDistributeAmountEdgeCases:
         assert result == [Decimal("0.00"), Decimal("0.00")]
 
     def test_zero_weight_sum_raises(self):
-        with pytest.raises(DistributionError, match="sum of weights is zero"):
+        with pytest.raises(DistributionError, match=ZERO_SUM):
             distribute_amount(Decimal("100.00"), [Decimal("0"), Decimal("0")])
 
     def test_empty_weights_raises(self):
-        with pytest.raises(DistributionError, match="empty weight vector"):
+        with pytest.raises(DistributionError, match=NO_ADDRESSEE):
             distribute_amount(Decimal("100.00"), [])
 
     def test_negative_weight_raises(self):
-        with pytest.raises(DistributionError, match="negative weight"):
+        with pytest.raises(DistributionError, match=NEGATIVE_WEIGHT):
             distribute_amount(Decimal("100.00"), [Decimal("1"), Decimal("-1")])
 
     def test_zero_weight_addressee_gets_zero(self):
@@ -145,9 +153,9 @@ def test_a_cell_whose_rounded_share_sits_just_below_its_exact_cent_is_not_given_
 
 
 @pytest.mark.parametrize("rank_weights,message", [
-    ([Decimal(1)] * 2, "2 rank weights for 3 weights"),
-    ([Decimal(1), Decimal(-1), Decimal(1)], "negative weight at index 1"),
-    ([Decimal(0)] * 3, "sum of weights is zero"),
+    ([Decimal(1)] * 2, FAILED_SPLIT),
+    ([Decimal(1), Decimal(-1), Decimal(1)], NEGATIVE_WEIGHT),
+    ([Decimal(0)] * 3, ZERO_SUM),
 ])
 def test_unusable_rank_weights_are_refused(rank_weights, message):
     with pytest.raises(DistributionError, match=message):

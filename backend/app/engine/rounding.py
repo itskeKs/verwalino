@@ -173,14 +173,15 @@ def _checked_weights(
     for i, w in enumerate(weights):
         if w < 0:
             raise DistributionError(
-                f"distribute_amount: negative weight at index {i}: {w}"
+                "Ein Verteilungswert oder ein eingetragener Betrag ist negativ, deshalb lässt sich der Betrag nicht "
+                "verteilen."
             )
         weight_sum += w
 
     if weight_sum == 0:
         raise DistributionError(
-            "distribute_amount: sum of weights is zero -- cannot distribute "
-            "(would be a silent 0-split; escalate instead)"
+            "Die Verteilungswerte oder eingetragenen Beträge ergeben zusammen 0, deshalb lässt sich der Betrag nicht "
+            "verteilen."
         )
     return weights, weight_sum, rational
 
@@ -223,7 +224,7 @@ def distribute_amount(
     """
     n = len(weights)
     if n == 0:
-        raise DistributionError("distribute_amount: empty weight vector")
+        raise DistributionError("Für die Verteilung gibt es keinen Empfänger, deshalb lässt sich der Betrag nicht verteilen.")
 
     weights, weight_sum, rational = _checked_weights(weights)
 
@@ -248,10 +249,7 @@ def distribute_amount(
     if k < 0 or k >= n:
         # Should be impossible with ROUND_FLOOR + exact arithmetic; this is a
         # hard guard so a logic error never silently mis-distributes money.
-        raise DistributionError(
-            f"distribute_amount: remainder cents out of range "
-            f"(k={k}, n={n}, total={total}, floor_sum={floor_sum})"
-        )
+        raise DistributionError("Die centgenaue Verteilung ist fehlgeschlagen.")
 
     result = list(floors)
     if k == 0:
@@ -263,7 +261,7 @@ def distribute_amount(
     ranked_shares = exact_shares
     if rank_weights is not None:
         if len(rank_weights) != n:
-            raise DistributionError(f"distribute_amount: {len(rank_weights)} rank weights for {n} weights")
+            raise DistributionError("Die centgenaue Verteilung ist fehlgeschlagen.")
         ranked_shares = _exact_shares(total, *_checked_weights(rank_weights))
     fractional = [ranked_shares[i] - (Fraction(floors[i]) if isinstance(ranked_shares[i], Fraction) else floors[i])
                   for i in range(n)]

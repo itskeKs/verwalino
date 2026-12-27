@@ -111,7 +111,10 @@ def share_refused(world, house, share, total):
 @then("the calculation is refused because the tenant share is not determined")
 def share_unknown(world, house):
     assert house["answer"].status_code == 422, world.describe_response()
-    assert "no apportionable_tenant_amount" in house["answer"].json()["detail"]
+    label = house["category"]["label"]
+    assert house["answer"].json()["detail"] == (
+        f"Berechnung nicht möglich: Für die Kostenposition „{label}“ fehlt der umlagefähige Betrag. "
+        "Bitte ergänzen Sie ihn an der Kostenposition.")
 
 
 @then("the request is refused as invalid input naming the amount")

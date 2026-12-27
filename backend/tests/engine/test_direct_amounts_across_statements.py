@@ -124,7 +124,8 @@ def test_every_direct_key_refuses_one_cent_above_the_cost(key):
 
 
 def test_a_direct_key_without_a_definition_is_refused_and_not_read_as_no_amounts():
-    with pytest.raises(DistributionError, match="has no definition of the amounts it states across statements"):
+    refusal = "Für die Kostenposition „Gartenpflege“ lassen sich die Beträge nicht über mehrere Abrechnungen prüfen."
+    with pytest.raises(DistributionError, match=re.escape(refusal)):
         direct_amount_facts(replace(position("MANUELLER_BETRAG"), tenant_distribution_key="EINE_NEUE_ART"), THIS)
 
 
@@ -378,7 +379,9 @@ class TestTheLimit:
         assert caught.total == D("-110.00")
 
     def test_an_unknown_tenant_share_is_refused_as_for_one_statement(self):
-        with pytest.raises(DistributionError, match="no apportionable_tenant_amount"):
+        refusal = ("Für die Kostenposition „Gartenpflege“ fehlt der umlagefähige Betrag. "
+                   "Bitte ergänzen Sie ihn an der Kostenposition.")
+        with pytest.raises(DistributionError, match=re.escape(refusal)):
             check(position("MANUELLER_BETRAG", [(UNIT_2, "10.00")], gross="1000.00", tenant_apportionable="TEILWEISE_PRUEFEN"),
                   first=position("MANUELLER_BETRAG", [(UNIT_1, "10.00")], gross="1000.00", tenant_apportionable="TEILWEISE_PRUEFEN"))
 

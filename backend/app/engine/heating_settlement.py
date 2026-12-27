@@ -20,15 +20,15 @@ from app.engine.types import (
 def distribute_heating_position(pos: CostPositionInput, *, period_start=None, period_end=None):
     heating = pos.heating
     if heating is None:
-        raise DistributionError('Missing heating configuration')
+        raise DistributionError('Für diese Kostenposition fehlt die Heizkosten-Einstellung.')
     total = tenant_pool(pos)
     if not heating.slices:
-        raise DistributionError('Invalid heating service-period cover')
+        raise DistributionError('Für den Leistungszeitraum der Heizkosten gibt es keine Nutzungsabschnitte. Bitte prüfen Sie den Leistungszeitraum der Kostenposition.')
     start = max(pos.service_period_from, min(s.period_from for s in heating.slices))
     end = min(pos.service_period_to, max(s.period_to for s in heating.slices))
     overlap = day_count(start, end)
     if overlap <= 0:
-        raise DistributionError('Invalid heating service-period cover')
+        raise DistributionError('Für den Leistungszeitraum der Heizkosten gibt es keine Nutzungsabschnitte. Bitte prüfen Sie den Leistungszeitraum der Kostenposition.')
     # Annual slices set each unit's weight. Only source-period occupants may
     # share that unit's pool, just as for ordinary consumption sources.
     slices = []
