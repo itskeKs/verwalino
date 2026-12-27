@@ -100,7 +100,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         {(decision.assignment_proposal_id !== proposalId || decision.invoice_review_id !== reviewId || decision.snapshot_digest !== preview?.snapshot_digest) && <p>Frühere Grundlage; nicht automatisch auf den aktuellen Stand übertragbar.</p>}
       </div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Kontextprüfungen angezeigt.</p>}
-      {!canReview && <p>Für eine neue Kontextprüfung werden eine aktuelle Zuordnung, deren Feldprüfung und die nötigen Rechte für ein vollständiges WEG-/MIET-Objekt benötigt.</p>}
+      {!canReview && <p>Für eine neue Kontextprüfung werden eine aktuelle Zuordnung, deren Feldprüfung und die nötigen Rechte für ein vollständiges WEG- oder Mietobjekt benötigt.</p>}
       {draft && draftAuthorized && (canReview || submitted) && <>
         {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden die bisherigen Eingaben geleert.</p>
           <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button></div>}
@@ -111,7 +111,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
           {draft.preview.page_start === null ? <p>Der Pfad ist Ihre Fundstellenangabe; er wird nicht automatisch gegen das XML geprüft.</p> : <p>Ausgewählter Beleg: Seiten {draft.preview.page_start}–{draft.preview.page_end}.</p>}
           <div className="select-caption-stack"><label className="block" htmlFor="context-quote">Zitat zur Objektzuordnung</label><textarea id="context-quote" className={inputClass} maxLength={2000} value={draft.quotation} onChange={event => edit('quotation', event.target.value)} /></div>
           <div className="select-caption-stack"><label className="block" htmlFor="context-note">Begründung des Kontextvergleichs</label><textarea id="context-note" className={inputClass} maxLength={2000} value={draft.note} onChange={event => edit('note', event.target.value)} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Objektangabe im ausgewählten Original mit den angezeigten Objekt- und Kreisangaben verglichen.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Objektangabe im ausgewählten Original mit den angezeigten Objekt- und Kreisangaben verglichen.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.note.trim() || !draft.quotation.trim() || !draft.locator.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kontextprüfung erneut senden' : 'Kontextprüfung speichern'}</button>
       </>}

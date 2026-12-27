@@ -128,3 +128,8 @@ it('does not let a readable successor authorize a denied frozen predecessor', as
   expect(screen.queryByRole('button', { name: 'Dieselbe Kontextprüfung erneut senden' })).not.toBeInTheDocument();
   expect(props.onDenied).not.toHaveBeenCalled();
 });
+it('names the property kinds a check needs in German words', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('context-preview') ? { ...preview, can_review: false } : empty)));
+  render(<ContextDecisionPanel {...props} />);
+  expect(await screen.findByText(/die nötigen Rechte für ein vollständiges WEG- oder Mietobjekt benötigt\./)).toBeInTheDocument();
+});

@@ -109,7 +109,7 @@ export function ExceptionCompletionPanel({ caseId, item, parentBusy, parentGener
         {submitted && <p>Der gesendete Auftrag bleibt unverändert. Eine Wiederholung liefert seinen Beleg; der aktuelle Fallstand wird anschließend neu geprüft.</p>}
         <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !eligible}>
           <div className="select-caption-stack"><label className="block" htmlFor="completion-reason">Begründung des Abschlusses</label><textarea id="completion-reason" className="w-full rounded-md border border-input bg-background px-3 py-2" maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Alle Belege, Vergleiche und Fallhinweise geprüft; bestätigte Ergebnisse als Abschluss anerkennen.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Alle Belege, Vergleiche und Fallhinweise geprüft; bestätigte Ergebnisse als Abschluss anerkennen.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || !currentCase.can_work || (!submitted && (!eligible || !draft.preview.preview_digest || stale || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Denselben Abschluss erneut senden' : 'Geprüften Fall abschließen'}</button>
       </>}

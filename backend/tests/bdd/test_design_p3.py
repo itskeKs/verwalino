@@ -439,3 +439,50 @@ async def long_inbox_texts(browser_world, names):
         await page.unroute(api, lengthen)
         await page.unroute(duplicates, candidates)
     assert not failures, "\n".join(failures)
+
+
+async def one_main(page):
+    """The app shell owns the one `<main>` landmark; a page inside it renders none."""
+    assert await page.evaluate("document.querySelectorAll('main').length") == 1, page.url
+
+
+@then("the new declaration import page has one main landmark")
+@browser_step
+async def new_import_landmark(browser_world):
+    page = browser_world.page
+    await browser_world.visit("/teilungserklaerung/import")
+    await expect(page.get_by_role("heading", name="Teilungserklärung einlesen", exact=True)).to_be_visible()
+    await one_main(page)
+
+
+@then("the declaration review has one main landmark and a decision keeps the focus on its card")
+@browser_step
+async def decision_focus(browser_world):
+    """The decided button turns disabled, so the browser drops the focus to the body; the card's heading of the decision takes it,
+    with a ring for the keyboard and none for the pointer."""
+    page = browser_world.page
+    await expect(page.get_by_role("heading", name="Teilungserklärung prüfen", exact=True)).to_be_visible(timeout=30_000)
+    await one_main(page)
+    pending = page.locator("article.declaration-candidate").filter(has=page.locator('[aria-label="Prüfstatus: Offen"]'))
+    await expect(pending.first).to_be_visible()
+    focused = """() => {
+        const active = document.activeElement;
+        return {tag: active.tagName, text: active.textContent, card: active.closest('article')?.querySelector('h3')?.textContent ?? null,
+            ring: getComputedStyle(active).outlineStyle !== 'none' && parseFloat(getComputedStyle(active).outlineWidth) > 0};
+    }"""
+    for how in ("keyboard", "pointer"):
+        card = pending.first
+        title = await card.locator("h3").first.text_content()
+        accept = card.get_by_role("button", name="Akzeptieren", exact=True)
+        count = await pending.count()
+        if how == "keyboard":
+            await accept.focus()
+            await page.keyboard.press("Enter")
+        else:
+            await accept.click()
+        await expect(pending).to_have_count(count - 1)
+        await expect(page.locator("legend:focus")).to_have_text("Entscheidung")
+        state = await page.evaluate(focused)
+        assert (state["tag"], state["card"]) == ("LEGEND", title), (how, title, state)
+        assert state["ring"] == (how == "keyboard"), (how, state)
+

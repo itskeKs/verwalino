@@ -132,3 +132,17 @@ Feature: Costs, receipts and inbox review at desktop and phone widths
       | width |
       | 1280  |
       | 360   |
+
+  Scenario Outline: A decision on a declaration card keeps the focus on its card
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the organization enables declaration import with its synthetic AI key
+    When the foundation is opened at <width> pixels
+    Then the new declaration import page has one main landmark
+    When the manager uploads the fictional Lindenallee declaration in the browser
+    And the offline worker finishes processing the slow scan on its first attempt
+    Then the declaration review has one main landmark and a decision keeps the focus on its card
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

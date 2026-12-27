@@ -148,7 +148,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
             <div className="select-caption-stack"><label className="block" htmlFor={`treatment-basis-${line.allocation_line_id}`}>Belegbezug der Behandlung · Zeile {index + 1}</label><textarea id={`treatment-basis-${line.allocation_line_id}`} className={inputClass} maxLength={2000} value={line.documentary_basis} onChange={event => edit(index, 'documentary_basis', event.target.value)} /></div>
           </div>; })}
           <div className="select-caption-stack"><label className="block" htmlFor="treatment-reason">Begründung der Behandlungsprüfung</label><textarea id="treatment-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Behandlung jeder Zeile anhand der Unterlagen geprüft; offene Fragen ausdrücklich erfasst.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Behandlung jeder Zeile anhand der Unterlagen geprüft; offene Fragen ausdrücklich erfasst.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Behandlungsprüfung erneut senden' : 'Behandlungsprüfung speichern'}</button>
       </>}

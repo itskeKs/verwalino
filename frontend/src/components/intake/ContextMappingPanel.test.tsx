@@ -84,3 +84,11 @@ it('clears the previous receipt before reauthorizing another identifier on the s
   expect(screen.queryByText(/Speicherung bestätigt/)).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Aktuellen Zustand prüfen oder widerrufen' })).not.toBeInTheDocument();
 });
+it('breaks a long identifier in its button, which wraps like other buttons', async () => {
+  const value = '9'.repeat(60);
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...options, options: [{ ...options.options[0], value }] })));
+  render(<ContextMappingPanel {...props} />);
+  const choose = await screen.findByRole('button', { name: `Kennung auswählen: ${value}` });
+  expect(choose.querySelector('.breakable-token')).toHaveTextContent(value);
+  expect(choose).not.toHaveClass('btn--data');
+});

@@ -59,7 +59,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
       {view.can_prepare && (view.current.state === 'active' || submitted) && <>
         <fieldset className="grid gap-4" disabled={blocked || submitted}>
           <label>Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
+          <label className="choice-hang"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /><span>Wiederverwendung dieser Zuordnung beenden.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
       </>}

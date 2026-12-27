@@ -5,6 +5,7 @@ import * as declarationApi from "../api/endpoints";
 import { api, ApiError } from "../api/client";
 import type { ApprovalPreview, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { DeclarationReviewPage } from "./DeclarationReviewPage";
+import { issuePrefix } from "../components/declarations/issuePrefix";
 import * as auth from "../auth/useAuth";
 
 const documents: DeclarationDocument[] = [{
@@ -505,6 +506,28 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByText(/0 Vorschläge/)).toBeNull();
   });
 
+  it("lists a rule that needs clarification as what blocks the approval, not the bare sentence", async () => {
+    const message = "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.";
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [
+      { id: "i1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING", message, resolution_status: "OPEN", candidate_id: "candidate-1" },
+    ] });
+    renderReview();
+
+    const approval = (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
+    expect(within(approval).getAllByRole("listitem").map(item => item.textContent)).toEqual([message]);
+  });
+
+  it("says in German that the server could not be reached", async () => {
+    vi.restoreAllMocks();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    renderReview();
+
+    expect(await screen.findByText("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+    vi.unstubAllGlobals();
+  });
+
   it("shows a refused rejection without a comment at the comment field and focuses it", async () => {
     mockReviewData([candidate()]);
     vi.spyOn(declarationApi, "reviewDeclarationCandidate")
@@ -631,4 +654,8 @@ describe("Teilungserklärung review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Übernahme vorbereiten" }));
     expect(randomUUID).toHaveBeenCalledTimes(2);
   });
+});
+
+it("names an issue severity the page does not know in German", () => {
+  expect(["INFO", "BLOCKER", "NEW_CODE"].map(issuePrefix)).toEqual(["Hinweis", "Freigabe gesperrt", "Unbekannt"]);
 });

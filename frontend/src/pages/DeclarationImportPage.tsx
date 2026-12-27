@@ -400,16 +400,16 @@ export function DeclarationImportPage() {
   // An address of a started import that has not been read yet shows neither the form nor a step.
   if (importId && !item) {
     return (
-      <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
         <ListState loading={!statusError} error={statusError} retry={() => navigate(0)} empty={null} />
-      </main>
+      </div>
     );
   }
 
   if (item && item.status !== "DRAFT") {
     return (
-      <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
         {errorLine}
         <DeclarationImportStatus
@@ -422,12 +422,12 @@ export function DeclarationImportPage() {
           onRetry={() => void retryImport()}
         />
         <DeclarationRunBudget runs={item.runs ?? []} />
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+    <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
       {heading}
       {errorLine || (creating || !item) && <p className="declaration-import-live" aria-live="polite">Importentwurf wird vorbereitet.</p>}
 
@@ -508,6 +508,6 @@ export function DeclarationImportPage() {
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
         <p className="empty-hint empty-hint--flush">Kein abschließendes Ergebnis vorhanden.</p>
       </section>
-    </main>
+    </div>
   );
 }

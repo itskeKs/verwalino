@@ -3,7 +3,7 @@ import { Notice } from "../components/ui/notice";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import {
   approveDeclarationImport,
   bulkReviewDeclarationCandidates,
@@ -42,7 +42,7 @@ function groupFor(candidate: DeclarationCandidate): GroupKey {
 }
 
 function readableError(error: unknown): string {
-  return error instanceof Error ? error.message : "Die Review-Daten konnten nicht geladen werden.";
+  return error instanceof Error ? errorMessage(error) : "Die Review-Daten konnten nicht geladen werden.";
 }
 
 /** Why the approval is closed: the count of undecided proposals only when there are some, each blocking hint by its message. */
@@ -86,6 +86,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const bulkInFlight = useRef(false);
   const decisionInFlight = useRef(false);
   const [decisionPending, setDecisionPending] = useState(false);
+  const returnFocus = useRef<{ id: string; pointer: boolean } | null>(null);
   const submittedApproval = useRef<DeclarationApprovalRequest | null>(null);
   const [audienceEnabled, setAudienceEnabled] = useState(false);
   const [audienceLabel, setAudienceLabel] = useState("Gebäudedaten");
@@ -132,9 +133,10 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
     [preview],
   );
-  // What keeps the approval closed, as far as the preview says: proposals without a decision and the open blocking hints (by their message).
+  // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the open
+  // rules that need clarification (a warning, but the server refuses the approval for it), each by its message.
   const approvalBlockers = useMemo(
-    () => (preview?.issues ?? []).filter((issue) => issue.severity === "BLOCKER" && issue.resolution_status === "OPEN"),
+    () => (preview?.issues ?? []).filter((issue) => (issue.severity === "BLOCKER" || issue.code === "RULE_NEEDS_CLARIFICATION") && issue.resolution_status === "OPEN"),
     [preview],
   );
   // An assignment names its unit by the key of the unit's proposal; show the number the proposal carries.
@@ -155,6 +157,13 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
 
   // Every decision changes the draft revision, so the next one may be sent only once the page has reloaded the revision this one produced.
   const decisionLock = useMemo<DecisionLock>(() => ({
+    keepFocus: (id, pointer) => { returnFocus.current = { id, pointer }; },
+    takeFocus: id => {
+      const kept = returnFocus.current;
+      if (kept?.id !== id) return null;
+      returnFocus.current = null;
+      return kept;
+    },
     pending: decisionPending,
     acquire: () => {
       if (decisionInFlight.current) return null;
@@ -242,10 +251,10 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     }
   };
 
-  if (!importId) return <main className="declaration-review-page grid gap-6 [&>*]:!my-0"><Notice tone="error">Die Import-ID fehlt.</Notice></main>;
+  if (!importId) return <div className="declaration-review-page grid gap-6 [&>*]:!my-0"><Notice tone="error">Die Import-ID fehlt.</Notice></div>;
 
   return (
-    <main className="declaration-review-page grid gap-6 [&>*]:!my-0">
+    <div className="declaration-review-page grid gap-6 [&>*]:!my-0">
       <div className="declaration-review-heading">
         <div className="[&>*]:!my-0">
           <h1>Teilungserklärung prüfen</h1>
@@ -313,6 +322,6 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           {approvalAttempted && approvalError && <p>Ein erneuter Versuch verwendet dieselbe Bestätigung. Für Änderungen brechen Sie ab und öffnen die Übernahme erneut.</p>}
         </ApprovalSummary>
       )}
-    </main>
+    </div>
   );
 }

@@ -118,7 +118,7 @@ export function AllocationProposalPanel({ logicalId, contextDecisionId, ready, p
           </div>)}
           <button className="btn" disabled={draft.lines.length >= 100} onClick={() => setDraft({ ...draft, acknowledged: false, lines: [...draft.lines, blank()] })}>Zeile hinzufügen</button>
           <div className="select-caption-stack"><label htmlFor="allocation-reason">Begründung der Aufteilung in Kostenarten</label><textarea id="allocation-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Zeilen, Kostenarten und Beträge am ausgewählten Original geprüft.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Zeilen, Kostenarten und Beträge am ausgewählten Original geprüft.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !canPropose || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Aufteilung erneut senden' : 'Aufteilungsvorschlag speichern'}</button>
       </>}

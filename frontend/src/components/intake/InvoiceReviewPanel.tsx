@@ -120,7 +120,7 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
                 : <input id={`review-${field.key}`} className={inputClass} type="text" maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />}</div>)}
           </div>
           <div className="select-caption-stack"><label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</span></label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
       </>}

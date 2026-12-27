@@ -93,8 +93,8 @@ export function AllocationAdoptionPanel({ logicalId, reviewId, ready, parentBusy
       <p>Das vollständige Original wird für die zum Beleg berechtigten Personen dieses Abrechnungskreises zugänglich. Prüfen Sie auch alle weiteren Seiten und enthaltenen Angaben.</p>
       <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !eligible}>
         <div className="select-caption-stack"><label className="block" htmlFor="adoption-reason">Begründung der Kostenübernahme</label><textarea id="adoption-reason" className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, costs: false, disclosure: false })} /></div>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.costs} onChange={event => setDraft({ ...draft, costs: event.target.checked })} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.disclosure} onChange={event => setDraft({ ...draft, disclosure: event.target.checked })} />Vollständiges Original geprüft; Freigabe für diesen Abrechnungskreis bestätigen.</label>
+        <label className="choice-hang"><input type="checkbox" checked={draft.costs} onChange={event => setDraft({ ...draft, costs: event.target.checked })} /><span>Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</span></label>
+        <label className="choice-hang"><input type="checkbox" checked={draft.disclosure} onChange={event => setDraft({ ...draft, disclosure: event.target.checked })} /><span>Vollständiges Original geprüft; Freigabe für diesen Abrechnungskreis bestätigen.</span></label>
       </fieldset>
       <button className="btn" disabled={blocked || (!submitted && (!eligible || stale || !draft.costs || !draft.disclosure || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kostenübernahme erneut senden' : 'Teilkosten bestätigen und Original freigeben'}</button>
     </>}

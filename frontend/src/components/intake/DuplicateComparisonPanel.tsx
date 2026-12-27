@@ -2,7 +2,7 @@ import { headerRow } from "../../lib/utils";
 import { ListState } from "../ui/list-state";
 import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../../lib/format";
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { InvoiceReview } from '../../api/invoiceReviews';
 import { duplicateComparisonsApi, type DuplicateCandidate, type DuplicateComparison, type DuplicateCommand, type DuplicateHistory, type DuplicatePage, type DuplicateVerdict } from '../../api/duplicateComparisons';
@@ -98,14 +98,14 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
         <p>{item.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale; möglicher Treffer.'}</p>
         {item.evidence.kind_conflict && <p>Rechnung und Gutschrift widersprechen sich bei identischem Original. Zuerst die Feldprüfung korrigieren.</p>}
         {item.latest_comparison && <p>Letzter Paarvergleich: {verdictLabel(item.latest_comparison, item.logical_document_id)} · Version {item.latest_comparison.revision_number} · {item.latest_comparison.subject_review_id === reviewId && item.latest_comparison.reference_review_id === item.review_id || item.latest_comparison.reference_review_id === reviewId && item.latest_comparison.subject_review_id === item.review_id ? 'gleiche Prüfstände' : 'frühere Prüfstände; erneut prüfen'}</p>}
-        <button className="btn btn--data" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · {item.document_number}</button>
+        <button className="btn" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · <BreakableText>{item.document_number}</BreakableText></button>
       </li>)}</ul>}
       {(cursor || page.next_cursor) && <div className="actions">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
         {page.next_cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(page.next_cursor)}>Weitere Kandidaten</button>}</div>}
     </>}
     {draft && authorized && pair && <div className="grid gap-4 min-w-0">
       <div className="grid min-w-0 gap-4 lg:grid-cols-2"><Review review={pair.subject} title="Ausgangsbeleg" /><Review review={pair.reference} title="Vergleichsbeleg" /></div>
-      {draft.candidate.evidence.field_disagreements.length > 0 && <p>Abweichende Felder: {draft.candidate.evidence.field_disagreements.map(key => labels[key] ?? key).join(', ')}. Abweichungen werden durch diesen Vergleich nicht korrigiert.</p>}
+      {draft.candidate.evidence.field_disagreements.length > 0 && <p>Abweichende Felder: {draft.candidate.evidence.field_disagreements.map((key, index) => <Fragment key={key}>{index > 0 && ', '}{labels[key] ?? 'weiteres Feld'}</Fragment>)}. Abweichungen werden durch diesen Vergleich nicht korrigiert.</p>}
       {pair.history.items.map(item => <details key={item.id}><summary>Paarvergleich · Version {item.revision_number} · {verdictLabel(item, pair.reference.logical_document_id)}</summary><div className="grid min-w-0 gap-4"><p><BreakableText>{item.reason}</BreakableText></p><p>{formatDateTime(item.created_at)} · Historischer Prüfvermerk, keine Kostenfreigabe</p></div></details>)}
       {pair.history.next_before_revision && <p>Die letzten 20 lesbaren Paarvergleiche werden angezeigt.</p>}
       {stale && !submitted && <p>Die Vergleichsgrundlage wurde geändert. Schließen Sie diesen Entwurf und wählen Sie die aktuellen Prüfstände neu aus.</p>}
@@ -115,7 +115,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
           <option value="">Bitte wählen</option><option value="same_document">Derselbe Beleg</option>{!draft.candidate.evidence.match_reasons.includes('same_bytes_and_range') && <><option value="distinct_documents">Verschiedene Belege</option><option value="replacement_requested">Ausgangsbeleg soll Vergleichsbeleg ersetzen</option></>}</Select></div>
         <p>Eine angefragte Ersetzung benötigt später eine gesonderte Korrekturverknüpfung.</p>
         <div className="select-caption-stack"><label htmlFor="duplicate-reason">Begründung des Belegvergleichs</label><textarea id="duplicate-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Beide Originale und die dargestellten Prüfstände verglichen.</label>
+        <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Beide Originale und die dargestellten Prüfstände verglichen.</span></label>
       </fieldset>
       <div className="actions"><button className="btn" disabled={blocked || (!submitted && (!canCompare || stale || !draft.verdict || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>{submitted ? 'Denselben Vergleich erneut senden' : 'Belegvergleich speichern'}</button>
         {!submitted && <button className="btn" disabled={blocked} onClick={() => { setDraft(null); setPair(null); setConflict(false); setError(null); }}>Vergleichsentwurf schließen</button>}</div>
