@@ -103,8 +103,10 @@ order as the pages:
 - letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
   oldest first.
 
-`backend/tests/test_list_order_guard.py` fails for a query or a sort that states no order or orders a
-name by the database's default.
+`backend/tests/test_list_order_guard.py` reads the backend source. It fails for a statement that is read as
+more than one row and has no `ORDER BY` of its own, unless the function is listed there with the reason; for a
+`list_all()` that names only the id; and for SQL or a Python sort that orders a known name column by the
+default order. A statement it cannot follow counts as one without an order.
 
 ## Deleting unused erroneous entries
 
