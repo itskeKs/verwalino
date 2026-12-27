@@ -307,3 +307,36 @@ it("keeps the loaded entry and shows the error as a notice when a later reload f
   expect(screen.getByRole("heading", { name: "Details" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
 });
+
+/** The real endpoint over a lost request: what the browser says about it ("Failed to fetch") is no text for the user. */
+async function lose(name: "getCostEntry" | "confirmCostEntry" | "updateCostEntry") {
+  const actual = await vi.importActual<typeof api>("../api/endpoints");
+  vi.mocked(api[name]).mockImplementation(actual[name] as never);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+}
+const UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+
+it.each(["getCostEntry", "confirmCostEntry", "updateCostEntry"] as const)("says in German that the server could not be reached by %s", async name => {
+  await lose(name);
+  try {
+    show();
+    if (name === "confirmCostEntry") fireEvent.click(await screen.findByRole("button", { name: "Bestätigen" }));
+    if (name === "updateCostEntry") {
+      fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    }
+    expect(await screen.findByText(UNREACHABLE, { exact: false })).toBeVisible();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([["needs_review", "Bearbeiten"], ["confirmed", "Korrektur erstellen"]] as const)("asks for the category without dashes and never names a property by its id (%s)", async (status, open) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status, property_id: "3c9a7f10-1111-4000-8000-000000000003" });
+  show();
+  expect(await screen.findByText("Objekt nicht verfügbar")).toBeVisible();
+  expect(screen.queryByText("3c9a7f10")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: open }));
+  expect(nativeSelect(screen.getByLabelText("Kategorie", { exact: false })).options[0].text).toBe("Kategorie wählen");
+});

@@ -24,7 +24,7 @@ import {
   uploadInvoiceDocument,
 } from "../api/endpoints";
 import type { InvoiceDocument } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 
 export function InvoiceDocumentsPage() {
   const [documents, setDocuments] = useState<InvoiceDocument[]>([]);
@@ -43,7 +43,7 @@ export function InvoiceDocumentsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -63,7 +63,7 @@ export function InvoiceDocumentsPage() {
       clearFileInput(fileRef.current);
       reload();
     } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : String(err));
+      setUploadError(errorMessage(err));
     } finally {
       setUploading(false);
     }

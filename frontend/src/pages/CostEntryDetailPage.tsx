@@ -38,7 +38,7 @@ import type {
   Property,
   InvoiceDocument,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { SourceBadge } from "../components/SourceBadge";
 import {
   DISTRIBUTION_KEY_LABELS,
@@ -169,7 +169,7 @@ export function CostEntryDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -186,7 +186,7 @@ export function CostEntryDetailPage() {
 
   function getPropertyName(id: string): string {
     const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+    return prop ? prop.name : "Objekt nicht verfügbar";
   }
 
   function startEdit() {
@@ -221,7 +221,7 @@ export function CostEntryDetailPage() {
       setEntry(updated);
       setEditing(false);
     } catch (err) {
-      setActionError({ place: "form", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "form", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -236,7 +236,7 @@ export function CostEntryDetailPage() {
       setEntry(confirmed);
       loadCounted(confirmed);
     } catch (err) {
-      setActionError({ place: "actions", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "actions", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -251,7 +251,7 @@ export function CostEntryDetailPage() {
       setEntry(rejected);
       loadCounted(rejected);
     } catch (err) {
-      setActionError({ place: "actions", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "actions", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -291,7 +291,7 @@ export function CostEntryDetailPage() {
       // Navigate to the new correction version
       navigate(`/kosten/${newVersion.id}`);
     } catch (err) {
-      setActionError({ place: "form", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "form", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -534,7 +534,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {categoryLabel(c)}
@@ -748,7 +748,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {categoryLabel(c)}
