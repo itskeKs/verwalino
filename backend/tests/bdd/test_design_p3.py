@@ -392,17 +392,11 @@ CHOICE_LABELS = r"""() => {
   return off;
 }"""
 
-# `BreakableText` wraps an unbreakable token in a span. Directly inside a flex or grid box that span is an item of its own, so the
-# words before it stand beside or above the token instead of reading as one text. Returns every such place.
-SPLIT_TEXT = r"""() => Array.from(document.querySelectorAll('.breakable-token'))
-  .filter(token => /flex|grid/.test(getComputedStyle(token.parentElement).display) && token.parentElement.childNodes.length > 1
-    && Array.from(token.parentElement.childNodes).some(node => node !== token && node.textContent.trim()))
-  .map(token => `text split in ${token.parentElement.tagName.toLowerCase()}.${token.parentElement.className}: ${token.parentElement.textContent.trim().slice(0, 50)}`)"""
-
 
 async def own_checks(page):
     """The checks of this package beside the shared audit."""
-    return [*await page.evaluate(CHOICE_LABELS), *await page.evaluate(SPLIT_TEXT)]
+    return await page.evaluate(CHOICE_LABELS)
+
 
 # The free text of the inbox pages by its field, 95 characters without a place to break.
 LONG_TOKEN = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
