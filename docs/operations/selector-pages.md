@@ -115,23 +115,28 @@ stands under the last name of its contact.
 The SEPA file keeps the order of the tenant ids, and an issued unit reminder keeps the order of owners it
 was issued with.
 
-`backend/tests/test_list_order_guard.py` reads the backend source. It fails, unless the place is listed there
-with its reason, for
+`backend/tests/test_list_order_guard.py` reads the source of `backend/app/`. It follows a sort key through the
+variables, labels and functions of its file and through every function that orders by a parameter, such as
+`list_all()`, to its calls. A key that it cannot follow fails like a wrong one, for example a function or constant
+of another file, however it is used. The guard fails, unless the place is listed there with its reason, for
 
 - a statement, or a list built inside one value (`array_agg`), that is read as more than one row and has no
   `ORDER BY` of its own; a statement it cannot follow counts as one without an order;
-- an order that names ids alone, also in `list_all()`;
-- SQL that orders a known name column by the database's default order;
-- a Python sort whose key reaches a name: by its column, a position in a tuple, a function of the same file or
-  a text it folds; a key function of another file counts as one;
+- `order_by()`, an SQL `ORDER BY` or a call of such a function that sorts a name by the database's default order. Every
+  text column of the models is a name unless `CODES` in the guard lists it as a code or key;
+- one of these whose first key is or can be an id, foreign keys included, also in a statement that locks its rows;
+- a `sorted()` or `.sort()` whose key, or whose elements where it has no key, reach a name or fold a text;
 - a route that calls a repository function listed as an exemption.
 
 It cannot see these, so a review has to:
 
-- the elements of a sorted list that another function or file builds, and a name in a variable or column that
-  is not called like one;
+- a name in a variable, a field or an SQL alias that is called like something else;
+- the elements of a list that is sorted as they are or by position, unless the function that sorts it builds them as a
+  literal or a comprehension or with `append`, `add`, `insert`, `extend` or `update`;
+- a Python sort by an id, and an order made in another way, for example with `heapq` or inside a database function;
 - a service between a route and an exempted repository function;
-- whether the stated order is the right one for the reader, for example a date where a name is expected;
+- whether the stated order is the right one for the reader, for example a date or a yes/no value where a name is
+  expected;
 - the letters of a unit number: `unit_number_order()` compares digit runs by value and letters by the
   database's default order, capitals first.
 
