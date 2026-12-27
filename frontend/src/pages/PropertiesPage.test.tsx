@@ -1,6 +1,6 @@
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { PropertiesPage } from "./PropertiesPage";
 import { ApiError, api } from "../api/client";
@@ -218,14 +218,21 @@ it("keeps what was typed when the button of the open form is pressed again, and 
 });
 
 it("returns the focus to the row's button after the property is saved", async () => {
-  // The refreshed list renames the property, so the test sees when the reload has reached the page.
+  // The refresh is answered by hand, so that the page is rendered while it is on its way, and it renames the property.
   let saved = false;
-  vi.spyOn(api, "get").mockImplementation(async () => ({ items: [saved ? { ...house, name: "Neues Haus" } : house], next_cursor: null }) as never);
+  let answer: (() => void) | undefined;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    const refresh = saved && path.startsWith("/api/properties/page");
+    if (refresh) await new Promise<void>(resolve => { answer = resolve; });
+    return { items: [refresh ? { ...house, name: "Neues Haus" } : house], next_cursor: null } as never;
+  });
   vi.spyOn(api, "put").mockImplementation(async () => { saved = true; return house as never; });
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   const edit = await screen.findByRole("button", { name: "Bearbeiten" });
   fireEvent.click(edit);
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  await act(async () => answer!());
   await screen.findByRole("link", { name: "Neues Haus" });
   expect(edit).toBeInTheDocument();
   expect(edit).toHaveFocus();
