@@ -1216,9 +1216,15 @@ class TestM3ExitEndToEnd:
     async def test_correction_creates_new_run(self, client_a_admin, m3_seed):
         run_id = await _create_run(client_a_admin, m3_seed, "lease_a", "700.00")
         extras = _extras_for_exit(m3_seed)
+        draft = await client_a_admin.post(f"/api/settlements/{run_id}/correction")
+        assert (draft.status_code, draft.json()["detail"]) == (
+            409, "Eine Korrektur gibt es nur zu einem finalisierten Vorgang. Einen Entwurf können Sie direkt bearbeiten.")
         await client_a_admin.post(f"/api/settlements/{run_id}/finalize", json=extras)
         corr = await client_a_admin.post(f"/api/settlements/{run_id}/correction")
         assert corr.status_code == 201
+        again = await client_a_admin.post(f"/api/settlements/{run_id}/correction")
+        assert (again.status_code, again.json()["detail"]) == (
+            409, "Zu diesem Vorgang gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.")
         new_run = corr.json()
         assert new_run["status"] == "draft"
         assert new_run["id"] != run_id
