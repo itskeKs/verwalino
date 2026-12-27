@@ -68,7 +68,10 @@ function PendingReviews() {
   const { pathname } = useLocation();
   const page = usePagedList<PendingSource>(endpoint + "/pending/page");
   const [generation, setGeneration] = useState(0);
-  function refresh() { setGeneration(value => value + 1); page.reload(); }
+  // The list also loads when the page opens: only a failure the button asked for moves the page. The flag is set one task
+  // after the press, when the reload has cleared the old message, so that the press itself does not scroll to it.
+  const [asked, setAsked] = useState(false);
+  function refresh() { setGeneration(value => value + 1); page.reload(); setTimeout(() => setAsked(true)); }
   return <>
     <p>Hier erscheinen eigene Originale, die Sie mit Ihren aktuellen Rechten für das Zielobjekt prüfen und freigeben können.</p>
     {session?.role === "OWNER_ADMIN" && pathname !== "/berechtigungen/pruefungen" &&
@@ -76,7 +79,8 @@ function PendingReviews() {
     {!page.error && !page.loading && <p>Quellenfreigaben: {page.items.length.toLocaleString("de-DE")} geladen{page.nextCursor ? " · weitere verfügbar" : ""}</p>}
     <ListSearch label="Originale suchen" onSearch={page.setQuery} />
     <div className="actions"><button className="btn" disabled={page.loading} onClick={refresh}>Liste neu laden</button></div>
-    <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length ? null : "Keine offenen Quellenfreigaben verfügbar."} />
+    {asked && page.error && !page.items.length ? <Notice tone="error" inView>{page.error}</Notice>
+      : <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length ? null : "Keine offenen Quellenfreigaben verfügbar."} />}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(source => <ReviewForm key={`${generation}:${source.id}`} source={source} />)}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;

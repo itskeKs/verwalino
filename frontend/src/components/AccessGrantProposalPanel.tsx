@@ -101,7 +101,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     </div>
     {loadError && <Notice tone="error" inView={reload > 0}>{loadError}</Notice>}
     <div className="actions">
-      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
+      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setLoadError(null);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
     </div>
     {!loaded && !loadError && <ListState flush loading error={null} empty={null} />}
     {proposal ? <>

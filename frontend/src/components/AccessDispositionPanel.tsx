@@ -32,6 +32,8 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
   const [loadError, setLoadError] = useState<string | null>(null);
   // The load also runs when the card opens: only a failure the button asked for moves the page.
   const [asked, setAsked] = useState(false);
+  // Set one task after the press, when the reload of the entries has cleared the old message.
+  const [retried, setRetried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const request = useRef<{ body: string; key: string } | null>(null);
@@ -80,14 +82,14 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
     </div>
-    {loading && <ListState flush loading error={null} empty={null} />}
+    {(loading || (page.loading && !page.items.length)) && <ListState flush loading error={null} empty={null} />}
     {state && <div className="grid gap-2 [&>*]:!my-0">
       <p>{state.retained_count} gesperrte Altbestände · {state.team_count} Teamzuordnungen · {state.blocker_count} offene Einträge · {state.active_work_count} laufende Vorgänge</p>
       {verified && !state.current && <Notice tone="warning">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</Notice>}
       {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
     </div>}
-    {page.error && !page.items.length && <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
+    {page.error && !page.items.length && <Notice tone="error" inView={retried}><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={() => { page.reload(); setTimeout(() => setRetried(true)); }}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
       <h4>{coverageKinds[item.kind] ?? "Quellenbezug"} · {labels[item.disposition]}</h4>
       <p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>

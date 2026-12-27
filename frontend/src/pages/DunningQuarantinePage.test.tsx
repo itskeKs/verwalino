@@ -6,6 +6,8 @@ import { api } from "../api/client";
 import * as auth from "../auth/useAuth";
 
 const row = { id: "original-id", notice_id: "original-id", snapshot_digest: "a".repeat(64), observed_at: "2026-10-02T12:00:00Z", disposition: null };
+// A failed request answers in a later task than the press, as on a network.
+const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function show(role: "OWNER_ADMIN" | "CLERK" = "OWNER_ADMIN", path = "/") {
   vi.spyOn(auth, "useAuth").mockReturnValue({ loading: false, session: { user_id: "actor", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() });
@@ -76,4 +78,18 @@ it("labels a partial page as loaded entries rather than an open total", async ()
   show();
   expect(await screen.findByText("Mahnungen: 1 geladen · weitere verfügbar")).toBeVisible();
   expect(screen.getByText("Die Liste enthält auch bereits geprüfte Einträge.")).toBeVisible();
+});
+
+it("brings a failed reload into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(() => later(new Error("Unavailable")));
+    show();
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Quarantäne neu laden" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });

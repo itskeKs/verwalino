@@ -44,6 +44,9 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
   const [acknowledged,setAcknowledged] = useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
+  // The entries also load when a stand is opened: only a failure the button asked for moves the page. The flag is set one
+  // task after the press, when the reload has cleared the old message, so that the press itself does not scroll to it.
+  const [asked,setAsked] = useState(false);
   const [receipt,setReceipt] = useState<Review|null>(null);
   const request = useRef<string|null>(null);
   const inFlight = useRef(false);
@@ -67,9 +70,9 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
       <p>Dieser gespeicherte Stand ändert sich nicht. Freigaben gelten nur entsprechend ihrer aktuellen Gültigkeit. Ein Prüfvermerk löst keine offenen Punkte und aktiviert keine Zugriffsregeln.</p>
     </div>
     <details><summary>Prüfkennung</summary><code className="block break-all">{snapshot.manifest_digest}</code></details>
-    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Einträge erneut laden</button></div>
+    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={()=>{page.reload();setTimeout(()=>setAsked(true));}}>Einträge erneut laden</button></div>
     {page.loading && <ListState flush loading error={null} empty={null} />}
-    {page.error && !page.items.length && <Notice tone="error">Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
+    {page.error && !page.items.length && <Notice tone="error" inView={asked}>Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
     <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => {
       const next = proposal(item.kind);
       const projected = strictAudience(item.references.strict_audience);
@@ -108,6 +111,7 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
   const [created,setCreated] = useState<Snapshot|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
+  const [asked,setAsked] = useState(false);
   const request = useRef<{key:string; predecessor:string|null}|null>(null);
   const inFlight = useRef(false);
   const active = history.items.find(item=>item.id===selected) ?? (created?.id===selected ? created : null);
@@ -127,10 +131,10 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
       <p>Erfasst Kennungen, wirksame Freigaben und Prüfhilfen. Quelleninhalte werden hier nicht angezeigt. Das Erfassen und Prüfen eines Stands allein aktiviert keine Zugriffsregeln.</p>
     </div>
     <div className="actions"><button className="btn" type="button" disabled={busy} onClick={()=>void capture()}>Neuen Prüfstand erfassen</button>
-      <button className="btn" type="button" disabled={history.loading} onClick={history.reload}>Gespeicherte Prüfstände laden</button></div>
+      <button className="btn" type="button" disabled={history.loading} onClick={()=>{history.reload();setTimeout(()=>setAsked(true));}}>Gespeicherte Prüfstände laden</button></div>
     {error && <Notice tone="error" inView>{error}</Notice>}
     {history.loading && <ListState flush loading error={null} empty={null} />}
-    {history.error && !history.items.length && <Notice tone="error">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
+    {history.error && !history.items.length && <Notice tone="error" inView={asked}>Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
     {history.items.length>0 && <label className="select-caption-stack">Gespeicherten Stand auswählen
       <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
         <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}

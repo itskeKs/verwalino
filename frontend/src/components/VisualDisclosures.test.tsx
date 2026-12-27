@@ -140,3 +140,18 @@ it('refreshes the publisher status after a confirmed withdrawal below it', async
   await screen.findByRole('link', { name: 'Genau diesen Auszug für den Zielbereich öffnen' });
   expect(screen.queryByText(/bereits freigegeben/)).not.toBeInTheDocument();
 });
+
+it('shows only the error after a failed load and brings a failed reload into view', async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.stubGlobal('fetch', vi.fn(async () => json({}, 503)));
+    render(<VisualDisclosureList endpoint="/api/accounting-scopes/scope/visual-disclosures" />);
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Keine Freigaben auf dieser Ergebnisseite.')).not.toBeInTheDocument();
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Freigaben neu laden' }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+});

@@ -10,6 +10,8 @@ const items = [
 const state = { manifest_digest: "a".repeat(64), assessment_digest: "b".repeat(64), current: true, reviewed: true, acceptance_available: true,
   ready_count: 0, retained_count: 1, team_count: 1, blocker_count: 0, active_work_count: 0, acceptance: null };
 const receipt = { id: "accepted", accepted_at: "2026-10-02T21:00:00Z", reason: "Keep restricted legacy source", retained_count: 1, team_count: 1 };
+// A failed request answers in a later task than the press, as on a network.
+const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const button = () => screen.getByRole("button", { name: "Altbestandsentscheidung speichern" });
 async function fill() {
@@ -79,4 +81,21 @@ it("never treats receipt replay as a verified current assessment", async () => {
   fireEvent.click(button());
   await screen.findByText(/Der aktuelle Stand ist nicht bestätigt/);
   expect(screen.queryByRole("button", { name: "Altbestandsentscheidung speichern" })).not.toBeInTheDocument();
+});
+
+it("brings a failed retry of the entries into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(async url => {
+      if (url.includes("/items")) return later(new Error("lost"));
+      return state;
+    });
+    render(<AccessDispositionPanel snapshotId="snapshot" />);
+    await screen.findByText("Entscheidungseinträge nicht verfügbar.");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Entscheidungseinträge erneut laden" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });

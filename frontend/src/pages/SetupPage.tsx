@@ -26,6 +26,8 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The same mismatch twice in a row is one batched state change: the count makes it a new message, which takes the focus.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (status.required === false) onClosed?.();
@@ -35,6 +37,7 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
     event.preventDefault();
     if (busy) return;
     setError(null);
+    setAttempt(value => value + 1);
     if (password !== repeat) {
       setError("Die Passwörter stimmen nicht überein. Bitte prüfen Sie Ihre Eingabe.");
       return;
@@ -62,7 +65,7 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
 
   return <PublicAuthLayout title="Verwalino einrichten" description="Erstellen Sie Ihre Organisation und Ihren Administratorzugang. Den Einrichtungs-Token finden Sie im Terminal nach dem Start.">
     <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
-      {error && <PublicAuthMessage id="setup-error">{error}</PublicAuthMessage>}
+      {error && <PublicAuthMessage key={attempt} id="setup-error">{error}</PublicAuthMessage>}
       <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
         <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="setup-org">Organisation</Label>
           <Input id="setup-org" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" className="h-11" /></div>

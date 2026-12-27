@@ -149,3 +149,15 @@ describe("SetupPage", () => {
     expect(await screen.findByLabelText("Einrichtungs-Token")).toBeInTheDocument();
   });
 });
+
+describe("a repeated refusal of the same text", () => {
+  it("is a new message that takes the focus again, so that it comes into view", async () => {
+    open(); await fill("Another-password-123");
+    const button = screen.getByRole("button", { name: "Einrichtung abschließen" });
+    await userEvent.click(button);
+    const first = await screen.findByRole("alert");
+    await userEvent.click(button);
+    expect(screen.getByRole("alert")).not.toBe(first);
+    expect(screen.getByRole("alert")).toHaveFocus();
+  });
+});

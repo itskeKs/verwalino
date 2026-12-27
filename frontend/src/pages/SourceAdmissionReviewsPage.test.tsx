@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { SourceAdmissionReviewsPage } from "./SourceAdmissionReviewsPage";
 import { api, ApiError } from "../api/client";
@@ -8,6 +8,8 @@ const source = { id: "original", document_id: "original", import_id: "import", p
   title: "Teilungserklärung", original_filename: "declaration.pdf", draft_revision: 7, content_sha256: "a".repeat(64), can_preview: true };
 let role = "OWNER_ADMIN";
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role } }) }));
+// A failed request answers in a later task than the press, as on a network.
+const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); role = "OWNER_ADMIN"; });
 function show(path = "/quellenfreigaben") {
   render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/berechtigungen/pruefungen" element={<SourceAdmissionReviewsPage />} /><Route path="/quellenfreigaben" element={<SourceAdmissionReviewsPage />} /><Route path="/quellenfreigaben/:reviewId" element={<SourceAdmissionReviewsPage />} /></Routes></MemoryRouter>);
@@ -117,4 +119,18 @@ it("labels a partial page as loaded entries rather than an open total", async ()
   vi.spyOn(api, "get").mockResolvedValue({ items: [source], next_cursor: "next-page" });
   show();
   expect(await screen.findByText("Quellenfreigaben: 1 geladen · weitere verfügbar")).toBeVisible();
+});
+
+it("brings a failed reload of the list into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(() => later(new ApiError(503, "Abruf fehlgeschlagen.")));
+    show();
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Liste neu laden" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });

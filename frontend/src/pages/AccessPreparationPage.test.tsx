@@ -70,3 +70,17 @@ it("does not request administrative counts for a clerk", () => {
   expect(screen.getByText("Zugriff nur für Inhaber/Admin.")).toBeVisible();
   expect(get).not.toHaveBeenCalled();
 });
+
+it("brings a failed refresh into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockRejectedValue(new Error("Bestand nicht verfügbar"));
+    show();
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Bestand aktualisieren" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});

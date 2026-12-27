@@ -10,6 +10,8 @@ vi.mock("./AccessGrantProposalPanel",()=>({AccessGrantProposalPanel:()=>null}));
 
 const snapshot = { id:"snapshot-1",generated_at:"2026-10-02T15:00:00Z",manifest_digest:"a".repeat(64),item_count:1,finding_count:1,review:null };
 const item = { id:"property:property-1",kind:"property",resource_id:"property-1",references:{},findings:["DOMAIN_REQUIRED"],audience:[] };
+// A failed request answers in a later task than the press, as on a network.
+const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 function setup() {
   vi.spyOn(api,"get").mockImplementation(async url=> url.includes("/items") ? {items:[item],next_cursor:null} : {items:[snapshot],next_cursor:null});
@@ -78,4 +80,25 @@ it("renders the saved combined audience in readable language",async()=>{
   chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
   expect(await screen.findByText("Teamkennung team-2: Vorbereiten, Lesen")).toBeInTheDocument();
   expect(screen.getByText(/Diese Vorschau erteilt keine Freigaben/)).toBeInTheDocument();
+});
+
+it.each([
+  ["/snapshots?", "Gespeicherte Prüfstände laden"],
+  ["/items", "Einträge erneut laden"],
+])("brings a failed reload of %s into view, not the failed first load", async (failing, label) => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(async url => {
+      if (url.includes(failing)) return later(new Error("lost"));
+      return { items: [snapshot], next_cursor: null };
+    });
+    render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
+    if (failing === "/items") chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
+    await screen.findByRole("alert");
+    scroll.mockClear();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });
