@@ -62,7 +62,8 @@ td a:where(.data-table a:not(.btn)):hover { text-decoration: underline; }
    rule; table.test.ts keeps it so. Unstacked, the label column has room for the longest label beside a wide value: a
    table cell ignores `min()` with a percentage, so the share is one of the wrapper, the size container for it. */
 @media (min-width: 900px) {
-  .table-wrap:has(> .data-table > tbody > tr > th[scope="row"]:first-child + td:last-child) { container-type: inline-size; }
+  /* A size container takes no width from its content: without its own it would be 0 px wide as a flex item. */
+  .table-wrap:has(> .data-table > tbody > tr > th[scope="row"]:first-child + td:last-child) { container-type: inline-size; width: 100%; }
   :where(.data-table:not(:has(> thead)) > tbody > tr > th[scope="row"]:first-child:has(+ td:last-child)) { width: min(28rem, 45cqi); }
 }
 .data-table:not(:has(> thead)) > tbody > tr:not(:has(a, button, [tabindex], .ui-select, .ui-date)) { background: none; }
@@ -166,7 +167,7 @@ td a:where(.data-table a:not(.btn)):hover { text-decoration: underline; }
   }
   .table-wrap--wide > table > tbody > tr {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
     column-gap: 16px;
     align-items: start;
   }

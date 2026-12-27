@@ -18,7 +18,7 @@ function stackedDeclarations(query: RegExp, root: string, source = css) {
 // From 900 px a stacked row is a grid of label-over-value cells and a button keeps its natural width. These are all the
 // declarations in which the two wider blocks differ from the phone block; each takes the place of the listed phone rule or adds to it.
 const GRID_ONLY = [
-  "display: grid;grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));column-gap: 16px;align-items: start",
+  "display: grid;grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));column-gap: 16px;align-items: start",
   "grid-column: 1 / -1",
   "display: flex;flex-wrap: wrap;gap: 8px",
   "flex: 0 0 100%;margin-bottom: -2px",
@@ -56,8 +56,9 @@ it.each([
 ])("lays a stacked %s row out as a grid of cells, with the actions across the row at their natural width", (name, query, source) => {
   const rules = blockRules(query, source);
   const root = `.table-wrap--${name}`;
-  // 15rem holds a word of 30 characters such as „Wohngebäudeversicherungsprämie“, which 12rem broke in the middle.
-  expect(rules[`${root} > table > tbody > tr`]).toContain("display: grid;grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr))");
+  // An ordinary word of 30 characters is up to 236 px wide in a stacked cell („Wohnungseigentümergemeinschaft“, semibold) and the
+  // cell insets take 24 px: a narrower track breaks it in the middle. shared-details.feature measures it in the browser.
+  expect(rules[`${root} > table > tbody > tr`]).toContain("display: grid;grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr))");
   expect(rules[`${root} > table > tbody > tr > :is(td:has(> :is(.actions, .btn, button:not([class]))), td[colspan], td:has(> .choice-cell), td:only-child)`])
     .toBe("grid-column: 1 / -1");
   expect(Object.values(rules).some(declarations => declarations.includes("display: flex;width: 100%"))).toBe(false);
@@ -93,11 +94,12 @@ it("reserves the card insets, borders and one pair of cell insets for the action
 });
 
 // A key/value table gives its label column room for the longest label beside a wide value, only where the table is not stacked.
-// A table cell ignores `min()` with a percentage, so the share is one of the wrapper, which is the size container for it.
+// A table cell ignores `min()` with a percentage, so the share is one of the wrapper, which is the size container for it. A size
+// container takes no width from its content, so it says its own: as a flex item it would otherwise be 0 px wide.
 it("sizes the label column of a key/value table from 900 px", () => {
   const rules = blockRules(/^\(min-width: 900px\)$/, css);
   expect(rules[':where(.data-table:not(:has(> thead)) > tbody > tr > th[scope="row"]:first-child:has(+ td:last-child))']).toBe("width: min(28rem, 45cqi)");
-  expect(rules['.table-wrap:has(> .data-table > tbody > tr > th[scope="row"]:first-child + td:last-child)']).toBe("container-type: inline-size");
+  expect(rules['.table-wrap:has(> .data-table > tbody > tr > th[scope="row"]:first-child + td:last-child)']).toBe("container-type: inline-size;width: 100%");
 });
 
 // A filled badge has the lightness of the hover tint: a line in its own ink keeps its edge visible on a hovered row.

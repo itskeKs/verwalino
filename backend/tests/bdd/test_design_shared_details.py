@@ -13,6 +13,8 @@ from tests.bdd.steps.browser_setup import bank_account, create, rental
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/shared-details.feature"))
 
 LONG_ACCOUNT = "Mietkonto Sonnenhof Vorderhaus und Seitenflügel " * 3
+# Two ordinary words of 30 characters, the widest a stacked cell has to hold.
+LONG_WORDS = ("Wohngebäudeversicherungsprämie", "Wohnungseigentümergemeinschaft")
 BARE_LINK_PAGES = ("/gebaeudedaten-rechte", "/kontaktdaten-rechte", "/berechtigungen/bestand", "/users", "/einstellungen", "/altquellen")
 
 
@@ -23,6 +25,12 @@ def shared_detail_records(world, seed_data):
     data = world.data
     suffix = hashlib.sha256(data["scenario"].encode()).hexdigest()[:8]
     data["suffix"] = suffix
+    word, city = LONG_WORDS
+    person = create(world, "/api/persons", {"last_name": f"{word} {suffix}", "company_name": word, "city": city})
+    domain = create(world, "/api/person-data-domains", {"person_id": person["id"], "reason_code": "INITIAL_SETUP"}, keyed=True)
+    create(world, f"/api/person-data-domains/{domain['id']}/grants", {
+        "user_id": data["user_id"], "capabilities": ["read", "prepare", "export"], "reason_code": "TEAM_ACCESS",
+    }, keyed=True)
     create(world, "/api/payments", {
         "accounting_scope_id": data["scope"]["id"], "bank_account_id": data["account"]["id"],
         "lease_agreement_id": data["leases"][0]["id"], "tenant_profile_id": data["tenants"][0]["id"],
@@ -84,6 +92,24 @@ async def compact_rows(browser_world, path):
         };
     })""")
     assert measured
+    if path == "/personen":
+        # A word of 30 characters takes one line: a narrower column breaks it in the middle.
+        lines = await rows.evaluate_all("""(rows, words) => rows.flatMap(row => {
+            const found = [];
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            for (let node; (node = walker.nextNode());) {
+              for (const word of words) {
+                const at = node.textContent.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(node, at);
+                range.setEnd(node, at + word.length);
+                found.push([word, new Set([...range.getClientRects()].filter(r => r.width).map(r => Math.round(r.top))).size]);
+              }
+            }
+            return found;
+        })""", list(LONG_WORDS))
+        assert len(lines) == 3 and all(count == 1 for _, count in lines), lines
     for row in measured:
         assert row["display"] == "grid", row
         assert row["height"] <= 340, row

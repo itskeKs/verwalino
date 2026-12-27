@@ -2691,12 +2691,13 @@ imports and on a design token nothing reads.
   [April contract](docs/assets/design/dated-rent-documents/ended-contract-pdf.png) and
   [February circular](docs/assets/design/dated-rent-documents/ended-letter-pdf.png).
 
-- **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows.
-  Below 900 px `ui/table.css` stacks each row and places its heading 6 px above the value. From 900 px a stacked row (both
-  wider kinds below) is a grid of label-over-value cells, at least 15 rem each (room for a word of 30 characters) and 16 px apart; its actions, a choice and a
-  cell that spans the table take the whole row, and its buttons keep their natural width. The outermost table of a card
-  hangs into the card padding by the 12 px cell inset, so the text of a stacked row starts at the text edge of the card
-  and the row tint reaches 12 px beyond it on both sides.
+- **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows. Below 900 px `ui/table.css`
+  stacks each row and places its heading 6 px above the value. From 900 px a stacked row (both wider kinds below) is
+  a grid of label-over-value cells, at least 17.5 rem each and 16 px apart (with the cell insets that is room for an
+  ordinary word of 30 characters, also in the semibold of a link); its actions, a choice and a cell that spans the
+  table take the whole row, and its buttons keep their natural width. The outermost table of a card hangs into the
+  card padding by the 12 px cell inset, so the text of a stacked row starts at the text edge of the card and the row
+  tint reaches 12 px beyond it on both sides.
   Blank headings leave actions unlabelled. A cell can override the heading with `data-label`
   or suppress it with an empty label. The last header covering a column supplies its label.
   Spanning body cells occupy the full stacked width without an inferred label. New rows
