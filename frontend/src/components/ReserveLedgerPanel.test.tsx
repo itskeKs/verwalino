@@ -116,7 +116,8 @@ it('shows unassigned Hausgeld at its full amount and saves an audited payment as
     body: JSON.stringify({ component: 'CONTRIBUTION', amount: '600.00', reason: 'Beleg und Einheit geprüft', payment_id: 'unknown-cash' }),
   })));
   await waitFor(() => expect(screen.queryByText('Ohne Planbezug')).not.toBeInTheDocument());
-  fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
+  // The reload drops the old ledger first; the button comes back with the new one.
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
   expect(nativeSelect(screen.getByLabelText('Einheit *'))).toBeRequired();
 });
 

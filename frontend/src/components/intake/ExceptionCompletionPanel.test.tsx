@@ -35,6 +35,15 @@ it('shows every connected source, pair and retained disposition and requires exp
   expect(JSON.parse(String(requests[0].body))).toEqual({ preview_digest: 'digest', reason: 'Changed reason', completion_reviewed: true });
   expect(new Headers(requests[0].headers).get('If-Match')).toBe('"event"');
 });
+it('loads once and checks the members of a new draft before the panel is shown', async () => {
+  const fetch = vi.fn(async (url: string) => json(url.endsWith('/case') ? item : preview));
+  vi.stubGlobal('fetch', fetch);
+  render(panel()); await refreshed();
+  expect(screen.getByLabelText('Begründung des Abschlusses')).toBeInTheDocument();
+  const requested = fetch.mock.calls.map(([url]) => url);
+  expect(requested.filter(url => url.endsWith('/completion-preview'))).toHaveLength(1);
+  expect(requested.filter(url => url.includes('/invoice-reviews/'))).toHaveLength(3);
+});
 it('shows a heading only above a list that has entries', async () => {
   const current = { ...preview, members: [], comparisons: [], dispositions: [] };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/case') ? item : current)));

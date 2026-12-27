@@ -1058,7 +1058,8 @@ it.each(PLACEMENT_REFUSALS)('opens the draft whose roster is refused (%s) and sh
     id => id === runId ? placementRefusal(code, message, extra) : json([seller, buyer]));
   show();
   expect(await screen.findByRole('heading', { name: /WEG-Jahresabrechnung/ })).toBeVisible();
-  const failure = screen.getByText(message).closest('div')!;
+  // The heading is there before the roster request has answered with its refusal.
+  const failure = (await screen.findByText(message)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   // The user can still delete the draft, calculate again and give the Datengrundlage; the page is not the error page.
   expect(screen.getByRole('button', { name: 'Entwurf löschen' })).toBeEnabled();
