@@ -1,6 +1,6 @@
 # Quality gate for pull requests and main: backend (ruff + pytest against
 # Postgres), frontend (eslint + tsc + vitest), Markdown links and agent rules.
-# Tests use the local Makefile targets; CI selects disjoint backend shards.
+# Tests use the local Makefile targets; CI selects disjoint backend and browser shards.
 
 name: Tests on PR
 
@@ -206,12 +206,13 @@ jobs:
           uv sync --locked --no-dev --extra ops
           uv run --locked --no-dev --extra ops python -c 'import importlib, pathlib; ps = [p.with_suffix("").parts for p in sorted(pathlib.Path("app").rglob("*.py"))]; [importlib.import_module(".".join(q[:-1] if q[-1] == "__init__" else q)) for q in ps]'
 
-      - name: Verify every backend test belongs to exactly one shard
+      - name: Verify every backend test and browser scenario belongs to exactly one shard
         run: |
           python3 -B scripts/test-backend-shards.py
           source scripts/test-env.sh
           cd backend
           uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8
+          uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8 --browser
 
       - name: Installer contract tests
         run: make test-installer
@@ -293,12 +294,16 @@ jobs:
       - name: Unit tests (vitest)
         run: make test-frontend
 
-  browser:
-    name: Browser (Chromium features)
+  # The browser scenarios, split like the backend shards: committed timings of their own
+  # (backend/.test_durations_browser), least duration, and one database, API and Vite stack per job.
+  browser-shards:
+    name: Browser shard ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
-    # The rendered-control audit of every work route (#1493) and the measured states of the design
-    # page groups (#1514-#1518) brought the job to 50-65 minutes.
-    timeout-minutes: 90
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       UV_LOCKED: "1"
     steps:
@@ -332,8 +337,53 @@ jobs:
         run: make frontend-deps
       - name: Start test database
         run: docker compose -f infra/docker-compose.declaration-test.yml up -d --wait postgres
-      - name: Browser features
-        run: make test-browser
+      - name: Browser features (shard)
+        run: |
+          cp backend/.test_durations_browser backend/test-durations-browser-${{ matrix.shard }}.json
+          make test-browser PYTEST_ARGS="-q -p no:randomly --splits 8 --group ${{ matrix.shard }} --splitting-algorithm least_duration --durations-path test-durations-browser-${{ matrix.shard }}.json --store-durations --clean-durations"
+
+      - name: Upload shard duration measurements
+        if: always() && hashFiles(format('backend/test-durations-browser-{0}.json', matrix.shard)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-durations-${{ matrix.shard }}
+          path: backend/test-durations-browser-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  # One result under the name the single browser job had; fails closed like the backend summary.
+  browser:
+    name: Browser (Chromium features)
+    needs: [browser-shards]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all browser shards
+        env:
+          SHARD_RESULT: ${{ needs.browser-shards.result }}
+        run: test "$SHARD_RESULT" = success
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download shard duration measurements
+        uses: actions/download-artifact@v4
+        with:
+          pattern: browser-test-durations-*
+          path: ${{ runner.temp }}/browser-durations
+          merge-multiple: true
+
+      # A complete refresh candidate, never written to the repository (CONTRIBUTING.md).
+      - name: Merge duration measurements
+        run: python3 scripts/backend_test_shards.py merge --expected 8 backend/.test_durations_browser "${{ runner.temp }}"/browser-durations/test-durations-browser-*.json
+
+      - name: Upload duration refresh candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-durations
+          path: backend/.test_durations_browser
+          include-hidden-files: true
+          if-no-files-found: error
 
   docs:
     name: Docs (Markdown links, agent rules)
