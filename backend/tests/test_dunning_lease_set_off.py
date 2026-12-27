@@ -26,7 +26,7 @@ from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world a
 
 pytestmark = pytest.mark.asyncio
 
-NOTHING_OVERDUE = (422, 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit.')
+NOTHING_OVERDUE = (422, 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.')
 
 
 async def new_lease(api, w, *, valid_from, rent, number, advance='0.00'):

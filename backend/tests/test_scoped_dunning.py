@@ -570,7 +570,7 @@ async def test_a_month_paid_across_two_scopes_has_no_arrears_and_no_notice(migra
     async with client(ids) as api:
         june = await tenant_notice(api, ids, '2025-06-01', '2025-06-30', '2025-07-15')
         assert june.status_code == 422, june.text
-        assert june.json()['detail'] == 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit.'
+        assert june.json()['detail'] == 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.'
         assert (await api.get('/api/dunning')).json() == []
         # July has no payment at all: the notice demands 500.00 rent and 100.00 advance, as in every scope.
         july = await tenant_notice(api, ids, '2025-07-01', '2025-07-31', '2025-07-15')
