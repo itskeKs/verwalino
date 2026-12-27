@@ -324,6 +324,37 @@ async def test_unit_proposals_come_in_the_natural_order_of_the_number_their_head
 
 
 @pytest.mark.asyncio
+async def test_document_relations_come_by_the_title_of_their_document_and_then_of_the_target(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Dokumentbeziehung: Nachtrag 2“ stands before „… Nachtrag 10“, whatever ids the documents have (#1538)."""
+    item = review_import.item
+    # The ids run against the order of the titles; the stable key of a relation holds them.
+    ids = {title: uuid.UUID(int=number) for number, title in enumerate(
+        ("Nachtrag 10", "Nachtrag 2", "Nachtrag 1", "Änderung", "Anlage 10", "Anlage 2"), start=1)}
+    review_session.add_all([
+        PropertyDocument(id=document_id, organization_id=item.organization_id, doc_type="DECLARATION", title=title,
+                         mime_type="application/pdf", content_byte_size=10, content_sha256=f"{document_id.int:064x}",
+                         storage_uri=f"test/{document_id.int}.pdf", storage_backend="local", page_count=1,
+                         original_filename="relation.pdf")
+        for title, document_id in ids.items()
+    ])
+    await review_session.flush()
+    expected = [f"relation:{ids[source]}:AMENDS:{ids[target]}" for source, target in (
+        ("Änderung", "Nachtrag 1"), ("Nachtrag 1", "Anlage 2"), ("Nachtrag 1", "Anlage 10"),
+        ("Nachtrag 2", "Nachtrag 1"), ("Nachtrag 10", "Nachtrag 1"))]
+    for stable_key in expected:
+        _, source, _, target = stable_key.split(":")
+        review_session.add(_headed_candidate(item, "DOCUMENT_RELATION", stable_key, source,
+                                             {"relation_type": "AMENDS", "target_document_key": target}))
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if key.startswith("relation:")] == expected
+
+
+@pytest.mark.asyncio
 async def test_rules_and_assignments_come_by_their_headings_and_the_other_proposals_by_key(
     client_a_clerk, review_session, review_import
 ) -> None:

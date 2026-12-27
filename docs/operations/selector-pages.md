@@ -106,7 +106,8 @@ order as the pages:
   oldest first;
 - the sources of a rule or fact of the building knowledge and the links between its documents by document title;
 - the proposals of a declaration import by their heading: units by number in natural order, rules by title,
-  assignments by designation; document relations and proposals without a name follow;
+  assignments by designation, document relations by the title of their document and then of the target;
+  legal references, property fields and a new MEA scale, headed by words of a fixed list, follow;
 - the co-owners of one unit in a special levy by name, the meters of a handover protocol by meter number.
 
 Last names with the same base letters count as equal, and the first name decides: „adler“ and „Adler“,

@@ -172,6 +172,7 @@ ID_ORDERS = {
         repositories/commercial_preallocation_repo.py:CommercialPreallocationRepository.for_costs
         repositories/cost_entry_repo.py:CostEntryRepository.cost_entries_with_categories
         repositories/declaration_import_repo.py:DeclarationImportRepository.document_titles
+        repositories/declaration_review_repo.py:DeclarationReviewRepository.graph_candidates
         repositories/economic_plan_repo.py:EconomicPlanRepository.prior_year_sources
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.plans
         repositories/unit_household_repo.py:UnitHouseholdRepository.for_units
