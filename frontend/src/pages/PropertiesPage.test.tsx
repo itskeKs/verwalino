@@ -166,10 +166,16 @@ it("keeps the Objekte controls active and shows no reason outside the cooling-of
   for (const edit of screen.getAllByRole("button", { name: "Bearbeiten" })) expect(edit).toBeEnabled();
 });
 
-it("holds the name of a property in the cell that wraps a name without a break point", async () => {
-  mockLifecycle(null);
+it("lets a name and an address without a space break after any character inside their cells", async () => {
+  const name = "O".repeat(95);
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/organizations/me") return { id: "org", name: "Verwaltung", import_available: false, deletion: null } as never;
+    if (path.startsWith("/api/properties/page")) return { items: [{ ...PROPERTY, name, street: "S".repeat(60) }], next_cursor: null } as never;
+    throw new Error(`Unexpected GET ${path}`);
+  });
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
-  const name = await screen.findByRole("link", { name: "Sonnenweg 5" });
-  expect(name.parentElement).toHaveClass("cell-name");
-  expect(name.parentElement?.parentElement?.localName).toBe("td");
+  const link = await screen.findByRole("link", { name });
+  expect(link.parentElement?.localName).toBe("td");
+  expect(link.querySelector(".breakable-token")).toHaveTextContent(name);
+  expect(screen.getByRole("cell", { name: /^S+, 10115, Berlin$/ }).querySelector(".breakable-token")).toHaveTextContent("S".repeat(60));
 });

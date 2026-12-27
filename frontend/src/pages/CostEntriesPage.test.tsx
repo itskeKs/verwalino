@@ -216,9 +216,14 @@ describe("T40 filtered list CSV", () => {
   const exportCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(route + "/export.csv"));
   async function loaded() { await screen.findByRole("status", { name: outputName }); }
 
-  it("holds the property name in a box that wraps a long name, so no name can widen the table past its card", async () => {
+  it("lets a property name without a space break after any character inside its cell, so no name can widen the table past its card", async () => {
+    const name = "H".repeat(95);
+    const handler = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string, options?: RequestInit) => input === "/api/properties" ? response([{ id: "property", name }]) : handler(input, options));
     open(); await loaded();
-    expect((await screen.findAllByRole("cell", { name: "Haus" }))[0].firstElementChild).toHaveClass("cell-name");
+    const cell = (await screen.findAllByRole("cell", { name }))[0];
+    expect(cell.querySelector(".breakable-token")).toHaveTextContent(name);
+    expect(cell.querySelector(".cell-name")).toBeNull();
   });
 
   it.each(["list", "change event"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {

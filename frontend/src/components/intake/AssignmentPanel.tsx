@@ -8,6 +8,7 @@ import { InvoiceReviewPanel } from './InvoiceReviewPanel';
 import { ApiError } from '../../api/client';
 import { assignmentApi, partitionApi, type AssignmentCreate, type AssignmentProposal, type PartitionState, type ExtractionRevision } from '../../api/intake';
 import { SearchChoice } from '../SearchChoice';
+import { BreakableText } from "../ui/BreakableText";
 
 type Scope = { id: string; label: string; scope_type: string };
 type View = { partition: PartitionState; items: AssignmentProposal[]; more: boolean };
@@ -78,7 +79,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       {!view.partition.can_review && <p>Die Zuordnung ist derzeit nur lesbar.</p>}
       {view.items.map((item, index) => <details key={item.id} className="min-w-0" open={index === 0}>
         <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary><div className="grid min-w-0 gap-4">
-        <dl className="grid gap-1.5"><dt className={keyTerm}>Vorgeschlagener Abrechnungskreis</dt><dd className={`${keyValue} break-words`}>{item.scope_label} · {managementLabel(item.scope_type)}</dd></dl><p className="break-words">{item.reason}</p>
+        <dl className="grid gap-1.5"><dt className={keyTerm}>Vorgeschlagener Abrechnungskreis</dt><dd className={keyValue}><BreakableText>{item.scope_label}</BreakableText> · {managementLabel(item.scope_type)}</dd></dl><p><BreakableText>{item.reason}</BreakableText></p>
         {item.blockers.map(code => <p key={code}>{blockers[code] ?? 'Dieser Vorschlag benötigt weitere Klärung.'}</p>)}
         {(item.partition_revision_id !== view.partition.current?.id || item.extraction_revision_id !== extractionId) && <p>Dieser Vorschlag bezieht sich auf eine frühere Grundlage. Er wurde nicht automatisch angepasst.</p>}
       </div></details>)}
@@ -95,7 +96,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
         <fieldset disabled={blocked || submitted || !ready} className="grid gap-4 min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
             value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${managementLabel(scope.scope_type)}`} />
-          {draft.scope && <p className="break-words">{draft.scope.label} · {managementLabel(draft.scope.scope_type)}</p>}
+          {draft.scope && <p><BreakableText>{draft.scope.label}</BreakableText> · {managementLabel(draft.scope.scope_type)}</p>}
           <div className="select-caption-stack"><label className="block" htmlFor="assignment-reason">Begründung des Zuordnungsvorschlags</label>
           <textarea id="assignment-reason" className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000}
             value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>

@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import { centsFromDecimal, formatMoney } from '../../lib/format';
 import { exceptionApi, type CompletionCommand, type CompletionPreview, type CompletionReceipt, type ExceptionCase } from '../../api/exceptions';
+import { BreakableText } from "../ui/BreakableText";
 
 type Draft = { preview: CompletionPreview; reason: string; acknowledged: boolean };
 const fresh = (preview: CompletionPreview): Draft => ({ preview, reason: '', acknowledged: false });
@@ -19,7 +20,7 @@ function Evidence({ evidence }: { evidence: Pick<CompletionPreview, 'members' | 
   const label = (id: string) => { const index = evidence.members.findIndex(member => member.logical_document_id === id); return index < 0 ? 'Beleg' : `Beleg ${index + 1}`; };
   return <div className="min-w-0 grid gap-4">
     {evidence.members.length > 0 && <><h3>Alle zusammenhängenden Belege</h3><ol className="grid gap-4">{evidence.members.map((member, index) => <li className="min-w-0 grid gap-2" key={member.logical_document_id}>
-      <p className="break-words">Beleg {index + 1}{member.document_number ? ` · ${member.document_number}` : ''}{member.gross_amount ? ` · ${formatMoney(centsFromDecimal(member.gross_amount))}` : ''}</p>
+      <p>Beleg {index + 1}{member.document_number ? <> · <BreakableText>{member.document_number}</BreakableText></> : ''}{member.gross_amount ? ` · ${formatMoney(centsFromDecimal(member.gross_amount))}` : ''}</p>
       <p>{member.allocation_set_id ? member.disposition === 'replaced_document' ? 'Bisheriger Beleg und alle Teilkosten wurden durch eine bestätigte Belegrevision ersetzt.' : member.disposition === 'adopted_document' ? `${member.cost_count} bestätigte Teilkosten` : 'Kopie desselben Belegs; durch die bestehende Kostenübernahme abgedeckt' : 'Bestätigte Kostenübernahme fehlt'}</p>
       <Link className="link" to={`/posteingang/belege/${member.document_ref_id}?logical_document_id=${encodeURIComponent(member.logical_document_id)}`}>Beleg {index + 1} prüfen</Link>
       {member.source_document_id && <Link className="link" to={`/belege/${member.source_document_id}`}>Freigegebenes Original für Beleg {index + 1}</Link>}
@@ -105,7 +106,7 @@ export function ExceptionCompletionPanel({ caseId, item, parentBusy, parentGener
       empty={null} />
     {item && currentCase && !parentBusy && preview && <>
       {receipt && <details><summary>Gespeicherter Abschluss vom {formatDateTime(receipt.created_at)}</summary><div className="grid min-w-0 gap-4">
-        <p>{receipt.id !== currentCase.completion_id ? 'Historischer Abschlussbeleg; maßgeblich ist der aktuelle Fallstand.' : currentCase.completion_changed ? 'Die Grundlage hat sich geändert. Der Fall ist wieder offen.' : 'Der gespeicherte Abschluss gilt für den aktuellen Stand.'}</p><p className="break-words">{receipt.reason}</p><Evidence evidence={receipt} /></div></details>}
+        <p>{receipt.id !== currentCase.completion_id ? 'Historischer Abschlussbeleg; maßgeblich ist der aktuelle Fallstand.' : currentCase.completion_changed ? 'Die Grundlage hat sich geändert. Der Fall ist wieder offen.' : 'Der gespeicherte Abschluss gilt für den aktuellen Stand.'}</p><p><BreakableText>{receipt.reason}</BreakableText></p><Evidence evidence={receipt} /></div></details>}
       {currentCase.completion_changed && <p role="status">Neue oder geänderte Belege erfordern eine erneute Prüfung. Der bisherige Abschluss bleibt erhalten.</p>}
       {!eligible && currentCase.workflow_state !== 'completed' && <p>Abschluss derzeit nicht möglich. Vollständige aktuelle Belege, Vergleiche, bestätigte Kostenübernahmen und Berechtigungen sind erforderlich.</p>}
       <Evidence evidence={preview} />

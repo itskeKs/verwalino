@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { formatDateTime } from "../../lib/format";
 import type { DeclarationImport, DeclarationImportMode } from "../../api/types";
 import { DeclarationImportProgress } from "./DeclarationImportProgress";
+import { BreakableText } from "../ui/BreakableText";
 
 /** What the import is for: a new property or an amendment to the property whose page opened it. */
 export function DeclarationImportTarget({ mode, propertyId }: { mode: DeclarationImportMode; propertyId?: string | null }) {
@@ -36,7 +37,7 @@ export function DeclarationImportStatus({ item, documentTitles, receivedAt, fail
       <DeclarationImportTarget mode={item.mode} propertyId={item.target_property_id} />
       {documentTitles.length > 0 && <>
         <p>Dokumente:</p>
-        <ul className="list-disc pl-5 min-w-0">{documentTitles.map((title, index) => <li key={index} className="break-words">{title}</li>)}</ul>
+        <ul className="list-disc pl-5 min-w-0">{documentTitles.map((title, index) => <li key={index}><BreakableText>{title}</BreakableText></li>)}</ul>
       </>}
       {item.started_at && <p>Gestartet: {formatDateTime(item.started_at)}</p>}
     </section>

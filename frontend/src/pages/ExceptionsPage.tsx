@@ -6,6 +6,7 @@ import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { exceptionApi, exceptionCauses, type ExceptionCase, type ExceptionWorkflow } from '../api/exceptions';
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function ExceptionsPage() {
   const [workflow, setWorkflow] = useState<ExceptionWorkflow | ''>('open');
@@ -33,7 +34,7 @@ export function ExceptionsPage() {
     {page && !busy && <>
       {page.items.map(item => <article key={item.id} className="card min-w-0 grid gap-2">
         <h2><Link className="link" to={`/klaerungsfaelle/${item.id}`}>{exceptionCauses[item.cause] ?? 'Klärung erforderlich'}</Link></h2>
-        <p className="break-words">{item.scope_label} · {managementLabel(item.scope_type)}</p>
+        <p><BreakableText>{item.scope_label}</BreakableText> · {managementLabel(item.scope_type)}</p>
         <p>{item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(item.snoozed_until!)}` : item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'}</p>
         <p>{item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'} · {countOf(item.dependency_count, 'verknüpfter Vorschlag', 'verknüpfte Vorschläge')}</p>
       </article>)}

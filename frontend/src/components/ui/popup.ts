@@ -54,7 +54,8 @@ export function scrollActiveRow(list: HTMLElement, top: number, bottom: number) 
   if (!row) return;
   const target = row.getBoundingClientRect();
   if (target.top < top) list.scrollTop += target.top - top;
-  else if (target.bottom > bottom) list.scrollTop += target.bottom - bottom;
+  // A row taller than the list shows its start.
+  else if (target.bottom > bottom) list.scrollTop += Math.min(target.bottom - bottom, target.top - top);
 }
 
 export function matchFieldSurface(field: HTMLElement, popup: HTMLElement) {
@@ -113,8 +114,11 @@ export function placePopup(button: HTMLButtonElement | HTMLInputElement, list: H
   const listStyle = getComputedStyle(list);
   const padding = (parseFloat(listStyle.paddingTop) || 0) + (parseFloat(listStyle.paddingBottom) || 0);
   const rowSpace = available - 2 * list.clientTop - padding;
+  // A long label can make a row taller than the list ever gets. No placement shows such a row whole: it scrolls inside
+  // the list and must not keep the list shut.
+  const tallest = bounds.height - 2 * list.clientTop - padding;
   if (available <= 0 || !Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))
-    .some(row => row.getBoundingClientRect().height <= rowSpace)) return false;
+    .some(row => Math.min(row.getBoundingClientRect().height, tallest) <= rowSpace)) return false;
   list.style.maxHeight = `min(20rem, ${available}px)`;
   list.style.top = `${flip ? Math.min(viewBottom, anchor) - listGap - list.getBoundingClientRect().height : Math.max(viewTop, rect.bottom + listGap)}px`;
   list.scrollTop = scrollTop;
@@ -128,7 +132,7 @@ export function placePopup(button: HTMLButtonElement | HTMLInputElement, list: H
     for (const row of Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))) {
       const target = row.getBoundingClientRect();
       if ((row.getAttribute("data-active") === "true" || target.bottom > top && target.top < bottom)
-          && target.height > bottom - top) return false;
+          && target.height > bottom - top && target.height <= tallest) return false;
     }
   }
   return true;
