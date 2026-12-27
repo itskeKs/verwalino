@@ -7,6 +7,7 @@ import { AllocationCorrectionPreview } from './AllocationCorrectionPreview';
 import { CorrectionFollowups } from './CorrectionFollowups';
 import { exactCents } from '../../api/allocationProposals';
 import { centsFromDecimal, formatMoney } from '../../lib/format';
+import { BreakableText } from "../ui/BreakableText";
 
 type FinancialCorrection = CorrectionCommand | VisualCorrectionCommand;
 
@@ -90,7 +91,7 @@ export function AllocationCorrectionPanel({ allocationId, reviewId, parentBusy, 
   return <div className="min-w-0 grid gap-4">
     {!parentBusy && receipt && <section className="grid gap-4" aria-label="Bestätigte Korrektur">
       <h3>Aufteilung korrigiert</h3><p>{formatDateTime(receipt.receipt.confirmed_at)} · {receipt.allocation.cost_count} neue Teilkosten</p>
-      <p className="break-words">{receipt.receipt.reason}</p>
+      <p><BreakableText>{receipt.receipt.reason}</BreakableText></p>
       <a className="link" href={`/belege/${receipt.allocation.source_document_id}`}>Freigegebene Belegversion der Korrektur öffnen</a>
       {receipt.receipt.impacts.length ? <p>Prüfen Sie den aktuellen Bearbeitungsstand der betroffenen Finanzvorgänge.</p> : <p>Für diese Korrektur wurden keine betroffenen Finanzvorgänge festgestellt.</p>}
     </section>}

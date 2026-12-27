@@ -14,6 +14,7 @@ import {
   type MasterImportApplyInput, type MasterImportInput, type MasterImportPreview,
   type MasterImportResult, type MasterImportCounts,
 } from "../api/masterImport";
+import { BreakableText } from "./ui/BreakableText";
 
 // The file format of backend/app/services/master_import_service.py (FIELDS, KIND_FIELDS, the required fields and LIMITS). The names are the
 // header of the file and stay as they are; the text says in German which kind of row fills the column and which values it takes.
@@ -224,10 +225,10 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       <DataTable aria-label="CSV-Vorschau">
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
-          <td>{row.line}</td><td>{kindLabel(row.kind)}</td><td>{row.key}</td>
+          <td>{row.line}</td><td><BreakableText>{kindLabel(row.kind)}</BreakableText></td><td><BreakableText>{row.key}</BreakableText></td>
           <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt className={keyTerm}>{masterImportLabel(field)}</dt>
-            <dd className={keyValue}>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
-              : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</dd></div>)}</dl></td>
+            <dd className={keyValue}><BreakableText>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
+              : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</BreakableText></dd></div>)}</dl></td>
         </tr>)}</tbody>
       </DataTable>
       {preview.errors.length > 0 ? <section className="grid gap-4 [&>*]:!my-0" aria-label="Zeilenfehler"><h3>Zeilenfehler</h3>
@@ -248,7 +249,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         const path = resultPath(row);
         const name = rowName(row.kind, preview?.rows.find(item => item.kind === row.kind && item.key === row.key)?.values);
         const label = `${masterImportLabel(row.kind)} ${row.key}${name ? ` · ${name}` : ""}`;
-        return <li key={`${row.kind}-${row.key}`}>Zeile {row.line} · {path ? <Link to={path}>{label}</Link> : label}</li>;
+        return <li key={`${row.kind}-${row.key}`}>Zeile {row.line} · {path ? <Link to={path}><BreakableText>{label}</BreakableText></Link> : <BreakableText>{label}</BreakableText>}</li>;
       })}</ul>
     </section>}
   </section>;

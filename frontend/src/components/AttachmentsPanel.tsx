@@ -10,6 +10,7 @@ import { archiveAttachment, attachmentDownloadUrl, listAttachments, listProperti
 import { ApiError } from "../api/client";
 import type { Attachment, AttachmentFilters, Property } from "../api/types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { BreakableText } from "./ui/BreakableText";
 
 type Props = { canWrite: boolean; unitId?: string } & (
   { propertyId: string; personId?: string } | { propertyId?: undefined; personId: string }
@@ -201,10 +202,10 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       empty={items.length ? null : "Keine Dokumente vorhanden."} />
     {items.length > 0 && <ul aria-label="Dokumentenliste" className="grid gap-4">
       {items.map((item) => <li key={item.id}>
-        <strong>{item.title || item.original_filename}</strong>
-        {item.title && <span> · {item.original_filename}</span>}
+        <strong><BreakableText>{item.title || item.original_filename}</BreakableText></strong>
+        {item.title && <span> · <BreakableText>{item.original_filename}</BreakableText></span>}
         <span> · {formatFileSize(item.content_byte_size)} · {formatDate(item.created_at)}</span>
-        {item.archived_at && <span> · Archiviert: {item.archive_reason}</span>}
+        {item.archived_at && <span> · Archiviert: <BreakableText>{item.archive_reason ?? ""}</BreakableText></span>}
         <div className="actions form-full-width">
           <button type="button" className="btn" onClick={() => window.open(attachmentDownloadUrl(item.id, INLINE_TYPES.has(item.mime_type)), "_blank", "noopener,noreferrer")}>Öffnen</button>
           {canWrite && !item.archived_at && <button type="button" className="btn" disabled={pending} onClick={() => {
@@ -218,7 +219,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
     <Dialog open={archiveTarget !== null} onOpenChange={(open) => { if (!open) closeArchive(); }}>
       <DialogContent onEscapeKeyDown={(event) => { if (mutationLock.current) event.preventDefault(); }} onPointerDownOutside={(event) => { if (mutationLock.current) event.preventDefault(); }}>
         <DialogTitle>Dokument archivieren</DialogTitle>
-        <DialogDescription>{archiveTarget?.title || archiveTarget?.original_filename} wird archiviert. Das Original bleibt erhalten.</DialogDescription>
+        <DialogDescription><BreakableText>{archiveTarget?.title || archiveTarget?.original_filename || ""}</BreakableText> wird archiviert. Das Original bleibt erhalten.</DialogDescription>
         <form onSubmit={archive} noValidate>
           <label>Archivierungsgrund<textarea required maxLength={2000} value={reason} disabled={pending} onChange={(e) => {
             if (mutationLock.current) return;

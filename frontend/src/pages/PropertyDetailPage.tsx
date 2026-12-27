@@ -26,6 +26,7 @@ import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const USAGE_TYPES = Object.entries(usageLabels).map(([value, label]) => ({ value, label }));
 
@@ -249,7 +250,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
       <div className={headerRow}>
-        <h1>{property.name}</h1>
+        <h1><BreakableText>{property.name}</BreakableText></h1>
         <div className="actions">
           <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
           {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
@@ -265,8 +266,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <DataTable>
           <tbody>
             <tr><th scope="row">Verwaltungsart</th><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></td></tr>
-            <tr><th scope="row">Straße</th><td>{property.street || "—"}</td></tr>
-            <tr><th scope="row">PLZ / Stadt</th><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
+            <tr><th scope="row">Straße</th><td><BreakableText>{property.street || "—"}</BreakableText></td></tr>
+            <tr><th scope="row">PLZ / Stadt</th><td><BreakableText>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</BreakableText></td></tr>
             <tr><th scope="row">Baujahr</th><td>{property.construction_year ?? "—"}</td></tr>
             <tr><th scope="row">Gesamtfläche (m²)</th><td>{formatDecimal(property.total_area)}</td></tr>
             <tr><th scope="row">Beginn des Abrechnungszeitraums</th><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
@@ -455,14 +456,14 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <tr key={u.id}>
                   <td>
                     <Link to={`/objekte/${propertyId}/einheiten/${u.id}`} state={listReturnState} className="link">
-                      {u.number}
+                      <BreakableText>{u.number}</BreakableText>
                     </Link>
                   </td>
-                  <td>{u.location || "—"}</td>
+                  <td><BreakableText>{u.location || "—"}</BreakableText></td>
                   <td>{usageLabel(u.usage_type)}</td>
                   <td className="numeric">{formatDecimal(u.area)}</td>
                   <td className="numeric">{formatDecimal(u.heated_area)}</td>
-                  <td>{u.building_part || "—"}</td>
+                  <td><BreakableText>{u.building_part || "—"}</BreakableText></td>
                   <td className="numeric">{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="actions">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>

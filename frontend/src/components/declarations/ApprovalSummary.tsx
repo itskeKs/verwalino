@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } f
 import { type ReactNode } from "react";
 import type { ApprovalPreview, DeclarationCandidate, DeclarationDocument } from "../../api/types";
 import { issuePrefix } from "./issuePrefix";
+import { BreakableText } from "../ui/BreakableText";
 
 interface ApprovalSummaryProps {
   preview: ApprovalPreview;
@@ -39,7 +40,7 @@ export function ApprovalSummary({ preview, candidates, documents, submitting, on
         <div><dt>Dokumente</dt><dd>{documents.length}</dd></div>
         <div><dt>MEA-Skalierungseffekte</dt><dd>{meaEffects}</dd></div>
       </dl>
-      {preview.issues.length > 0 && <ul className="declaration-issues">{preview.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>}
+      {preview.issues.length > 0 && <ul className="declaration-issues">{preview.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
       {children}
       {error && <Notice tone="error">{error}</Notice>}
       <DialogFooter>

@@ -10,6 +10,7 @@ import { canonicalValue, headerRow } from "../lib/utils";
 import { ApiError } from "../api/client";
 import { formatDate } from "../lib/format";
 import { meterTypeLabel } from "../lib/domainLabels";
+import { BreakableText } from "./ui/BreakableText";
 
 interface MeterPanelProps { propertyId: string; unitId?: string; canWrite: boolean }
 type FormKind = "create" | "edit" | "reading" | null;
@@ -164,7 +165,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     {!listError && meters.length > 0 && <DataTable wide staticRows aria-label="Zählerliste">
       <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
-        <td>{meter.meter_number}</td><td>{meterTypeLabel(meter.meter_type)}</td><td>{meter.location || "—"}</td>
+        <td><BreakableText>{meter.meter_number}</BreakableText></td><td><BreakableText>{meterTypeLabel(meter.meter_type)}</BreakableText></td><td><BreakableText>{meter.location || "—"}</BreakableText></td>
         <td><div className="actions">
           <button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
             {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}
@@ -172,13 +173,13 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       </tr>)}</tbody>
     </DataTable>}
     {selected && <section className="grid gap-4 [&>*]:!my-0" aria-label={`Verlauf: ${selected.meter_number}`}>
-      <h3>Verlauf: {selected.meter_number}</h3>
+      <h3>Verlauf: <BreakableText>{selected.meter_number}</BreakableText></h3>
       <ListState flush loading={historyLoading} error={historyError} retry={() => choose(selected)}
         empty={readings.length ? null : "Keine Ablesungen vorhanden."} />
       {!historyLoading && !historyError && <>
         {readings.length > 0 && <DataTable wide staticRows aria-label="Ablesungen">
           <thead><tr><th>Ablesedatum</th><th>Zählerstand</th><th>Zeitraum</th></tr></thead>
-          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "—"}</td></tr>)}</tbody>
+          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td><BreakableText>{row.period ?? "—"}</BreakableText></td></tr>)}</tbody>
         </DataTable>}
         {difference && <p role="status" aria-label="Verbrauch">{difference}</p>}
         {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}

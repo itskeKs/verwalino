@@ -19,6 +19,10 @@ PREVIEW = json.loads(DEBT.read_text())["preview"]
 # `.cell-name` there.
 P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
 P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
+# The pages of master data, the declaration import, costs, receipts and the inbox (#1543): the same holds there.
+MASTER_PAGES = (
+    "/objekte", "/personen", "/mandate", "/kautionen", "/teilungserklaerung", "/kosten", "/belege", "/posteingang", "/klaerungsfaelle", "/zuordnungen",
+)
 # The pages of group P6 (#1519): settings, users, permissions, data domains, source pages and the public sign-in pages.
 P6_PAGES = (
     "/einstellungen", "/users", "/berechtigungen", "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
@@ -28,7 +32,7 @@ P6_PAGES = (
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
   const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS);
+  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS), masterPage = onPages(MASTER_PAGE_PATHS);
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -219,6 +223,39 @@ AUDIT = r"""names => {
         if (head.cells.length === cell.parentElement.cells.length && style(head.cells[cell.cellIndex]).textAlign !== align)
           fail(head.cells[cell.cellIndex], 'amount heading alignment', style(head.cells[cell.cellIndex]).textAlign);
       }
+    },
+    dates() {
+      // A date in a table cell or beside its term stays on one line, and an IBAN wraps only between its groups, however long the free
+      // text beside them is. The `words` check skips a token of digits, so it does not see „01.01.20 / 24“.
+      for (const cell of all('td, th, dd')) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) {
+          const pieces = [...node.data.matchAll(/(?<!\d)\d{2}\.\d{2}\.\d{4}(?!\d)/g)].map(match => ['date split', match.index, match[0]]);
+          for (const iban of node.data.matchAll(/\b[A-Z]{2}\d{2}(?: [A-Z\d]{1,4}){3,}/g))
+            for (const group of iban[0].matchAll(/\S+/g)) pieces.push(['IBAN group split', iban.index + group.index, group[0]]);
+          for (const [property, index, value] of pieces) {
+            range.setStart(node, index);
+            range.setEnd(node, index + value.length);
+            const lines = [...range.getClientRects()].filter(r => r.width);
+            if (lines.some(r => r.top > lines[0].top + 1)) fail(cell, property, value);
+          }
+        }
+      }
+    },
+    pagebox() {
+      // The app shell is as tall as the window and its page scrolls inside `.app-main`, downwards only: neither the document nor the page
+      // is larger than its content. A hidden box that is positioned against the body (the heading row of a stacked table) makes the
+      // document taller, and the reader scrolls past the end of the page into an empty screen. A text without a place to break runs out
+      // of its box and makes the page wider; the box itself stays in its place, so `overflow` does not see it.
+      if (!document.querySelector('.app-layout')) return;
+      const root = document.scrollingElement;
+      if (root.scrollHeight > root.clientHeight + 1) {
+        const outside = [...document.querySelectorAll('.app-layout *')].filter(e => style(e).position === 'absolute' && e.offsetParent === document.body
+          && rect(e).bottom + scrollY > root.clientHeight + 1);
+        for (const e of outside.length ? outside : [root]) fail(e, 'document height', [root.scrollHeight, root.clientHeight]);
+      }
+      for (const main of all('.app-main')) if (main.scrollWidth > main.clientWidth + 1) fail(main, 'page width', [main.scrollWidth, main.clientWidth]);
     },
     amountfields() {
       // An amount field is one column of the form grid. In a table cell it fills the cell, in a dialog its one column, in an item row it keeps 12 rem.
@@ -461,7 +498,7 @@ AUDIT = r"""names => {
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
       // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`).
+      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 and of master data nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`, `MASTER_PAGES`).
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -472,8 +509,8 @@ AUDIT = r"""names => {
           if (seen.has(node)) continue;
           seen.add(node);
           const parent = node.parentElement;
-          // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page || p2Page || p6Page ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          // An identifier that is meant to break anywhere (a hash with `break-all`, a long token of `BreakableText`) is no word.
+          if (parent.closest(p4Page || p2Page || p6Page || masterPage ? '.break-all,.breakable-token,code,pre' : '.cell-name,.break-all,.breakable-token,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -834,7 +871,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES)).replace("MASTER_PAGE_PATHS", json.dumps(MASTER_PAGES))
 
 
 async def audit(page, names):

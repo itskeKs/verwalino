@@ -754,6 +754,35 @@ describe("shared select", () => {
     expect(active()).toHaveTextContent("Amselweg");
   });
 
+  // A long label (on a phone: a lease of a long property, unit and name) makes a row taller than the list ever gets
+  // (20rem: here 300 px between both borders), so no placement of the list can show that row whole.
+  function cappedList(room: number, heights: number[]) {
+    const rects = limitedSpace(room, heights);
+    const original = rects.getMockImplementation()!;
+    rects.mockImplementation(function (this: HTMLElement) {
+      const rect = original.call(this);
+      return this.getAttribute("role") === "listbox" ? new DOMRect(rect.x, rect.y, rect.width, Math.min(rect.height, 302)) : rect;
+    });
+  }
+
+  it.each([
+    ["between short rows", 320, [42, 400, 42, 42, 42]],
+    ["in every row", 320, [400, 400, 400, 400, 400]],
+    ["in a shallow viewport", 64, [42, 400, 42, 42, 42]],
+  ])("opens with a row taller than the list %s", (_case, room, heights) => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    cappedList(room, heights);
+    fireEvent.pointerDown(field(), { pointerType: "mouse", button: 0 });
+    expect(field()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("shows the start of a chosen row that is taller than the list", () => {
+    render(<Select aria-label="Haus" defaultValue="b">{options}</Select>);
+    cappedList(320, [42, 42, 42, 42, 400]);
+    key("Enter");
+    expect(screen.getByRole("listbox").scrollTop).toBe(168);
+  });
+
   it.each([["ArrowDown", "l", "Lindenhof 3"], ["ArrowUp", "", "Alle Objekte"], ["Home", "", "Alle Objekte"], ["End", "b", "Amselweg"], ["PageUp", "", "Alle Objekte"], ["PageDown", "b", "Amselweg"]])("commits and announces %s when there is no space to open", (name, value, label) => {
     const changed = vi.fn();
     render(<Select aria-label="Haus" defaultValue={name === "ArrowDown" ? "" : "l"} onChange={changed}>{options}</Select>);

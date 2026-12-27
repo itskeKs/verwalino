@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from pytest_bdd import given
 
+from tests.bdd.steps.browser_common import browser_step
 from tests.bdd.steps.records import create_bank_account as create_bank_account, create_person
 
 
@@ -140,3 +141,19 @@ def sparkasse_rental(world, seed_data, *, property_name=None):
     response = world.act("PATCH", f"/api/bank-accounts/{account['id']}", json={"iban": "DE75512108001245126199"})
     assert response.status_code == 200, world.describe_response()
     world.data["account"] = response.json()
+
+
+@given("the browser has no hyphenation dictionary")
+@browser_step
+async def without_dictionary(browser_world):
+    """Free text breaks because the page lets it, not because the browser can guess a place.
+
+    A Chromium on macOS hyphenates even a token of capitals under `hyphens: auto` (headings), so a long name in a heading
+    passes there and widens the page on the Linux Chromium of CI, which ships no dictionary. Switch hyphenation off on every
+    machine: the checks then see what CI sees.
+    """
+    await browser_world.page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = '*, *::before, *::after { hyphens: manual !important }';
+      document.head.append(style);
+    })""")

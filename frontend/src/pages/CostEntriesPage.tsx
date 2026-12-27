@@ -46,6 +46,7 @@ import {
   fromDbDistributionKey,
   DISTRIBUTION_KEY_LABELS,
 } from "../lib/costVocabulary";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const STATUS_OPTIONS: { value: CostEntryStatus | ""; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -610,7 +611,7 @@ export function CostEntriesPage() {
                 <tr key={entry.id}>
                   <td>{formatDate(entry.invoice_date)}</td>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
-                  <td><span className="cell-name">{getPropertyName(entry.property_id)}</span></td>
+                  <td><BreakableText>{getPropertyName(entry.property_id)}</BreakableText></td>
                   <td className="numeric">
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>

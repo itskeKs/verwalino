@@ -143,17 +143,6 @@ def legacy_originals(world, seed_data):
     world.data["classification_review"] = classified
 
 
-@given("the browser has no hyphenation dictionary")
-def without_dictionary(browser_world):
-    """Free text breaks because the page lets it, not because the browser can guess a place: the Linux Chromium of CI ships no
-    dictionary, a Chromium on macOS hyphenates even a token of capitals. Switch hyphenation off on every machine."""
-    browser_world.run(browser_world.page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
-      const style = document.createElement('style');
-      style.textContent = '*, *::before, *::after { hyphens: manual !important }';
-      document.head.append(style);
-    })"""))
-
-
 def stripped(names):
     """The checks of a page without the dialog footer, which only an open dialog has."""
     return names.removesuffix(" dialog footer")
