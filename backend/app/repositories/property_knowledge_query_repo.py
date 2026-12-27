@@ -184,6 +184,8 @@ class PropertyKnowledgeQueryRepository:
                 source_document.archived_at.is_(None),
                 target_document.archived_at.is_(None),
             ).order_by(
+                german_order(source_document.title),
+                german_order(target_document.title),
                 PropertyDocumentRelation.source_document_id,
                 PropertyDocumentRelation.target_document_id,
                 PropertyDocumentRelation.relation_type,
@@ -231,7 +233,12 @@ class PropertyKnowledgeQueryRepository:
                 PropertyRuleSource.property_id == property_id,
                 PropertyRuleSource.property_rule_id == rule_id,
                 PropertyDocument.archived_at.is_(None),
-            ).order_by(PropertyRuleSource.property_document_id, PropertyRuleSource.pdf_page, PropertyRuleSource.id)
+            ).order_by(
+                german_order(PropertyDocument.title),
+                PropertyRuleSource.property_document_id,
+                PropertyRuleSource.pdf_page,
+                PropertyRuleSource.id,
+            )
         )
         return tuple(rows.tuples())
 
@@ -263,6 +270,7 @@ class PropertyKnowledgeQueryRepository:
                 ApprovedFactSource.status == status,
                 PropertyDocument.archived_at.is_(None),
             ).order_by(
+                german_order(PropertyDocument.title),
                 ApprovedFactSource.property_document_id,
                 ApprovedFactSource.pdf_page,
                 ApprovedFactSource.id,

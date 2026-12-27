@@ -103,7 +103,8 @@ order as the pages:
 - properties, management mandates, bank accounts, meters and users by name, unit numbers in natural
   order (2 before 10);
 - letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
-  oldest first.
+  oldest first;
+- the sources of a rule or fact of the building knowledge and the links between its documents by document title.
 
 Last names with the same base letters count as equal, and the first name decides: „adler“ and „Adler“,
 „Schäfer“ and „Schafer“, „Straße“ and „Strasse“. „Schaefer“ is another spelling and comes before „Schäfer“.

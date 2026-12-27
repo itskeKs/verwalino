@@ -4,9 +4,15 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from app.core.db import get_tenant_session
+from app.models.approved_fact_source import ApprovedFactSource
 from app.models.person import Person
+from app.models.property_document import PropertyDocument
+from app.models.property_document_relation import PropertyDocumentRelation
+from app.models.property_rule import PropertyRuleSource
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.person_repo import PersonRepository
+from app.repositories.property_knowledge_query_repo import PropertyKnowledgeQueryRepository
 from tests.test_rent_changes import rent_db  # noqa: F401
 from tests.test_reserve_ledger import ledger_of, reserve_world
 
@@ -140,3 +146,48 @@ async def test_owners_and_mail_recipients_are_ordered_by_name(client_a_admin, re
     rows = (await rent_db.scalars(select(Person).where(Person.id.in_(people)))).all()
     ordered = await PersonRepository(rent_db, org).in_name_order(rows)
     assert [people[person.id] for person in ordered] == SORTED
+
+
+def _copy(row, **changes):
+    """A new row like `row`, without its generated columns."""
+    skipped = {"id", "created_at", "updated_at", "search_vector"}
+    values = {column.key: getattr(row, column.key) for column in type(row).__mapper__.column_attrs if column.key not in skipped}
+    return type(row)(**values | changes)
+
+
+@pytest.mark.asyncio
+async def test_sources_and_relations_of_the_building_knowledge_follow_the_titles_of_their_documents(approved_knowledge_graph):
+    graph = approved_knowledge_graph
+    async with get_tenant_session(graph.organization_id) as session:
+        async def one(model, *conditions):
+            return (await session.scalars(select(model).where(model.property_id == graph.property_id, *conditions))).one()
+
+        main = await one(PropertyDocument, PropertyDocument.title == "Teilungserklärung")
+        passage = await one(PropertyRuleSource, PropertyRuleSource.property_rule_id == graph.heating_rule_id)
+        fact = await one(ApprovedFactSource, ApprovedFactSource.field_key == "street", ApprovedFactSource.status == "EFFECTIVE")
+        relation = await one(PropertyDocumentRelation, PropertyDocumentRelation.status == "SUPERSEDED")
+        # The order of the ids is neither the order of the titles nor their byte order.
+        added = {uuid.UUID(int=number): title for number, title in enumerate(("Zusatz", "Ortsplan", "Änderung"), 1)}
+        for number, title in added.items():
+            session.add(_copy(main, id=number, title=title, content_sha256=f"{number.int:064}", storage_uri=f"test/{number}.pdf"))
+        await session.flush()
+        for number in added:
+            session.add_all([_copy(passage, property_document_id=number, pdf_page=page) for page in (3, 1)])
+            session.add(_copy(fact, property_document_id=number))
+            session.add(_copy(relation, target_document_id=number, status="EFFECTIVE"))
+        await session.flush()
+
+        repo = PropertyKnowledgeQueryRepository(session, graph.organization_id)
+        passages = [(title, source.pdf_page)
+                    for source, title in await repo.list_rule_sources(graph.property_id, graph.heating_rule_id)]
+        facts = [title for _, title in await repo.list_fact_sources(
+            graph.property_id, subject_kind=fact.subject_kind, subject_id=fact.subject_id, field_key=fact.field_key,
+            value_fingerprint=fact.value_fingerprint, status=fact.status)]
+        relations = await repo.list_document_relations(graph.property_id, ("EFFECTIVE",))
+        related = [added.get(row.target_document_id) for row in relations if row.source_document_id == main.id]
+        await session.rollback()
+
+    assert passages == [
+        ("Änderung", 1), ("Änderung", 3), ("Ortsplan", 1), ("Ortsplan", 3), ("Teilungserklärung", 2), ("Zusatz", 1), ("Zusatz", 3)]
+    assert facts == ["Änderung", "Nachtrag", "Ortsplan", "Zusatz"]
+    assert related == ["Änderung", "Ortsplan", "Zusatz"]
