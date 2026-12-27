@@ -114,10 +114,25 @@ stands under the last name of its contact.
 The SEPA file keeps the order of the tenant ids, and an issued unit reminder keeps the order of owners it
 was issued with.
 
-`backend/tests/test_list_order_guard.py` reads the backend source. It fails for a statement that is read as
-more than one row and has no `ORDER BY` of its own, unless the function is listed there with the reason; for a
-`list_all()` that names only the id; and for SQL or a Python sort that orders a known name column by the
-default order. A statement it cannot follow counts as one without an order.
+`backend/tests/test_list_order_guard.py` reads the backend source. It fails, unless the place is listed there
+with its reason, for
+
+- a statement, or a list built inside one value (`array_agg`), that is read as more than one row and has no
+  `ORDER BY` of its own; a statement it cannot follow counts as one without an order;
+- an order that names ids alone, also in `list_all()`;
+- SQL that orders a known name column by the database's default order;
+- a Python sort whose key reaches a name: by its column, a position in a tuple, a function of the same file or
+  a text it folds; a key function of another file counts as one;
+- a route that calls a repository function listed as an exemption.
+
+It cannot see these, so a review has to:
+
+- the elements of a sorted list that another function or file builds, and a name in a variable or column that
+  is not called like one;
+- a service between a route and an exempted repository function;
+- whether the stated order is the right one for the reader, for example a date where a name is expected;
+- the letters of a unit number: `unit_number_order()` compares digit runs by value and letters by the
+  database's default order, capitals first.
 
 ## Deleting unused erroneous entries
 
