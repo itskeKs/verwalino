@@ -94,7 +94,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Prüfeinträge nicht verfügbar. Bitte erneut laden." : null} />
     {reviewed ? <Notice tone="success">Prüfvermerk gespeichert · {formatDateTime(reviewed.reviewed_at)} · Offene Punkte bleiben bestehen.</Notice>
       : <div className="grid gap-4 [&>*]:!my-0">
-        <label className="choice-hang"><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
+        <label><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
           <span>Ich habe diesen Stand einschließlich Teamfreigaben und offener Punkte geprüft. Dies erteilt keine neuen Berechtigungen.</span></label>
         <div className="actions"><button className="btn" type="button" disabled={!acknowledged || busy || page.loading || !!page.error || !!page.nextCursor} onClick={()=>void review()}>Stand als geprüft vermerken</button></div>
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}

@@ -278,3 +278,16 @@ it('says that the invitations are loading before it says that there are none', a
   expect(within(card).getByText('Wird geladen …')).toBeVisible();
   expect(screen.queryByText('Keine offenen Einladungen.')).not.toBeInTheDocument();
 });
+
+it('keeps the text of the deactivation confirmation one flow beside its box, also with a long address', async () => {
+  const address = `${'kollegin'.repeat(6)}@example.invalid`;
+  users.items = [{ id: 'eva', display_name: 'Eva', email: address, role: 'CLERK', is_active: true }];
+  const user = userEvent.setup();
+  render(<MemoryRouter><UsersPage /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Benutzer bearbeiten' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Aktiv' }));
+  const label = screen.getByRole('checkbox', { name: /Deaktivierung bestätigen/ }).closest('label')!;
+  // In the flex row of a choice label every child is a column of its own: the box and one text.
+  expect(label.childNodes).toHaveLength(2);
+  expect(label.lastElementChild).toHaveTextContent(`Deaktivierung bestätigen: ${address} verliert den Zugang.`);
+});
