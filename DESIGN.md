@@ -2761,6 +2761,8 @@ the offline people search) are taken once at the full walk of #1401, not per cha
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
 The shared errorMessage helper displays „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
+The sign-in page uses `refusalMessage`: the server's refusal as sent, the sentence above for a lost reply, and for any other failure
+„Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.“
 Cancellation passes through unchanged.
 
 

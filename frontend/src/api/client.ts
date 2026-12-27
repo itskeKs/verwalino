@@ -31,10 +31,19 @@ const errorsWithDetail = new WeakSet<ApiError>();
 // A lost reply is not an HTTP refusal. Preserve the rejection for retry decisions.
 const networkFailures = new WeakSet<object>();
 
+const SERVER_UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+
 export function errorMessage(error: unknown, serverFallback?: string): string {
-  if (error instanceof Error && networkFailures.has(error)) return "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+  if (error instanceof Error && networkFailures.has(error)) return SERVER_UNREACHABLE;
   if (serverFallback && error instanceof ApiError && error.status >= 500 && !errorsWithDetail.has(error)) return serverFallback;
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The text of a refused form on a public page: the server's own refusal, the hint when the server could not be reached, otherwise
+ *  the page's own wording for a failure it cannot name. The browser's text of a lost request ("Failed to fetch") is never shown. */
+export function refusalMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error && networkFailures.has(error) ? SERVER_UNREACHABLE : fallback;
 }
 
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
