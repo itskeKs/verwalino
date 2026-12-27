@@ -326,19 +326,10 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
 
 BASELINE: dict[str, int] = {  # English refusals left, per file under backend/app
     "api/economic_plans.py": 1,
-    "api/meters.py": 5,
-    "api/settlements.py": 1,
     "api/weg_settlements.py": 7,
-    "engine/distribution.py": 7,
-    "engine/heating_settlement.py": 3,
-    "engine/heizkosten.py": 18,
-    "engine/periods.py": 9,
-    "engine/rounding.py": 5,
-    "engine/settlement.py": 3,
     "engine/weg.py": 25,
     "engine/wirtschaftsplan.py": 9,
     "services/economic_plan_service.py": 21,
-    "services/settlement_service.py": 9,
     "services/special_levy_service.py": 9,
     "services/weg_settlement_service.py": 16,
 }

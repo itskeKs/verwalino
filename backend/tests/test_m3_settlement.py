@@ -1070,7 +1070,11 @@ class TestM3ComputeRepeatable:
             json={"unit_metrics": _extras_for_exit(m3_seed)["unit_metrics"]},
         )
         assert resp.status_code == 422
-        assert "escalate" in resp.json()["detail"].lower() or "extern" in resp.json()["detail"].lower()
+        assert resp.json()["detail"] == (
+            "Berechnung nicht möglich: Für die Kostenposition „Heizung zentral“ sind keine Beträge der externen "
+            "Abrechnung eingetragen. Bitte geben Sie die Beträge der betroffenen Einheiten unter "
+            "„Strukturierte Eingaben“ ein."
+        )
 
 
 # ===========================================================================

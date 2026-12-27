@@ -94,15 +94,16 @@ def _validate(inp: SettlementInput) -> None:
     leases_by_id = {l.lease_agreement_id: l for l in inp.lease_periods}
     if inp.target_lease_agreement_id not in leases_by_id:
         raise EngineValidationError(
-            f"target_lease_agreement_id {inp.target_lease_agreement_id} is not among "
-            f"the provided lease periods"
+            "Der Mietvertrag dieser Abrechnung gehört nicht zu diesem Objekt. "
+            "Bitte legen Sie die Abrechnung mit dem passenden Objekt und Mietvertrag neu an."
         )
 
     unit_ids = {u.id for u in inp.units}
     target = leases_by_id[inp.target_lease_agreement_id]
     if target.unit_id not in unit_ids:
         raise EngineValidationError(
-            f"target lease's unit {target.unit_id} is not among the provided units"
+            "Die Einheit des Mietvertrags gehört nicht zu diesem Objekt. "
+            "Bitte legen Sie die Abrechnung mit dem passenden Objekt und Mietvertrag neu an."
         )
 
     for pos in inp.cost_positions:
@@ -125,8 +126,8 @@ def _validate(inp: SettlementInput) -> None:
             key = pos.tenant_distribution_key
             if key is None or key not in ALL_KEYS:
                 raise EngineValidationError(
-                    f"Cost position {pos.category_code} ({pos.cost_entry_id}) has "
-                    f"invalid/absent tenant_distribution_key: {key}"
+                    f"Für die Kostenposition „{pos.label}“ fehlt ein gültiger Verteilerschlüssel für die Mieter. "
+                    "Bitte ergänzen Sie ihn an der Kostenposition."
                 )
 
 

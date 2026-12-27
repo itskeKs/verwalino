@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -210,7 +211,9 @@ class TestOverlapDetection:
                 unit_id=unit, owner_profile_id=owner, valid_from=date(2000, 1, 1), valid_to=None
             )
         ]
-        with pytest.raises(ValueError, match="Overlapping lease periods"):
+        refusal = ("Für eine Einheit überschneiden sich zwei Mietverhältnisse (im berechneten Zeitraum 01.01.2025 bis "
+                   "31.07.2025 und 01.07.2025 bis 31.12.2025). Bitte prüfen Sie Beginn und Ende der Mietverträge.")
+        with pytest.raises(ValueError, match=re.escape(refusal)):
             build_unit_cover(unit, date(2025, 1, 1), date(2025, 12, 31), leases, owners)
 
     def test_overlap_raises_period_overlap_error_subclass(self):

@@ -95,9 +95,8 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
 
     if val is None:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) is missing the base quantity for "
-            f"key {key}; cannot distribute (escalate -- no silent 0). "
-            f"section 2.6"
+            f"Für die Einheit {unit.number} fehlt der Wert für den Verteilerschlüssel, zum Beispiel Wohnfläche, "
+            "beheizte Fläche oder Verbrauch. Bitte ergänzen Sie ihn an der Einheit oder in der Abrechnung."
         )
     if val < 0:
         raise DistributionError(
@@ -232,8 +231,8 @@ def direct_amount_facts(
         if external_charge is None:
             external_charge = effective_total(position)
         return {("run", statement_id): external_charge} if external_charge else {}
-    raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
-                            f"definition of the amounts it states across statements (#1357)")
+    raise DistributionError(f"Für die Kostenposition „{position.label}“ lassen sich die Beträge nicht über mehrere "
+                            "Abrechnungen prüfen.")
 
 
 # Check at most this many complete selections per coupled component. Larger components get linear bounds.
@@ -504,10 +503,8 @@ def required_tenant_share(position: CostPositionInput) -> Decimal:
     share = position.apportionable_tenant_amount
     if share is None:
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) "
-            f"has tenant_apportionable={position.tenant_apportionable} but no apportionable_tenant_amount; "
-            f"the umzulegender Mieteranteil is undefined (escalate -- do not "
-            f"silently apportion gross). section 6.2"
+            f"Für die Kostenposition „{position.label}“ fehlt der umlagefähige Betrag. "
+            "Bitte ergänzen Sie ihn an der Kostenposition."
         )
     require_share_within_cost(position, share)
     return share
@@ -575,8 +572,8 @@ def distribute_position(
     key = position.tenant_distribution_key
     if key is None:
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) has no "
-            f"tenant_distribution_key; cannot distribute."
+            f"Für die Kostenposition „{position.label}“ fehlt ein Verteilerschlüssel für die Mieter. "
+            "Bitte ergänzen Sie ihn an der Kostenposition."
         )
 
     units_by_id = {unit.id: unit for unit in units}
@@ -616,10 +613,9 @@ def distribute_position(
             )
             if cover is None:
                 raise DistributionError(
-                    f"Position {position.category_code} ({position.cost_entry_id}): "
-                    f"external amount for unit {ext.unit_id} period "
-                    f"[{ext.period_from}..{ext.period_to}] matches no occupancy "
-                    f"slice -- escalate. section 5.2"
+                    f"Ein Betrag der externen Abrechnung zur Kostenposition „{position.label}“ lässt sich im berechneten "
+                    "Teil des Leistungszeitraums keinem Mietzeitraum der Einheit eindeutig zuordnen. "
+                    "Bitte prüfen Sie den Betrag und seinen Zeitraum."
                 )
             cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None,
                                Fraction(ext.tenant_amount)))
@@ -662,9 +658,9 @@ def distribute_position(
         weight_sum = sum(weights.values(), Decimal(0))
         if weight_sum == 0:
             raise DistributionError(
-                f"Position {position.category_code} ({position.cost_entry_id}): "
-                f"sum of weights for key {key} is zero (no participating unit "
-                f"with a positive base) -- escalate. section 2.6"
+                f"Für die Kostenposition „{position.label}“ lassen sich die Kosten nicht verteilen, weil ein Wert "
+                "größer als 0 für den Verteilerschlüssel für die Mieter fehlt. Bitte prüfen Sie die Werte der "
+                "Einheiten, beim Vorwegabzug Gewerbe sowohl der Gewerbeeinheiten als auch der übrigen Einheiten."
             )
         for unit in participating:
             w = weights[unit.id]
@@ -824,8 +820,8 @@ def _check_direct_sum(position: CostPositionInput, key: str) -> None:
                 "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
             )
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) uses key "
-            f"{key} but carries no per-unit amounts -- escalate. section 2.5"
+            f"Für die Kostenposition „{position.label}“ sind keine Beträge der externen Abrechnung eingetragen. "
+            "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
         )
     require_direct_sum_within_cost(
         position, sum((amt for _, amt in items), Decimal(0)), direct_amounts_cap(position)

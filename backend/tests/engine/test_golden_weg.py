@@ -12,6 +12,7 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -1010,7 +1011,9 @@ class TestWegFailLoud:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
-        with pytest.raises(WegValidationError, match="gap|owner"):
+        refusal = ("Vom 01.07.2025 bis 31.12.2025 ist kein Eigentümer erfasst. "
+                   "Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
     def test_missing_mea_escalates(self):
