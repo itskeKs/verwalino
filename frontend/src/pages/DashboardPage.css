@@ -106,8 +106,8 @@
 .today-record { position: relative; cursor: default; }
 /* Only the link of a row opens its target, and here the link is the arrow square: the button lies over the square at the end of
    the last track (56 px, so 12 px from its end), and the square carries the hover and pressed fill. The text of the row is no
-   target and can be selected. */
-.today-row { position: absolute; z-index: 1; inset-block-start: 50%; inset-inline-end: 12px; translate: 0 -50%; width: 44px; height: 44px; color: hsl(var(--primary)); }
+   target and can be selected. The arrow is centred above the row's 1 px bottom line, so the button is moved up by half of it. */
+.today-row { position: absolute; z-index: 1; inset-block-start: calc(50% - .5px); inset-inline-end: 12px; translate: 0 -50%; width: 44px; height: 44px; color: hsl(var(--primary)); }
 .today-record .today-row { background: transparent; }
 /* The focus ring is drawn in the colour of the button: white on the filled square of the open record. */
 .today-row[aria-current="true"] { color: white; }
@@ -225,7 +225,7 @@
 [data-layout="mobile"] .today-record-fields > .today-empty { display: none; }
 /* A row leaves empty fields out, so the square spans no rows: it stands in the middle of the row's end, under the button. */
 [data-layout="mobile"] .today-row { inset-inline-end: 8px; }
-[data-layout="mobile"] .today-row-arrow { position: absolute; inset-block: 0; inset-inline-end: 8px; margin-block: auto; }
+[data-layout="mobile"] .today-row-arrow { position: absolute; inset-block: 0 1px; inset-inline-end: 8px; margin-block: auto; }
 [data-layout="mobile"] .today-row-assignee > span { display: inline; }
 [data-layout="mobile"] .today-action { flex-wrap: wrap; justify-content: flex-start; }
 [data-layout="mobile"] .today-action .btn { width: 100%; }
