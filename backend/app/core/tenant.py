@@ -88,7 +88,7 @@ async def get_current_user(request: Request) -> AuthContext:
     if session_token is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
+            detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.",
         )
     user_id, organization_id, session_version = (
         session_token.user_id, session_token.organization_id, session_token.session_version)
@@ -120,7 +120,7 @@ async def get_current_user(request: Request) -> AuthContext:
     if role is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
+            detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.",
         )
     request.state.organization_id = organization_id
     request.state.second_factor_enrolment_required = enrolment_required

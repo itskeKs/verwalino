@@ -27,7 +27,7 @@ it("sends a restricted session back to the enrolment wizard after a reload", asy
     const path = typeof url === "string" ? url : url instanceof URL ? url.pathname : url.url;
     if (path === "/api/meta") return jsonResponse({ deployment_mode: "selfhost", version: "0.4.0", mail_available: false });
     if (path === "/api/setup") return jsonResponse({ required: false });
-    return jsonResponse({ detail: "Not authenticated" }, 401);
+    return jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401);
   }));
   const session = {
     user_id: "u1",
@@ -47,7 +47,7 @@ it("sends a restricted session back to the enrolment wizard after a reload", asy
 });
 
 it("lets a restricted session sign out from the enrolment wizard", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Not authenticated" }, 401)));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
   const logout = vi.fn().mockResolvedValue(undefined);
   const session = { user_id: "u1", organization_id: "o1", role: "OWNER_ADMIN", second_factor_enrolment_required: true };
   render(

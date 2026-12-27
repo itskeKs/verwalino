@@ -35,7 +35,7 @@ it("requires a review action, disables ambiguous rows and reuses the exact comma
 });
 
 it("shows missing preview authority as unavailable and can recover without a false empty result", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ detail: "Accounting scope not accessible" }, 404))
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ detail: "Abrechnungskreis nicht gefunden oder nicht zugänglich." }, 404))
     .mockResolvedValueOnce(json({ items: [], next_cursor: null })));
   render(<ScopePaymentReconciliation scopeId="scope" />);
   fireEvent.click(screen.getByRole("button", { name: "Altzahlungen prüfen" }));

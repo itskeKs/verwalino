@@ -45,6 +45,24 @@ _REJECTION_COMMENT_TYPES = {
     "UPDATE", "RULE", "DOCUMENT_RELATION", "MEA_RESCALE", "WARNING", "BLOCKER"
 }
 
+# What each refusal of the review says, by its code.
+_REFUSALS = {
+    "INVALID_CANDIDATE_ID": "Die Auswahl enthält einen ungültigen Vorschlag. Bitte laden Sie die Seite neu.",
+    "DUPLICATE_CANDIDATE_ID": "Die Auswahl enthält einen Vorschlag mehrfach. Bitte laden Sie die Seite neu.",
+    "INDIVIDUAL_REVIEW_REQUIRED": "Mindestens ein Vorschlag muss einzeln geprüft werden.",
+    "REVIEW_AUTHORITY_CHANGED": "Ihre Berechtigung für diese Prüfung hat sich inzwischen geändert. Bitte laden Sie die Seite neu.",
+    "STALE_DRAFT_REVISION": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut.",
+    "IDEMPOTENCY_KEY_CONFLICT": "Dieser Vorgang wurde bereits mit anderen Angaben gesendet. "
+                                "Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.",
+    "IMPORT_NOT_REVIEWABLE": "Der Import steht derzeit nicht zur Prüfung bereit. Bitte laden Sie die Seite neu.",
+    "REVIEW_CANDIDATE_NOT_FOUND": "Vorschlag nicht gefunden. Bitte laden Sie die Seite neu.",
+    "INVALID_REVIEW_COMMAND": "Die Prüfentscheidung ist ungültig. Bitte prüfen Sie Ihre Angaben.",
+    "EVIDENCE_REQUIRED": "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle.",
+    "COMMENT_REQUIRED": "Bitte begründen Sie Ihre Entscheidung im Kommentarfeld.",
+    "APPROVAL_NOT_IMPLEMENTED": "Die Freigabe ist auf diesem Weg nicht möglich.",
+    "INVALID_CORRECTION_VALUE": "Der korrigierte Wert ist ungültig oder passt nicht zu diesem Vorschlag. Bitte prüfen Sie Ihre Eingabe.",
+}
+
 
 class DeclarationReviewService:
     def __init__(self, session: AsyncSession, organization_id: uuid.UUID, user_id: uuid.UUID):
@@ -92,9 +110,9 @@ class DeclarationReviewService:
         try:
             ids = [uuid.UUID(value) for value in request.candidate_ids]
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CANDIDATE_ID"}) from exc
+            raise _refused(422, "INVALID_CANDIDATE_ID") from exc
         if len(ids) != len(set(ids)):
-            raise HTTPException(status_code=422, detail={"code": "DUPLICATE_CANDIDATE_ID"})
+            raise _refused(422, "DUPLICATE_CANDIDATE_ID")
         digest = IdempotencyService.digest({'import_id': str(import_id),
             'request': {**request.model_dump(mode='json'), 'candidate_ids': sorted(str(value) for value in ids)}})
         replay = await self._request_replay(import_id, 'bulk', idempotency_key, digest)
@@ -108,7 +126,7 @@ class DeclarationReviewService:
         evidence, issues = await self._candidate_context(import_id, candidates)
         policies = {candidate.id: _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])) for candidate in candidates}
         if any(policy.requires_individual_review for policy in policies.values()):
-            raise HTTPException(status_code=409, detail={"code": "INDIVIDUAL_REVIEW_REQUIRED"})
+            raise _refused(409, "INDIVIDUAL_REVIEW_REQUIRED")
         for candidate in candidates:
             self._validate_decision(candidate, request.decision, comment, evidence, issues)
         await self._apply_review(import_id, request.draft_revision, [candidate.id for candidate in candidates],
@@ -146,17 +164,16 @@ class DeclarationReviewService:
             # actionable HTTP semantics without returning SQL or source values.
             state = getattr(exc.orig, 'sqlstate', None)
             if state == '42501':
-                raise HTTPException(status_code=409, detail={'code': 'REVIEW_AUTHORITY_CHANGED'}) from exc
+                raise _refused(409, 'REVIEW_AUTHORITY_CHANGED') from exc
             if state == '40001':
                 raise _stale() from exc
             if state == '22023':
                 if 'IDEMPOTENCY_KEY_CONFLICT' in str(exc.orig):
-                    raise HTTPException(status_code=409, detail={'code': 'IDEMPOTENCY_KEY_CONFLICT'}) from exc
+                    raise _refused(409, 'IDEMPOTENCY_KEY_CONFLICT') from exc
                 for code in ('IMPORT_NOT_REVIEWABLE', 'REVIEW_CANDIDATE_NOT_FOUND', 'INVALID_REVIEW_COMMAND',
                              'EVIDENCE_REQUIRED', 'COMMENT_REQUIRED', 'INDIVIDUAL_REVIEW_REQUIRED'):
                     if code in str(exc.orig):
-                        raise HTTPException(status_code=409 if code in {'IMPORT_NOT_REVIEWABLE', 'INDIVIDUAL_REVIEW_REQUIRED'} else 422,
-                                            detail={'code': code}) from exc
+                        raise _refused(409 if code in {'IMPORT_NOT_REVIEWABLE', 'INDIVIDUAL_REVIEW_REQUIRED'} else 422, code) from exc
             raise
 
     async def preview(self, import_id: uuid.UUID) -> ApprovalPreviewOut:
@@ -164,7 +181,7 @@ class DeclarationReviewService:
         if item is None:
             raise _not_found()
         if item.status != "NEEDS_REVIEW":
-            raise HTTPException(status_code=409, detail={"code": "IMPORT_NOT_REVIEWABLE"})
+            raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         candidates = await self._reviews.list_candidates(import_id)
         evidence, issues = await self._candidate_context(import_id, candidates)
         open_issues = [issue for issue in await self._reviews.issues_for_import(import_id) if issue.resolution_status == "OPEN"]
@@ -199,14 +216,14 @@ class DeclarationReviewService:
         """Tenant-scoped authorization boundary; approval writes start in Task 4."""
         if await self._reviews.lock_import(import_id) is None:
             raise _not_found()
-        raise HTTPException(status_code=409, detail={"code": "APPROVAL_NOT_IMPLEMENTED"})
+        raise _refused(409, "APPROVAL_NOT_IMPLEMENTED")
 
     async def _lock_reviewable(self, import_id: uuid.UUID, revision: int):
         item = await self._reviews.lock_import(import_id, capability='prepare')
         if item is None:
             raise _not_found()
         if item.status != "NEEDS_REVIEW":
-            raise HTTPException(status_code=409, detail={"code": "IMPORT_NOT_REVIEWABLE"})
+            raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         if revision != item.draft_revision:
             raise _stale()
         return item
@@ -240,7 +257,7 @@ class DeclarationReviewService:
                 elif kind == "DECIMAL":
                     raw = {"kind": "DECIMAL", "value": raw, "unit": proposed.get("unit")}
                 else:
-                    raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+                    raise _refused(422, "INVALID_CORRECTION_VALUE")
             try:
                 parsed = TypeAdapter(NormalizedValue).validate_python(raw)
                 # The discriminator alone accepts valid values for an unrelated
@@ -251,14 +268,14 @@ class DeclarationReviewService:
                     evidence=[EvidencePayload(document_key="review", pdf_page=1, quote="review")],
                 ).normalized_value
             except (ValidationError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"}) from exc
+                raise _refused(422, "INVALID_CORRECTION_VALUE") from exc
             normalized = parsed.model_dump(mode="json")
             expected_kind = _expected_kind(candidate.field_key)
             if expected_kind is not None and normalized.get("kind") != expected_kind:
-                raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+                raise _refused(422, "INVALID_CORRECTION_VALUE")
             return normalized
         if not isinstance(value, dict):
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+            raise _refused(422, "INVALID_CORRECTION_VALUE")
         evidence = [EvidencePayload(document_key="review", pdf_page=1, quote="review")]
         try:
             if candidate.candidate_type in {"UNIT_CREATE", "LEGAL_REFERENCE", "ASSIGNMENT"}:
@@ -278,18 +295,18 @@ class DeclarationReviewService:
             if candidate.candidate_type == "DOCUMENT_RELATION":
                 return DocumentRelationPayload(evidence=evidence, **value).model_dump(mode="json", exclude={"evidence"})
         except (ValidationError, ValueError, TypeError) as exc:
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"}) from exc
-        raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+            raise _refused(422, "INVALID_CORRECTION_VALUE") from exc
+        raise _refused(422, "INVALID_CORRECTION_VALUE")
 
     def _validate_decision(self, candidate, decision, comment, evidence, issues) -> None:
         policy = _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []))
         if decision in {"ACCEPTED", "CORRECTED"} and policy.risk_class == "CRITICAL" and not evidence.get(candidate.id):
-            raise HTTPException(status_code=422, detail={"code": "EVIDENCE_REQUIRED"})
+            raise _refused(422, "EVIDENCE_REQUIRED")
         if decision == "NEEDS_CLARIFICATION" and not comment:
-            raise HTTPException(status_code=422, detail={"code": "COMMENT_REQUIRED"})
+            raise _refused(422, "COMMENT_REQUIRED")
         has_flagged_issue = any(issue.severity in {"WARNING", "BLOCKER"} and issue.resolution_status == "OPEN" for issue in issues.get(candidate.id, []))
         if decision == "REJECTED" and (candidate.operation == "UPDATE" or candidate.candidate_type in _REJECTION_COMMENT_TYPES or has_flagged_issue) and not comment:
-            raise HTTPException(status_code=422, detail={"code": "COMMENT_REQUIRED"})
+            raise _refused(422, "COMMENT_REQUIRED")
 
     async def _revalidate_managed_issues(self, import_id: uuid.UUID, revision: int) -> None:
         """Reconcile only invariants provable from the complete effective graph.
@@ -719,11 +736,15 @@ def _rule_needs_clarification_issue(candidate: DeclarationCandidate) -> IssueOut
 
 
 def _not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail="Declaration import not found")
+    return HTTPException(status_code=404, detail="Import nicht gefunden.")
+
+
+def _refused(status_code: int, code: str) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": _REFUSALS[code]})
 
 
 def _stale() -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": "STALE_DRAFT_REVISION"})
+    return _refused(409, "STALE_DRAFT_REVISION")
 
 
 def _evidence_out(item: DeclarationCandidateEvidence) -> EvidenceOut:

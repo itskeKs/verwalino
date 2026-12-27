@@ -72,17 +72,17 @@ class CostEntryService:
     async def _validate_scope(self, entry: CostEntry, *, selecting_vendor: bool = False) -> None:
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(entry.property_id)
         if prop is None:
-            raise HTTPException(404, "Property not found")
+            raise HTTPException(404, "Objekt nicht gefunden.")
         if entry.vendor_id:
             vendor = await VendorRepository(self._session, self._org_id).get_by_id(entry.vendor_id)
             if vendor is None:
-                raise HTTPException(404, "Vendor not found")
+                raise HTTPException(404, "Dienstleister nicht gefunden.")
             if selecting_vendor and not vendor.is_active:
                 raise HTTPException(409, "Vendor is inactive; select an active vendor for new costs")
         if entry.vendor_id and not await self._session.scalar(text(
             "SELECT profile_reference_access(:org,'vendor',:vendor)"),
             {'org': self._org_id, 'vendor': entry.vendor_id}):
-            raise HTTPException(404, "Vendor not found")
+            raise HTTPException(404, "Dienstleister nicht gefunden.")
         if entry.management_mandate_id:
             mandate = await MandateRepository(self._session, self._org_id).get_by_id(entry.management_mandate_id)
             if mandate is None:
@@ -114,7 +114,7 @@ class CostEntryService:
             if previous_id:
                 previous = await self._repo.get_by_id(previous_id)
                 if previous is None:
-                    raise HTTPException(404, "Cost entry not found")
+                    raise HTTPException(404, "Kostenposition nicht gefunden.")
                 if source_document_id and await self._doc_repo.get_by_id(source_document_id) is None:
                     raise HTTPException(404, "Source document not found")
                 return previous
@@ -183,12 +183,12 @@ class CostEntryService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         entry = await self._repo.get_by_id_for_update(entry_id)
         if entry is None:
-            raise HTTPException(status_code=404, detail="Cost entry not found")
+            raise HTTPException(status_code=404, detail="Kostenposition nicht gefunden.")
 
         if updates.get("vendor_id") is not None and await VendorRepository(
             self._session, self._org_id
         ).get_by_id(updates["vendor_id"]) is None:
-            raise HTTPException(404, "Vendor not found")
+            raise HTTPException(404, "Dienstleister nicht gefunden.")
         if entry.status == "confirmed":
             raise HTTPException(
                 status_code=409,
@@ -242,7 +242,7 @@ class CostEntryService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         entry = await self._repo.get_by_id_for_update(entry_id)
         if entry is None:
-            raise HTTPException(status_code=404, detail="Cost entry not found")
+            raise HTTPException(status_code=404, detail="Kostenposition nicht gefunden.")
 
         # Check transition is allowed
         allowed = ALLOWED_TRANSITIONS.get(entry.status, set())
@@ -344,7 +344,7 @@ class CostEntryService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         entry = await self._repo.get_by_id_for_update(entry_id)
         if entry is None:
-            raise HTTPException(status_code=404, detail="Cost entry not found")
+            raise HTTPException(status_code=404, detail="Kostenposition nicht gefunden.")
 
         allowed = ALLOWED_TRANSITIONS.get(entry.status, set())
         if "rejected" not in allowed:
@@ -429,12 +429,12 @@ class CostEntryService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         original = await self._repo.get_by_id(original_id)
         if original is None:
-            raise HTTPException(404, "Financial original not found")
+            raise HTTPException(404, "Zu korrigierender Datensatz nicht gefunden.")
         await scope.enter(original, capability=ScopeCapability.CONFIRM)
         await scope.lock_inputs()
         original = await self._repo.get_by_id_for_update(original_id)
         if original is None:
-            raise HTTPException(status_code=404, detail="Cost entry not found")
+            raise HTTPException(status_code=404, detail="Kostenposition nicht gefunden.")
 
         base, tail = await self._correction_anchor(original)
 

@@ -90,7 +90,7 @@ async def test_strict_foreign_and_unknown_financial_parents_are_identical(migrat
             response = await api.post(f'/api/{route}', json=body | {field: str(parent)})
             assert response.status_code == 404, response.text
             responses.append(response.json())
-        assert responses == [{'detail': 'Property not found' if field == 'property_id' else 'Management mandate not found'}] * 2
+        assert responses == [{'detail': 'Objekt nicht gefunden.' if field == 'property_id' else 'Management mandate not found'}] * 2
     assert await read_value(count, ids) == before
 
 

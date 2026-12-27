@@ -107,7 +107,7 @@ describe("AuthProvider", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
         .mockResolvedValueOnce(jsonResponse({ ...session, recovery_codes_remaining: 9 }))
         .mockResolvedValueOnce(jsonResponse({ ...session, second_factor_enrolment_required: false }))
         .mockResolvedValueOnce(jsonResponse({ ...session, role: "clerk" })),
@@ -177,7 +177,7 @@ describe("AuthProvider: a session that ended", () => {
 
   it("reports an ended session when a tab that held one is refused with 401", async () => {
     (await holdASession()).unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe("/");
@@ -187,7 +187,7 @@ describe("AuthProvider: a session that ended", () => {
 
   it("reports an ended session when reloading the session is refused with 401", async () => {
     await holdASession();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     screen.getByRole("button", { name: "reload" }).click();
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe("/");
@@ -204,14 +204,14 @@ describe("AuthProvider: a session that ended", () => {
     expect(screen.getByTestId("state").textContent).toBe("null");
     expect(shown.filter(entry => entry.startsWith("anonymous"))).toEqual(["anonymous at /"]);
     first.unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("anonymous");
   });
 
   it.each(["/passwort-zuruecksetzen", "/einladung", "/signup/confirm"])("preserves the public link %s even after a held session expires", async path => {
     (await holdASession()).unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter initialEntries={[path + "?token=example"]}><AuthProvider><Ended /></AuthProvider></MemoryRouter>);
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe(path + "?token=example");
@@ -228,7 +228,7 @@ describe("AuthProvider: a session that ended", () => {
   it("keeps working without browser storage", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("anonymous");
   });

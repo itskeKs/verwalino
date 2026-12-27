@@ -43,6 +43,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const STALE = () => new ApiError(409, "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut.", "STALE_DRAFT_REVISION");
+
 // A draft whose revision rises with every saved decision, as the server's does; a request with any other revision is refused as stale.
 function mockRevisionTrackingReview(items: DeclarationCandidate[], gatedReload?: Promise<void>) {
   const draft = { revision: 3, previewCalls: 0 };
@@ -54,7 +56,7 @@ function mockRevisionTrackingReview(items: DeclarationCandidate[], gatedReload?:
     return { ...approveablePreview, draft_revision: draft.revision };
   });
   const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockImplementation(async (_importId, _candidateId, body) => {
-    if (body.draft_revision !== draft.revision) throw new ApiError(409, "STALE_DRAFT_REVISION");
+    if (body.draft_revision !== draft.revision) throw STALE();
     draft.revision += 1;
     return { draft_revision: draft.revision, candidate: null, candidates: [] };
   });
@@ -374,7 +376,7 @@ describe("Teilungserklärung review", () => {
     vi.spyOn(declarationApi, "listDeclarationCandidates").mockResolvedValueOnce([mea]).mockImplementationOnce(() => delayedCandidates.promise);
     vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValueOnce(documents).mockImplementationOnce(() => delayedDocuments.promise);
     vi.spyOn(declarationApi, "getDeclarationApprovalPreview").mockResolvedValueOnce(approveablePreview).mockImplementationOnce(() => delayedPreview.promise);
-    vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockRejectedValue(new ApiError(409, "STALE_DRAFT_REVISION"));
+    vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockRejectedValue(STALE());
     renderReview();
 
     const correction = await screen.findByLabelText("Korrigierter JSON-Wert");
@@ -506,7 +508,7 @@ describe("Teilungserklärung review", () => {
   it("shows a refused rejection without a comment at the comment field and focuses it", async () => {
     mockReviewData([candidate()]);
     vi.spyOn(declarationApi, "reviewDeclarationCandidate")
-      .mockRejectedValue(new ApiError(422, "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen.", "COMMENT_REQUIRED"));
+      .mockRejectedValue(new ApiError(422, "Bitte begründen Sie Ihre Entscheidung im Kommentarfeld.", "COMMENT_REQUIRED"));
     renderReview();
 
     fireEvent.click(await screen.findByRole("button", { name: "Ablehnen" }));
@@ -516,7 +518,7 @@ describe("Teilungserklärung review", () => {
     expect(field).toHaveAttribute("aria-invalid", "true");
     expect(field.parentElement).toHaveAttribute("data-field-error", "Bitte begründen Sie die Ablehnung im Kommentarfeld.");
     expect(screen.getByRole("alert")).toHaveTextContent("Bitte begründen Sie die Ablehnung im Kommentarfeld.");
-    expect(screen.queryByText(/Eingaben unvollständig/)).toBeNull();
+    expect(screen.queryByText(/Eingaben unvollständig|Ihre Entscheidung im Kommentarfeld/)).toBeNull(); // the page's own sentence replaces the server's
     fireEvent.change(field, { target: { value: "Doppelt vorhanden" } });
     expect(field).not.toHaveAttribute("aria-invalid");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -548,6 +550,19 @@ describe("Teilungserklärung review", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
     fireEvent.click(trigger);
     expect(randomUUID).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the server's German sentence when the approval is refused", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })]);
+    const message = "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.";
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({ detail: { code: "TARGET_CHANGED", message } }), { status: 409, headers: { "Content-Type": "application/json" } }))));
+    renderReview();
+    fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
+    fireEvent.click(screen.getByRole("button", { name: "Endgültig übernehmen" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/TARGET_CHANGED|Eingaben unvollständig/)).toBeNull();
+    await waitFor(() => expect(declarationApi.listDeclarationCandidates).toHaveBeenCalledTimes(2)); // a 409 reloads the draft
   });
 
   it("reuses one idempotency key after a network failure and navigates to the canonical property", async () => {

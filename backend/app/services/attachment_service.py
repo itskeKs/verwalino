@@ -45,7 +45,7 @@ class AttachmentService:
             lease = await self._parent(LeaseAgreementRepository, lease_agreement_id)
             lease_unit = await self._parent(UnitRepository, lease.unit_id)
             if unit and unit.id != lease_unit.id:
-                raise HTTPException(422, "Lease and unit do not match")
+                raise HTTPException(422, "Der Mietvertrag gehört nicht zu dieser Einheit.")
             unit = lease_unit
             allowed = await self.db.scalar(text(
                 "SELECT property_history_row_access(l.organization_id,'lease_agreement',to_jsonb(l),:capability) "

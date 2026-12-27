@@ -54,10 +54,10 @@ class SpecialLevyService:
         if due_date < sphere.valid_from or sphere.valid_to is not None and due_date > sphere.valid_to:
             raise HTTPException(422, "Due date is outside accounting scope")
         if not await self.db.scalar(text("SELECT property_financial_source_access(:org,:property)"), {"org": self.org, "property": property_id}):
-            raise HTTPException(404, "Complete property sources not accessible")
+            raise HTTPException(404, "Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.")
         prop = await self.db.scalar(select(Property).where(Property.organization_id == self.org, Property.id == property_id).with_for_update())
         if prop is None:
-            raise HTTPException(404, "Property not accessible")
+            raise HTTPException(404, "Objekt nicht gefunden oder nicht zugänglich.")
         await self.require_resolution(resolution_id, property_id)
         units = list((await self.db.scalars(select(Unit).where(Unit.organization_id == self.org,
             Unit.property_id == property_id).order_by(Unit.id).with_for_update())).all())

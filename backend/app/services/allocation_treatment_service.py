@@ -29,7 +29,7 @@ class AllocationTreatmentService(IntakeService):
 
     async def history(self,logical,before,limit):
         if await self.db.scalar(text('SELECT id FROM logical_document WHERE organization_id=:org AND id=:logical'),
-          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Logical document inaccessible')
+          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
         rows=(await self.db.execute(text(f'''SELECT {FIELDS} FROM allocation_treatment_review a WHERE a.organization_id=:org AND a.logical_document_id=:logical
           AND (CAST(:before AS integer) IS NULL OR a.revision_number<:before) ORDER BY a.revision_number DESC LIMIT :take'''),
           {'org':self.auth.organization_id,'logical':logical,'before':before,'take':limit+1})).mappings().all()

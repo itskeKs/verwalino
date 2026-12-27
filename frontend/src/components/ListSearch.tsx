@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 interface ListSearchProps {
   label: string;
@@ -21,8 +22,12 @@ export function ListSearch({ label, onSearch, state, initialValue = "" }: ListSe
   </form>{state && <ListState {...state} />}</>;
 }
 
-export function MoreResults({ available, loading, onMore }: { available: boolean; loading: boolean; onMore: () => void }) {
-  return available ? <button type="button" className="btn" disabled={loading} onClick={onMore} style={{ marginTop: "1rem" }}>
-    {loading ? "Wird geladen …" : "Weitere laden"}
-  </button> : null;
+/** `error`: a further page that did not arrive is refused here, at its button; the top of a long list is out of sight by then. */
+export function MoreResults({ available, loading, onMore, error }: { available: boolean; loading: boolean; onMore: () => void; error?: string | null }) {
+  return <>
+    {error && <Notice tone="error" inView>{error}</Notice>}
+    {available ? <button type="button" className="btn" disabled={loading} onClick={onMore} style={{ marginTop: "1rem" }}>
+      {loading ? "Wird geladen …" : "Weitere laden"}
+    </button> : null}
+  </>;
 }

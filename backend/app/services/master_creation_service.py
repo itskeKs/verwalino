@@ -116,13 +116,13 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     if idempotency_key is not None:
         receipt = await receipts.get(idempotency_key)
         if receipt and receipt['request_digest'] != digest:
-            raise HTTPException(409, 'Idempotency-Key already used with a different request')
+            raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
         prior = receipt['property_id'] if receipt else None
         if prior:
             await require_property_master(db, auth.organization_id, prior)
             saved = await repo.get_by_id(prior)
             if saved is None:
-                raise HTTPException(404, 'Property not accessible')
+                raise HTTPException(404, 'Objekt nicht gefunden oder nicht zugänglich.')
             return saved
     await require_counts(db, auth.organization_id, properties=1)
     property_id = uuid.uuid4()
@@ -165,7 +165,7 @@ def parse_unit_area(value: str, field: str) -> Decimal:
 async def create_unit(db, auth, body: UnitCreate):
     property_id = uuid.UUID(body.property_id)
     if await PropertyRepository(db, auth.organization_id).get_by_id(property_id) is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     await require_property_master(db, auth.organization_id, property_id)
     _validate_usage_type(body.usage_type)
     await require_counts(db, auth.organization_id, units=1)
@@ -240,7 +240,10 @@ def _parse_mea_numerator(value: str) -> Decimal:
                        f"Schreiben Sie ihn als ganze Zahl ohne Punkt: {typed.replace('.', '')}.",
         })
     if not re.fullmatch(r"[0-9]+", typed):
-        raise HTTPException(status_code=422, detail="MEA_MUST_BE_INTEGER")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_MUST_BE_INTEGER",
+            "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250.",
+        })
     return Decimal(typed)
 
 
@@ -253,7 +256,7 @@ async def lock_unit_property(
     property_repo = PropertyRepository(db, org_id)
     prop = await property_repo.get_by_id_for_update(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     return prop
 
 
@@ -287,9 +290,17 @@ def _validate_mea_total(
 ) -> None:
     denominator = Decimal(prop.mea_denominator)
     if proposed > denominator:
-        raise HTTPException(status_code=422, detail="MEA_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_EXCEEDS_DENOMINATOR",
+            "message": "Der MEA-Anteil ist größer als der Nenner der MEA-Skala des Objekts. "
+                       "Bitte geben Sie einen kleineren Anteil ein.",
+        })
     total = sum((unit.mea or Decimal(0) for unit in units), Decimal(0))
     if replacing_unit is not None and replacing_unit.mea is not None:
         total -= replacing_unit.mea
     if total + proposed > denominator:
-        raise HTTPException(status_code=409, detail="MEA_TOTAL_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=409, detail={
+            "code": "MEA_TOTAL_EXCEEDS_DENOMINATOR",
+            "message": "Die MEA-Anteile aller Einheiten wären zusammen größer als der Nenner der MEA-Skala. "
+                       "Bitte prüfen Sie die Anteile.",
+        })

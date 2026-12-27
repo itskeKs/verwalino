@@ -174,7 +174,7 @@ async def get_bank_account(
     repo = BankAccountRepository(db, auth.organization_id)
     account = await repo.get_by_id(account_id)
     if account is None:
-        raise HTTPException(status_code=404, detail="Bank account not found")
+        raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
     return _to_out(account, scope_label=await repo.scope_label(account.id))
 
 
@@ -220,7 +220,7 @@ async def update_bank_account(
     repo = BankAccountRepository(db, auth.organization_id)
     account = await repo.get_by_id_for_update(account_id)
     if account is None:
-        raise HTTPException(404, "Bank account not found")
+        raise HTTPException(404, "Bankkonto nicht gefunden.")
     await context.enter(account, capability=ScopeCapability.PREPARE)
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
@@ -250,7 +250,7 @@ async def list_bank_transactions(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     if await BankAccountRepository(db, auth.organization_id).get_by_id(account_id) is None:
-        raise HTTPException(status_code=404, detail="Bank account not found")
+        raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
     rows = await BankTransactionRepository(db, auth.organization_id).list_page_by_account(
         account_id, status=status, offset=offset, limit=limit,
     )

@@ -16,7 +16,7 @@ async def history(ref_id:uuid.UUID,logical_document_id:uuid.UUID|None=None,auth:
     if await db.scalar(text('SELECT id FROM document_ref WHERE organization_id=:org AND id=:ref'),params) is None:
         raise HTTPException(404,'Original reference inaccessible')
     if logical_document_id is not None and await db.scalar(text('SELECT id FROM logical_document WHERE organization_id=:org AND document_ref_id=:ref AND id=:logical'),params) is None:
-        raise HTTPException(404,'Logical document inaccessible')
+        raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
     rows=(await db.execute(text(f'SELECT {HEADERS} FROM extraction_revision WHERE organization_id=:org AND document_ref_id=:ref AND (CAST(:logical AS uuid) IS NULL OR logical_document_id=:logical) ORDER BY created_at DESC,id DESC LIMIT 200'),params)).mappings()
     return {'items':[dict(row) for row in rows]}
 

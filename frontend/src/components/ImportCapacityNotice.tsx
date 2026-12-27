@@ -1,4 +1,5 @@
 import { importCapacityStatement, type ExceededLimit } from "../lib/importCapacity";
+import { Notice } from "./ui/notice";
 
 /**
  * The statement that an export cannot be imported on this installation; nothing at all when it can (`limits` is null).
@@ -6,5 +7,5 @@ import { importCapacityStatement, type ExceededLimit } from "../lib/importCapaci
  */
 export function ImportCapacityNotice({ limits, bare = false }: { limits: ExceededLimit[] | null; bare?: boolean }) {
   if (!limits) return null;
-  return <p role="status" className={bare ? "break-words text-sm" : "break-words rounded-md border border-border bg-secondary/40 p-3 text-sm"}>{importCapacityStatement(limits)}</p>;
+  return bare ? <p role="status">{importCapacityStatement(limits)}</p> : <Notice tone="warning">{importCapacityStatement(limits)}</Notice>;
 }
