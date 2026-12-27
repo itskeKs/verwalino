@@ -369,8 +369,9 @@ async def file_name_end(browser_world):
             assert lines == 1, (path, width, lines)
 
 
-# A choice is one row: the box, 8 px, the text, at least 44 px high; a text of several lines starts each line at the same place.
-# Returns every visible choice that breaks this.
+# A choice is one row: the box, 8 px, the text, at least 44 px high; a text of several lines starts each line at the same place. Among
+# the text of a card its box starts where that text starts (`choice-hang` takes the label's padding back); only a form, a dialog, a
+# table and a row of actions keep the padding. Returns every visible choice that breaks this.
 CHOICE_LABELS = r"""() => {
   const off = [];
   for (const label of document.querySelectorAll('label')) {
@@ -389,8 +390,14 @@ CHOICE_LABELS = r"""() => {
     if (!lines.size) continue;
     const lefts = [...lines.values()], gap = Math.min(...lefts) - box.getBoundingClientRect().right;
     const height = label.getBoundingClientRect().height;
+    const name = `choice "${label.textContent.trim().slice(0, 60)}"`;
     if (height < 43.5 || Math.abs(gap - 8) > 0.5 || Math.max(...lefts) - Math.min(...lefts) > 1)
-      off.push(`choice "${label.textContent.trim().slice(0, 60)}": height ${height}, gap ${gap}, line starts ${lefts.map(Math.round)}`);
+      off.push(`${name}: height ${height}, gap ${gap}, line starts ${lefts.map(Math.round)}`);
+    if (label.closest('form, dialog, [role=dialog], table, .actions')) continue;
+    const holder = label.parentElement, inner = getComputedStyle(holder);
+    const edge = holder.getBoundingClientRect().left + parseFloat(inner.borderLeftWidth) + parseFloat(inner.paddingLeft);
+    const inset = box.getBoundingClientRect().left - edge;
+    if (Math.abs(inset) > 0.5) off.push(`${name}: its box stands ${inset} px off the text edge`);
   }
   return off;
 }"""
