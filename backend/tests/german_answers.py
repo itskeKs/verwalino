@@ -5,6 +5,8 @@ are sent: it looks at every 4xx and 5xx JSON body that passes ``httpx.ASGITransp
 and judges its texts with the scan's own ``is_german`` and ``KEPT_ENGLISH``. It catches what no scan of the source sees,
 such as the text of a library's exception. The response itself stays as it is.
 
+A text of ``KEPT_ENGLISH`` that is only kept because it is never sent (``NEVER_SENT``) fails here when it is sent.
+
 Not read: the list of a request validation (the client shows its own sentence for it), and what „…“ encloses and an e-mail
 address, because those are values from the data. A browser scenario calls the app from another process, so it is not read here either.
 
@@ -22,25 +24,30 @@ _english: list[str] = []
 
 
 def refusal_texts(detail) -> list[str]:
-    """The texts of a ``detail``: a sentence, or its code when it carries no sentence."""
+    """The texts of a ``detail``: its sentences, and its code when it has no ``message`` of its own."""
     if isinstance(detail, str):
         return [detail]
     if isinstance(detail, list):
         return [text for item in detail for text in refusal_texts(item)]
     if not isinstance(detail, dict) or {"loc", "msg", "type"} <= detail.keys():
         return []
-    if isinstance(detail.get("message"), str):
-        return [detail["message"], *(text for value in detail.values() for text in _nested_messages(value))]
-    return [detail["code"]] if isinstance(detail.get("code"), str) else []
+    code = [detail["code"]] if isinstance(detail.get("code"), str) and not isinstance(detail.get("message"), str) else []
+    return code + _sentences(detail)
 
 
-def _nested_messages(value) -> list[str]:
-    items = value if isinstance(value, list) else [value]
-    return [item["message"] for item in items if isinstance(item, dict) and isinstance(item.get("message"), str)]
+def _sentences(value, spoken: bool = False) -> list[str]:
+    """What stands under a ``message`` or ``errors`` key at any depth; any other string is data."""
+    if isinstance(value, str):
+        return [value] if spoken else []
+    if isinstance(value, list):
+        return [text for item in value for text in _sentences(item, spoken)]
+    if isinstance(value, dict):
+        return [text for key, part in value.items() for text in _sentences(part, key in ("message", "errors"))]
+    return []
 
 
 def _without_values(text: str) -> str:
-    return re.sub(r"\S+@\S+", "", re.sub("„[^“]*“", "„“", text))
+    return re.sub(r"\S+@\S+", "", re.sub("„[^“]*“", " ", text))
 
 
 def english_texts(status: int, content_type: str, body: bytes) -> list[str]:
@@ -48,10 +55,10 @@ def english_texts(status: int, content_type: str, body: bytes) -> list[str]:
     if status < 400 or not content_type.startswith("application/json"):
         return []
     # Imported here, not at the top: a plugin that loads a test module at start keeps pytest from rewriting its asserts.
-    from tests.test_copy_hygiene import KEPT_ENGLISH, is_german
+    from tests.test_copy_hygiene import KEPT_ENGLISH, NEVER_SENT, is_german
 
     content = json.loads(body or b"null")
-    kept = {text for _, text in KEPT_ENGLISH}
+    kept = {text for (_, text), reason in KEPT_ENGLISH.items() if reason not in NEVER_SENT}
     return [text for text in refusal_texts(content.get("detail") if isinstance(content, dict) else None)
             if text not in kept and not is_german(_without_values(text))]
 

@@ -21,8 +21,14 @@ GERMAN = "Einheit nicht gefunden."
     ({"code": "ALREADY_APPLIED", "message": "Run is locked"}, ["Run is locked"]),
     ({"code": "BLOCKED", "message": GERMAN, "blockers": [{"code": "X", "message": "Run is locked"}]}, ["Run is locked"]),
     ([{"row": 2, "message": "Run is locked"}, {"row": 3, "message": GERMAN}], ["Run is locked"]),
+    ({"errors": ["Run is locked", GERMAN]}, ["Run is locked"]),
+    ({"blockers": [{"code": "X", "message": "Run is locked"}]}, ["Run is locked"]),
+    ({"message": GERMAN, "rows": [{"row": 2, "problems": [{"message": "Run is locked"}]}]}, ["Run is locked"]),
+    ({"code": "financial_inputs_incomplete", "blockers": [{"code": "derived_total_stale"}]}, []),  # kept: the client words it
+    ("invalid date format", ["invalid date format"]),  # kept in the source because it is caught: never sent
     ([{"type": "missing", "loc": ["body", "name"], "msg": "Field required", "input": {}}], []),  # a request validation
     ("Für die Kostenposition „Cost of the year“ fehlt ein Betrag.", []),  # the quoted value comes from the data
+    ("Payment „Miete für März“ locked", ["Payment „Miete für März“ locked"]),  # and does not make the rest German
     ("Die Anmeldeadresse karl@example.invalid gehört bereits zu einem anderen Konto.", []),  # so does the address
     ("Duplicate address karl@example.test", ["Duplicate address karl@example.test"]),
     (None, []),

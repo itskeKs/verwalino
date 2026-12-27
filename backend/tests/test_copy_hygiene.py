@@ -214,8 +214,10 @@ async def test_the_statement_lines_and_pdf_show_the_category_with_umlauts(client
 #
 # A refusal is the `detail` of an HTTPException (and of its subclasses), the `message` of a problem, or the text of an
 # exception that a route forwards. The scan reads them from the syntax tree. A text is German when it has no English
-# function word and either an umlaut, ß, „ or a German function word; a bare code is not German. Where a refusal takes
-# its text from elsewhere (a helper, `str(exc)`), ``FORWARDS`` names that source; a source that is not listed fails.
+# function word and, outside its quotes, either an umlaut, ß or a German function word; a bare code is not German. Where
+# a refusal takes its text from elsewhere (a helper, `str(exc)`), ``FORWARDS`` names that source; a source that is not
+# listed fails. An answer written without an HTTPException is read when its content is a dict in a `JSONResponse` or a
+# `json.dumps`, also one that a local or a constant holds; a content that arrives as a parameter is not read.
 # `tests/german_answers.py` judges the refusals that the tests get answered with the same ``is_german`` and ``KEPT_ENGLISH``.
 
 GERMAN_WORDS = frozenset("""
@@ -235,6 +237,8 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 _MIMIC = "the framework's own answer for a page that does not exist here"
 _CAUGHT = "caught at once and answered in German"
+_VALIDATED = "only request validators call it; the client shows its own sentence for a 422"
+NEVER_SENT = (_CAUGHT, _VALIDATED)  # written in the source, but no answer may carry it
 KEPT_ENGLISH = {  # (file, text, or the code of a refusal without one) -> why it stays
     ("main.py", "Not Found"): _MIMIC,
     ("api/setup.py", "Not Found"): _MIMIC,
@@ -244,8 +248,7 @@ KEPT_ENGLISH = {  # (file, text, or the code of a refusal without one) -> why it
     ("engine/bank_import.py", "unexpected date format"): _CAUGHT,
     ("engine/bank_import.py", "exactly one date required"): _CAUGHT,
     ("engine/bank_import.py", "invalid date format"): _CAUGHT,
-    ("services/sepa_export.py", "Identifiers must use 1–35 SEPA characters, without leading/trailing or repeated slashes"):
-        "only request validators call it; the client shows its own sentence for a 422",
+    ("services/sepa_export.py", "Identifiers must use 1–35 SEPA characters, without leading/trailing or repeated slashes"): _VALIDATED,
     ("services/financial_input_policy.py", "financial_inputs_incomplete"): "the client words it from the codes of its blockers",
 }
 
@@ -282,6 +285,7 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
         _RESERVE + "contribution_reduction_limit",),
     ("api/weg_settlements.py::_reduce_reserve_contribution", "take_back_refusal()"): (_RESERVE + "take_back_refusal",),
     ("core/database_refusal.py::database_refusal", "refusal.message"): ("core/database_refusal.py::Refusal.message",),
+    ("core/request_id.py::http_error", "error.detail"): _PASSED_ON,
     ("core/uploads.py::require_upload_size", "decision.message"): ("core/quotas.py::check_quota.messages",),
     ("engine/distribution.py::refusal", "str(self)"): ("engine/distribution.py",),
     ("repositories/weg_payment_year_repo.py::payment_record", "refusal_detail()"): (
@@ -348,11 +352,16 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 
+def _words(text: str) -> set[str]:
+    return {word.lower() for word in re.findall(r"[^\W\d_]+", text)}
+
+
 def is_german(text: str) -> bool:
     if re.fullmatch(r"[A-Z0-9_]+|[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+", text):
         return False
-    words = {word.lower() for word in re.findall(r"[^\W\d_]+", text)}
-    return not words & ENGLISH_WORDS and bool(re.search("[äöüÄÖÜß„]", text) or words & GERMAN_WORDS)
+    words = _words(text)
+    sentence = re.sub("„[^“]*“", " ", text)  # a quoted value says nothing about the language around it
+    return not words & ENGLISH_WORDS and bool(re.search("[äöüÄÖÜß]", sentence) or _words(sentence) & GERMAN_WORDS)
 
 
 def _name(node):
@@ -448,22 +457,42 @@ class RefusalScan:
                 name, keywords = _name(node.func), {keyword.arg: keyword.value for keyword in node.keywords}
                 if name == "dict" and "message" in keywords:
                     self._read(module, keywords["message"])
-                elif name == "JSONResponse":
+                elif name in ("JSONResponse", "dumps"):
                     content = keywords.get("content") or (node.args[0] if node.args else None)
-                    if isinstance(content, ast.Dict):
-                        for key, value in zip(content.keys, content.values):
-                            if isinstance(key, ast.Constant) and key.value == "detail":
-                                self._read(module, value)
+                    for detail in self._details(module, content, set()):
+                        self._detail(module, node, detail)
                 elif name in HTTP_ERRORS or name == "__init__" and self._initializes_http_error(module, node):
-                    detail = keywords.get("detail") or (node.args[1] if len(node.args) > 1 else None)
-                    if detail:
-                        self._read(module, detail)
-                    else:  # the framework then answers with the English name of the status
-                        self._add(module, node, None)
+                    self._detail(module, node, keywords.get("detail") or (node.args[1] if len(node.args) > 1 else None))
                 elif name in self.subclasses:
                     for value in [*node.args, *(value for key, value in keywords.items() if key not in ("status_code", "headers"))]:
                         if not (isinstance(value, ast.Constant) and isinstance(value.value, int)):
                             self._read(module, value)
+
+    def _detail(self, module, node, detail):
+        if detail is None or isinstance(detail, ast.Constant) and not detail.value:
+            self._add(module, node, None)  # the user then reads the English name of the status
+        else:
+            self._read(module, detail)
+
+    def _details(self, module, content, followed):
+        """The `detail` of every dict that the content of an answer can be, also one that a local or a constant holds."""
+        match content:
+            case ast.Dict():
+                return [value for key, value in zip(content.keys, content.values)
+                        if isinstance(key, ast.Constant) and key.value == "detail"]
+            case ast.Call(func=ast.Name(id="dict")):
+                return [keyword.value for keyword in content.keywords if keyword.arg == "detail"]
+            case ast.Call(func=ast.Name(id="jsonable_encoder"), args=[value]):
+                return self._details(module, value, followed)
+            case ast.Name(id=name) if name not in followed:
+                followed.add(name)
+                function = next(module.functions_around(content), None)
+                held = function and self._assigned(module, function, name)
+                if held is None:
+                    held = [module.constants[name]] if name in module.constants else []
+                return [detail for value in held for detail in self._details(module, value, followed)]
+            case _:
+                return []
 
     def _initializes_http_error(self, module, call):
         return (isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Call)
@@ -767,6 +796,8 @@ def test_every_text_kept_in_english_is_still_written(refusals):
     ("Record not found", False),
     ("WEG-Jahresabrechnung requires a linked economic_plan (Soll-Quelle)", False),
     ("Eigentümer is locked", False),
+    ("Payment „{}“ locked", False),  # what is quoted does not make the sentence around it German
+    ("Payment „für alle“ locked", False),
     ("already_applied", False),
     ("ALREADY_APPLIED", False),
 ])
@@ -790,6 +821,16 @@ def test_a_german_text_is_told_from_an_english_one_and_a_code(text, german):
     ('class Refused(HTTPException):\n    pass\nraise Refused("Run is locked")', 1),
     ('JSONResponse(status_code=429, content={"detail": "Too many attempts"})', 1),
     ('JSONResponse({"detail": "Too many attempts"}, 429)', 1),
+    ('raise HTTPException(404, None)', 1),
+    ('raise HTTPException(status_code=404, detail=None)', 1),
+    ('raise HTTPException(status_code=404, detail="")', 1),
+    ('JSONResponse({"detail": None}, 429)', 1),
+    ('JSONResponse(dict(detail="Too many attempts"), 429)', 1),
+    ('CONTENT = {"detail": "Too many attempts"}\nJSONResponse(CONTENT, 429)', 1),
+    ('def answer():\n    content = {"detail": "Too many attempts"}\n    return JSONResponse(jsonable_encoder(content), 429)', 1),
+    ('body = json.dumps({"detail": "Too many attempts"}).encode()', 1),
+    ('body = json.dumps({"detail": {"code": "FULL", "message": "Zu viele Versuche."}})', 0),
+    ('body = json.dumps({"status": "unavailable"})', 0),
     ('blockers = [{"code": "X", "message": "Run is locked"}]', 1),
     ('log.warning("Run is locked")\nraise ValueError("Run is locked")', 0),
 ])
