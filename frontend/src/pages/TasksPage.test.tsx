@@ -60,6 +60,19 @@ it("locks mutations synchronously and cannot cancel while saving", async () => {
   expect(screen.getByRole("button", { name: "Abbrechen" })).toBeDisabled();
   finish(task); await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+it("explains the free choice of an object only while a task is created, and keeps the buttons below the scrolling fields", async () => {
+  show(); await screen.findByText(task.title);
+  fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
+  const edit = screen.getByRole("dialog", { name: "Aufgabe bearbeiten" });
+  expect(edit).toHaveAccessibleDescription("Änderungen gelten erst nach dem Speichern.");
+  const save = within(edit).getByRole("button", { name: "Speichern" });
+  expect(save.closest(".dialog-footer")).not.toBeNull();
+  expect(save.closest(".dialog-body")).toBeNull();
+  fireEvent.click(within(edit).getByRole("button", { name: "Abbrechen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
+  expect(screen.getByRole("dialog", { name: "Aufgabe anlegen" })).toHaveAccessibleDescription("Aufgaben können auch ohne Objektbindung angelegt werden.");
+});
+
 it("renders notes as plaintext, completes, reopens and confirms deletion", async () => {
   show(); await screen.findByText(task.title); expect(screen.getByText(task.note)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
@@ -117,6 +130,8 @@ it("lets the name of the property of a fixed context break in the sentence above
   show("CLERK", "/aufgaben?property_id=p");
   const token = await screen.findByText(`${name}.`, { selector: ".breakable-token" });
   expect(token.closest("p")).toHaveTextContent(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
+  fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
+  expect(within(screen.getByRole("dialog")).getByText(`${name}.`, { selector: ".breakable-token" })).toBeVisible();
 });
 
 it("opens observed property/unit context with human names and no POST until explicit save", async () => {

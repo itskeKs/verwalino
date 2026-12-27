@@ -42,9 +42,9 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** Make backend detail text reader-friendly: "section 556" -> "§556". */
+/** Make backend detail text reader-friendly, texts stored with "section" included: "section 556 III BGB" -> "§ 556 Abs. 3 BGB". */
 function prettyDetail(detail: string): string {
-  return detail.replaceAll("section ", "§");
+  return detail.replaceAll("section ", "§ ").replaceAll("§ 556 III ", "§ 556 Abs. 3 ");
 }
 
 export function FristenmonitorPage() {
@@ -103,7 +103,7 @@ export function FristenmonitorPage() {
         {loading ? "Fristen werden geladen." : error ? "Fristenübersicht nicht verfügbar." : actionCount > 0
           ? actionCount === 1 ? "Eine Frist erfordert Aufmerksamkeit." : `${actionCount} Fristen erfordern Aufmerksamkeit.`
           : "Keine überfälligen oder fälligen Fristen zum Stichtag."}{" "}
-        Die BK-Frist (§556 III BGB) ist gesetzlich; WEG-/Wirtschaftsplan-Fristen
+        Die BK-Frist (§ 556 Abs. 3 BGB) ist gesetzlich; WEG-/Wirtschaftsplan-Fristen
         sind provisorisch und müssen fachlich bestätigt werden.
       </p>
 
@@ -133,12 +133,13 @@ export function FristenmonitorPage() {
                     <div className="grid gap-2"><span className="font-medium">
                       {KIND_LABELS[it.kind] ?? "Sonstige Frist"}
                     </span>
-                    <div className="flex flex-wrap gap-2">
+                    {/* Without a badge there is no badge row: its gap would lift the text out of the line of the other cells. */}
+                    {(it.is_statutory || it.is_provisional) && <div className="flex flex-wrap gap-2">
                       {it.is_statutory && <Badge tone="primary">gesetzlich</Badge>}
                       {it.is_provisional && (
                         <Badge tone="info">provisorisch</Badge>
                       )}
-                    </div></div>
+                    </div>}</div>
                   </td>
                   <td><BreakableText>{it.reference}</BreakableText></td>
                   <td>
