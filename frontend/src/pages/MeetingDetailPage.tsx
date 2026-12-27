@@ -393,6 +393,7 @@ export function MeetingDetailPage() {
   /** A votes field of the resolution form: it keeps what was typed and drops its own refusal at the next keystroke. */
   const meaInput = (field: (typeof MEA_FIELDS)[number]["field"]) => ({
     value: resForm[field] ?? "",
+    "data-refusal": meaRefusal?.field === field ? meaRefusal.message : undefined,
     "aria-invalid": meaRefusal?.field === field,
     "aria-describedby": meaRefusal?.field === field ? "mea-refusal" : undefined,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -400,6 +401,9 @@ export function MeetingDetailPage() {
       if (meaRefusal?.field === field) setMeaRefusal(null);
     },
   });
+
+  const meaAlert = (field: (typeof MEA_FIELDS)[number]["field"]) => meaRefusal?.field === field
+    && <p id="mea-refusal" role="alert" className="error-text">{meaRefusal.message}</p>;
 
   async function handleCreateResolution(e: React.FormEvent) {
     e.preventDefault();
@@ -1045,21 +1049,29 @@ export function MeetingDetailPage() {
 
             {showMeaFields && (
               <>
-                <label>
-                  MEA Ja
-                  <input type="text" inputMode="decimal" placeholder="z. B. 520" {...meaInput("votes_yes_mea")} />
-                </label>
-                <label>
-                  MEA Nein
-                  <input type="text" inputMode="decimal" placeholder="z. B. 180" {...meaInput("votes_no_mea")} />
-                </label>
-                <label>
-                  MEA Enthaltung
-                  <input type="text" inputMode="decimal" placeholder="z. B. 300" {...meaInput("votes_abstain_mea")} />
-                </label>
+                <div className="grid content-start gap-[6px] [&>*]:!my-0">
+                  <label>
+                    MEA Ja
+                    <input type="text" inputMode="decimal" placeholder="z. B. 520" {...meaInput("votes_yes_mea")} />
+                  </label>
+                  {meaAlert("votes_yes_mea")}
+                </div>
+                <div className="grid content-start gap-[6px] [&>*]:!my-0">
+                  <label>
+                    MEA Nein
+                    <input type="text" inputMode="decimal" placeholder="z. B. 180" {...meaInput("votes_no_mea")} />
+                  </label>
+                  {meaAlert("votes_no_mea")}
+                </div>
+                <div className="grid content-start gap-[6px] [&>*]:!my-0">
+                  <label>
+                    MEA Enthaltung
+                    <input type="text" inputMode="decimal" placeholder="z. B. 300" {...meaInput("votes_abstain_mea")} />
+                  </label>
+                  {meaAlert("votes_abstain_mea")}
+                </div>
               </>
             )}
-            {showMeaFields && meaRefusal && <p id="mea-refusal" role="alert" className="error-text form-full-width">{meaRefusal.message}</p>}
 
             <div className="actions form-full-width">
               <button

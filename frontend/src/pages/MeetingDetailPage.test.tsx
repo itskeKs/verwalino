@@ -217,6 +217,10 @@ it("reads MEA votes with a decimal comma and refuses a number with an ambiguous 
   fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
   expect(screen.getByRole("alert")).toHaveTextContent("MEA Nein: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen eingeben.");
   expect(screen.getByLabelText("MEA Nein")).toHaveAttribute("aria-invalid", "true");
+  // The refusal stands directly under its field, which carries the red border.
+  expect(screen.getByLabelText("MEA Nein").closest("div")).toContainElement(screen.getByRole("alert"));
+  expect(screen.getByLabelText("MEA Ja").closest("div")).not.toContainElement(screen.getByRole("alert"));
+  expect(screen.getByLabelText("MEA Nein")).toHaveAttribute("data-refusal");
   expect(sent).toEqual([]);
   fireEvent.change(screen.getByLabelText("MEA Nein"), { target: { value: "1.234,0" } });
   expect(screen.queryByRole("alert")).toBeNull();
