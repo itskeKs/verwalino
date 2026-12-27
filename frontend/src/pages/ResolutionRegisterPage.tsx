@@ -222,7 +222,7 @@ export function ResolutionRegisterPage() {
                     <td><BreakableText>{entry.location || "—"}</BreakableText></td>
                     <td>
                       <div className="whitespace-pre-wrap"><BreakableText>{entry.wording}</BreakableText></div>
-                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
+                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage <span className="amount">{formatMoney(centsFromDecimal(levy.amount))}</span>, fällig {formatDate(levy.due_date)}</Link></p>)}
                     </td>
                     <td>
                       {editingEntryId === entry.id ? (
