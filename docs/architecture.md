@@ -365,7 +365,11 @@ knowledge providers from the phase of the request and never from message text, w
 the same test as `ProviderFailure.not_sent`) is finalized at zero, so repeated
 questions at an unreachable provider do not use up the limit; the ledger row still
 records the failed question as `PROVIDER_UNAVAILABLE`. A timeout and every failure
-after the request may have been written keep the reservation. Work crossing a month
+after the request may have been written keep the reservation. Missing usage is no
+excess: such a question is answered as what failed (not reachable or no answer in
+time: 503; an answer that cannot be used: the unverified answer, also when only its
+usage is missing or disagrees with the ledger), and the Q&A budget refusal is kept
+for the limits and for usage above the reservation. Work crossing a month
 boundary is included. Abandoned reservations from earlier months with expired
 leases do not consume the new month's allowance. The cap is the organization's optional
 monthly limit (`require_organization_ai_budget` in `services/ai_settings_service.py`);

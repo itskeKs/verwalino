@@ -698,7 +698,12 @@ def _usage_for_reservation(
     reservation: KnowledgeQueryReservation,
     price_provider: str = "openai",
 ) -> tuple[ProviderUsage | None, Decimal, str | None]:
-    """Validate opaque SDK metering before accepting either cost or model prose."""
+    """Validate opaque SDK metering before accepting either cost or model prose.
+
+    The label says why the metering is not accepted. Only usage above the reservation is a matter of the budget.
+    Metering that is absent or disagrees with the ledger makes an answer unusable, and nothing more: unknown is never
+    zero, so at least the reservation stays booked.
+    """
     input_tokens = getattr(usage, "input_tokens", None)
     output_tokens = getattr(usage, "output_tokens", None)
     attempt_count = getattr(usage, "attempt_count", None)
@@ -715,7 +720,7 @@ def _usage_for_reservation(
         and cost_usd >= 0
     )
     if not valid_numbers:
-        return None, reservation.reserved_cost_usd, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+        return None, reservation.reserved_cost_usd, ProviderInvalidOutput.code
     sanitized_attempt_count = (
         attempt_count
         if isinstance(attempt_count, int) and not isinstance(attempt_count, bool) and attempt_count >= 0
@@ -726,9 +731,7 @@ def _usage_for_reservation(
     if (
         input_tokens > reservation.reserved_input_tokens
         or output_tokens > reservation.max_output_tokens
-        or attempt_count != 1
-        or cost_usd != expected_cost
-        or _stored_cost(expected_cost) > reservation.reserved_cost_usd
+        or _stored_cost(max(expected_cost, cost_usd)) > reservation.reserved_cost_usd
     ):
         conservative_cost = max(
             reservation.reserved_cost_usd,
@@ -736,6 +739,8 @@ def _usage_for_reservation(
             _stored_cost(cost_usd),
         )
         return sanitized, conservative_cost, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+    if attempt_count != 1 or cost_usd != expected_cost:
+        return sanitized, reservation.reserved_cost_usd, ProviderInvalidOutput.code
     return sanitized, _stored_cost(expected_cost), None
 
 
@@ -872,8 +877,11 @@ async def query_property_knowledge(
             usage, finalized_cost, mismatch = None, Decimal("0"), None
         else:
             usage, finalized_cost, mismatch = _usage_for_reservation(raw_usage, reservation, getattr(provider, "_price_provider", "openai"))
-            if provider_error is not None and raw_usage is None:
-                finalized_cost = reservation.reserved_cost_usd
+            if mismatch == ProviderInvalidOutput.code:
+                # No excess: a failure is answered as what it is, and an answer that came with such metering is not shown.
+                mismatch = None
+                if provider_error is None:
+                    provider_error, provider_result = ProviderInvalidOutput(), None
         outcome = mismatch or (
             getattr(provider_error, "code", None) if provider_error is not None else "SUCCESS"
         )
