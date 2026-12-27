@@ -55,10 +55,10 @@ async def _require_year_export(db: AsyncSession, auth: AuthContext, report: Prop
     if not await db.scalar(text(
         "SELECT property_financial_disclosure_access(:org,:property,'export')"
     ), {'org': auth.organization_id, 'property': report.property_id}):
-        raise HTTPException(404, 'Financial source export not accessible')
+        raise HTTPException(404, 'Sie dürfen die Finanzdaten dieses Objekts nicht exportieren.')
     if not await FinancialScopeService(db, auth.organization_id, auth.user_id).report_sources_open(
             report.accounting_scope_id, ScopeCapability.EXPORT, property_id=report.property_id):
-        raise HTTPException(404, 'Complete report sources not exportable')
+        raise HTTPException(404, 'Sie dürfen nicht alle Daten dieser Auswertung exportieren.')
 
 
 def _render_property_year_csv(report: PropertyYearReport) -> bytes:
@@ -180,11 +180,11 @@ async def datev_csv(
     db: AsyncSession = Depends(get_live_member_db),
 ) -> Response:
     if body.expected_source_digest is None:
-        raise HTTPException(422, 'Preview and confirm the complete batch before downloading')
+        raise HTTPException(422, 'Bitte erstellen und prüfen Sie zuerst die vollständige DATEV-Vorschau, bevor Sie die Datei herunterladen.')
     service = DatevExportService(db, auth)
     preview, rows, scope = await service.preview(body)
     if preview['source_digest'] != body.expected_source_digest:
-        raise HTTPException(409, 'Financial sources or account configuration changed; preview again')
+        raise HTTPException(409, 'Die Buchungsdaten oder die Exporteinstellungen haben sich inzwischen geändert. Bitte erstellen Sie die DATEV-Vorschau erneut.')
     content = render_datev(body, rows)
     await service.require_export(body.property_id, scope)
     return Response(content, media_type='text/csv; charset=utf-8', headers={

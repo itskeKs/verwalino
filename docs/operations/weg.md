@@ -657,8 +657,9 @@ tenants and their mandates, and the account bound to the levy's scope is not fou
 „Bankkonto nicht gefunden oder nicht zugänglich.“). The levy itself is exported only
 through its scope, with export access to it and to its sources, so a caller without that access gets
 no levy data: without the export right on the scope the answer is 404 „Abrechnungskreis nicht gefunden
-oder nicht zugänglich.“, and with it but without access to the scope's sources 404 „Complete report sources not
-exportable“ for the CSV exports and „Complete financial export sources not accessible“ for DATEV.
+oder nicht zugänglich.“, and with it but without access to the scope's sources 404 „Sie dürfen nicht alle Daten
+dieser Auswertung exportieren.“ for the CSV exports and „Sie dürfen nicht alle dafür benötigten Finanzdaten
+exportieren.“ for DATEV.
 Reads with the levy's scope are unchanged. The Hausgeld account of the
 unit counts the levy once as `SONDERZAHLUNG` in the
 due month, even without an economic plan; regularly booked special payments

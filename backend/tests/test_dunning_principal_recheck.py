@@ -690,7 +690,7 @@ async def test_a_rent_change_that_a_payment_met_leaves_the_draft_of_a_tenant_wit
 # are done.
 ACCOUNT_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_ACCOUNT, 'message': UNCLASSIFIED_ACCOUNT_SENTENCE})
 INPUTS_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_INPUTS, 'message': UNCLASSIFIED_INPUTS_SENTENCE})
-NO_ACCESS = HTTPException(404, 'Complete report sources not accessible')
+NO_ACCESS = HTTPException(404, 'Die dafür benötigten Daten sind nicht vollständig zugänglich. Bitte prüfen Sie Ihre Berechtigungen und wählen Sie, falls möglich, einen Abrechnungskreis.')
 PLAIN_WALL = HTTPException(409, SCOPE_REQUIRED_MESSAGE)
 UNSCOPED_READS = [
     pytest.param(NO_ACCESS, SCOPE_REQUIRED, UNSCOPED_DRAFT_UNREADABLE, id='no access'),
