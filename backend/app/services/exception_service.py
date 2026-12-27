@@ -32,7 +32,7 @@ class ExceptionService(IntakeService):
             FROM exception_completion_member m JOIN allocation_set a ON a.organization_id=m.organization_id AND a.id=m.allocation_set_id LEFT JOIN allocation_set h ON h.organization_id=m.organization_id AND h.id=m.replacement_head_id WHERE m.organization_id=c.organization_id AND m.completion_id=c.id) AS members
           FROM exception_completion c WHERE c.organization_id=:org AND c.case_id=:target AND c.id=:receipt'''),
           {'org':self.auth.organization_id,'target':target,'receipt':receipt})).mappings().first()
-        if row is None:raise HTTPException(404,'Completion receipt inaccessible')
+        if row is None:raise HTTPException(404,'Abschlussnachweis nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def complete(self, target, body, key, expected):
@@ -50,7 +50,7 @@ class ExceptionService(IntakeService):
             if getattr(exc.orig, 'sqlstate', None) == '23514':
                 raise HTTPException(
                     422,
-                    'Completion evidence conflicts with the current replacement outcome',
+                    'Die Abschlussnachweise passen nicht zum aktuellen Stand. Bitte laden Sie die Seite neu und prüfen Sie die Grundlage.',
                 ) from None
             raise
         return await self.completion(target, created)
@@ -58,7 +58,7 @@ class ExceptionService(IntakeService):
     async def detail(self,target):
         row=(await self.db.execute(text(f'SELECT {CASE_FIELDS} FROM {CASE_SOURCE} WHERE c.organization_id=:org AND c.id=:target'),
             {'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None:raise HTTPException(404,'Exception inaccessible')
+        if row is None:raise HTTPException(404,'Klärungsfall nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def listing(self,workflow,limit,cursor):
@@ -71,7 +71,7 @@ class ExceptionService(IntakeService):
                 if not isinstance(payload,dict) or payload.get('context')!=context:raise ValueError()
                 before_time=datetime.fromisoformat(payload['time']);before_id=uuid.UUID(payload['id'])
                 if before_time.tzinfo is None:raise ValueError()
-            except (BadData,ValueError,TypeError,KeyError):raise HTTPException(422,'Invalid or expired exception cursor') from None
+            except (BadData,ValueError,TypeError,KeyError):raise HTTPException(422,'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows=(await self.db.execute(text(f'''SELECT {CASE_FIELDS} FROM {CASE_SOURCE} WHERE c.organization_id=:org
           AND (CAST(:workflow AS text) IS NULL OR {WORKFLOW}=:workflow)
           AND (CAST(:before_time AS timestamptz) IS NULL OR (c.created_at,c.id)<(:before_time,:before_id))
@@ -120,5 +120,5 @@ class ExceptionService(IntakeService):
             target=target,expected=expected,request=key,verb=body.action,reason=body.reason,until_time=body.snoozed_until)
         row=(await self.db.execute(text(f'SELECT {EVENT_FIELDS} FROM exception_case_event WHERE organization_id=:org AND id=:id'),
             {'org':self.auth.organization_id,'id':created})).mappings().first()
-        if row is None:raise HTTPException(404,'Exception inaccessible')
+        if row is None:raise HTTPException(404,'Klärungsfall nicht gefunden oder nicht zugänglich.')
         return dict(row)

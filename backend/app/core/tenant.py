@@ -115,7 +115,7 @@ async def get_current_user(request: Request) -> AuthContext:
     if role is not None and enrolment_required and request.url.path not in SECOND_FACTOR_ENROLMENT_PATHS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "second_factor_enrolment_required"},
+            detail={"code": "second_factor_enrolment_required", "message": "Bitte richten Sie zuerst den zweiten Faktor ein."},
         )
     if role is None:
         raise HTTPException(

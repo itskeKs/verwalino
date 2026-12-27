@@ -31,7 +31,7 @@ class AttachmentService:
     async def _parent(self, repository, entity_id):
         entity = await repository(self.db, self.org_id).get_by_id(entity_id)
         if entity is None:
-            raise HTTPException(404, "Document parent not accessible")
+            raise HTTPException(404, "Objekt, Einheit, Mietvertrag oder Person nicht gefunden oder nicht zugänglich.")
         return entity
 
     async def require_parents(self, property_id=None, *, unit_id=None,
@@ -52,10 +52,10 @@ class AttachmentService:
                 "FROM lease_agreement l WHERE l.organization_id=:org AND l.id=:lease"),
                 {"org": self.org_id, "lease": lease.id, "capability": capability})
             if not allowed:
-                raise HTTPException(404, "Document relationship not accessible")
+                raise HTTPException(404, "Mietvertrag nicht gefunden oder nicht zugänglich.")
         if unit:
             if property_id and unit.property_id != property_id:
-                raise HTTPException(422, "Document unit and property do not match")
+                raise HTTPException(422, "Die Einheit oder der Mietvertrag gehört nicht zu diesem Objekt.")
             property_id = unit.property_id
         if property_id and checked_property is None:
             await self._parent(PropertyRepository, property_id)
@@ -66,13 +66,13 @@ class AttachmentService:
                 "SELECT person_source_access(:org,:person,:capability)"),
                 {"org": self.org_id, "person": person_id, "capability": capability})
             if not allowed:
-                raise HTTPException(404, "Document contact not accessible")
+                raise HTTPException(404, "Person nicht gefunden oder nicht zugänglich.")
 
     async def get(self, attachment_id, *, capability="read", lock=False):
         item = await (self.repo.get_by_id_for_update(attachment_id) if lock
                       else self.repo.get_by_id(attachment_id))
         if item is None:
-            raise HTTPException(404, "Attachment not found")
+            raise HTTPException(404, "Dokument nicht gefunden.")
         await self.require_parents(item.property_id, unit_id=item.unit_id,
                                   lease_agreement_id=item.lease_agreement_id,
                                   person_id=item.person_id, capability=capability)
@@ -100,15 +100,15 @@ class AttachmentService:
     async def upload(self, property_id, file_bytes, *, title="", original_filename=None,
                      unit_id=None, lease_agreement_id=None, person_id=None):
         if not file_bytes:
-            raise HTTPException(422, "Empty file")
+            raise HTTPException(422, "Die Datei ist leer. Bitte wählen Sie eine andere Datei aus.")
         require_upload_size(len(file_bytes), max_bytes=MAX_UPLOAD_BYTES)
         filename = original_filename or ""
         if (not filename.strip() or len(filename) > 255 or filename in {".", ".."}
                 or any(c in filename for c in "/\\")
                 or any(ord(c) < 32 or ord(c) == 127 for c in filename)):
-            raise HTTPException(422, "Invalid original filename")
+            raise HTTPException(422, "Der Dateiname ist ungültig. Bitte benennen Sie die Datei um (höchstens 255 Zeichen, ohne Schrägstriche) und laden Sie sie erneut hoch.")
         if len(title) > 255 or "\x00" in title:
-            raise HTTPException(422, "Invalid document title")
+            raise HTTPException(422, "Der Titel des Dokuments ist ungültig. Er darf höchstens 255 Zeichen lang sein und keine unzulässigen Zeichen enthalten.")
         await self.require_parents(property_id, unit_id=unit_id,
             lease_agreement_id=lease_agreement_id, person_id=person_id, capability="prepare")
         digest = compute_sha256(file_bytes)
@@ -119,9 +119,9 @@ class AttachmentService:
         except StorageLockTimeout:
             raise
         except (OSError, ValueError) as exc:
-            raise HTTPException(503, "Document storage unavailable") from exc
+            raise HTTPException(503, "Die Dokumentablage ist derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.") from exc
         if ref.uri != key or ref.sha256 != digest or ref.byte_size != len(file_bytes):
-            raise HTTPException(503, "Document storage verification failed")
+            raise HTTPException(503, "Die Prüfung der gespeicherten Datei ist fehlgeschlagen. Das Dokument wurde nicht angelegt. Bitte versuchen Sie es erneut.")
         item = await self.repo.create(Attachment(
             organization_id=self.org_id, property_id=property_id, unit_id=unit_id,
             lease_agreement_id=lease_agreement_id, person_id=person_id,
@@ -138,7 +138,7 @@ class AttachmentService:
         item = await self.get(attachment_id, capability="prepare", lock=True)
         if item.archived_at is not None:
             if item.archive_reason != reason:
-                raise HTTPException(409, "Archive already records a different reason")
+                raise HTTPException(409, "Das Dokument ist bereits mit einer anderen Begründung archiviert. Bitte laden Sie die Seite neu.")
             return item
         item.archived_at = datetime.now(timezone.utc)
         item.archived_by, item.archive_reason = self.user_id, reason
@@ -151,19 +151,19 @@ class AttachmentService:
     def _read_verified(item):
         key = make_storage_key(str(item.organization_id), item.content_sha256)
         if item.storage_uri != key:
-            raise HTTPException(409, "Document storage reference invalid")
+            raise HTTPException(409, "Der Speicherverweis des Dokuments ist ungültig. Die Datei wird nicht ausgeliefert. Bitte informieren Sie den Betreiber der Installation.")
         digest, chunks, size = hashlib.sha256(), [], 0
         try:
             for chunk in get_store().iter_bytes(key):
                 size += len(chunk)
                 if size > min(item.content_byte_size, MAX_UPLOAD_BYTES):
-                    raise HTTPException(409, "Document integrity check failed")
+                    raise HTTPException(409, "Die gespeicherte Datei stimmt nicht mit dem erfassten Original überein und wird nicht ausgeliefert. Bitte informieren Sie den Betreiber der Installation.")
                 digest.update(chunk)
                 chunks.append(chunk)
         except (FileNotFoundError, PermissionError, ValueError) as exc:
-            raise HTTPException(404, "Document original unavailable") from exc
+            raise HTTPException(404, "Die Originaldatei ist in der Dokumentablage nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.") from exc
         if size != item.content_byte_size or digest.hexdigest() != item.content_sha256:
-            raise HTTPException(409, "Document integrity check failed")
+            raise HTTPException(409, "Die gespeicherte Datei stimmt nicht mit dem erfassten Original überein und wird nicht ausgeliefert. Bitte informieren Sie den Betreiber der Installation.")
         return b"".join(chunks)
 
     async def download(self, attachment_id):

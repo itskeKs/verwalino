@@ -64,18 +64,18 @@ class DashboardKpiService:
     async def monthly(self, property_id: UUID, year: int, month: int,
                       accounting_scope_id: UUID | None = None) -> DashboardKpis:
         if not 1 <= year <= 9998 or not 1 <= month <= 12:
-            raise HTTPException(422, 'Year must be between 1 and 9998 and month between 1 and 12')
+            raise HTTPException(422, 'Das Jahr muss zwischen 1 und 9998 und der Monat zwischen 1 und 12 liegen.')
         start = date(year, month, 1)
         next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
         end = date.fromordinal(next_month.toordinal() - 1)
         # Admit the complete universe before enumerating any source rows.
         prop, sphere = await self._reports.property_period(property_id, start, end, accounting_scope_id)
         if prop.management_type not in ('MIET', 'MISCH') or sphere is not None and sphere.scope_type != 'MIET':
-            raise HTTPException(422, 'Dashboard rent KPIs require a MIET or mixed property and a MIET accounting scope')
+            raise HTTPException(422, 'Mietkennzahlen gibt es nur für Mietobjekte und Mischobjekte. Ein gewählter Abrechnungskreis muss zur Mietverwaltung gehören.')
         # Same availability gate as FinancialInputPolicy.require; this derived
         # lease report has no attested settlement/plan subject to persist.
         if not settings.financial_computation_enabled:
-            raise HTTPException(503, 'Financial computation is temporarily disabled; existing records remain available')
+            raise HTTPException(503, 'Finanzberechnungen sind vorübergehend deaktiviert. Vorhandene Daten bleiben abrufbar.')
         scope_id = sphere.id if sphere else None
         units = (await self._session.scalars(select(Unit).where(
             Unit.organization_id == self._org_id, Unit.property_id == property_id,
@@ -87,7 +87,7 @@ class DashboardKpiService:
         leases_by_id = {lease.id: lease for lease in leases}
         relevant = [lease for lease in leases if lease.valid_from <= end]
         if sphere is not None and any(lease.valid_from < sphere.valid_from for lease in relevant):
-            raise HTTPException(422, 'Accounting scope must cover complete lease history for cumulative arrears')
+            raise HTTPException(422, 'Für die aufgelaufenen Rückstände muss der Abrechnungskreis die Mietverträge ab ihrem Beginn abdecken. Bitte wählen Sie einen passenden Abrechnungskreis.')
 
         # Do not join payments to leases: orphan/incoherent assignments must
         # fail closed, not disappear from the property totals.
@@ -104,12 +104,12 @@ class DashboardKpiService:
             if (lease is None or lease.tenant_profile_id not in profiles
                     or payment.tenant_profile_id != lease.tenant_profile_id
                     or payment.owner_profile_id is not None):
-                raise HTTPException(409, 'Rent payments require complete coherent property, lease and tenant assignments')
+                raise HTTPException(409, 'Mindestens eine Mietzahlung ist nicht vollständig und widerspruchsfrei Objekt, Mietvertrag und Mieter zugeordnet. Bitte prüfen Sie die Zuordnungen der Zahlungen.')
         histories = {}
         history_repo = LeaseRentChangeRepository(self._session, self._org_id)
         for lease in leases:
             if lease.tenant_profile_id not in profiles:
-                raise HTTPException(409, 'Rent accounts require complete coherent tenant sources')
+                raise HTTPException(409, 'Bei mindestens einem Mietvertrag sind die Mieterdaten nicht vollständig und widerspruchsfrei. Bitte prüfen Sie die Mietverträge.')
             await self._payments.require_computation_context(lease_id=lease.id)
             histories[lease.id] = await history_repo.list_for_lease(lease.id)
 

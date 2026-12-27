@@ -386,7 +386,7 @@ async def test_t55_bank_rename_and_end_persist(client_a_admin, ba_seed):
     assert saved.json()['account_type'] == original['account_type']
     blocked_import = await client_a_admin.post(url + '/imports?dry_run=true', files={'file': ('synthetic.csv', b'not a bank statement', 'text/csv')})
     assert blocked_import.status_code == 409, blocked_import.text
-    assert 'inactive' in blocked_import.json()['detail'].lower()
+    assert blocked_import.json()['detail'] == 'Das Bankkonto ist inaktiv. Bitte wählen Sie für neue Importe ein aktives Bankkonto.'
 
 
 @pytest.mark.asyncio

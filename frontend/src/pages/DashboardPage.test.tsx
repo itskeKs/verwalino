@@ -163,7 +163,7 @@ it.each(["READ_ONLY", "UNKNOWN"])("does not offer task completion for %s", async
 });
 it.each([
   [409, "Aufgabe bereits erledigt", false, "Aufgabe bereits erledigt"],
-  [500, "Internal Server Error", true, "Bitte erneut versuchen."],
+  [500, "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.", true, "Bitte erneut versuchen."],
 ] as const)("refreshes the task list after API %s and keeps the refusal visible", async (status, detail, rowRemains, message) => {
   vi.mocked(endpoints.updateTask).mockRejectedValueOnce(new ApiError(status, detail));
   vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: null })

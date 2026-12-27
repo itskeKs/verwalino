@@ -135,7 +135,7 @@ async def search_property_knowledge(
     except PropertyKnowledgeNotFound as exc:
         raise HTTPException(status_code=404, detail=_PROPERTY_NOT_FOUND_DETAIL) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Query must not be blank") from exc
+        raise HTTPException(status_code=422, detail="Bitte geben Sie einen Suchbegriff ein.") from exc
 
 
 @router.post("/{property_id}/knowledge/query", response_model=KnowledgeAnswerOut)
@@ -158,7 +158,7 @@ async def query_property_knowledge_endpoint(
     except PropertyKnowledgeNotFound as exc:
         raise HTTPException(status_code=404, detail=_PROPERTY_NOT_FOUND_DETAIL) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid knowledge question") from exc
+        raise HTTPException(status_code=422, detail="Die Frage konnte so nicht verarbeitet werden. Bitte stellen Sie eine kürzere oder genauere Frage mit höchstens 1.000 Zeichen.") from exc
     except KnowledgeQueryBudgetExceeded as exc:
         raise HTTPException(status_code=429, detail={"code": str(exc), "message": _QUESTION_REFUSALS[str(exc)]}) from exc
     except KnowledgeQueryUnavailable as exc:

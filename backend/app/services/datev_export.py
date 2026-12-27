@@ -106,7 +106,7 @@ def _csv_line(values):
             return value.value
         if isinstance(value, str):
             if any(ord(c) < 32 or ord(c) == 127 for c in value):
-                raise HTTPException(422, 'Control characters are not permitted in DATEV text')
+                raise HTTPException(422, 'Steuerzeichen sind in DATEV-Texten nicht erlaubt.')
             return '"' + value.replace('"', '""') + '"'
         return '' if value is None else str(value)
     return ';'.join(field(v) for v in values) + '\r\n'
@@ -115,9 +115,9 @@ def _csv_line(values):
 def validate_postings(rows: list[DatevPosting]) -> None:
     for posting in rows:
         if not isinstance(posting.amount, Decimal) or not posting.amount.is_finite() or not Decimal('0') < posting.amount <= Decimal('9999999999.99'):
-            raise HTTPException(422, 'DATEV amount exceeds the supported positive ten-digit range')
+            raise HTTPException(422, 'Ein Betrag liegt außerhalb des von DATEV unterstützten Bereichs (größer als 0 und höchstens 9.999.999.999,99 €).')
         if posting.account == posting.counter_account:
-            raise HTTPException(422, 'Account and counter account must differ')
+            raise HTTPException(422, 'Konto und Gegenkonto müssen sich unterscheiden. Bitte prüfen Sie die Kontenzuordnung der Bankkonten und Zahlungstypen.')
 
 
 def render_datev(config: DatevRequest, rows: list[DatevPosting], *, generated_at=None) -> bytes:
@@ -153,7 +153,7 @@ class DatevExportService:
         if not (await self.session.scalar(text("SELECT property_financial_disclosure_access(:org,:property,'export')"),
                                           {'org': self.auth.organization_id, 'property': property_id})
                 and await scopes.report_sources_open(scope_id, ScopeCapability.EXPORT, property_id=property_id)):
-            raise HTTPException(404, 'Complete financial export sources not accessible')
+            raise HTTPException(404, 'Sie dürfen nicht alle dafür benötigten Finanzdaten exportieren.')
 
     async def load(self, property_id, start, end, scope_id):
         prop, sphere = await ReportService(self.session, self.auth.organization_id, self.auth.user_id).property_period(
@@ -182,7 +182,7 @@ class DatevExportService:
         prop, scope, payments, costs, banks, categories = await self.load(config.property_id,
             config.period_start, config.period_end, config.accounting_scope_id)
         if set(config.bank_accounts) != {r.id for r in banks} or set(config.payment_accounts) != {p.payment_type for p in payments} or set(config.category_accounts) != {r.id for r in categories}:
-            raise HTTPException(422, 'Provide exactly one explicit account mapping for every selected bank, payment type and category')
+            raise HTTPException(422, 'Die Kontenzuordnung passt nicht zu den Bankkonten, Zahlungstypen und Kategorien des Zeitraums. Bitte laden Sie die DATEV-Quellen erneut und ordnen Sie jedem Bankkonto und jedem Zahlungstyp ein Konto sowie jeder Kategorie Konto und Gegenkonto zu.')
         rows = [DatevPosting('payment', p.id, p.value_date, p.amount,
                     'S' if p.direction == 'IN' else 'H', config.bank_accounts[p.bank_account_id],
                     config.payment_accounts[p.payment_type], p.payment_type) for p in payments]

@@ -110,7 +110,7 @@ def statement_outside(browser_world):
         await expect(page.get_by_role("heading", name="Kontoauszug", exact=True)).to_have_count(0)
         await button(page, "Abrufen").click()
         # The refusal is a notice under the „Abrechnungskreis“ choice (#1515), no longer a plain error line.
-        await expect(page.get_by_role("alert").filter(has_text="outside accounting scope")).to_be_visible()
+        await expect(page.get_by_role("alert").filter(has_text="Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.")).to_be_visible()
     browser_world.run(run())
 
 

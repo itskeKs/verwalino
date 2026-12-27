@@ -32,6 +32,6 @@ async def history(logical_id: uuid.UUID, limit: int = Query(default=20, ge=1, le
 async def content(extract_id: uuid.UUID, auth: AuthContext = Depends(get_current_user), db: AsyncSession = Depends(get_live_member_db)):
     data = await VisualExtractService(db, auth).content(extract_id)
     return Response(data, media_type='application/pdf', headers={
-        'Content-Disposition': 'inline; filename="visual-extract.pdf"',
+        'Content-Disposition': 'inline; filename="seitenauszug.pdf"',
         'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'",
         'Cache-Control': 'private, no-store'})

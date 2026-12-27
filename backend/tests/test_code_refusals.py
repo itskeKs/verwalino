@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.api.property_knowledge import _QUESTION_REFUSALS
+from app.core import live_principal
 from app.core.config import settings
 from app.declarations.review_schemas import BulkCandidateReviewRequest
 from app.services import ai_settings_service, declaration_import_service, declaration_review_service, property_knowledge_service
@@ -41,6 +42,22 @@ def refusal(error: HTTPException) -> tuple[int, dict]:
 
 def expected(status: int, code: str, message: str) -> tuple[int, dict]:
     return status, {"code": code, "message": message}
+
+
+# --- review runtime ----------------------------------------------------------------------------------------------
+
+async def test_a_review_without_its_runtime(monkeypatch):
+    @asynccontextmanager
+    async def unavailable(_organization_id):
+        raise RuntimeError("Human reviews require the isolated app_review database role")
+        yield
+
+    monkeypatch.setattr(live_principal, "get_review_tenant_session", unavailable)
+    with pytest.raises(HTTPException) as caught:
+        await anext(live_principal.get_live_review_db(SimpleNamespace(organization_id=uuid.uuid4())))
+    assert refusal(caught.value) == expected(
+        503, "REVIEW_RUNTIME_UNAVAILABLE",
+        "Die Prüfung ist derzeit nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.")
 
 
 # --- declaration import ------------------------------------------------------------------------------------------

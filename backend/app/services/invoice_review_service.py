@@ -12,7 +12,7 @@ class InvoiceReviewService(IntakeService):
     async def detail(self,review):
         row=(await self.db.execute(text(f'SELECT {FIELDS} FROM {SOURCE} WHERE r.organization_id=:org AND r.id=:id'),
             {'org':self.auth.organization_id,'id':review})).mappings().first()
-        if row is None:raise HTTPException(404,'Invoice review inaccessible')
+        if row is None:raise HTTPException(404,'Rechnungsprüfung nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def history(self,logical,before,limit):

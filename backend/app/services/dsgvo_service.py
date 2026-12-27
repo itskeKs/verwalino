@@ -71,11 +71,11 @@ class DsgvoService:
         outcome = await self._session.scalar(text('SELECT apply_person_privacy(:org,:person,:command)'),
             {'org': self._org_id, 'person': person_id, 'command': command})
         errors = {
-            'INVALID': (422, 'Invalid privacy command'),
-            'FORBIDDEN': (403, 'Current administrator and contact preparation rights required'),
+            'INVALID': (422, 'Die Datenschutzaktion ist ungültig.'),
+            'FORBIDDEN': (403, 'Dafür sind Administratorrechte und das Recht „Bearbeiten“ für diesen Kontakt erforderlich.'),
             'NOT_FOUND': (404, 'Person nicht gefunden.'),
             'PAUSED': (409, 'Quellen- und Finanzaktionen sind derzeit pausiert.'),
-            'INCOMPLETE': (409, 'Complete financial and source access is required'),
+            'INCOMPLETE': (409, 'Dafür ist der Zugriff auf alle Finanzdaten und Quellen dieser Person erforderlich.'),
             'ACTIVE': (409, 'Person hat eine aktive vertragliche Beziehung'),
             'RETAINED': (409, f'Person ist aufbewahrungspflichtig gebunden bis {_iso(decision.governing_retention_until)}'),
         }

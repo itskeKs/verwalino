@@ -173,7 +173,7 @@ async def test_a_database_defect_still_answers_500(refusal_routes, path):
     """Including a guard of our own functions (23514 and 22023 without a constraint name)."""
     response = await get(f"{refusal_routes}/{path}")
     assert response.status_code == 500
-    assert response.json()["detail"] == "Internal Server Error"
+    assert response.json()["detail"] == "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber."
 
 
 async def test_the_lifecycle_guard_keeps_its_own_answer(refusal_routes):

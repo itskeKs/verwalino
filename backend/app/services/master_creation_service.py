@@ -98,11 +98,11 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     repo = PropertyRepository(db, auth.organization_id)
     mode = await db.scalar(text('SELECT property_source_security_mode(:org)'), {'org':auth.organization_id})
     if mode == 'PAUSED':
-        raise HTTPException(404, 'Property creation is paused')
+        raise HTTPException(404, 'Das Anlegen von Objekten ist derzeit pausiert.')
     if mode != 'PREPARATION' and body.data_audience is None:
-        raise HTTPException(422, 'Explicit property data audience required')
+        raise HTTPException(422, 'Für neue Objekte muss ausdrücklich eine Datenfreigabe festgelegt werden.')
     if body.data_audience is not None and idempotency_key is None:
-        raise HTTPException(422, 'Idempotency-Key required for audience creation')
+        raise HTTPException(422, 'Für diese Anfrage fehlt der Wiederholungsschlüssel. Bitte laden Sie die Seite neu.')
     # Keep existing receipt digests stable when callers omit the new facts.
     payload = body.model_dump(mode='json', exclude={
         field for field in ("construction_year", "total_area", "federal_state") if field not in body.model_fields_set
@@ -217,12 +217,12 @@ async def create_person(db, auth, body: PersonCreate):
 
 def _validate_management_type(mt: str) -> None:
     if mt not in ("MIET", "WEG", "SEV", "MISCH"):
-        raise HTTPException(status_code=422, detail="Invalid management_type")
+        raise HTTPException(status_code=422, detail="Die Verwaltungsart ist ungültig. Erlaubt sind MIET, WEG, SEV und MISCH.")
 
 
 def _validate_usage_type(ut: str) -> None:
     if ut not in ("WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"):
-        raise HTTPException(status_code=422, detail="Invalid usage_type")
+        raise HTTPException(status_code=422, detail="Die Nutzungsart ist ungültig. Erlaubt sind WOHNUNG, GEWERBE, STELLPLATZ und SONSTIGE.")
 
 
 def _parse_mea_numerator(value: str) -> Decimal:
@@ -277,7 +277,7 @@ def _require_confirmed_mea_scale(prop: Property) -> None:
     if prop.mea_scale_status != "CONFIRMED" or prop.mea_denominator is None:
         raise HTTPException(
             status_code=409,
-            detail="Property MEA scale must be confirmed before writing MEA values",
+            detail="Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern.",
         )
 
 

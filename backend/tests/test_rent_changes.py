@@ -1051,7 +1051,7 @@ async def test_combined_prepayment_keeps_its_meaning_after_a_later_split(rent_wo
             "period_start": "2026-04-01", "period_end": "2026-04-30", "reference_date": "2026-04-08",
         })
         assert notice.status_code == 422, notice.text
-        assert notice.json()["detail"] == "No overdue items found for this tenant in the given period"
+        assert notice.json()["detail"] == "Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind."
         for original in bookings:
             response = await api.get(f"/api/payments/{original['id']}")
             assert response.json() == original

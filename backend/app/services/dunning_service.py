@@ -155,7 +155,7 @@ class DunningService:
             ref_date, grace_days, override_fee, accounting_scope_id,
         )
         if dunning is None:
-            raise HTTPException(422, "No overdue items found for this tenant in the given period")
+            raise HTTPException(422, "Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.")
 
         # Scoped notices already carry their exact lease in the scope context.
         items = dunning.items_snapshot()
@@ -205,26 +205,26 @@ class DunningService:
         lease = await self._leases.get_by_id(lease_id)
         tenant = await self._tenants.get_by_id(tenant_id)
         if lease is None or tenant is None:
-            raise HTTPException(404, "Complete dunning sources not accessible")
+            raise HTTPException(404, "Die Daten für diese Mahnung sind nicht vollständig zugänglich.")
         if lease.tenant_profile_id != tenant_id:
-            raise HTTPException(422, "Lease and dunning recipient must match")
+            raise HTTPException(422, "Der Mietvertrag gehört nicht zum ausgewählten Mieter. Bitte wählen Sie den passenden Mietvertrag.")
         if sphere is not None and not await self._session.scalar(text(
                 "SELECT unit_in_financial_context(:org,:unit)"),
                 {'org': self._org_id, 'unit': lease.unit_id}):
-            raise HTTPException(404, "Lease is outside the accounting scope")
+            raise HTTPException(404, "Der Mietvertrag gehört nicht zum gewählten Abrechnungskreis.")
         if not await self._session.scalar(text(
                 "SELECT dunning_contact_access(:org,:tenant,NULL,'prepare')"),
                 {'org': self._org_id, 'tenant': tenant.id}):
-            raise HTTPException(404, "Dunning recipient source not accessible")
+            raise HTTPException(404, "Empfängerdaten dieser Mahnung nicht gefunden oder nicht zugänglich.")
         unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
         person = await self._persons.get_by_id(tenant.person_id)
         if unit is None or person is None:
-            raise HTTPException(404, "Complete dunning sources not accessible")
+            raise HTTPException(404, "Die Daten für diese Mahnung sind nicht vollständig zugänglich.")
         if person.processing_restricted or person.anonymized_at is not None:
-            raise HTTPException(409, "Dunning recipient is restricted or anonymized")
+            raise HTTPException(409, "Die Verarbeitung der Empfängerdaten dieser Mahnung ist eingeschränkt, oder die Daten sind anonymisiert.")
         prop = await self._properties.get_by_id(unit.property_id)
         if prop is None:
-            raise HTTPException(404, "Dunning property source not accessible")
+            raise HTTPException(404, "Objektdaten für diese Mahnung nicht gefunden oder nicht zugänglich.")
         return lease, tenant, person, unit, prop
 
     async def tenant_basis(
@@ -237,7 +237,7 @@ class DunningService:
         lease, tenant, _, unit, _ = await self.require_tenant_sources(
             lease_agreement_id, tenant_profile_id, sphere)
         if lease.valid_from > period_end or (lease.valid_to is not None and lease.valid_to <= period_start):
-            raise HTTPException(422, "Lease must overlap the dunning period")
+            raise HTTPException(422, "Der Mietvertrag liegt außerhalb des gewählten Zeitraums. Bitte wählen Sie einen Zeitraum, der sich mit der Vertragslaufzeit überschneidet.")
         fees, rates = await self.terms()
         result = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
             lease.id, period_start, period_end, accounting_scope_id,
@@ -292,16 +292,16 @@ class DunningService:
             plan_scope = await context.financial.enter(plan, computation=True)
             sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, property_id=unit.property_id)
             if sphere is not None and plan_scope is None:
-                raise HTTPException(422, 'Economic plan must be bound to the selected scope')
+                raise HTTPException(422, 'Der Wirtschaftsplan ist nicht dem gewählten Abrechnungskreis zugeordnet. Bitte wählen Sie einen Wirtschaftsplan dieses Abrechnungskreises.')
             if sphere is not None and (plan.status != 'finalized' or period_start < plan.period_start or period_end > plan.period_end):
-                raise HTTPException(422, 'Scoped owner dunning requires a finalized plan covering its period')
+                raise HTTPException(422, 'Der gewählte Wirtschaftsplan muss finalisiert sein und den gesamten Zeitraum der Mahnung abdecken.')
 
         levies = sorted({allocation.special_levy_id for allocation, _ in await SpecialLevyService(
             self._session, self._org_id, self._user_id).property_allocations(
                 unit.property_id, period_start, period_end, sphere.id if sphere is not None else None)
             if allocation.unit_id == unit.id}, key=str)
         if sphere is not None and economic_plan_id is None and not levies:
-            raise HTTPException(422, 'Scoped owner dunning requires a finalized economic plan or frozen special levies')
+            raise HTTPException(422, 'Für eine Mahnung im Abrechnungskreis ist ein finalisierter Wirtschaftsplan oder eine im Zeitraum fällige Sonderumlage der Einheit erforderlich.')
         # The organization's fees are the tenants'; an owner owes the fee that the owners of the WEG resolved (#1054).
         _, rates = await self.terms()
         account = await PaymentService(self._session, self._org_id, self._user_id).unit_account(
@@ -341,7 +341,7 @@ class DunningService:
             custom_fees={level: row.amount for level, row in in_force.items()}, rate_periods=rates, premium=STANDARD_PREMIUM,
         )
         if dunning is None:
-            raise HTTPException(status_code=422, detail="Could not assemble dunning notice")
+            raise HTTPException(status_code=422, detail="Die Mahnung konnte nicht erstellt werden.")
 
         items = dunning.items_snapshot()
         resolution = in_force.get(dunning.level)
@@ -567,12 +567,12 @@ class DunningService:
         await context.financial.lock_inputs()
         notice = await self._repo.get_by_id_for_update(dunning_id)
         if notice is None:
-            raise HTTPException(status_code=404, detail="Dunning notice not found")
+            raise HTTPException(status_code=404, detail="Mahnung nicht gefunden.")
         scope_context = await context.enter(notice, ScopeCapability.APPROVE)
         if notice.status != "draft" or notice.cancelled_at is not None:
             raise HTTPException(
                 status_code=409,
-                detail=f"Cannot issue from status '{notice.status}'",
+                detail="Diese Mahnung kann in ihrem aktuellen Status nicht ausgegeben werden. Bitte laden Sie die Seite neu.",
             )
         if notice.owner_profile_id is not None:
             # A draft made before the unit decision of #1051 mahnt one owner, not the unit: the user makes it for the unit.
@@ -1094,12 +1094,12 @@ class DunningService:
         await context.financial.lock_inputs()
         notice = await self._repo.get_by_id_for_update(dunning_id)
         if notice is None:
-            raise HTTPException(status_code=404, detail="Dunning notice not found")
+            raise HTTPException(status_code=404, detail="Mahnung nicht gefunden.")
         scope = await context.enter(notice, ScopeCapability.PREPARE)
         if notice.status == "issued":
             raise HTTPException(
                 status_code=409,
-                detail="Cannot delete an issued dunning notice",
+                detail="Eine ausgestellte Mahnung kann nicht gelöscht werden.",
             )
         if scope is not None:
             if notice.cancelled_at is not None:
@@ -1215,7 +1215,7 @@ class DunningService:
                 profile = await self._owners.get_by_id(uuid.UUID(owner_id))
                 if profile is not None and profile.person_id == person_id:
                     return copy
-        raise HTTPException(404, "Recipient is not an addressee of the dunning notice")
+        raise HTTPException(404, "Diese Person ist kein Empfänger der Mahnung.")
 
     @staticmethod
     def _engine_result(compute, *args, **kwargs):

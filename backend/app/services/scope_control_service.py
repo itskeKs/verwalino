@@ -24,8 +24,8 @@ class ScopeControlService(AuthorizationService):
         except DBAPIError as error:
             code = getattr(error.orig, 'sqlstate', None)
             if code == 'P0001':
-                raise HTTPException(409, 'Scoped control changed or the retry key belongs to another command. Reload the current state.') from None
+                raise HTTPException(409, 'Der gewünschte Betriebsstatus ist bereits aktiv, der Stand hat sich inzwischen geändert, oder dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie den Betriebsstatus neu.') from None
             if code == '42501':
-                raise HTTPException(403, 'Scope control requires an active administrator') from None
+                raise HTTPException(403, 'Dafür ist ein aktives Konto mit Administratorrechten erforderlich.') from None
             raise
         return ScopeControlEvent.model_validate(result)

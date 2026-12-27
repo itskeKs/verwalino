@@ -173,7 +173,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should handle API 401 error gracefully', async () => {
-    mockChangePassword.mockRejectedValue(new ApiError(401, 'Invalid credentials'));
+    mockChangePassword.mockRejectedValue(new ApiError(401, 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.'));
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
 

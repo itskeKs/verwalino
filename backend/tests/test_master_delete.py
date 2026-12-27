@@ -51,10 +51,9 @@ async def test_delete_unused_lease_then_empty_unit(rent_world):
         assert (await api.get(f"/api/persons/{w['person']}")).status_code == 200
 
 
-def reason(response, *terms):
+def reason(response, sentence):
     assert response.status_code == 409, response.text
-    detail = response.json()['detail']
-    assert isinstance(detail, str) and any(term.casefold() in detail.casefold() for term in terms), detail
+    assert response.json()['detail'] == sentence, response.text
 
 
 @pytest.mark.asyncio
@@ -63,7 +62,7 @@ async def test_delete_property_with_unit_names_reason_without_mutation(rent_worl
         row = await unused(api, 'units')
         url = f"/api/properties/{row['property_id']}"
         before = (await api.get(url)).json()
-        reason(await api.delete(url), 'Einheit', 'unit')
+        reason(await api.delete(url), 'Das Objekt hat noch Einheiten und kann deshalb nicht gelöscht werden.')
         assert (await api.get(url)).json() == before
         assert (await api.get(f"/api/units/{row['id']}")).json() == row
 
@@ -75,7 +74,7 @@ async def test_delete_unit_with_lease_names_reason_preserves_original(rent_world
         unit_url = f"/api/units/{w['unit']}"
         before = (await api.get(unit_url)).json()
         leases = (await api.get('/api/leases', params={'unit_id': str(w['unit'])})).json()
-        reason(await api.delete(unit_url), 'Mietvertrag', 'Vertrag', 'lease')
+        reason(await api.delete(unit_url), 'Die Einheit hat noch einen Mietvertrag und kann deshalb nicht gelöscht werden.')
         assert (await api.get(unit_url)).json() == before
         assert (await api.get('/api/leases', params={'unit_id': str(w['unit'])})).json() == leases
 
@@ -86,7 +85,7 @@ async def test_delete_person_with_profile_preserves_contact(rent_world):
     async with api_client(w) as api:
         url = f"/api/persons/{w['person']}"
         before = (await api.get(url)).json()
-        reason(await api.delete(url), 'Profil', 'Mieter', 'tenant')
+        reason(await api.delete(url), 'Die Person hat ein Mieterprofil und kann deshalb nicht gelöscht werden.')
         assert (await api.get(url)).json() == before
 
 
@@ -99,7 +98,8 @@ async def test_delete_lease_with_rent_history_preserves_exact_history(rent_world
         history = (await api.get(history_url)).json()
         assert len(history) == 1
         leases = (await api.get('/api/leases', params={'unit_id': str(w['unit'])})).json()
-        reason(await api.delete(f"/api/leases/{w['lease']}"), 'Miethistorie', 'Mietänder', 'history', 'rent')
+        reason(await api.delete(f"/api/leases/{w['lease']}"),
+               'Der Mietvertrag hat eine Miethistorie und kann deshalb nicht gelöscht werden.')
         assert (await api.get(history_url)).json() == history
         assert (await api.get('/api/leases', params={'unit_id': str(w['unit'])})).json() == leases
 
@@ -180,7 +180,9 @@ async def test_delete_retained_letter_keeps_lease_and_exact_issued_pdf(rent_worl
         row = issued.json()[0]
         original = await api.get(row['pdf_url'])
         assert original.status_code == 200 and original.content.startswith(b'%PDF')
-        reason(await api.delete(f"/api/leases/{rent_world['lease']}"), 'refer', 'Brief', 'letter')
+        reason(await api.delete(f"/api/leases/{rent_world['lease']}"),
+               'Ein anderer Datensatz, zum Beispiel ein Dokument, ein Zähler oder eine Aufgabe, verweist noch auf diesen Eintrag.'
+               ' Er kann deshalb nicht gelöscht werden.')
         assert (await api.get(row['pdf_url'])).content == original.content
         assert (await api.get('/api/leases', params={'unit_id': str(rent_world['unit'])})).json()[0]['id'] == str(rent_world['lease'])
 
@@ -197,7 +199,8 @@ async def test_delete_append_only_audit_identity_prevents_removal(rent_world, re
         rent_db.add(event)
         await rent_db.commit()
         event_id = event.id
-        reason(await api.delete(f"/api/units/{row['id']}"), 'audit', 'histor')
+        reason(await api.delete(f"/api/units/{row['id']}"),
+               'Aufbewahrte Änderungsnachweise verweisen auf diesen Eintrag. Er kann deshalb nicht gelöscht werden.')
         assert (await api.get(f"/api/units/{row['id']}")).json() == row
         assert await rent_db.scalar(text('SELECT entity_id FROM audit_event WHERE id=:id'), {'id': event_id}) == uuid.UUID(row['id'])
 
@@ -224,7 +227,8 @@ async def test_delete_retained_snapshot_uses_exact_structural_uuid(rent_world, r
         run_id = run.id
         response = await api.delete(f"/api/units/{row['id']}")
         if exact_reference:
-            reason(response, 'snapshot', 'Abrechnung')
+            reason(response, 'Eine aufbewahrte Abrechnung oder ein Wirtschaftsplan verweist auf diesen Eintrag.'
+                             ' Er kann deshalb nicht gelöscht werden.')
             assert (await api.get(f"/api/units/{row['id']}")).json() == row
         else:
             assert response.status_code == 204, response.text

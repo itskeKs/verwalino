@@ -268,10 +268,10 @@ describe("Objekt-Jahresübersicht", () => {
     expect(screen.queryByRole("button", { name: /speichern|buchen|anlegen/i })).toBeNull();
   });
   it("uses a property-bound READ scope and sends an explicit circle after 409", async () => {
-    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Select an exact accounting scope for this property"));
+    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Bitte wählen Sie einen Abrechnungskreis für dieses Objekt."));
     render(<ReportsPage />); const user = await choose();
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Select an exact accounting scope");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.");
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining("capability=read"), expect.anything());
     const scope = screen.getByRole("combobox", { name: "Abrechnungskreis" });
     chooseOption(scope, "scope1");
