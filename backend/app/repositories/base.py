@@ -46,8 +46,8 @@ class TenantRepository(Generic[T]):
         return result.scalar_one_or_none()
 
     async def list_all(self, order, *then_by) -> Sequence[T]:
-        """All rows of the organization in the caller's order; the id ends the order."""
-        stmt = self._base_query().order_by(None).order_by(order, *then_by, self.model.id)
+        """All rows of the organization in the caller's order (after one `_base_query` sets); the id ends it."""
+        stmt = self._base_query().order_by(order, *then_by, self.model.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
