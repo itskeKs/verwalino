@@ -1422,7 +1422,9 @@ refused on submit takes focus and shows a 3 px current-colour ring at −3 px of
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
 more room there, leaving 8 px above the caption or the unlabelled field.
-The list stays closed when neither side has room for the tallest initially visible choice,
+A choice taller than the list itself (a label of a dozen lines on a phone) does not count
+for this and never keeps the list shut: it scrolls inside the list, and a chosen one shows from its start.
+The list stays closed when neither side has room for the tallest other initially visible choice,
 including the selected choice scrolled into view, and the list border and padding. In this case,
 Arrow Up and Down, Page Up and Down, Home and End, and type-ahead select directly
 and announce the selected value. A mouse press, touch tap, Enter or Space retries
