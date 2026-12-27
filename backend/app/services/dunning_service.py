@@ -155,7 +155,7 @@ class DunningService:
             ref_date, grace_days, override_fee, accounting_scope_id,
         )
         if dunning is None:
-            raise HTTPException(422, "Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.")
+            raise HTTPException(422, "Auf dem Mietkonto des ausgewählten Mietvertrags gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit.")
 
         # Scoped notices already carry their exact lease in the scope context.
         items = dunning.items_snapshot()

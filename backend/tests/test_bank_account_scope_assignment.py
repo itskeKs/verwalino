@@ -62,9 +62,9 @@ async def test_refusal_names_the_unclassified_account_in_german(client_a_admin, 
     assert refused.status_code == 409, refused.text
     detail = refused.json()['detail']
     assert detail['code'] == 'SCOPE_ACCOUNT_UNCLASSIFIED'
-    assert '„Laufendes Konto“' in detail['message']
-    assert 'Abrechnungskreis' in detail['message'] and 'Bankkonten' in detail['message']
-    assert 'Review unclassified' not in detail['message']
+    assert detail['message'] == (
+        'Das Bankkonto „Laufendes Konto“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ einen '
+        'Abrechnungskreis zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.')
 
 
 async def test_assigning_the_scope_removes_the_refusal(client_a_admin, seed_data):
@@ -103,7 +103,9 @@ async def test_other_unclassified_inputs_are_refused_in_german_without_naming_an
     assert refused.status_code == 409, refused.text
     detail = refused.json()['detail']
     assert detail['code'] == 'SCOPE_INPUTS_UNCLASSIFIED'
-    assert 'Review unclassified' not in detail['message'] and 'Abrechnungskreis' in detail['message']
+    assert detail['message'] == (
+        'Für dieses Objekt gibt es noch Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. '
+        'Prüfen Sie diese unter „Berechtigungen“ → „Bestand prüfen“, bevor dieser Abrechnungskreis berechnet wird.')
 
 
 async def test_account_with_postings_is_assigned_without_rewriting_them(client_a_admin, seed_data, migrator_session):
