@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { OrganizationDeletion } from "./OrganizationDeletion";
+import { Notice } from "./ui/notice";
 
 vi.mock("../api/client", async original => ({ ...await original<typeof import("../api/client")>(), api: { post: vi.fn() } }));
 afterEach(() => vi.resetAllMocks());
@@ -78,4 +79,16 @@ it("groups the entities without their own label into one line per deadline", asy
     "Weitere historische Nachweise: 3 Datensätze, aufzubewahren bis 31.03.2035",
   ]);
   expect(lines).toContain("Änderungsnachweise: 6 Datensätze, aufzubewahren bis 31.12.2034");
+});
+
+it("shows the outcome of the export under the recommendation, not inside its box, in the one scroll area of the dialog", async () => {
+  vi.mocked(api.post).mockResolvedValue(previewResponse({ audit_event: row(1) }, 1));
+  render(<OrganizationDeletion changed={vi.fn()} download={vi.fn()} exporting={false} exportFeedback={<Notice tone="success">Export erstellt.</Notice>} exceeded={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "Organisation löschen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.className).not.toMatch(/overflow|max-h/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
+  const outcome = within(dialog).getByRole("status");
+  expect(outcome).toHaveTextContent("Export erstellt.");
+  expect(document.querySelector(".ui-notice .ui-notice")).toBeNull();
 });
