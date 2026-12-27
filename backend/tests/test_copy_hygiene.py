@@ -324,15 +324,7 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/weg_statement_resolution.py::_recipients_on", "exc"): _WEG_ENGINE,
 }
 
-BASELINE: dict[str, int] = {  # English refusals left, per file under backend/app
-    "api/economic_plans.py": 1,
-    "api/weg_settlements.py": 7,
-    "engine/weg.py": 25,
-    "engine/wirtschaftsplan.py": 9,
-    "services/economic_plan_service.py": 21,
-    "services/special_levy_service.py": 9,
-    "services/weg_settlement_service.py": 16,
-}
+BASELINE: dict[str, int] = {}  # English refusals left, per file under backend/app
 
 
 def is_german(text: str) -> bool:

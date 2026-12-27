@@ -49,7 +49,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
-from app.engine.distribution import require_direct_sum_within_cost
+from app.engine.distribution import _german_amount, require_direct_sum_within_cost
 from app.engine.periods import (
     OwnerCoverPeriod,
     build_owner_cover,
@@ -95,6 +95,14 @@ class WegValidationError(ValueError):
     """
 
 
+def _refused_amount(amount: Decimal) -> str:
+    """The amount in a refusal's sentence. Rounding to cents fails beyond the decimal precision, and writing out a huge
+    exponent fills the memory, so such an amount is shown as it was given: it is still a refusal, not a server error."""
+    if not amount.is_finite() or abs(amount.adjusted()) > 24:
+        return str(amount).replace(".", ",")
+    return _german_amount(amount)
+
+
 class WegShareSumError(WegValidationError):
     """The active co-owner shares of a unit sum to neither 1 nor 100 (#404).
 
@@ -113,8 +121,8 @@ class WegShareSumError(WegValidationError):
         self.span_end = span_end
         self.share_sum = share_sum
         super().__init__(
-            f"Co-owner shares of unit {unit_number} ({unit_id}) sum to {share_sum} on "
-            f"[{span_start}..{span_end}], neither 1 nor 100 (escalate, #404)."
+            f"Die Miteigentumsanteile von Einheit {unit_number} ergeben vom {span_start:%d.%m.%Y} bis "
+            f"{span_end:%d.%m.%Y} zusammen {format(share_sum.normalize(), 'f').replace('.', ',')} statt 1 oder 100."
         )
 
 
@@ -139,9 +147,9 @@ class WegSoleOwnerShareError(WegValidationError):
         self.span_end = span_end
         self.mea_share = mea_share
         super().__init__(
-            f"Owner {owner_profile_id} is the only owner of unit {unit_number} ({unit_id}) on "
-            f"[{span_start}..{span_end}], which holds the key date, but has mea_share {mea_share}, "
-            f"neither empty, 1 nor 100 (escalate, #747)."
+            f"Ein Eigentümer ist vom {span_start:%d.%m.%Y} bis {span_end:%d.%m.%Y} der einzige Eigentümer von "
+            f"Einheit {unit_number}, sein MEA-Anteil ist aber mit {format(mea_share.normalize(), 'f').replace('.', ',')} "
+            f"eingetragen statt leer, 1 oder 100."
         )
 
 
@@ -163,8 +171,8 @@ class WegOwnerOverlapError(WegValidationError):
         self.period_start = period_start
         self.period_end = period_end
         super().__init__(
-            f"Owner {owner_profile_id} holds unit {unit_number} ({unit_id}) in more than one ownership row on "
-            f"[{period_start}..{period_end}] (escalate, #747)."
+            f"Ein Eigentümer ist bei Einheit {unit_number} vom {period_start:%d.%m.%Y} bis {period_end:%d.%m.%Y} "
+            f"mehrfach eingetragen. Bitte korrigieren Sie die Eigentümer-Historie der Einheit."
         )
 
 
@@ -184,8 +192,9 @@ class WegCostCapError(WegValidationError):
         self.charged = charged
         self.charged_before = charged_before
         super().__init__(
-            f"Cost {pos.category_code} ({pos.cost_entry_id}): {charged} to charge plus {charged_before} "
-            f"charged by finalized statements exceed its gross amount {pos.gross_amount} (escalate, #903)."
+            f"Bei der Kostenposition „{pos.label}“ gehen {_refused_amount(charged)} € in diesem Zeitraum und "
+            f"{_refused_amount(charged_before)} € aus finalisierten Abrechnungen zusammen über den Rechnungsbetrag "
+            f"von {_refused_amount(pos.gross_amount)} € hinaus."
         )
 
 
@@ -208,8 +217,8 @@ class WegLevyOwnerError(WegValidationError):
         self.unit_number = unit_number
         self.due_date = due_date
         super().__init__(
-            f"Special levy {levy_id} due {due_date}: its allocation for unit {unit_number} ({unit_id}) "
-            f"does not name the owners of the unit on the due date (escalate, #405)."
+            f"Die Zuordnung der Sonderumlage mit Fälligkeit am {due_date:%d.%m.%Y} nennt für Einheit "
+            f"{unit_number} nicht die Eigentümer am Fälligkeitstag."
         )
 
 
@@ -235,8 +244,8 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
         raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
     if val is None:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) is missing the base quantity for "
-            f"key {key}; cannot distribute owner share (escalate -- no silent 0)."
+            f"Für die Einheit {unit.number} fehlt der Wert für den Verteilerschlüssel der Kostenposition. "
+            f"Bitte ergänzen Sie ihn."
         )
     if val < 0:
         raise DistributionError(
@@ -377,15 +386,14 @@ def _unit_owner_spans(unit: UnitInput, slices: list[OwnerCoverPeriod]) -> list[_
             sl = slices[i]
             if sl.mea_share is None:
                 raise WegValidationError(
-                    f"Co-ownership of unit {unit.id} but owner "
-                    f"{sl.owner_profile_id} has no mea_share on "
-                    f"[{sl.start}..{sl.end}] -- cannot split the unit "
-                    f"share among co-owners (escalate, [F4-7] m4 section 4.3)."
+                    f"Bei Einheit {unit.number} fehlt für einen Miteigentümer der MEA-Anteil "
+                    f"{'am' if sl.start == sl.end else f'im Zeitraum {sl.start:%d.%m.%Y} bis'} {sl.end:%d.%m.%Y}. "
+                    f"Bitte ergänzen Sie ihn in der Eigentümer-Historie der Einheit."
                 )
             if sl.mea_share <= 0:
                 raise WegValidationError(
-                    f"Co-ownership of unit {unit.id}: owner {sl.owner_profile_id} "
-                    f"has non-positive mea_share {sl.mea_share} (escalate)."
+                    f"Bei Einheit {unit.number} hat ein Miteigentümer keinen MEA-Anteil größer als 0. "
+                    f"Bitte korrigieren Sie die Anteile in der Eigentümer-Historie der Einheit."
                 )
         total = sum((slices[i].mea_share for i in active), Decimal(0))
         spans.append(
@@ -487,19 +495,20 @@ def _validate(inp: WegSettlementInput) -> None:
             f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
     if not inp.units:
-        raise WegValidationError("WEG settlement has no units")
+        raise WegValidationError("Das Objekt hat keine Einheiten. Bitte legen Sie zuerst Einheiten an.")
 
     for pos in inp.cost_positions:
         if pos.charge_basis not in (CHARGE_SERVICE_PERIOD, CHARGE_PAYMENT_YEAR):
             raise WegValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) has unknown charge basis {pos.charge_basis}"
+                f"Die Kostenposition „{pos.label}“ kann keinem Abrechnungsverfahren zugeordnet werden."
             )
         if pos.charge_basis == CHARGE_PAYMENT_YEAR:
             # What was paid in the period, not the service period, decides (#903): no overlap check, but
             # the payments of the period and of the statements before must not exceed the gross amount.
             if pos.reserve_funded_amount < 0 or pos.reserve_funded_amount > pos.gross_amount > 0:
                 raise WegValidationError(
-                    f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
+                    f"Die Finanzierung der Kostenposition „{pos.label}“ aus der Rücklage ist ungültig. "
+                    f"Bitte prüfen Sie das Rücklagenbuch."
                 )
             charged = pos.paid_in_period + pos.caught_up
             total = charged + pos.charged_before
@@ -507,7 +516,8 @@ def _validate(inp: WegSettlementInput) -> None:
                 raise WegCostCapError(pos, charged, pos.charged_before)
         elif pos.reserve_funded_amount < 0 or (pos.reserve_funded_amount and _effective_total(pos) < 0):
             raise WegValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
+                f"Die Finanzierung der Kostenposition „{pos.label}“ aus der Rücklage ist ungültig. "
+                f"Bitte prüfen Sie das Rücklagenbuch und den Verteilerschlüssel für die Eigentümer."
             )
         if pos.charge_basis == CHARGE_SERVICE_PERIOD and (
             day_count(
@@ -522,8 +532,8 @@ def _validate(inp: WegSettlementInput) -> None:
         key = pos.owner_distribution_key
         if key is None or key not in ALL_KEYS:
             raise WegValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) has "
-                f"invalid/absent owner_distribution_key: {key}"
+                f"Für die Kostenposition „{pos.label}“ fehlt ein gültiger Verteilerschlüssel für die Eigentümer. "
+                f"Bitte ergänzen Sie ihn an der Kostenposition."
             )
         if pos.cost_group not in (
             COST_GROUP_UMLAGEFAEHIG,
@@ -531,8 +541,8 @@ def _validate(inp: WegSettlementInput) -> None:
             "GEMISCHT_PRUEFEN",
         ):
             raise WegValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) has "
-                f"unknown cost_group: {pos.cost_group}"
+                f"Die Kategorie der Kostenposition „{pos.label}“ hat keine gültige Einordnung zur Umlagefähigkeit. "
+                f"Bitte prüfen Sie die Kategorie."
             )
 
     # A special levy counts when its due date lies within the settlement period (#405): the caller
@@ -540,12 +550,12 @@ def _validate(inp: WegSettlementInput) -> None:
     for levy in inp.special_levies:
         if not inp.period_start <= levy.due_date <= inp.period_end:
             raise WegValidationError(
-                f"Special levy {levy.special_levy_id} is due on {levy.due_date}, "
-                f"not within the settlement period [{inp.period_start}..{inp.period_end}]"
+                f"Eine Sonderumlage mit Fälligkeit am {levy.due_date:%d.%m.%Y} liegt außerhalb des "
+                f"Abrechnungszeitraums ({inp.period_start:%d.%m.%Y} bis {inp.period_end:%d.%m.%Y})."
             )
         if levy.amount < 0:
             raise WegValidationError(
-                f"Special levy {levy.special_levy_id} has a negative share for owner {levy.owner_profile_id}"
+                "Eine Sonderumlage enthält für einen Eigentümer einen negativen Anteil."
             )
 
     # Plan advances: at most one entry per owner; non-negative is not required
@@ -554,7 +564,7 @@ def _validate(inp: WegSettlementInput) -> None:
     for adv in inp.plan_advances:
         if adv.owner_profile_id in seen:
             raise WegValidationError(
-                f"Duplicate plan advance for owner {adv.owner_profile_id}"
+                "Für einen Eigentümer ist das Hausgeld-Soll doppelt enthalten."
             )
         seen.add(adv.owner_profile_id)
 
@@ -564,21 +574,21 @@ def _validate(inp: WegSettlementInput) -> None:
     seen_units: set[uuid.UUID] = set()
     for plan_unit in inp.plan_units:
         if plan_unit.unit_id not in unit_ids:
-            raise WegValidationError(f"Plan Soll for unit {plan_unit.unit_id}, which is not a unit of the property")
+            raise WegValidationError("Der Wirtschaftsplan enthält ein Hausgeld-Soll für eine Einheit, die nicht zum Objekt gehört.")
         if plan_unit.unit_id in seen_units:
-            raise WegValidationError(f"Duplicate plan Soll for unit {plan_unit.unit_id}")
+            raise WegValidationError("Für eine Einheit ist das Hausgeld-Soll doppelt enthalten.")
         seen_units.add(plan_unit.unit_id)
     owners_soll = sum((_money(adv.plan_advance_total) for adv in inp.plan_advances), Decimal("0.00"))
     units_soll = sum((_money(unit.plan_advance_total) for unit in inp.plan_units), Decimal("0.00"))
     if owners_soll != units_soll:
         raise WegValidationError(
-            f"Hausgeld Soll of the owners ({owners_soll}) differs from the Soll of the units ({units_soll}) "
-            f"-- the plan Soll per owner and per unit must add up to the same amount (escalate, #899)."
+            f"Das Hausgeld-Soll der Eigentümer ({_refused_amount(owners_soll)} €) weicht vom Hausgeld-Soll der "
+            f"Einheiten ({_refused_amount(units_soll)} €) ab. Bitte prüfen Sie den Wirtschaftsplan."
         )
     for levy in inp.special_levies:
         if levy.unit_id not in unit_ids:
             raise WegValidationError(
-                f"Special levy {levy.special_levy_id} names unit {levy.unit_id}, which is not a unit of the property"
+                "Eine Sonderumlage nennt eine Einheit, die nicht zum Objekt gehört."
             )
 
 
@@ -622,8 +632,9 @@ def _distribute_one_position(
             items = [(m.unit_id, m.amount) for m in pos.manual_amounts]
         if not items:
             raise DistributionError(
-                f"Position {pos.category_code} ({pos.cost_entry_id}) uses key "
-                f"{key} but carries no per-unit amounts -- escalate."
+                f"Die Kostenposition „{pos.label}“ kann nicht verteilt werden, weil für ihren Verteilerschlüssel "
+                f"keine Beträge je Einheit vorliegen. Bitte wählen Sie für die Eigentümer einen anderen "
+                f"Verteilerschlüssel."
             )
         per_unit: dict[uuid.UUID, Decimal] = {}
         for uid, amt in items:
@@ -631,8 +642,8 @@ def _distribute_one_position(
         s = sum(per_unit.values(), Decimal(0))
         if s != total + pos.reserve_funded_amount:
             raise DistributionError(
-                f"Position {pos.category_code} ({pos.cost_entry_id}): sum of "
-                f"per-unit {key} amounts ({s}) != effective total ({total})."
+                f"Bei der Kostenposition „{pos.label}“ ergeben die Beträge je Einheit zusammen {_refused_amount(s)} € "
+                f"statt {_refused_amount(total + pos.reserve_funded_amount)} €. Bitte korrigieren Sie die Beträge."
             )
         # The check above holds for any sum of a service-period position (its effective total is that sum less the
         # reserve financing); the gross amount is what the amounts may not pass (#1344).
@@ -648,9 +659,9 @@ def _distribute_one_position(
         weight_sum = sum(weights.values(), Decimal(0))
         if weight_sum == 0:
             raise DistributionError(
-                f"Position {pos.category_code} ({pos.cost_entry_id}): sum of "
-                f"weights for key {key} is zero (no participating unit with a "
-                f"positive base) -- escalate."
+                f"Für die Kostenposition „{pos.label}“ liegt der Berechnung bei keiner Einheit ein Wert größer als 0 "
+                f"für den Verteilerschlüssel vor. Bitte prüfen Sie die Angaben der Einheiten oder den "
+                f"Verteilerschlüssel für die Eigentümer."
             )
         # EXACT rational cell weights (distribute_amount's rational mode):
         # the windowed total makes shares straddle cents, and Decimal's
@@ -687,7 +698,8 @@ def _key_date_recipients(
     """
     span = next((sp for sp in spans if sp.start <= key_date <= sp.end), None)
     if span is None:
-        raise WegValidationError(f"No owner of unit {unit.number} ({unit.id}) on the key date {key_date} (escalate).")
+        raise WegValidationError(f"Einheit {unit.number} hat am Stichtag {key_date:%d.%m.%Y} keinen Eigentümer. "
+                                 f"Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
     shares: dict[uuid.UUID, Fraction] = {}
     for index, fraction in span.fractions.items():
         owner = slices[index].owner_profile_id
@@ -715,7 +727,7 @@ def spitze_recipients_on(
     try:
         cover = build_owner_cover(unit.id, day, day, owner_periods)
     except (PeriodOverlapError, DistributionError) as exc:
-        raise WegValidationError(str(exc)) from exc
+        raise WegValidationError(f"Bei Einheit {unit.number}: {exc}") from exc
     spans = _unit_owner_spans(unit, cover)
     _require_share_sums(unit, spans)
     _require_key_date_sole_owner_share(unit, cover, spans, day)
@@ -743,7 +755,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
                 unit.id, inp.period_start, inp.period_end, owner_periods
             )
     except (PeriodOverlapError, DistributionError) as exc:
-        raise WegValidationError(str(exc)) from exc
+        raise WegValidationError(f"Bei Einheit {unit.number}: {exc}") from exc
 
     # Split every unit's owner timeline at the ownership boundaries and refuse a unit whose
     # co-owner shares do not add up (#404) or whose only owner on the key date has a share that
