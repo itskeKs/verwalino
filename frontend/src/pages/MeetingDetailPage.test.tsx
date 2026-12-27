@@ -221,6 +221,12 @@ it("reads MEA votes with a decimal comma and refuses a number with an ambiguous 
   expect(screen.getByLabelText("MEA Nein").closest("div")).toContainElement(screen.getByRole("alert"));
   expect(screen.getByLabelText("MEA Ja").closest("div")).not.toContainElement(screen.getByRole("alert"));
   expect(screen.getByLabelText("MEA Nein")).toHaveAttribute("data-refusal");
+  expect(screen.getByLabelText("MEA Nein")).toHaveFocus();
+  // Also from a submit button that has the focus, and when the refusal has to show the hidden fields first.
+  fireEvent.click(screen.getByRole("button", { name: "MEA-Stimmen ausblenden" }));
+  screen.getByRole("button", { name: "Beschluss erfassen" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
+  expect(screen.getByLabelText("MEA Nein")).toHaveFocus();
   expect(sent).toEqual([]);
   fireEvent.change(screen.getByLabelText("MEA Nein"), { target: { value: "1.234,0" } });
   expect(screen.queryByRole("alert")).toBeNull();

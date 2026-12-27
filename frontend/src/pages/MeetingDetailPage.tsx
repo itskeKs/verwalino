@@ -18,7 +18,7 @@ import { Select } from "../components/ui/select";
  */
 
 import { ListBackLink } from "../components/ListBackLink";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import {
   getMeeting,
@@ -149,6 +149,11 @@ export function MeetingDetailPage() {
   const [showMeaFields, setShowMeaFields] = useState(false);
   // The form holds the MEA votes as typed; the first one that is no number is named here and nothing is sent.
   const [meaRefusal, setMeaRefusal] = useState<{ field: (typeof MEA_FIELDS)[number]["field"]; message: string } | null>(null);
+  const resolutionForm = useRef<HTMLFormElement>(null);
+  // The refused field takes the focus, also when the fields were hidden and the refusal shows them.
+  useEffect(() => {
+    if (meaRefusal) resolutionForm.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+  }, [meaRefusal]);
 
   // Register transfer tracking (to disable button after success)
   const [registeredResolutions, setRegisteredResolutions] = useState<
@@ -929,7 +934,7 @@ export function MeetingDetailPage() {
           <p className="text-sm text-muted-foreground">
             Zu: <BreakableText>{getTopTitle(resForm.agenda_item_id ?? null)}</BreakableText>
           </p>
-          <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
+          <form ref={resolutionForm} onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
             <label className="form-full-width">
               Beschlusswortlaut *
               <textarea
