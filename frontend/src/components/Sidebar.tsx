@@ -38,6 +38,8 @@ function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobil
     items: group.items.filter(item => !PRIMARY_PATHS.includes(item.to)),
   })).filter(group => group.items.length > 0);
   const activeGroup = secondaryGroups.find(group => group.items.some(item => isCurrentPath(pathname, item.to)));
+  // In the bar the page's entry is hidden in the closed menu, so the summary carries the mark; the drawer opens the group.
+  const marked = !mobile && !!activeGroup;
   const link = (item: NavItem) => (
     <NavLink key={item.to} to={item.to} end={item.end} onClick={onClose} className="app-nav-link">
       <item.icon className="navigation-icon" aria-hidden="true" />
@@ -57,7 +59,7 @@ function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobil
             disclosure.querySelector("summary")?.focus();
           }
         }}>
-        <summary className="navigation-summary">Weitere Bereiche<ChevronDown aria-hidden="true" /></summary>
+        <summary className={marked ? "navigation-summary app-nav-link active" : "navigation-summary"} aria-current={marked || undefined}>Weitere Bereiche<ChevronDown aria-hidden="true" /></summary>
         <div className="navigation-groups">
           {secondaryGroups.map(group => (
             <details className="navigation-group" key={group.label} open={group === activeGroup}>
