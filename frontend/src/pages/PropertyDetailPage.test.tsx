@@ -609,3 +609,9 @@ it("says that the server cannot be reached when a unit cannot be saved", async (
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
 });
+
+it("puts the buttons of a unit row at its right edge", async () => {
+  renderMeaProperty("MIET", [null], "LEGACY_UNCONFIRMED", "CLERK");
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  expect(edit.parentElement).toHaveClass("actions", "justify-end");
+});

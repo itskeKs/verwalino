@@ -273,6 +273,9 @@ it("brings the contact card to the top after the save, below the sticky confirma
   profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
   vi.spyOn(endpoints, "updatePerson").mockResolvedValue({ ...anna, street: "Lindenweg 12" });
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  // The sticky confirmation stays the gutter of the scroll area below its top edge.
+  document.body.classList.add("app-main"); document.body.style.paddingTop = "36px";
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(54);
   try {
     show(); const edit = await screen.findByRole("button", { name: "Bearbeiten" });
     fireEvent.click(edit);
@@ -281,9 +284,12 @@ it("brings the contact card to the top after the save, below the sticky confirma
     await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
     const card = screen.getByRole("heading", { name: "Kontaktdaten" }).closest(".card") as HTMLElement;
     expect(scroll.mock.contexts[0]).toBe(card);
-    expect(card.style.scrollMarginTop).toBe("8px");
+    expect(card.style.scrollMarginTop).toBe("90px");
     expect(edit).toHaveFocus();
-  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+  } finally {
+    document.body.classList.remove("app-main"); document.body.style.paddingTop = "";
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });
 
 it("refuses an empty last name at its field and saves nothing", async () => {

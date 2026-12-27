@@ -77,17 +77,18 @@ async def refused_unit_save(browser_world):
 async def choices_hang(browser_world):
     page = browser_world.page
 
-    async def same_edge(box, caption):
+    async def same_edge(box, edge):
         await expect(box).to_be_visible()
-        await expect(caption).to_be_visible()
-        edges = [(await box.bounding_box())["x"], (await caption.bounding_box())["x"]]
-        assert abs(edges[0] - edges[1]) <= 1, f"{page.url}: box at {edges[0]}, field at {edges[1]}"
+        await expect(edge).to_be_visible()
+        edges = [(await box.bounding_box())["x"], (await edge.bounding_box())["x"]]
+        assert abs(edges[0] - edges[1]) <= 1, f"{page.url}: box at {edges[0]}, the edge of its card at {edges[1]}"
 
     await browser_world.visit("/objekte")
     await button(page, "+ Neues Objekt").click()
     await same_edge(page.get_by_role("checkbox", name="Datenbereich anlegen"), field(page, "Name *"))
     await browser_world.visit(f"/objekte/{browser_world.world.data['property']['id']}")
-    await same_edge(page.get_by_role("checkbox", name="Archivierte anzeigen", exact=True), field(page, "Dokumenttitel"))
+    await same_edge(page.get_by_role("checkbox", name="Archivierte anzeigen", exact=True),
+                    page.get_by_role("heading", name="Dokumente", exact=True))
 
 
 async def unobscured(cell):

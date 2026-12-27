@@ -149,7 +149,10 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         const card = contactCard.current;
         if (!card) return;
         const message = card.parentElement?.querySelector<HTMLElement>(":scope > .ui-notice[data-sticky]");
-        card.style.scrollMarginTop = `${(message?.offsetHeight ?? 0) + 8}px`;
+        // The stuck confirmation sits the gutter of the scroll area below its edge; the area's own scroll padding is the gap to the card.
+        const area = card.closest(".app-main");
+        const gutter = area ? parseFloat(getComputedStyle(area).paddingTop) || 0 : 0;
+        card.style.scrollMarginTop = `${(message?.offsetHeight ?? 0) + gutter}px`;
         card.scrollIntoView?.({ block: "start" });
       });
       reload();

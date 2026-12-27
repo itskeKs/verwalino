@@ -481,7 +481,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td className="numeric">{u.heated_area ? `${formatDecimal(u.heated_area)}\u00a0m²` : "—"}</td>
                   <td><BreakableText>{u.building_part || "—"}</BreakableText></td>
                   <td className="numeric">{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <div className="actions">
+                  <td>{isWrite && <div className="actions justify-end">
                     <button className="btn btn--small" onClick={event => openEditUnit(u, event.currentTarget)}>Bearbeiten</button>
                     {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} state={listReturnState} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
                   </div>}</td>

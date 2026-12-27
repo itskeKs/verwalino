@@ -1439,3 +1439,10 @@ it("lets the body of the contract dialogs scroll, not the whole dialog", async (
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   }
 });
+
+it("shows the action column of the lease list like that of the ownership list", async () => {
+  show();
+  const lease = (await screen.findByRole("button", { name: "Bearbeiten / beenden" })).closest("table")!;
+  expect(within(lease).getByRole("columnheader", { name: "Aktionen" }).querySelector(".sr-only")).toHaveTextContent("Aktionen");
+  expect(within(lease).getByRole("button", { name: "Bearbeiten / beenden" }).parentElement).toHaveClass("actions", "justify-end");
+});
