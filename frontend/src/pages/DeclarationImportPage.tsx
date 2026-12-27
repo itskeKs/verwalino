@@ -448,7 +448,7 @@ export function DeclarationImportPage() {
           <FileField aria-label="PDF-Dateien auswählen" id="declaration-files" accept="application/pdf,.pdf" multiple onChange={selectFiles} heldStatus={heldStatus} />
           <p className="empty-hint">Erlaubt sind PDFs bis maximal {formatUploadLimit(maxUploadBytes)} pro Datei. Die serverseitige Prüfung bleibt maßgeblich.</p>
         </fieldset>
-        {selectionError && <Notice tone="error">{selectionError}</Notice>}
+        {selectionError && <Notice tone="error"><BreakableText>{selectionError}</BreakableText></Notice>}
 
         {documents.length > 0 && (
           <div className="declaration-document-list !gap-4" aria-label="Ausgewählte Dokumente">

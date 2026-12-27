@@ -12,7 +12,7 @@ type Draft = { preview: ContextPreview; review: string; expected: string | null;
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 function Snapshot({ value }: { value: ContextSnapshot }) {
   return <div className="min-w-0 grid gap-2"><p><BreakableText>{value.property.name}</BreakableText> · <BreakableText>{value.property.street}</BreakableText> · {value.property.zip_code} <BreakableText>{value.property.city}</BreakableText></p>
-    <p>{value.scope.label} · {managementLabel(value.scope.scope_type)} · {value.scope.whole_property ? 'Gesamtes Objekt' : 'Teil des Objekts'}</p>
+    <p><BreakableText>{value.scope.label}</BreakableText> · {managementLabel(value.scope.scope_type)} · {value.scope.whole_property ? 'Gesamtes Objekt' : 'Teil des Objekts'}</p>
     <p>Gültig von {formatDate(value.scope.valid_from)} bis {value.scope.valid_to ? formatDate(value.scope.valid_to) : 'unbefristet'}</p></div>;
 }
 function fresh(preview: ContextPreview, history: ContextHistory): Draft {

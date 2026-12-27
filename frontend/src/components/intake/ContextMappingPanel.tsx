@@ -63,7 +63,7 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
       {view.options.map((option, index) => <div className="grid gap-2" key={`${option.kind}:${option.value}:${index}`}>
         <p>{option.kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'} · Seite {option.page_number}: „<BreakableText>{option.quotation}</BreakableText>“</p>
         {option.current && <a className="link" href={`/zuordnungen/${option.current.id}`}>Gespeicherte Version {option.current.revision_number} öffnen ({option.current.state === 'active' ? 'aktiv' : 'widerrufen'})</a>}
-        <button className="btn" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
+        <button className="btn btn--data" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
       </div>)}
     </>}
     {draft && authorized && <>

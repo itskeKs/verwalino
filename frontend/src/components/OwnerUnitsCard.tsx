@@ -83,9 +83,9 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                         </Link>
                       ) : "Einheit (Bezeichnung nicht verfügbar)"}
                     </td>
-                    <td>{formatDate(row.valid_from)}</td>
-                    <td>{row.valid_to ? formatDate(row.valid_to) : "offen"}</td>
-                    <td>{formatMeaShare(row.mea_share)}</td>
+                    <td><span className="whitespace-nowrap">{formatDate(row.valid_from)}</span></td>
+                    <td><span className="whitespace-nowrap">{row.valid_to ? formatDate(row.valid_to) : "offen"}</span></td>
+                    <td><span className="whitespace-nowrap">{formatMeaShare(row.mea_share)}</span></td>
                   </tr>
                 );
               })}

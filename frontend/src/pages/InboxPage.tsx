@@ -68,11 +68,11 @@ function NewIntake() {
       <FileField caption="Dokumente" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />
-      {scope && <p>{scope.label}</p>}
+      {scope && <p><BreakableText>{scope.label}</BreakableText></p>}
     </fieldset>
     <p className="text-sm text-muted-foreground">Der Hinweis ordnet keine Kosten zu und erteilt keine Freigabe. Der Eingang bleibt Ihnen mit Ihren aktuellen Rechten zugeordnet.</p>
     {progress && <p role="status"><BreakableText>{progress}</BreakableText></p>}
-    {error && <p role="alert" className="error-text break-words">{error}</p>}
+    {error && <p role="alert" className="error-text"><BreakableText>{error}</BreakableText></p>}
     {batch && <p><Link className="link" to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
     <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
       {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}

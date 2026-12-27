@@ -98,7 +98,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
         <p>{item.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale; möglicher Treffer.'}</p>
         {item.evidence.kind_conflict && <p>Rechnung und Gutschrift widersprechen sich bei identischem Original. Zuerst die Feldprüfung korrigieren.</p>}
         {item.latest_comparison && <p>Letzter Paarvergleich: {verdictLabel(item.latest_comparison, item.logical_document_id)} · Version {item.latest_comparison.revision_number} · {item.latest_comparison.subject_review_id === reviewId && item.latest_comparison.reference_review_id === item.review_id || item.latest_comparison.reference_review_id === reviewId && item.latest_comparison.subject_review_id === item.review_id ? 'gleiche Prüfstände' : 'frühere Prüfstände; erneut prüfen'}</p>}
-        <button className="btn" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · {item.document_number}</button>
+        <button className="btn btn--data" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · {item.document_number}</button>
       </li>)}</ul>}
       {(cursor || page.next_cursor) && <div className="actions">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
         {page.next_cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(page.next_cursor)}>Weitere Kandidaten</button>}</div>}

@@ -225,7 +225,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       <DataTable aria-label="CSV-Vorschau">
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
-          <td>{row.line}</td><td>{kindLabel(row.kind)}</td><td><BreakableText>{row.key}</BreakableText></td>
+          <td>{row.line}</td><td><BreakableText>{kindLabel(row.kind)}</BreakableText></td><td><BreakableText>{row.key}</BreakableText></td>
           <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt className={keyTerm}>{masterImportLabel(field)}</dt>
             <dd className={keyValue}><BreakableText>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
               : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</BreakableText></dd></div>)}</dl></td>

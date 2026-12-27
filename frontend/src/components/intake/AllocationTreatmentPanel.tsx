@@ -129,7 +129,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
         {review.allocation_proposal_id !== allocationId && <p>Frühere Kostenaufteilung; keine automatische Übernahme.</p>}
         <ol className="grid gap-4">{review.lines.map(line => <li key={line.id}><p><BreakableText>{review.snapshot.lines.find(basis => basis.allocation_line_id === line.allocation_line_id)?.category.label ?? ''}</BreakableText> · {expenses[line.expense_intent]} · {taxes[line.tax_intent]}</p>
           <p>Mieter: {tenants[line.tenant_treatment]} · {line.tenant_amount != null ? formatMoney(centsFromDecimal(line.tenant_amount)) : 'Betrag ungeklärt'} · Schlüssel: {line.tenant_distribution_key ? distributionLabel(line.tenant_distribution_key) : 'keiner'}; Eigentümer: {line.owner_distribution_key === 'not_applicable' ? 'nicht anwendbar' : line.owner_distribution_key === 'unresolved' ? 'ungeklärt' : distributionLabel(line.owner_distribution_key)}</p>
-          <p>{line.documentary_basis}</p><ul>{line.markers.map(marker => <li key={marker}>{markers[marker] ?? 'Weitere Prüfung erforderlich'}</li>)}</ul>
+          <p><BreakableText>{line.documentary_basis}</BreakableText></p><ul>{line.markers.map(marker => <li key={marker}>{markers[marker] ?? 'Weitere Prüfung erforderlich'}</li>)}</ul>
           {!line.markers.length && <p>Angaben vollständig; keine rechtliche oder finanzielle Freigabe.</p>}</li>)}</ol><p><BreakableText>{review.reason}</BreakableText></p></div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Behandlungsprüfungen angezeigt.</p>}
       {!canReview && <p>Eine aktuelle, berechtigte Kostenaufteilung wird benötigt.</p>}
