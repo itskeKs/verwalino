@@ -365,6 +365,25 @@ describe("shared select", () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it.each([["further down", 74], ["out of the viewport", 5000]])("stays open and in place under the pointer when late content moved the trigger %s", (_where, top) => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    const position = vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 200, 40));
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    const option = screen.getByRole("option", { name: "Lindenhof 3" });
+    expect(popup.style.top).toBe("88px");
+    // Rows that load above the field push it down without a scroll or a resize.
+    position.mockReturnValue(new DOMRect(20, top, 200, 40));
+    fireEvent.pointerMove(option, { pointerType: "mouse", clientX: 75, clientY: 100 });
+    expect(active()).toBe(option);
+    expect(popup).toBeInTheDocument();
+    expect(popup.style.top).toBe("88px");
+    fireEvent.pointerDown(option, { pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 });
+    expect(carrier()).toHaveValue("l");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("keeps list placement still during an option press and commits the pressed option", () => {
     render(<Select aria-label="Haus">{options}</Select>);
     const position = vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 200, 40));
