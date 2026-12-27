@@ -171,8 +171,11 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     }
   }
   const difference = consumption(readings);
-  const marked = (field: MeterField) => ({ "aria-invalid": formError !== null && invalid.includes(field),
-    "aria-describedby": formError !== null && invalid.includes(field) ? refusalId : undefined });
+  // `data-refusal` draws the red border, as on every refused field.
+  const marked = (field: MeterField) => {
+    const refused = formError !== null && invalid.includes(field);
+    return { "aria-invalid": refused, "aria-describedby": refused ? refusalId : undefined, "data-refusal": refused ? "" : undefined };
+  };
   return <section aria-label="Zähler" className="card grid gap-4 [&>*]:!my-0">
     <div className={headerRow}>
       <h2>Zähler</h2>

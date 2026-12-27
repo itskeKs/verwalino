@@ -242,6 +242,8 @@ it.each([
   for (const label of ["Zählernummer *", "Zählertyp *", "Standort"]) {
     const field = screen.getByLabelText(label, { exact: true });
     expect(field.getAttribute("aria-invalid")).toBe(String(marked.includes(label)));
+    // The red border of a refused field.
+    expect(field.hasAttribute("data-refusal")).toBe(marked.includes(label));
     if (marked.includes(label)) expect(field).toHaveAccessibleDescription(message);
   }
   expect(endpoints.createMeter).not.toHaveBeenCalled();
