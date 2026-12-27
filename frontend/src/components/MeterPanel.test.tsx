@@ -242,8 +242,6 @@ it.each([
   for (const label of ["Zählernummer *", "Zählertyp *", "Standort"]) {
     const field = screen.getByLabelText(label, { exact: true });
     expect(field.getAttribute("aria-invalid")).toBe(String(marked.includes(label)));
-    // The red border of a refused field.
-    expect(field.hasAttribute("data-refusal")).toBe(marked.includes(label));
     if (marked.includes(label)) expect(field).toHaveAccessibleDescription(message);
   }
   expect(endpoints.createMeter).not.toHaveBeenCalled();
@@ -272,4 +270,40 @@ it("keeps what was typed when the button of the open form is pressed again", asy
   fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
   expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveValue("W-9");
   expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveFocus();
+});
+
+it("takes the mark and the words of a field away as soon as it is put right", async () => {
+  await newMeter();
+  saveMeter();
+  await screen.findByRole("alert");
+  type("Zählernummer *", "W-9");
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveAttribute("aria-invalid", "false");
+  expect(screen.getByRole("alert")).toHaveTextContent("Bitte geben Sie den Zählertyp an.");
+  expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  type("Zählertyp *", "Kaltwasser");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveAttribute("aria-invalid", "false");
+});
+
+it("keeps the server's refusal while the fields are edited", async () => {
+  vi.mocked(endpoints.createMeter).mockRejectedValue(new ApiError(409, "Diese Zählernummer ist bereits vergeben."));
+  await newMeter();
+  type("Zählernummer *", "W-1"); type("Zählertyp *", "Kaltwasser"); saveMeter();
+  await screen.findByRole("alert");
+  type("Zählernummer *", "W-2");
+  expect(screen.getByRole("alert")).toHaveTextContent("Diese Zählernummer ist bereits vergeben.");
+});
+
+it("focuses the first refused field of a meter", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9");
+  saveMeter();
+  await waitFor(() => expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveFocus());
+});
+
+it("lists the row actions of the meters like the other lists: at the right edge, the column named for screen readers only", async () => {
+  show();
+  const action = await screen.findByRole("button", { name: "Verlauf anzeigen" });
+  expect(action.parentElement).toHaveClass("actions", "justify-end");
+  expect(within(action.closest("table")!).getByRole("columnheader", { name: "Aktionen" }).querySelector(".sr-only")).toHaveTextContent("Aktionen");
 });

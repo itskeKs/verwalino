@@ -126,6 +126,14 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     setMeterForm(meter ? { number: meter.meter_number, type: meterTypeLabel(meter.meter_type), location: meter.location } : emptyMeter);
     setReadingForm(emptyReading);
   }
+  function editMeter(entries: typeof emptyMeter) {
+    setMeterForm(entries);
+    if (!invalid.length) return;
+    // A field that is put right loses its mark and its part of the message at once.
+    const refusal = meterRefusal(entries);
+    setInvalid(refusal?.fields ?? []);
+    setFormError(refusal?.message ?? null);
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!canWrite || mutationLock.current || !form) return;
@@ -171,11 +179,8 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     }
   }
   const difference = consumption(readings);
-  // `data-refusal` draws the red border, as on every refused field.
-  const marked = (field: MeterField) => {
-    const refused = formError !== null && invalid.includes(field);
-    return { "aria-invalid": refused, "aria-describedby": refused ? refusalId : undefined, "data-refusal": refused ? "" : undefined };
-  };
+  const marked = (field: MeterField) => ({ "aria-invalid": formError !== null && invalid.includes(field),
+    "aria-describedby": formError !== null && invalid.includes(field) ? refusalId : undefined });
   return <section aria-label="Zähler" className="card grid gap-4 [&>*]:!my-0">
     <div className={headerRow}>
       <h2>Zähler</h2>
@@ -186,10 +191,10 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
     {!listError && meters.length > 0 && <DataTable wide staticRows aria-label="Zählerliste">
-      <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
+      <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th><span className="sr-only">Aktionen</span></th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
         <td><BreakableText>{meter.meter_number}</BreakableText></td><td><BreakableText>{meterTypeLabel(meter.meter_type)}</BreakableText></td><td><BreakableText>{meter.location || "—"}</BreakableText></td>
-        <td><div className="actions">
+        <td data-label=""><div className="actions justify-end">
           <button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
             {canWrite && <button type="button" className="btn" disabled={saving} onClick={event => open(event.currentTarget, "edit", meter)}>Zähler bearbeiten</button>}
         </div></td>
@@ -217,9 +222,9 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
           <label>Zählerstand *<input type="text" inputMode="decimal" required value={readingForm.value} onChange={event => setReadingForm({ ...readingForm, value: event.target.value })} /></label>
           <label>Zeitraum<input type="text" maxLength={50} value={readingForm.period} onChange={event => setReadingForm({ ...readingForm, period: event.target.value })} /></label>
         </> : <>
-          <label>Zählernummer *<input type="text" required maxLength={100} {...marked("number")} value={meterForm.number} onChange={event => setMeterForm({ ...meterForm, number: event.target.value })} /></label>
-          <label>Zählertyp *<input type="text" required maxLength={50} {...marked("type")} placeholder="z. B. Kaltwasser" value={meterForm.type} onChange={event => setMeterForm({ ...meterForm, type: event.target.value })} /></label>
-          <label>Standort<input type="text" maxLength={255} {...marked("location")} value={meterForm.location} onChange={event => setMeterForm({ ...meterForm, location: event.target.value })} /></label>
+          <label>Zählernummer *<input type="text" required maxLength={100} {...marked("number")} value={meterForm.number} onChange={event => editMeter({ ...meterForm, number: event.target.value })} /></label>
+          <label>Zählertyp *<input type="text" required maxLength={50} {...marked("type")} placeholder="z. B. Kaltwasser" value={meterForm.type} onChange={event => editMeter({ ...meterForm, type: event.target.value })} /></label>
+          <label>Standort<input type="text" maxLength={255} {...marked("location")} value={meterForm.location} onChange={event => editMeter({ ...meterForm, location: event.target.value })} /></label>
         </>}
         <div className="actions"><button type="submit" className="btn btn--primary">{form === "reading" ? "Stand speichern" : "Zähler speichern"}</button>
           <button type="button" className="btn" onClick={() => { if (!mutationLock.current) { setForm(null); setFormError(null); } }}>Abbrechen</button></div>
