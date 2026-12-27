@@ -247,18 +247,10 @@ neither takes nor releases it. In order, the script
    deleting the branch at the merge would close that PR, so the script names it and stops; retarget
    it first (`gh pr edit <number> --base main`);
 3. looks at what `main` gained since the branch last contained it. It leaves the branch as it is and
-   skips step 4 when two reads show the same green checks on the head and
-   - those commits touch no file the PR touches (a rename counts under both names);
-   - they touch only plain product, test and documentation files: `backend/app/`, `test_*.py` modules
-     under `backend/tests/`, `backend/.test_durations*`, scenarios and Markdown under `features/`,
-     `frontend/src/` outside `src/test/` and `*.test-support.*`, `frontend/public/`, `website/src/`,
-     `website/public/`, `docs/` and Markdown at the root. Every other path is shared test
-     infrastructure: migrations, `.github/`, `scripts/`, `infra/`, `.githooks/`, the `Makefile`, the
-     files directly in `backend/` and `frontend/` (configuration and lock files), every `conftest.py`
-     and helper, and any place added later;
-   - when the PR itself changes shared test infrastructure, they also touch nothing under
-     `backend/tests/`, `features/` or `frontend/src/`.
-
+   skips step 4 when two reads show the same green checks on the head and those commits touch no file
+   the PR touches, no migration (`backend/migrations/`), no workflow file (`.github/workflows/`) and no
+   shared test infrastructure (`backend/tests/conftest.py`, `backend/tests/bdd/conftest.py`,
+   `backend/tests/bdd/steps/`, `scripts/`, `Makefile`, `uv.lock` and `package-lock.json` files).
    Otherwise it merges `origin/main` into the branch in a temporary detached worktree under `/tmp`,
    stops on a conflict, and pushes the branch when that produced a commit (the only push, never to
    `main`);

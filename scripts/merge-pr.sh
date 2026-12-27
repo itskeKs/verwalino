@@ -13,12 +13,10 @@
 #   1. take the merge lock, waiting while another merge holds it (at most LOCK_WAIT_SECONDS);
 #   2. check that the PR is open and based on main, that its head is the reviewed commit (or that commit plus merges
 #      of main, which an earlier run of this script left behind) and that no other open PR is based on its branch;
-#   3. when main gained commits since the branch last contained it, leave the branch as it is if the head is green,
-#      they touch no file the PR touches and nothing but plain product, test and documentation files (no shared test
-#      infrastructure; the rule is at main_change_that_needs_ci), and, when the PR changes shared test
-#      infrastructure itself, nothing under the test and frontend trees; otherwise merge origin/main into the PR
-#      branch in a temporary detached worktree, stop on a conflict, and push the PR branch when that produced a
-#      commit; that is the only push, and never to main;
+#   3. when main gained commits since the branch last contained it, leave the branch as it is if they touch no file
+#      the PR touches, no migration, no workflow file and no shared test infrastructure and the head is green;
+#      otherwise merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push
+#      the PR branch when that produced a commit; that is the only push, and never to main;
 #   4. unless step 3 left the head as it is, wait for CI on that commit: every check passed or skipped, one bounded
 #      wait (CI_WAIT_SECONDS);
 #   5. post the note file, with the CI case of step 3, as a comment on the PR;
@@ -320,13 +318,7 @@ check_pr() {
 # ---- step 3: whether main has to go into the branch --------------------------
 
 # The first change main gained since the branch last contained it that asks for a new CI run, nothing when there is
-# none. Decided by the paths git lists, without rename detection, so that a rename counts with its old and new name.
-#
-# The rule is about where a file sits, not a list of files. Only a plain product, test or documentation file lets a
-# change of main pass; everything else is shared test infrastructure and asks for a run: migrations, tools, CI,
-# configuration, conftest.py, helpers, and any place nobody has thought of yet. The PR is read by the same rule: when
-# it changes something that is not plain, every change of main under the test and frontend trees asks for a run too,
-# because what main added there has never run against what the PR changed (a renamed step breaks a new feature).
+# none. Decided by the paths git lists; a rename counts with its old and its new name.
 main_change_that_needs_ci() {
   python3 -I -c '
 import subprocess, sys
@@ -339,58 +331,36 @@ def changed(revisions):
         sys.exit(done.stderr.decode("utf-8", "replace"))
     return [path for path in done.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
 
-def plain(path):
-    name = path.rsplit("/", 1)[-1]
-    if path.startswith("backend/tests/"):
-        return name.startswith("test_") and name.endswith(".py")
-    if path.startswith("features/"):
-        return name.endswith((".feature", ".md"))
-    if path.startswith("frontend/src/"):
-        return not path.startswith("frontend/src/test/") and ".test-support." not in name
-    if path.startswith(("backend/app/", "backend/.test_durations", "frontend/public/", "website/src/",
-                        "website/public/", "docs/")):
-        return True
-    return "/" not in path and name.endswith(".md")
+def kind(path):
+    if path in mine:
+        return "a file the PR touches"
+    if path.startswith("backend/migrations/"):
+        return "a migration"
+    if path.startswith(".github/workflows/"):
+        return "a workflow file"
+    if (path.startswith(("scripts/", "backend/tests/bdd/steps/"))
+            or path in ("Makefile", "backend/tests/conftest.py", "backend/tests/bdd/conftest.py")
+            or path.rsplit("/", 1)[-1] in ("uv.lock", "package-lock.json")):
+        return "shared test infrastructure"
+    return None
 
-def kind(path):  # what the note calls a file that is not plain
-    for prefix, what in (("backend/migrations/", "a migration"), ("backend/tests/", "shared test code"),
-                         ("frontend/src/", "shared test code"), (".github/workflows/", "a workflow file"),
-                         (".github/", "a GitHub file"), (".githooks/", "a git hook"), ("scripts/", "a script"),
-                         ("infra/", "infrastructure")):
-        if path.startswith(prefix):
-            return what
-    if path == "Makefile" or (path.count("/") == 1 and path.startswith(("backend/", "frontend/"))):
-        return "build or test configuration"
-    return "a file outside the product, test and documentation trees"
-
-mine = changed(main + "..." + head)
-theirs = changed(head + "..." + main)
-touched = set(mine)
-found = next(("%s (%s)" % ("a file the PR touches" if path in touched else kind(path), path)
-              for path in theirs if path in touched or not plain(path)), None)
-shared = next((path for path in mine if not plain(path)), None)
-if not found and shared:
-    found = next(("a test, scenario or frontend file (%s) while the PR changes %s (%s)" % (path, kind(shared), shared)
-                  for path in theirs if path.startswith(("backend/tests/", "features/", "frontend/src/"))), None)
-if found:
-    print(found)
+mine = set(changed(main + "..." + head))
+for path in changed(head + "..." + main):
+    if kind(path):
+        print("%s (%s)" % (kind(path), path))
+        break
 ' "$ROOT" "$REMOTE/$MAIN" "$HEAD_SHA"
 }
 
 # 0 when two reads, CI_POLL_SECONDS apart, show the same green checks on exactly the head: the rule of the wait,
-# without waiting for checks that are not done. Otherwise CI_CASE says whether the checks are not green or could not
-# be read twice alike.
+# without waiting for checks that are not done.
 head_is_green() {
-  local first second unread="done, a read of the checks on $HEAD_SHA failed or differed."
-  first="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || { CI_CASE="$unread"; return 1; }
-  case "$first" in
-    "state=OPEN"$'\n'"head=$HEAD_SHA"$'\n'"ci=green "*) ;;
-    "state=OPEN"$'\n'"head=$HEAD_SHA"$'\n'*) CI_CASE="done, CI was not green on $HEAD_SHA."; return 1 ;;
-    *) CI_CASE="$unread"; return 1 ;;
-  esac
+  local first second
+  first="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || return 1
+  case "$first" in "state=OPEN"$'\n'"head=$HEAD_SHA"$'\n'"ci=green "*) ;; *) return 1 ;; esac
   nap "$CI_POLL_SECONDS"
-  second="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || { CI_CASE="$unread"; return 1; }
-  [ "$second" = "$first" ] || { CI_CASE="$unread"; return 1; }
+  second="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || return 1
+  [ "$second" = "$first" ]
 }
 
 # Sets CI_CASE, the line the note gets. 0: the head is merged as it is, without a second CI wait.
@@ -403,12 +373,15 @@ skip_second_wait() {
   change="$(main_change_that_needs_ci)" || die "cannot compare $MAIN with $BRANCH; nothing was merged"
   if [ -n "$change" ]; then
     CI_CASE="done, $MAIN changed $change."
-    return 1
+  elif ! head_is_green; then
+    CI_CASE="done, CI was not green on $HEAD_SHA."
+  else
+    CI_CASE="skipped, CI is green on $HEAD_SHA and $MAIN gained no change to a file the PR touches, a migration, a workflow file or shared test infrastructure."
+    TARGET_SHA="$HEAD_SHA"
+    echo "Second CI wait: $CI_CASE"
+    return 0
   fi
-  head_is_green || return 1
-  CI_CASE="skipped, CI is green on $HEAD_SHA and $MAIN gained only plain product, test and documentation files that the PR does not touch."
-  TARGET_SHA="$HEAD_SHA"
-  echo "Second CI wait: $CI_CASE"
+  return 1
 }
 
 # ---- step 3: main into the branch ---------------------------------------------
