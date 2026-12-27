@@ -324,12 +324,12 @@ async def test_update_asks_the_one_rule_with_the_type_of_the_account(client_a_ad
 
     def stand_in(account_type, iban):
         asked.append(account_type)
-        return IbanRefusal("stand_in_code", "Stand-in sentence.") if account_type == "LAUFEND" else None
+        return IbanRefusal("stand_in_code", "Im Test abgelehnt.") if account_type == "LAUFEND" else None
 
     monkeypatch.setattr(bank_account_iban, "iban_refusal", stand_in)
     refused = await client_a_admin.patch(f"/api/bank-accounts/{laufend['id']}", json={"iban": "DE02120300000000202051"})
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"] == {"code": "stand_in_code", "field": "iban", "message": "Stand-in sentence."}
+    assert refused.json()["detail"] == {"code": "stand_in_code", "field": "iban", "message": "Im Test abgelehnt."}
     saved = await client_a_admin.patch(f"/api/bank-accounts/{reserve['id']}", json={"iban": "DE02120300000000202051"})
     assert saved.status_code == 200, saved.text
     assert asked == ["LAUFEND", "RUECKLAGE"]

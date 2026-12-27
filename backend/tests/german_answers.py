@@ -1,0 +1,90 @@
+"""Every refusal the app answers in a test reads German (#643).
+
+The source scan in ``tests/test_copy_hygiene.py`` reads the refusals as they are written. This plugin reads them as they
+are sent: it looks at every 4xx and 5xx JSON body that passes ``httpx.ASGITransport``, which is how the tests call the app,
+and judges its texts with the scan's own ``is_german`` and ``KEPT_ENGLISH``. It catches what no scan of the source sees,
+such as the text of a library's exception. The response itself stays as it is.
+
+Not read: the list of a request validation (the client shows its own sentence for it), and what „…“ encloses and an e-mail
+address, because those are values from the data. A browser scenario calls the app from another process, so it is not read here either.
+
+The test whose request got the answer fails at its teardown. That holds for a test that asserts nothing about the text.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import httpx
+import pytest
+
+_english: list[str] = []
+
+
+def refusal_texts(detail) -> list[str]:
+    """The texts of a ``detail``: a sentence, or its code when it carries no sentence."""
+    if isinstance(detail, str):
+        return [detail]
+    if isinstance(detail, list):
+        return [text for item in detail for text in refusal_texts(item)]
+    if not isinstance(detail, dict) or {"loc", "msg", "type"} <= detail.keys():
+        return []
+    if isinstance(detail.get("message"), str):
+        return [detail["message"], *(text for value in detail.values() for text in _nested_messages(value))]
+    return [detail["code"]] if isinstance(detail.get("code"), str) else []
+
+
+def _nested_messages(value) -> list[str]:
+    items = value if isinstance(value, list) else [value]
+    return [item["message"] for item in items if isinstance(item, dict) and isinstance(item.get("message"), str)]
+
+
+def _without_values(text: str) -> str:
+    return re.sub(r"\S+@\S+", "", re.sub("„[^“]*“", "„“", text))
+
+
+def english_texts(status: int, content_type: str, body: bytes) -> list[str]:
+    """The texts of an answer that are neither German nor kept in English on purpose."""
+    if status < 400 or not content_type.startswith("application/json"):
+        return []
+    # Imported here, not at the top: a plugin that loads a test module at start keeps pytest from rewriting its asserts.
+    from tests.test_copy_hygiene import KEPT_ENGLISH, is_german
+
+    content = json.loads(body or b"null")
+    kept = {text for _, text in KEPT_ENGLISH}
+    return [text for text in refusal_texts(content.get("detail") if isinstance(content, dict) else None)
+            if text not in kept and not is_german(_without_values(text))]
+
+
+def pytest_configure(config):
+    answer = httpx.ASGITransport.handle_async_request
+
+    async def read_answer(transport, request):
+        response = await answer(transport, request)
+        if response.status_code >= 400:
+            body = b"".join([part async for part in response.stream])  # the transport's stream can be read again
+            _english.extend(f"{request.method} {request.url.path} answered {response.status_code}: {text!r}" for text in
+                            english_texts(response.status_code, response.headers.get("content-type", ""), body))
+        return response
+
+    config._german_answers = pytest.MonkeyPatch()
+    config._german_answers.setattr(httpx.ASGITransport, "handle_async_request", read_answer)
+
+
+def pytest_unconfigure(config):
+    if patcher := getattr(config, "_german_answers", None):
+        patcher.undo()
+
+
+def require_german_answers() -> None:
+    """Fail with the English answers since the last call."""
+    found = sorted(set(_english))
+    _english.clear()
+    if found:
+        pytest.fail("The app answered a refusal in English. Translate it where it is raised:\n" + "\n".join(found), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def refusals_are_german():
+    yield
+    require_german_answers()

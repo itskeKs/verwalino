@@ -2890,6 +2890,7 @@ the affected file.
 - A refusal of the server is German, written where the backend raises it, and a missing and a foreign
   record answer with the same sentence. `backend/tests/test_copy_hygiene.py` reads every refusal in the
   source and fails on an English one, or on a code without a sentence that the client does not word (#643).
+  `backend/tests/german_answers.py` judges by the same rule every refusal the app answers in a test.
 - Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
   with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
   three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).

@@ -216,6 +216,7 @@ async def test_the_statement_lines_and_pdf_show_the_category_with_umlauts(client
 # exception that a route forwards. The scan reads them from the syntax tree. A text is German when it has no English
 # function word and either an umlaut, ß, „ or a German function word; a bare code is not German. Where a refusal takes
 # its text from elsewhere (a helper, `str(exc)`), ``FORWARDS`` names that source; a source that is not listed fails.
+# `tests/german_answers.py` judges the refusals that the tests get answered with the same ``is_german`` and ``KEPT_ENGLISH``.
 
 GERMAN_WORDS = frozenset("""
 alle allen aller alles als am auch auf aus bei beim bereits bis bitte damit das dass dem den der des die diese diesem

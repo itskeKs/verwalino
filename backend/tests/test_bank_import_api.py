@@ -199,12 +199,12 @@ async def test_late_insert_error_rolls_back_all_rows(client_a_admin, import_acco
 
     async def fail_after_first_insert(self, account_id, rows):
         await original(self, account_id, rows[:1])
-        raise BankImportError("Synthetic error after first insert")
+        raise BankImportError("Im Test abgelehnt.")
 
     monkeypatch.setattr(BankTransactionRepository, "import_rows", fail_after_first_insert)
     result = await upload(client_a_admin, import_accounts["a"], dry_run=False)
     assert result.status_code == 422, result.text
-    assert "after first insert" in result.json()["detail"]
+    assert result.json()["detail"] == "Im Test abgelehnt."
     assert stored(import_accounts["a"]) == []
 
 
