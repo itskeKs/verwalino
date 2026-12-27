@@ -48,6 +48,16 @@ async def blocks(browser_world):
     async def check(name, checks="overflow tablefit touching textsize codes decimals"):
         failures.extend(f"{name}: {item}" for item in await audit(page, checks))
 
+    async def stacks(cell, name):
+        # A `wide` table stacks each record below 1024 px (`wide="xl"` below 1280 px), so the desktop run looks at 1000 px too.
+        original = page.viewport_size
+        for width in [original["width"], *([1000] if original["width"] >= 1024 else [])]:
+            await page.set_viewport_size({**original, "width": width})
+            await expect(cell).to_have_css("display", "block" if width < 1024 else "table-cell")
+            if width == 1000:
+                await check(f"{name} at {width}", "overflow tablefit touching")
+        await page.set_viewport_size(original)
+
     month = page.get_by_role("combobox", name="Mietmonat")
     # Wait for the overview panels above the picker to settle before opening its anchored list.
     await page.wait_for_load_state("networkidle")
@@ -133,7 +143,7 @@ async def blocks(browser_world):
     # The rent history is a data table: it stacks on a phone instead of clipping its heating column.
     history = page.get_by_role("table", name=re.compile("^Miethistorie: "))
     await history.scroll_into_view_if_needed()
-    await expect(history.locator("tbody td").first).to_have_css("display", "block" if page.viewport_size["width"] < 900 else "table-cell")
+    await stacks(history.locator("tbody td").first, "rent history")
     await expect(history.locator("tbody tr").nth(1)).to_contain_text("60,00 €")
     await check("rent history")
     # Replay the booking response without posting a payment to the ledger.
@@ -189,7 +199,7 @@ async def blocks(browser_world):
     await page.locator(".table-wrap").last.scroll_into_view_if_needed()
     await check("history")
     cell = page.get_by_role("region", name="E-Mail-Versand").locator("tbody td").first
-    await expect(cell).to_have_css("display", "block" if page.viewport_size["width"] < 900 else "table-cell")
+    await stacks(cell, "history")
     await send.hover()
     await send.focus()
     await check("hover")

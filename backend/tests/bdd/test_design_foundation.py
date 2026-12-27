@@ -109,7 +109,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("amounts", '<main><p>Zahlung vom 01.01.2026: -100,00 €</p></main>'),
     ("amounts", '<main><dl><div><dt>Zahlung</dt><dd>-200,00 €</dd></div></dl></main>'),
     # A stacked cell of a choice shows no caption: the checkbox names itself.
-    ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell" style="display:flex;min-height:44px"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
     # A stacked cell with nothing in it shows no caption over nothing.
     ("captions", '<style>td::before {content:"Betrag (EUR) und Wertstellung"}</style><main><table><tbody><tr><td></td></tr></tbody></table></main>'),
     # A table that starts as a key/value table keeps to it: a row without a row header is a defect, not another kind of table.
@@ -124,6 +124,8 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     # A title that sits in a header row (beside its action) starts a section like a title that stands alone.
     ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><div class="header-row"><h2>B</h2><button>Aktion</button></div></div></main>'),
     ("linkline", '<main><p>Objekt <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a> · Kreis</p></main>'),
+    ("linkline", '<main><p>Siehe <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">Objekte</a>, '
+                 '<a href="/personen" style="display:inline-flex;align-items:center;min-height:44px">Personen</a></p></main>'),
     # Every row of a list is a grid of its own that sizes its columns from its own longest word: the second column starts at
     # a different x in each row, and under the header label of the first.
     ("columns", '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
@@ -137,6 +139,42 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
                 '<table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></main></div>'),
     # A text that runs out of its paragraph: the paragraph keeps its place, the page scrolls sideways.
     ("pagebox", '<div class="app-layout"><main class="app-main" style="width:200px;overflow:auto"><p>' + "W" * 95 + '</p></main></div>'),
+    # A block that touches the next one in a card, a page root or a section, not only beside a form field or an action group.
+    ("touching", '<main><div class="card"><p style="margin:0">Hinweis</p><div style="height:20px">Karte</div></div></main>'),
+    ("touching", '<main><div><h2 style="margin:0">Titel</h2><p style="margin:4px 0 0">Text</p></div></main>'),
+    ("touching", '<main><section><div style="height:20px">A</div><div style="height:20px">B</div></section></main>'),
+    # A badge that touches the text or the badge beside it; the space that separates it from a word at body size is too narrow.
+    ("touching", '<main><p><strong>Konto</strong><span class="badge">Beendet</span></p></main>'),
+    ("touching", '<main><h1><span class="badge">Gebucht</span><span class="badge">Storniert</span></h1></main>'),
+    ("touching", '<main><p><span class="badge">Beendet</span><strong>Konto</strong></p></main>'),
+    ("touching", '<main><p style="font:10px monospace">Konto<span class="badge" style="margin-left:3px">Beendet</span></p></main>'),
+    # A notice inside a notice is a box in a box.
+    ("touching", '<main><div class="ui-notice">Warnung<div class="ui-notice">Export erstellt</div></div></main>'),
+    # Every visible choice label, also outside forms and dialogs: 8 px between box and text, one x for every line, 44 px high.
+    ("captions", '<main><label style="display:flex;align-items:center;gap:4px;min-height:44px"><input type="checkbox">Text</label></main>'),
+    ("captions", '<main><label style="display:block;width:110px;min-height:44px;line-height:20px"><input type="checkbox" style="margin:0 8px 0 0;vertical-align:middle">Sehr langer Text der umbricht</label></main>'),
+    ("captions", '<main><label style="display:flex;align-items:center;gap:8px"><input type="radio" style="margin:0">Kurz</label></main>'),
+    ("captions", '<main><label class="choice-cell" style="display:flex"><input type="checkbox" aria-label="Januar auswählen"></label></main>'),
+    # A search and choice group has one visible caption, not one for the search and another for the choice.
+    ("captions", '<main><fieldset class="search-choice"><legend><label for="s">Mandat suchen</label></legend><input id="s" type="search">'
+                 '<label for="c">Mandat</label><select id="c"></select></fieldset></main>'),
+    ("captions", '<main><fieldset class="property-selector" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Objekt</legend>'
+                 '<label style="display:grid;gap:6px">Objekte durchsuchen<input type="search"></label></fieldset></main>'),
+    ("captions", '<main><fieldset class="search-choice"><input type="search" aria-label="Mandat suchen"></fieldset></main>'),
+    # A minus beside a direction word in a definition list without row wrappers.
+    ("direction", '<main><dl><dt>Guthaben</dt><dd>-144,60 €</dd></dl></main>'),
+    ("direction", '<main><dl><dt>Rückstand</dt><dd>Offene Forderung</dd><dd>-100,00 €</dd></dl></main>'),
+    # A page inside the app shell has one `main`: the shell's.
+    ("frame", '<style>body {margin:0}</style><div class="app-layout"><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>'
+              '<main class="app-main"><main>Seite</main></main></div>'),
+    # A row header that wraps beside a value column that is wide, and a value column that is too narrow to read.
+    ("keyvalue", '<main><table style="width:900px;table-layout:fixed"><tbody><tr style="height:44px">'
+                 '<th scope="row" style="width:140px">Nicht zugeordnete Originale mit unbekannter Herkunft</th><td>3</td></tr></tbody></table></main>'),
+    ("keyvalue", '<main><table style="width:300px;table-layout:fixed;border-collapse:collapse"><tbody><tr style="height:44px">'
+                 '<th scope="row" style="width:220px">Anzahl</th><td>3</td></tr></tbody></table></main>'),
+    # A dot decimal of three places is no German grouping: a leading zero or four digits before the dot give it away.
+    ("decimals", '<p>0.125 USD</p>'),
+    ("decimals", '<p>1234.567 USD</p>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -182,6 +220,11 @@ async def probe(page, name, markup):
     ("words", '<main style="width:400px"><table style="width:60px;table-layout:fixed"><tr><td><span class="breakable-token" style="overflow-wrap:anywhere">Hohenlohe-Schillingsfürst-Wartenberg</span></td></tr></table></main>'),
     ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
     ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
+    # One `main` in the app shell, one line of label beside a wide value, and a direction named with the unsigned amount.
+    ("frame", '<div class="app-layout"><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav><main class="app-main">Seite</main></div>'),
+    ("keyvalue", '<main><table style="width:900px"><tbody><tr style="height:44px"><th scope="row" style="width:420px;text-align:left">'
+                 'Nicht zugeordnete Originale mit unbekannter Herkunft</th><td>3</td></tr></tbody></table></main>'),
+    ("direction", '<main><dl><dt>Nachzahlung</dt><dd>2.730,00 €</dd><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></dl></main>'),
 ])
 def test_data_checks_accept_the_layout(browser_world, name, markup):
     async def accepts():
@@ -295,7 +338,7 @@ async def check_cell_name_words(page, path, failing, markup=None):
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:right">Σ Abrechnungsspitze</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right;white-space:nowrap">Nachzahlung 2.730,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
-    ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    ("captions", '<main><table><tbody><tr><td><label class="choice-cell" style="display:flex;min-height:44px"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
     # Two dates wrap between them, an IBAN between its groups; a hidden heading row inside a positioned box leaves the document as tall as the shell.
     ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">01.01.2024 bis 31.12.2026</td></tr></table></main>'),
     ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
@@ -313,6 +356,30 @@ async def check_cell_name_words(page, path, failing, markup=None):
     # A stacked cell with content keeps its caption; one that holds nothing and is not shown has none to show.
     ("captions", '<style>td::before {content:"Betrag"}</style><main><table><tbody><tr><td>Entwurf</td></tr></tbody></table></main>'),
     ("captions", '<style>td::before {content:"Betrag"} td:empty {display:none}</style><main><table><tbody><tr><td></td><td>Entwurf</td></tr></tbody></table></main>'),
+    # Blocks of a card or a section a step of the scale apart, and a sticky notice or bar measured where the flow puts it.
+    ("touching", '<main><div class="card" style="display:grid;gap:6px"><p style="margin:0">A</p><p style="margin:0">B</p></div>'
+                 '<section style="display:grid;gap:16px;margin-top:24px"><p style="margin:0">C</p><p style="margin:0">D</p></section></main>'),
+    ("touching", '<main><div class="card"><form><p style="height:100px;margin:0">A</p><div data-sticky style="position:sticky;top:0;height:40px;margin-top:16px">Gespeichert</div>'
+                 '<p style="margin:16px 0 0;height:2000px">B</p></form></div></main><script>scrollTo(0, 150)</script>'),
+    ("touching", '<main><form><p style="height:2000px;margin:0">A</p><div data-sticky style="position:sticky;bottom:0;height:44px;margin-top:16px">Bar</div></form></main>'),
+    # A badge a step away from the text or the badge beside it, and one on its own line.
+    ("touching", '<main><p style="font-size:24px">Zahlung <span class="badge">Gebucht</span> <span class="badge">Storniert</span></p></main>'),
+    ("touching", '<main><div style="display:flex;gap:8px"><strong>Konto</strong><span class="badge">Beendet</span></div></main>'),
+    ("touching", '<main><p><strong>Konto</strong><br><span class="badge">Beendet</span></p></main>'),
+    ("touching", '<main><div style="display:grid;gap:16px"><div class="ui-notice">A</div><div class="ui-notice">B</div></div></main>'),
+    # A choice label of any place, a long caption beside its box, and a search group with its one caption.
+    ("captions", '<main><label style="display:flex;align-items:center;gap:8px;min-height:44px;width:150px"><input type="checkbox" style="margin:0;flex:none">'
+                 '<span>Sehr langer Text der umbricht</span></label></main>'),
+    ("captions", '<main><fieldset class="search-choice" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Mandat</legend>'
+                 '<input type="search" aria-label="Mandat suchen" style="display:block"><select aria-label="Mandat"></select></fieldset></main>'),
+    ("captions", '<main><fieldset class="property-selector" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Objekt</legend>'
+                 '<input type="search" aria-label="Objekte durchsuchen" style="display:block"></fieldset>'
+                 '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" style="margin:0">Archivierte anzeigen</label></main>'),
+    # A paragraph of links and separators is no sentence: its links keep their 44 px boxes.
+    ("linkline", '<main><p><a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">Objekte</a>, '
+                 '<a href="/personen" style="display:inline-flex;align-items:center;min-height:44px">Personen</a> · '
+                 '<a href="/mandate" style="display:inline-flex;align-items:center;min-height:44px">Mandate</a></p></main>'),
+    ("decimals", '<p>1.234 USD, 1.234.567 USD und 0,125 USD</p>'),
 ])
 def test_design_checks_accept_the_rule(browser_world, name, markup):
     browser_world.run(accepts(browser_world.page, name, markup))
@@ -356,3 +423,17 @@ def test_parameterized_route_coverage():
     covered = [path for paths in FAMILIES.values() for path in paths] + list(EXEMPT)
     assert len(covered) == len(set(covered))
     assert set(covered) == {path for path in foundation_routes() if ":" in path}
+
+
+@pytest.mark.browser
+def test_a_disclosure_that_opening_renders_is_opened_too(browser_world):
+    browser_world.run(check_lazy_disclosure(browser_world.page))
+
+
+async def check_lazy_disclosure(page):
+    # The inner disclosure does not exist before its parent is opened, so one look at the page does not find it.
+    await page.set_content("""<main><details><summary onclick="this.parentElement.querySelector('div').innerHTML =
+          '&lt;details&gt;&lt;summary&gt;Unbekannt&lt;/summary&gt;&lt;/details&gt;'">Mahneinstellungen</summary><div></div></details></main>""")
+    errors = await opened_checks(page, "/objekte/:propertyId", "radius")
+    assert "unclassified control 'Unbekannt'" in errors, errors
+    assert await page.locator("details[open]").count() == 0
