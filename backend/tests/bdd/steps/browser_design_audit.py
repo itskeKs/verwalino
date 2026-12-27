@@ -224,6 +224,39 @@ AUDIT = r"""names => {
           fail(head.cells[cell.cellIndex], 'amount heading alignment', style(head.cells[cell.cellIndex]).textAlign);
       }
     },
+    dates() {
+      // A date in a table cell or beside its term stays on one line, and an IBAN wraps only between its groups, however long the free
+      // text beside them is. The `words` check skips a token of digits, so it does not see „01.01.20 / 24“.
+      for (const cell of all('td, th, dd')) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) {
+          const pieces = [...node.data.matchAll(/(?<!\d)\d{2}\.\d{2}\.\d{4}(?!\d)/g)].map(match => ['date split', match.index, match[0]]);
+          for (const iban of node.data.matchAll(/\b[A-Z]{2}\d{2}(?: [A-Z\d]{1,4}){3,}/g))
+            for (const group of iban[0].matchAll(/\S+/g)) pieces.push(['IBAN group split', iban.index + group.index, group[0]]);
+          for (const [property, index, value] of pieces) {
+            range.setStart(node, index);
+            range.setEnd(node, index + value.length);
+            const lines = [...range.getClientRects()].filter(r => r.width);
+            if (lines.some(r => r.top > lines[0].top + 1)) fail(cell, property, value);
+          }
+        }
+      }
+    },
+    pagebox() {
+      // The app shell is as tall as the window and its page scrolls inside `.app-main`, downwards only: neither the document nor the page
+      // is larger than its content. A hidden box that is positioned against the body (the heading row of a stacked table) makes the
+      // document taller, and the reader scrolls past the end of the page into an empty screen. A text without a place to break runs out
+      // of its box and makes the page wider; the box itself stays in its place, so `overflow` does not see it.
+      if (!document.querySelector('.app-layout')) return;
+      const root = document.scrollingElement;
+      if (root.scrollHeight > root.clientHeight + 1) {
+        const outside = [...document.querySelectorAll('.app-layout *')].filter(e => style(e).position === 'absolute' && e.offsetParent === document.body
+          && rect(e).bottom + scrollY > root.clientHeight + 1);
+        for (const e of outside.length ? outside : [root]) fail(e, 'document height', [root.scrollHeight, root.clientHeight]);
+      }
+      for (const main of all('.app-main')) if (main.scrollWidth > main.clientWidth + 1) fail(main, 'page width', [main.scrollWidth, main.clientWidth]);
+    },
     amountfields() {
       // An amount field is one column of the form grid. In a table cell it fills the cell, in a dialog its one column, in an item row it keeps 12 rem.
       for (const e of all('input[inputmode=decimal]')) {

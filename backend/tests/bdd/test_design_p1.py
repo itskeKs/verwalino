@@ -94,9 +94,9 @@ def long_text(kind, length, word=None):
 # One long value for every kind of free text of the master data pages. A limit of the field caps it: a unit number holds 50
 # characters, the reading period of a meter 50, the notes of a vendor 1000.
 LONG = {
-    "property": long_text("OBJEKT", 95, "Mietkautionskonto"), "street": long_text("STRASSE", 60), "city": long_text("STADT", 60, "Schwarzenberger"),
+    "property": long_text("OBJEKT", 95), "street": long_text("STRASSE", 60), "city": long_text("STADT", 60, "Schwarzenberger"),
     "unit": long_text("WOHNUNG", 50), "location": long_text("LAGE", 80), "part": long_text("GEBAEUDETEIL", 70, "Wohngebäudeversicherungsprämie"),
-    "tenant": long_text("MIETER", 80, "Schwarzenberger"), "company": long_text("FIRMA", 90), "phone": long_text("TELEFON", 40),
+    "tenant": long_text("MIETER", 80, "Schwarzenberger"), "company": long_text("FIRMA", 90, "Mietkautionskonto"), "phone": long_text("TELEFON", 40),
     "email": long_text("mieter", 60) + "@" + long_text("beispiel", 40).lower() + ".invalid", "bank": long_text("BANK", 80),
     "notes": long_text("NOTIZ", 100), "mandate": long_text("MANDAT", 90, "Instandhaltungsrücklage"),
     "title": long_text("UNTERLAGE", 80), "file": long_text("DATEI", 66) + ".pdf", "meter": long_text("ZAEHLER", 90), "meter place": long_text("KELLER", 80),
@@ -258,22 +258,29 @@ async def long_declaration_texts_fit(browser_world, names):
 
 @given("the owners of the WEG carry long names")
 def long_owner_names(world):
-    """The ownership table of a unit shows the name of every owner, the current one and the previous one."""
+    """The ownership table of a unit shows the name of every owner, the current one and the previous one; the page of a person shows the units
+    the person owns, each with the name of its property beside the dates."""
     weg = world.data["weg"]
+    response = world.act("PUT", f"/api/properties/{weg['property']}", json={"name": LONG["property"]})
+    assert response.status_code == 200, world.describe_response()
     profiles = {profile["id"]: profile["person_id"] for profile in world.act("GET", "/api/owner-profiles").json()}
     for key, kind in (("owner_a", "tenant"), ("owner_b", "company")):
         person = world.act("GET", f"/api/persons/{profiles[str(weg[key])]}").json()
         response = world.act("PUT", f"/api/persons/{person['id']}", json={**person, "first_name": LONG["street"][:40], "last_name": LONG[kind]})
         assert response.status_code == 200, world.describe_response()
+        world.data[f"{key}_person"] = person["id"]
 
 
 @then(parsers.parse('the long texts of the ownership page pass the design checks "{names}"'))
 @browser_step
 async def long_owner_texts_fit(browser_world, names):
     page = browser_world.page
-    weg = browser_world.world.data["weg"]
-    await browser_world.visit(f"/objekte/{weg['property']}/einheiten/{weg['u1']}")
-    await expect(page.locator(".app-main td", has_text=LONG["company"]).first).to_be_visible()
-    await page.wait_for_load_state("networkidle")
-    failures = await audit(page, names)
-    assert not failures, failures
+    data = browser_world.world.data
+    weg = data["weg"]
+    failures = []
+    for path, text in ((f"/objekte/{weg['property']}/einheiten/{weg['u1']}", LONG["company"]), (f"/personen/{data['owner_b_person']}", LONG["property"])):
+        await browser_world.visit(path)
+        await expect(page.locator(".app-main td", has_text=text).first).to_be_visible()
+        await page.wait_for_load_state("networkidle")
+        failures.extend(f"{path}: {item}" for item in await audit(page, names))
+    assert not failures, "\n".join(failures)

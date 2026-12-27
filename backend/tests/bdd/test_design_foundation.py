@@ -129,6 +129,14 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("columns", '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
                 '<div class="r"><span>Frist</span><span>Vorgang</span></div><div class="r"><span>Schwarzenberger</span><span>Zählerstand</span></div>'
                 '<div class="r"><span>Kurz</span><span>Prüfen</span></div></main>'),
+    # A date or a group of an IBAN that a narrow column takes apart.
+    ("dates", '<main><table style="width:60px;table-layout:fixed"><tr><td style="overflow-wrap:anywhere">01.01.2024</td></tr></table></main>'),
+    ("dates", '<main><table style="width:30px;table-layout:fixed"><tr><td style="padding:0;overflow-wrap:anywhere">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
+    # The hidden heading row of a stacked table far down the page is positioned against the body: the document grows past the app shell.
+    ("pagebox", '<div class="app-layout" style="height:100vh;overflow:hidden"><main class="app-main" style="height:100%;overflow:auto"><p style="height:3000px">A</p>'
+                '<table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></main></div>'),
+    # A text that runs out of its paragraph: the paragraph keeps its place, the page scrolls sideways.
+    ("pagebox", '<div class="app-layout"><main class="app-main" style="width:200px;overflow:auto"><p>' + "W" * 95 + '</p></main></div>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -288,6 +296,11 @@ async def check_cell_name_words(page, path, failing, markup=None):
     ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
     ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    # Two dates wrap between them, an IBAN between its groups; a hidden heading row inside a positioned box leaves the document as tall as the shell.
+    ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">01.01.2024 bis 31.12.2026</td></tr></table></main>'),
+    ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
+    ("pagebox", '<div class="app-layout" style="height:100vh;overflow:hidden"><main class="app-main" style="height:100%;overflow:auto"><p style="height:3000px">A</p>'
+                '<div style="position:relative"><table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></div></main></div>'),
     # The buttons of a padded child all fill it; a part of a field is no button of the card.
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div style="padding:20px"><button style="width:100%">Alle</button><button style="width:100%">Beide</button></div></div></main>'),
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div class="actions"><button style="width:100%">Alle</button></div><button class="ui-date-nav">Zurück</button></div></main>'),
