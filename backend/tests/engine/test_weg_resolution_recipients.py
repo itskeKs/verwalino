@@ -182,7 +182,7 @@ def test_a_unit_with_shares_that_do_not_add_up_is_refused():
 def test_a_day_without_an_owner_is_refused_not_invented():
     # Clara's start is not entered: nobody owns the unit on 20.04.2027.
     history = [owned(ANNA, date(2020, 1, 1), date(2026, 6, 30)), owned(BERND, date(2026, 7, 1), date(2027, 2, 28))]
-    refusal = ("Vom 20.04.2027 bis 20.04.2027 ist kein Eigentümer erfasst. "
+    refusal = ("Bei Einheit 1: Vom 20.04.2027 bis 20.04.2027 ist kein Eigentümer erfasst. "
                "Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
     with pytest.raises(WegValidationError, match=re.escape(refusal)):
         spitze_recipients_on(UNIT, history, Decimal("1500.00"), date(2027, 4, 20))

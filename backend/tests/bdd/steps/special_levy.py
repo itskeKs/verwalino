@@ -292,7 +292,9 @@ def request_roof_levy(world):
 @then('the levy is refused because a unit has no owner on its due date')
 def levy_needs_due_date_owner(world):
     assert world.response.status_code == 422, world.describe_response()
-    assert world.response.json()['detail'] == 'Every unit needs positive MEA and due-date ownership'
+    assert world.response.json()['detail'] == (
+        'Für jede Einheit sind ein MEA-Anteil größer als 0 und ein Eigentümer am Fälligkeitsdatum erforderlich. '
+        'Bitte prüfen Sie den MEA der Einheiten auf der Seite des Objekts und die Eigentümer-Historie der Einheiten.')
 
 
 @then('the owner shares are 720 euros and 480 euros due on 1 July 2026')

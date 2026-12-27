@@ -330,7 +330,7 @@ class WegSettlementService:
     async def delete_restriction(self, run_id: uuid.UUID) -> dict[str, str] | None:
         code = await self._runs.weg_delete_reason(run_id)
         if code == 'NOT_FOUND':
-            raise HTTPException(404, 'WEG settlement run not found')
+            raise HTTPException(404, 'Abrechnung oder Vermögensbericht nicht gefunden.')
         if code is None:
             return None
         message = DELETE_MESSAGES[code]
@@ -353,7 +353,7 @@ class WegSettlementService:
         if run is None or run.run_type not in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT') or (
             asset_report and run.run_type != 'VERMOEGENSBERICHT'
         ):
-            raise HTTPException(404, 'WEG settlement run not found')
+            raise HTTPException(404, 'Abrechnung oder Vermögensbericht nicht gefunden.')
         await scope.enter(run, capability=ScopeCapability.PREPARE)
         restriction = await self.delete_restriction(run_id)
         if restriction is not None:
@@ -375,10 +375,10 @@ class WegSettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None or run.run_type != 'WEG_JAHRESABRECHNUNG':
-            raise HTTPException(404, 'WEG settlement not found')
+            raise HTTPException(404, 'WEG-Abrechnung nicht gefunden.')
         scope_id = await scope.enter(run, capability=ScopeCapability.PREPARE, computation=True)
         if run.status != 'draft' or run.superseded_by_id is not None:
-            raise HTTPException(409, 'Select a plan successor only for a current draft')
+            raise HTTPException(409, 'Einen Nachfolge-Wirtschaftsplan können Sie nur für einen aktuellen Entwurf auswählen.')
         return run, scope, scope_id
 
     async def _current_plan_successor(self, run, scope, scope_id, original_id):
@@ -392,21 +392,25 @@ class WegSettlementService:
             seen.add(target)
             plan = await self._plans.get_by_id(target)
             if plan is None:
-                raise HTTPException(404, 'Complete plan successor chain not accessible')
+                raise HTTPException(404, 'Der Wirtschaftsplan und seine Nachfolge-Wirtschaftspläne sind nicht '
+                                         'vollständig zugänglich.')
             plan_scope = await scope.enter(plan, computation=True)
             if plan_scope != scope_id:
-                raise HTTPException(409, 'Plan successor must retain accounting scope')
+                raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan und jeder Nachfolge-Wirtschaftsplan müssen zum '
+                                         'Abrechnungskreis der Abrechnung gehören.')
             context = tuple(getattr(plan, field) for field in context_fields)
             if (plan.status != 'finalized' or plan.property_id != run.property_id
                     or plan.management_mandate_id != run.management_mandate_id
                     or plan.period_start != run.period_start or plan.period_end != run.period_end
                     or original_context is not None and context != original_context):
-                raise HTTPException(409, 'Finalized same-context plan successor required')
+                raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan und jeder Nachfolge-Wirtschaftsplan müssen finalisiert sein, in Objekt, '
+                                         'Mandat und Zeitraum zur Abrechnung passen und in Wirtschaftsjahr und Fälligkeitstag '
+                                         'übereinstimmen.')
             original_context = context
             if plan.superseded_by_id is None:
                 return plan
             target = plan.superseded_by_id
-        raise HTTPException(409, 'Complete bounded plan successor chain required')
+        raise HTTPException(409, 'Die Kette der Nachfolge-Wirtschaftspläne lässt sich nicht bis zum aktuellen Wirtschaftsplan verfolgen.')
 
     async def plan_successor_preview(self, run_id):
         run, scope, scope_id = await self._plan_transition_run(run_id)
@@ -419,10 +423,11 @@ class WegSettlementService:
     async def select_plan_successor(self, run_id, expected_plan_id, successor_id, reason):
         run, scope, scope_id = await self._plan_transition_run(run_id)
         if run.economic_plan_id not in (expected_plan_id, successor_id):
-            raise HTTPException(409, 'Linked plan changed; review the current successor')
+            raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan wurde inzwischen geändert. '
+                                     'Bitte prüfen Sie den aktuellen Nachfolge-Wirtschaftsplan.')
         plan = await self._current_plan_successor(run, scope, scope_id, expected_plan_id)
         if plan.id != successor_id or expected_plan_id == successor_id:
-            raise HTTPException(409, 'Select the reviewed current plan successor')
+            raise HTTPException(409, 'Bitte wählen Sie den geprüften aktuellen Nachfolge-Wirtschaftsplan.')
         if run.economic_plan_id == successor_id:
             # A lost reply must not erase a computation performed after selection.
             return run
@@ -464,7 +469,7 @@ class WegSettlementService:
         if plan.property_id != property_id:
             raise HTTPException(
                 status_code=422,
-                detail="Economic plan belongs to a different property",
+                detail="Der Wirtschaftsplan gehört zu einem anderen Objekt. Bitte wählen Sie einen Wirtschaftsplan dieses Objekts.",
             )
 
         run = SettlementRun(
@@ -727,7 +732,7 @@ class WegSettlementService:
         if run is None:
             raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "WEG_JAHRESABRECHNUNG":
-            raise HTTPException(status_code=422, detail="Run is not a WEG-Jahresabrechnung")
+            raise HTTPException(status_code=422, detail="Dieser Vorgang ist keine WEG-Jahresabrechnung.")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
@@ -746,7 +751,7 @@ class WegSettlementService:
         if run is None:
             raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "VERMOEGENSBERICHT":
-            raise HTTPException(status_code=422, detail="Run is not a Vermögensbericht")
+            raise HTTPException(status_code=422, detail="Dieser Vorgang ist kein Vermögensbericht.")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
@@ -872,7 +877,7 @@ class WegSettlementService:
         start = period_start if period_start is not None else plan.period_start
         end = period_end if period_end is not None else plan.period_end
         if not start.year <= period_year <= end.year:
-            raise HTTPException(422, "Reference year must belong to the settlement period")
+            raise HTTPException(422, "Das Bezugsjahr muss im Abrechnungszeitraum liegen.")
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
                                   economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id,
                                   run_id=run_id, id=run_id, management_mandate_id=plan.management_mandate_id)
@@ -924,7 +929,7 @@ class WegSettlementService:
             # [F4-1] M4: a WEG run requires a linked plan (the Soll source).
             raise HTTPException(
                 status_code=422,
-                detail="WEG-Jahresabrechnung requires a linked economic_plan (Soll-Quelle, [F4-1])",
+                detail="Für die WEG-Jahresabrechnung ist ein Wirtschaftsplan erforderlich.",
             )
 
         prop_repo = PropertyRepository(self._session, self._org_id)
@@ -1089,8 +1094,9 @@ class WegSettlementService:
             if category is None:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"Cost entry {entry.id} has no cost_category; cannot derive "
-                           f"owner cost_group for the WEG run (escalate).",
+                    detail=f"Die Kostenposition vom {entry.invoice_date:%d.%m.%Y} über {_german_amount(entry.gross_amount)} € "
+                           f"hat keine Kategorie. Bitte ordnen Sie ihr eine Kategorie zu und berechnen Sie die "
+                           f"Abrechnung erneut.",
                 )
             if category.reserve_relevant:
                 continue  # a reserve contribution stays outside the costs

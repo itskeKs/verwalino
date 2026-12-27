@@ -1272,7 +1272,7 @@ it.each([
   [403, "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration.", "Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration."],
   [403, "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.", "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration."],
   [404, "Wirtschaftsplan nicht gefunden.", "Wirtschaftsplan nicht gefunden."],
-  [404, "WEG-Jahresabrechnung not found", "WEG-Abrechnung nicht gefunden."],
+  [404, "WEG-Abrechnung nicht gefunden.", "WEG-Abrechnung nicht gefunden."],
 ] as const)("retains the selected unit and localizes a refused prefill (%s %s)", async (status, detail, expected) => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
   const original = fetchMock.getMockImplementation()!;
