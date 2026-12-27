@@ -611,8 +611,8 @@ The `detail` of a refusal is a German sentence, or an object whose `message` is 
 there is no catalogue of texts (#643). A code without a sentence is sent only where the client words it
 (`financial_inputs_incomplete`). The list of a request validation (422) stays the framework's, because the client shows its
 own sentence for it, and a page that does not exist answers the framework's `Not Found` or `Method Not Allowed`.
-`backend/tests/test_copy_hygiene.py` reads the refusals in the source, `backend/tests/german_answers.py` those the app sends
-to a backend test; an English one fails the test.
+`backend/tests/test_copy_hygiene.py` reads the refusals in the source, `backend/tests/german_answers.py` the whole body of
+those the app sends to a backend test; an English one fails the test.
 
 Explicit diagnostics use `app.diagnostics.build_bundle`: six fixed tar members with
 allowlisted metadata, configuration shapes, RLS-visible numeric counts and scrubbed

@@ -231,6 +231,7 @@ ENGLISH_WORDS = frozenset("""
 a after already and another any are as be been before being by can cannot could do does did each for found from has
 have had here if into invalid is it its linked missing must no not of on only or required requires should that the
 their there these this those to unavailable when which while who whose with without would
+denied exceeded exists expired failed forbidden locked
 """.split())
 HTTP_ERRORS = ("HTTPException", "StarletteHTTPException")
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -546,8 +547,8 @@ class RefusalScan:
                 elif not strict:
                     for value in node.values:
                         read(value)
-                elif "code" in keys and None not in keys:  # `{**detail}` may bring the message
-                    code = node.values[keys.index("code")]
+                elif None not in keys:  # neither a message nor `{**detail}`, which may bring one
+                    code = node.values[keys.index("code")] if "code" in keys else None
                     self._add(module, node, code.value if isinstance(code, ast.Constant) else None)
                 else:
                     for key, value in zip(node.keys, node.values):
@@ -796,6 +797,7 @@ def test_every_text_kept_in_english_is_still_written(refusals):
     ("Record not found", False),
     ("WEG-Jahresabrechnung requires a linked economic_plan (Soll-Quelle)", False),
     ("Eigentümer is locked", False),
+    ("Eigentümer locked", False),
     ("Payment „{}“ locked", False),  # what is quoted does not make the sentence around it German
     ("Payment „für alle“ locked", False),
     ("already_applied", False),
@@ -815,6 +817,8 @@ def test_a_german_text_is_told_from_an_english_one_and_a_code(text, german):
     ('raise HTTPException(503, "QA_DISABLED")', 1),
     ('raise HTTPException(422, {"code": "EXTRACT_UNAVAILABLE", "reason": cause})', 1),
     ('raise HTTPException(422, {"code": "BLOCKED", **found})', 0),
+    ('raise HTTPException(422, {"reason": cause})', 1),
+    ('raise HTTPException(409, {"errors": ["Run is locked"]})', 1),
     ('raise HTTPException(404)', 1),
     ('raise HTTPException(status_code=404, headers={})', 1),
     ('TEXT = "Run is locked"\nraise HTTPException(409, TEXT)', 1),

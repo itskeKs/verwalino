@@ -1,9 +1,11 @@
 """The check of every refusal the app answers in a test (`tests/german_answers.py`, #643) finds the English ones only."""
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from tests import german_answers
 from tests.german_answers import english_texts, require_german_answers
 
 pytestmark = pytest.mark.no_db
@@ -31,10 +33,24 @@ GERMAN = "Einheit nicht gefunden."
     ("Payment „Miete für März“ locked", ["Payment „Miete für März“ locked"]),  # and does not make the rest German
     ("Die Anmeldeadresse karl@example.invalid gehört bereits zu einem anderen Konto.", []),  # so does the address
     ("Duplicate address karl@example.test", ["Duplicate address karl@example.test"]),
+    # Under any other key a sentence is judged when it reads as English; a name, a code or an address is data.
+    ({"reason": "Run is locked"}, ["Run is locked"]),
+    ({"code": "ALREADY_APPLIED", "message": GERMAN, "hint": "Please reload the page"}, ["Please reload the page"]),
+    ({"message": GERMAN, "blockers": ["Run is locked"]}, ["Run is locked"]),
+    ({"message": GERMAN, "entity": "person_data_domain", "address": "Gartenstraße 5 a", "reason": "linked_plan_not_current"}, []),
     (None, []),
 ])
 def test_the_english_texts_of_a_refusal_are_found(detail, found):
     assert english_texts(409, "application/json", json.dumps({"detail": detail}).encode()) == found
+
+
+@pytest.mark.parametrize("content_type,body", [
+    ("application/json", {"message": "Run is locked"}),
+    ("application/json", {"detail": GERMAN, "hint": "Run is locked"}),
+    ("application/problem+json", {"detail": "Run is locked"}),
+])
+def test_the_whole_body_of_a_refusal_is_read(content_type, body):
+    assert english_texts(409, content_type, json.dumps(body).encode()) == ["Run is locked"]
 
 
 @pytest.mark.parametrize("status,content_type,body", [
@@ -60,10 +76,22 @@ async def test_an_english_answer_fails_the_test_and_reaches_the_test_unchanged()
         async with client.stream("GET", "/record") as streamed:
             assert not streamed.is_stream_consumed
             assert b"".join([part async for part in streamed.aiter_raw()]) == body
-        with pytest.raises(pytest.fail.Exception, match=r"GET /record answered 404: 'Record not found'"):
+        # The message names the test that was running, which is not the failing one when a wider fixture got the answer.
+        with pytest.raises(pytest.fail.Exception,
+                           match=r"GET /record answered 404: 'Record not found' \(during tests/test_german_answers\.py::test_an_english"):
             require_german_answers()
         require_german_answers()  # each answer is reported once
         answer = await client.get("/record")
     assert (answer.status_code, answer.content, dict(answer.headers)) == (404, body, {"content-type": "application/json", "x-own": "1"})
     with pytest.raises(pytest.fail.Exception):
         require_german_answers()
+
+
+def test_an_answer_that_no_test_reported_fails_the_run(capsys):
+    german_answers._english.append("GET /record answered 404: 'Record not found'")
+    session = SimpleNamespace(exitstatus=pytest.ExitCode.OK)
+    german_answers.pytest_sessionfinish(session)
+    assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
+    assert "Record not found" in capsys.readouterr().err
+    german_answers.pytest_sessionfinish(clean := SimpleNamespace(exitstatus=pytest.ExitCode.OK))
+    assert clean.exitstatus == pytest.ExitCode.OK
