@@ -57,7 +57,7 @@ describe("Objekt-Jahresübersicht", () => {
     render(<ReportsPage />);
     await load();
     const heading = await screen.findByRole("heading", { level: 2, name: `${name} · 2026` });
-    expect(heading.querySelectorAll("wbr").length).toBe(name.length - 1);
+    expect(heading.querySelector(".breakable-token")).toHaveTextContent(name);
   });
   it("keeps the property label and field in a caption stack", async () => {
     render(<ReportsPage />);

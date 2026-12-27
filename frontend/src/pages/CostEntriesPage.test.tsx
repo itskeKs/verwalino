@@ -222,7 +222,7 @@ describe("T40 filtered list CSV", () => {
     fetchMock.mockImplementation(async (input: string, options?: RequestInit) => input === "/api/properties" ? response([{ id: "property", name }]) : handler(input, options));
     open(); await loaded();
     const cell = (await screen.findAllByRole("cell", { name }))[0];
-    expect(cell.querySelectorAll("wbr")).toHaveLength(94);
+    expect(cell.querySelector(".breakable-token")).toHaveTextContent(name);
     expect(cell.querySelector(".cell-name")).toBeNull();
   });
 

@@ -115,8 +115,8 @@ it("lets the name of the property of a fixed context break in the sentence above
   const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name }] as never);
   show("CLERK", "/aufgaben?property_id=p");
-  const sentence = await screen.findByText(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
-  expect(sentence.querySelectorAll("wbr").length).toBeGreaterThan(name.length - 2);
+  const token = await screen.findByText(`${name}.`, { selector: ".breakable-token" });
+  expect(token.closest("p")).toHaveTextContent(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
 });
 
 it("opens observed property/unit context with human names and no POST until explicit save", async () => {

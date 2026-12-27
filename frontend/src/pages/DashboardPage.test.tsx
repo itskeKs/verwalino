@@ -6,6 +6,7 @@ import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
 import { api, ApiError } from "../api/client";
 import { DashboardPage } from "./DashboardPage";
+import styles from "./DashboardPage.css?raw";
 import type { DeadlineItem, EconomicPlan, Property, Task } from "../api/types";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 import { TODAY_BAR_MIN_WIDTH } from "../components/navigation";
@@ -117,6 +118,18 @@ it("omits organization context until it is available", async () => {
   show();
   expect(await screen.findByRole("heading", { name: /^Arbeitsübersicht$/ })).toBeVisible();
   expect(screen.queryByText("Büro")).toBeNull();
+});
+it("hides the caption of the assignee in a row, never a long name", async () => {
+  const name = "Hohenlohe-Schillingsfürst-Wartenberg";
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, assigned_user_name: name }], next_offset: null });
+  const { container } = show();
+  const sheet = document.createElement("style");
+  sheet.textContent = styles;
+  container.append(sheet);
+  await screen.findByRole("button", { name: /^Akte öffnen: Morgen erledigen/ });
+  const assignee = container.querySelector(".today-row-assignee")!;
+  expect(within(assignee as HTMLElement).getByText("Zuständig:")).not.toBeVisible();
+  expect(within(assignee as HTMLElement).getByText(name)).toBeVisible();
 });
 it("shows tomorrow through seven calendar days inclusive, and removes only after server success", async () => {
   show(); expect(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();

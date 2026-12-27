@@ -176,6 +176,6 @@ it("lets a name and an address without a space break after any character inside 
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   const link = await screen.findByRole("link", { name });
   expect(link.parentElement?.localName).toBe("td");
-  expect(link.querySelectorAll("wbr")).toHaveLength(94);
-  expect(screen.getByRole("cell", { name: /^S+, 10115, Berlin$/ }).querySelectorAll("wbr")).toHaveLength(60);
+  expect(link.querySelector(".breakable-token")).toHaveTextContent(name);
+  expect(screen.getByRole("cell", { name: /^S+, 10115, Berlin$/ }).querySelector(".breakable-token")).toHaveTextContent("S".repeat(60));
 });

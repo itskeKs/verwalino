@@ -177,9 +177,9 @@ async def probe(page, name, markup):
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
     ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
-    # A string of more than 30 characters may break inside (one `<wbr>` after every character, as `BreakableText` writes it); a word of
+    # A string of more than 30 characters may break inside, also between the parts of a hyphenated name (`BreakableText` marks it as `.breakable-token`); a word of
     # 30 characters and a line of ordinary words wrap between the words.
-    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>' + "<wbr>".join("W" * 40) + '</td></tr></table></main>'),
+    ("words", '<main style="width:400px"><table style="width:60px;table-layout:fixed"><tr><td><span class="breakable-token" style="overflow-wrap:anywhere">Hohenlohe-Schillingsfürst-Wartenberg</span></td></tr></table></main>'),
     ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
     ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
 ])

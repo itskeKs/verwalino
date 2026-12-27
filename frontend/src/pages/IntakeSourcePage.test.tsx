@@ -92,7 +92,7 @@ it('keeps unreadable values and labels unknown categories in German', async () =
   withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
   expect(card('Bruttobetrag')).toHaveTextContent('ca. 312,00');
-  expect(screen.getByText(raw).querySelectorAll('wbr')).toHaveLength(raw.length - 1);
+  expect(screen.getByText(raw)).toHaveClass('breakable-token');
   expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
   expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');

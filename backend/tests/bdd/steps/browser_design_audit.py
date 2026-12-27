@@ -509,8 +509,8 @@ AUDIT = r"""names => {
           if (seen.has(node)) continue;
           seen.add(node);
           const parent = node.parentElement;
-          // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
-          if (parent.closest(p4Page || p2Page || p6Page || masterPage ? '.break-all,code,pre' : '.cell-name,.break-all,code,pre')) continue;
+          // An identifier that is meant to break anywhere (a hash with `break-all`, a long token of `BreakableText`) is no word.
+          if (parent.closest(p4Page || p2Page || p6Page || masterPage ? '.break-all,.breakable-token,code,pre' : '.cell-name,.break-all,.breakable-token,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);

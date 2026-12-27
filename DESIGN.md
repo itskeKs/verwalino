@@ -2701,7 +2701,8 @@ imports and on a design token nothing reads.
   but not the generated label, so format inside the cell with a `span`.
   **Free text, one rule for all tables.** Free text (whatever a user typed or a document said: a name, a place, an e-mail
   address, a number, a note, a file name) in a table cell, a list row or a line of a card goes through `BreakableText`: a word of up to 30 characters
-  never breaks inside the word; a longer unbreakable string may break after any character. Columns
+  never breaks inside the word; a longer unbreakable string may break after any character. It stays one text node (`.breakable-token`), never
+  an element between its characters, so a screen reader reads a long name as a name and does not spell it. Columns
   carry no width cap for text. A date or an amount beside it stays on one line: `.numeric` for an amount, a
   `whitespace-nowrap` span for a date in a table that is not `wide`. A button that names a record carries `btn--data` instead („Spacing, radius, elevation“). The
   `words`, `tablefit`, `amounts` and `dates` checks measure it; `lib/intakeFreeText.test.ts` fails for a plain string on the inbox pages.
