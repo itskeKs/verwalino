@@ -14,8 +14,8 @@ export function VisualDisclosuresPage() {
     <div className="grid gap-2 [&>*]:!my-0"><h1>Freigegebene Seitenauszüge</h1>
       <p>Hier finden Sie ausdrücklich freigegebene sichtbare Seiten. Die Freigabe gewährt keinen Zugriff auf das Original und bestätigt keine Kosten.</p></div>
     <fieldset disabled={pending} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
-      <label className="flex gap-2"><input type="radio" name="disclosure-audience" checked={!outgoing} onChange={() => setOutgoing(false)} />Auszüge im Zielbereich</label>
-      <label className="flex gap-2"><input type="radio" name="disclosure-audience" checked={outgoing} onChange={() => setOutgoing(true)} />Meine ausgehenden Freigaben</label>
+      <label className="choice-hang"><input type="radio" name="disclosure-audience" checked={!outgoing} onChange={() => setOutgoing(false)} />Auszüge im Zielbereich</label>
+      <label className="choice-hang"><input type="radio" name="disclosure-audience" checked={outgoing} onChange={() => setOutgoing(true)} />Meine ausgehenden Freigaben</label>
       {!outgoing && <SearchChoice endpoint="/api/accounting-scopes/page?capability=read" value={scope} onChange={setScope} label="Zielbereich" display={item => `${item.label} · ${managementLabel(item.scope_type)}`} />}
     </fieldset>
     {outgoing && <p>Eigene Freigaben können Sie auch dann widerrufen, wenn Sie den Zielbereich nicht mehr lesen können oder die Quelle erneut geprüft wird.</p>}

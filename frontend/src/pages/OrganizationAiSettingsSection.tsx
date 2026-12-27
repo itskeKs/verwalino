@@ -148,7 +148,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <Label htmlFor="ai-key">API-Schlüssel</Label>
               <Input id="ai-key" type="password" autoComplete="off" spellCheck={false} value={key} maxLength={4096} onChange={event => { setKey(event.target.value); setRemoveKey(false); setConfirmationError(null); setMessage(''); }} aria-describedby="ai-key-status" />
             </Field>
-            {settings.key_set && <label className="flex items-start gap-2"><input type="checkbox" checked={removeKey} onChange={event => {
+            {settings.key_set && <label className="choice-hang"><input type="checkbox" checked={removeKey} onChange={event => {
               setRemoveKey(event.target.checked); setKey(''); setConfirmation(false); setConfirmationError(null); setMessage('');
               if (event.target.checked) setSettings({...settings, import_enabled:false, qa_enabled:false});
             }} />Gespeicherten Schlüssel entfernen und KI-Funktionen ausschalten</label>}
@@ -156,7 +156,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <p className="muted">Bestätigt am {formatDateTime(settings.confirmation.confirmed_at)} von <BreakableText>{settings.confirmation.confirmed_by_name}</BreakableText>.</p> :
               confirmationNeeded && <div className="grid gap-4 [&>*]:!my-0">
                 {earlierConfirmation && settings.confirmation && <p>Die Bestätigung vom {formatDateTime(settings.confirmation.confirmed_at)} von <BreakableText>{settings.confirmation.confirmed_by_name}</BreakableText> galt, bevor {list(missing)} ausgewertet wurden. {list(covered)} sind davon nicht betroffen. {list(missing)} werden erst nach einer neuen Bestätigung an den Anbieter übermittelt; bis dahin bleiben sie in Verwalino und können von Hand erfasst werden. Den Schlüssel müssen Sie dafür nicht erneut eingeben.</p>}
-                <label className="flex items-start gap-2">
+                <label className="choice-hang">
                   <input type="checkbox" checked={confirmation} onChange={event => { setConfirmation(event.target.checked); setConfirmationError(null); setMessage(''); }} />
                   <span>Wir haben den Anbieter selbst gewählt und mit ihm einen Vertrag geschlossen, der die Datenverarbeitung, den Speicherort und den Verzicht auf eine Trainingsnutzung abdeckt. Wir weisen den Betreiber dieser Installation an, {documents} und extrahierte Texte an den gewählten Anbieter zu übermitteln.</span>
                 </label>
@@ -175,10 +175,10 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
             hint="Dieses Modell wertet das Eingelesene aus, schlägt Zuordnungen vor und beantwortet Fragen zum Objektwissen. Alle vom Anbieter gelisteten Modelle sind auswählbar. „geprüft“ kennzeichnet bestandene Verwalino-Evaluationen. Andere Modelle können erforderliche Funktionen ablehnen."
             onChange={(choice, id) => { setSettings({...settings, model:id, price_known:choice?.price_known ?? false}); setMessage(''); }} />
           {sent.length > 0 ? <div className="grid gap-2 [&>*]:!my-0">
-            <label className="flex items-start gap-2"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} aria-describedby="ai-import-info" onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren sowie {list(sent)} auswerten</label>
+            <label className="choice-hang"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} aria-describedby="ai-import-info" onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren sowie {list(sent)} auswerten</label>
             <p id="ai-import-info" className="muted">Ist dieser Schalter an, übermittelt Verwalino hochgeladene Teilungserklärungen sowie {list(sent)} ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans) an den gewählten Anbieter. {invoices ? 'Rechnungen' : 'E-Rechnungen'} im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt. {list(sent)} werden erst übermittelt, wenn Ihre Organisation den aktuellen Bestätigungstext angenommen hat. Jede Anfrage zählt zum monatlichen Limit; was {invoices && inbox ? 'ein Beleg oder ein Dokument im Posteingang' : invoices ? 'ein Beleg' : 'ein Dokument im Posteingang'} verbraucht hat, steht dort.</p>
-          </div> : <label className="flex items-start gap-2"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren</label>}
-          <label className="flex items-start gap-2"><input type="checkbox" checked={settings.qa_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, qa_enabled:event.target.checked}); setMessage(''); }} />Fragen zum Objektwissen</label>
+          </div> : <label className="choice-hang"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren</label>}
+          <label className="choice-hang"><input type="checkbox" checked={settings.qa_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, qa_enabled:event.target.checked}); setMessage(''); }} />Fragen zum Objektwissen</label>
           <div className="grid gap-4 [&>*]:!my-0">
             <div className="form-grid [&>*]:!my-0"><Field hintId="ai-budget-info" hint="Leer lassen für kein monatliches Limit. Das Limit gilt pro Kalendermonat (UTC) für Imports und Fragen zusammen, einschließlich laufender Reservierungen. Die Abrechnung erfolgt durch den gewählten Anbieter.">
               <Label htmlFor="ai-monthly-limit">Monatliches Limit in USD (optional)</Label>

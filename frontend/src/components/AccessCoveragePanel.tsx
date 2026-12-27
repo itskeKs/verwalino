@@ -80,11 +80,11 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         <h4>{kinds[item.kind] ?? "Quellenbezug"}</h4><p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
         {item.findings.length ? <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{findings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>
           : <p>Keine offenen Befunde in dieser Prüfung. Aktuelle Rechte und fachliche Voraussetzungen werden beim Vorgang erneut geprüft.</p>}
-        {item.audience.map(grant => <p key={grant.grant_id}>Teamkennung <BreakableText>{grant.user_id}</BreakableText>: {grant.effective_capabilities.map(cap => capabilities[cap] ?? cap).join(", ") || "Keine wirksame Berechtigung"}</p>)}
+        {item.audience.map(grant => <p key={grant.grant_id}>Teamkennung <BreakableText>{grant.user_id}</BreakableText>: {grant.effective_capabilities.map(cap => capabilities[cap] ?? "Unbekannt").join(", ") || "Keine wirksame Berechtigung"}</p>)}
         {projected && <section className="grid gap-2 [&>*]:!my-0" aria-label="Gemeinsam geprüfte Berechtigungen">
           <h5>Gemeinsam geprüfte Berechtigungen · Vorschau</h5>
           <p>Berücksichtigt die benötigten Quellen, Kontakte und Abrechnungskreise je Teammitglied. Diese Vorschau erteilt keine Freigaben.</p>
-          {projected.length ? projected.map(row => <p key={row.user_id}>Teamkennung <BreakableText>{row.user_id}</BreakableText>: {row.capabilities.map(cap => capabilities[cap] ?? cap).join(", ")}</p>)
+          {projected.length ? projected.map(row => <p key={row.user_id}>Teamkennung <BreakableText>{row.user_id}</BreakableText>: {row.capabilities.map(cap => capabilities[cap] ?? "Unbekannt").join(", ")}</p>)
             : <p>Keine gemeinsam ausreichenden Berechtigungen.</p>}
         </section>}
         <details><summary>Zuordnungen und Freigabekennungen</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify({ references:item.references, grants:item.audience },null,2)}</pre></details>
@@ -94,7 +94,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Prüfeinträge nicht verfügbar. Bitte erneut laden." : null} />
     {reviewed ? <Notice tone="success">Prüfvermerk gespeichert · {formatDateTime(reviewed.reviewed_at)} · Offene Punkte bleiben bestehen.</Notice>
       : <div className="grid gap-4 [&>*]:!my-0">
-        <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
+        <label className="choice-hang"><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
           <span>Ich habe diesen Stand einschließlich Teamfreigaben und offener Punkte geprüft. Dies erteilt keine neuen Berechtigungen.</span></label>
         <div className="actions"><button className="btn" type="button" disabled={!acknowledged || busy || page.loading || !!page.error || !!page.nextCursor} onClick={()=>void review()}>Stand als geprüft vermerken</button></div>
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}

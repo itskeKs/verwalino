@@ -55,7 +55,7 @@ function ObservationCard({ row }: { row: Observation }) {
               {Object.entries(reasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </Select>
           </label>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          <label className="choice-hang"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             <span>Ich bestätige die weitere Quarantäne. Dies erteilt keine Freigabe und bestätigt keine historische Herkunft.</span>
           </label>
           <div className="actions"><button className="btn" type="submit" disabled={busy || !confirmed}>Quarantäne als geprüft vermerken</button></div>

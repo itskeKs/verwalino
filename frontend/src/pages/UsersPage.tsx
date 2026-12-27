@@ -310,7 +310,7 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
             </Select></label>
             <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
             {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung.</p>}
-            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: <BreakableText>{user.email}</BreakableText> verliert den Zugang.</label>}
+            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /><span>Deaktivierung bestätigen: <BreakableText>{user.email}</BreakableText> verliert den Zugang.</span></label>}
           </> : <>
             <div className="grid gap-2 [&>*]:!my-0">
               <label className="select-caption-stack">Neues Passwort<input type="password" autoComplete="new-password" value={password} minLength={12} maxLength={128} required onChange={event => setPassword(event.target.value)} /></label>

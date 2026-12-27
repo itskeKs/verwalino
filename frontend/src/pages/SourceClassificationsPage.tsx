@@ -66,7 +66,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
     <details><summary>Original identifizieren</summary><p>SHA-256: <BreakableText>{source.content_sha256}</BreakableText></p></details>
     <label className="select-caption-stack">Begründung der Einstufung
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></label>
-    <label><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
+    <label className="choice-hang"><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
       {decision === "ADMITTED" ? "Ich habe mein Original und das Zielobjekt geprüft und bestätige die Freigabe für die spätere Aktivierung." : "Ich bestätige die Sperre dieser Quelle für die spätere Aktivierung. Ihre Herkunft bleibt unverändert."}</label>
     {error && <Notice tone="error" inView>{error}</Notice>}
     <div className="actions"><button className="btn btn--primary" disabled={busy || !confirmed || !reason.trim() || !source.quiescent} type="submit">{busy ? "Speichere…" : submitted ? "Denselben Auftrag wiederholen" : "Einstufung speichern"}</button></div>
