@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import uuid
 from dataclasses import replace
 from datetime import date, timedelta
@@ -159,7 +160,10 @@ def test_units_with_an_unknown_or_a_zero_base_stay_outside_the_universe(key, bas
 @pytest.mark.parametrize("value", [None, Decimal("0")])
 def test_a_key_that_no_unit_carries_is_refused_not_split_by_a_silent_zero(value):
     units = _units(18, area=value)
-    with pytest.raises(DistributionError, match="sum of weights for key WOHNFLAECHE is zero"):
+    refusal = ("Für die Kostenposition „Kosten“ lassen sich die Kosten nicht verteilen, weil ein Wert größer als 0 für "
+               "den Verteilerschlüssel für die Mieter fehlt. Bitte prüfen Sie die Werte der Einheiten, beim "
+               "Vorwegabzug Gewerbe sowohl der Gewerbeeinheiten als auch der übrigen Einheiten.")
+    with pytest.raises(DistributionError, match=re.escape(refusal)):
         _cells(_position("WOHNFLAECHE", "21600.00"), units, _whole_year(units))
 
 

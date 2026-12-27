@@ -51,49 +51,49 @@ def degree_day_weight(start: date, end: date) -> Fraction:
 
 def _quantity(value: Decimal, name: str) -> None:
     if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
-        raise ValueError(f"{name} must be a finite nonnegative Decimal")
+        raise ValueError(f"Heizkosten: Der Wert für „{name}“ muss eine Zahl ab 0 sein.")
     if value >= Decimal("1000000000000000000"):
-        raise ValueError(f"{name} exceeds the supported range")
+        raise ValueError(f"Heizkosten: Der Wert für „{name}“ ist zu groß. Bitte prüfen Sie die Eingabe.")
 
 
 def _validate_pool(pool: HeatingCostPoolInput) -> tuple[HeatingUnitInput, ...]:
     if pool.kind not in {"HEATING", "HOT_WATER"}:
-        raise ValueError("Separate HEATING and HOT_WATER pools required")
+        raise ValueError("Heizkosten: Heizung und Warmwasser müssen getrennt abgerechnet werden.")
     if pool.base_key not in {"AREA", "HEATED_AREA", "VOLUME"}:
-        raise ValueError("Unknown heating base key")
+        raise ValueError("Heizkosten: Der Grundkostenschlüssel wird nicht unterstützt.")
     if pool.kind == "HOT_WATER" and pool.base_key != "AREA":
-        raise ValueError("Hot-water base costs require residential/use area (§8)")
-    _quantity(pool.total_amount, "Total cost")
+        raise ValueError("Heizkosten: Die Grundkosten für Warmwasser werden nach der Wohn- oder Nutzfläche verteilt (§ 8 HeizkostenV). Bitte wählen Sie als Grundkostenschlüssel die Wohnfläche.")
+    _quantity(pool.total_amount, "Gesamtkosten")
     if pool.total_amount >= Decimal("1000000000000") or pool.total_amount.quantize(CENT) != pool.total_amount:
-        raise ValueError("Total cost must fit NUMERIC(14,2) without rounding")
-    _quantity(pool.consumption_fraction, "Consumption fraction")
+        raise ValueError("Heizkosten: Die Gesamtkosten müssen ein centgenauer Betrag im zulässigen Bereich sein.")
+    _quantity(pool.consumption_fraction, "Verbrauchsanteil")
     if not Decimal("0.50") <= pool.consumption_fraction <= Decimal("0.70"):
-        raise ValueError("Consumption fraction must be 50–70%, base fraction 30–50%")
+        raise ValueError("Heizkosten: Der Verbrauchsanteil muss 50–70 % und der Grundkostenanteil 30–50 % betragen.")
     if type(pool.consumption_recorded) is not bool or type(pool.mandatory_seventy_percent) is not bool:
-        raise ValueError("Capture and building-condition flags must be explicit booleans")
+        raise ValueError("Heizkosten: Bitte geben Sie an, ob der Verbrauch erfasst wurde und ob der Sonderfall nach § 7 HeizkostenV vorliegt.")
     if pool.mandatory_seventy_percent and (pool.kind != "HEATING" or pool.consumption_fraction != Decimal("0.70")):
-        raise ValueError("Assessed §7 building condition requires 70% heating consumption")
+        raise ValueError("Heizkosten: Der Sonderfall nach § 7 HeizkostenV gilt nur für die Heizung und verlangt einen Verbrauchsanteil von 70 %.")
     if not isinstance(pool.units, tuple) or not pool.units:
-        raise ValueError("At least one immutable unit input required")
+        raise ValueError("Heizkosten: Mindestens eine Einheit ist erforderlich.")
     identities = set()
     for unit in pool.units:
         if not isinstance(unit, HeatingUnitInput) or not isinstance(unit.unit_id, UUID) or unit.unit_id in identities:
-            raise ValueError("Unique UUID unit identities required")
+            raise ValueError("Heizkosten: Jeder Nutzungsabschnitt muss eindeutig bestimmt sein.")
         identities.add(unit.unit_id)
-        _quantity(unit.base_quantity, "Base quantity")
+        _quantity(unit.base_quantity, "Grundmenge")
         if pool.consumption_recorded:
-            _quantity(unit.consumption, "Recorded consumption")
+            _quantity(unit.consumption, "Verbrauch")
             if unit.consumption_weight is not None and (
                 not isinstance(unit.consumption_weight, Fraction)
                 or not 0 <= unit.consumption_weight < 10**18
             ):
-                raise ValueError("Exact consumption weight must be a bounded nonnegative fraction")
+                raise ValueError("Heizkosten: Der Verbrauchswert eines Nutzungsabschnitts ist ungültig.")
         elif unit.consumption is not None:
-            raise ValueError("Non-consumption accounting must not silently ignore supplied readings")
+            raise ValueError("Heizkosten: Ohne Verbrauchserfassung darf kein Verbrauch eingetragen sein.")
     if sum((u.base_quantity for u in pool.units), ZERO) == 0:
-        raise ValueError("Base quantities must have a positive total")
+        raise ValueError("Heizkosten: Die Summe der Grundmengen muss größer als 0 sein. Bitte prüfen Sie die Flächen oder Volumen.")
     if pool.consumption_recorded and pool.total_amount > 0 and sum((u.consumption for u in pool.units), ZERO) == 0:
-        raise ValueError("Positive cost cannot be consumption-distributed over zero recorded consumption")
+        raise ValueError("Heizkosten: Der erfasste Verbrauch ist bei allen Einheiten 0, deshalb lassen sich die Kosten nicht nach Verbrauch verteilen. Bitte prüfen Sie die Zählerstände oder die Verbrauchswerte.")
     return tuple(sorted(pool.units, key=lambda unit: unit.unit_id.int))
 
 
@@ -140,11 +140,11 @@ def calculate_heating_costs(pools: tuple[HeatingCostPoolInput, ...], *, context:
     fuel conversion, combined-plant separation or additional 3% rights occurs.
     """
     if context not in {"TENANT", "WEG_OWNER"}:
-        raise ValueError("Explicit TENANT or WEG_OWNER context required")
+        raise ValueError("Heizkosten: Es fehlt die Angabe, ob für Mieter oder Eigentümer abgerechnet wird.")
     if not isinstance(pools, tuple) or not pools or any(not isinstance(p, HeatingCostPoolInput) for p in pools):
-        raise ValueError("At least one immutable heating/hot-water cost pool required")
+        raise ValueError("Heizkosten: Mindestens eine Kostenposition für Heizung oder Warmwasser ist erforderlich.")
     if len({p.kind for p in pools}) != len(pools):
-        raise ValueError("Duplicate cost pool would double-bill the same component")
+        raise ValueError("Heizkosten: Dieselbe Kostenart würde doppelt abgerechnet.")
     with localcontext() as decimal_context:
         decimal_context.prec = 50
         results = tuple(_allocate_pool(p, context) for p in sorted(pools, key=lambda p: p.kind))

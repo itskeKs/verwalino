@@ -563,7 +563,8 @@ App nicht zur Hand?” switches to a “Wiederherstellungscode” input under th
 “Wiederherstellungscode eingeben”; “Zum Authenticator-Code” switches back. “Zurück zur
 Anmeldung” (link in the card footer) returns to the password form with the address kept
 and the password cleared. A wrong code or recovery code shows the same generic
-“Invalid credentials” alert as a wrong password. After a recovery-code sign-in the
+“Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später
+erneut.” alert as a wrong password. After a recovery-code sign-in the
 card becomes “Angemeldet” with a `role="status"` receipt (“Angemeldet. Es verbleiben N
 Wiederherstellungscodes.”, singular “Es verbleibt 1 Wiederherstellungscode.”) and the
 full-width primary “Weiter”; the session is loaded, and the application opens, only
@@ -577,8 +578,8 @@ Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es
 niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.” The
 step is reached only after the password was accepted for an account that has a
 factor, so the note tells nobody anything the sign-in did not already show; the
-password form, its generic “Invalid credentials” alert and the lockout answer carry
-no such text.
+password form, its generic “Anmeldung fehlgeschlagen. …” alert and the lockout answer
+carry no such text.
 
 When a browser tab that held a session is refused on its next load (reload, new
 probe after “Fertig” or “Weiter”) with a 401, the password form opens with a
@@ -2900,8 +2901,7 @@ weight 600 (`keyValue`, `lib/utils.ts`), the same pair of styles as every usage 
 kind, the key of the file and what the file said for it („Objekt P1 · Gartenhof“, „Einheit U1 · Nummer 1“, „Person C1 · Ada
 Test“), never by its stored id, and links to the record. Times the API writes as text (the upload time of a mandate
 document, `2026-12-24 18:15:40.073756+00:00`) go through the one German formatter („24.12.2026, 19:15 Uhr“).
-The server's refusal sentences are English; the response carries no codes to map them, so they are shown as
-sent (open, #1514).
+The server's refusal sentences are German; the response carries no codes, so they are shown as sent.
 Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
 EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlicher Bezug: Grundbuch“,
 „Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
@@ -4270,8 +4270,8 @@ load failure reads „Beschlüsse konnten nicht geladen werden. Bitte erneut lad
 and „Bitte laden Sie die Abrechnung erneut.“. Domain refusals retain their German
 server explanations: the server words access and missing-record refusals in German itself
 („Wirtschaftsplan nicht gefunden.“, „Abrechnung nicht gefunden.“, „Objekt nicht gefunden.“, „Bankkonto nicht gefunden.“);
-the page still maps the legacy details that are English on the server to „Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.“
-and „WEG-Abrechnung nicht gefunden.“. Missing owner or property labels use „—“.
+the page still shows the detail „Forbidden“, which the server no longer sends, as „Kein Zugriff. Bitte wenden Sie sich an die
+Verwaltung.“. Missing owner or property labels use „—“.
 
 Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
 database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2

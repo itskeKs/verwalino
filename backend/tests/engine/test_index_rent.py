@@ -42,10 +42,10 @@ def test_index_rent_second_following_month(receipt, expected):
 
 
 def test_index_rent_requires_full_year_not_365_days():
-    with pytest.raises(ValueError, match="year"):
+    with pytest.raises(ValueError, match="mindestens ein Jahr unverändert"):
         calculate(previous_valid_from=date(2026, 1, 2))
     assert calculate(previous_valid_from=date(2026, 1, 1)).valid_from == date(2027, 1, 1)
-    with pytest.raises(ValueError, match="year"):
+    with pytest.raises(ValueError, match="mindestens ein Jahr unverändert"):
         calculate(previous_valid_from=date(2027, 3, 2), declaration_received_on=date(2028, 1, 31))
     assert calculate(previous_valid_from=date(2027, 3, 1), declaration_received_on=date(2028, 2, 1)).valid_from == date(2028, 4, 1)
 

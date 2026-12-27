@@ -29,7 +29,7 @@ def require_role(current_role: str, allowed: Sequence[Role]) -> None:
     if current_role not in {r.value for r in allowed}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions",
+            detail="Dafür fehlt Ihnen die Berechtigung. Bitte wenden Sie sich an Ihre Administration.",
         )
 
 

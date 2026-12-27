@@ -178,7 +178,7 @@ it("assigns an Abrechnungskreis to an existing account with a reason", async () 
 it("keeps the dialog open with a German refusal when the assignment is not accepted", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const url = new URL(input, "http://test");
-    if (options?.method === "POST") return new Response(JSON.stringify({ detail: "Original type, mandate or period conflicts with the selected accounting scope" }), { status: 422, headers: { "Content-Type": "application/json" } });
+    if (options?.method === "POST") return new Response(JSON.stringify({ detail: "Der Datensatz kann diesem Abrechnungskreis nicht zugeordnet werden. Bitte prüfen Sie Art, Mandat, Zeitraum und Einheit sowie die Zuordnung zugehöriger Wirtschaftspläne, Korrekturen, Bankkonten und Kostenpositionen. Für die Sondereigentumsverwaltung (SEV) ist die Zuordnung noch nicht verfügbar." }), { status: 422, headers: { "Content-Type": "application/json" } });
     if (url.pathname === "/api/bank-accounts") return json([openAccount]);
     if (url.pathname === "/api/accounting-scopes/page") return json({ items: [{ id: "scope", property_id: "property", label: "WEG Testhaus", scope_type: "WEG", valid_from: "2025-01-01", valid_to: null }], next_cursor: null });
     return json({ items: [], next_cursor: null });

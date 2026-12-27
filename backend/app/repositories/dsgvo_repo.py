@@ -44,7 +44,7 @@ class DsgvoRepository:
             'SELECT privacy_financial_context_complete(:org,:person,:capability)'),
             {'org': self._org_id, 'person': person_id, 'capability': capability})
         if not complete:
-            raise HTTPException(409, 'Complete financial and source access is required to review retention or export this person')
+            raise HTTPException(409, 'Für die Prüfung der Aufbewahrungsfristen und den Export der Daten dieser Person ist der Zugriff auf alle zugehörigen Finanzdaten und Quellen erforderlich.')
 
     async def get_person(self, person_id: uuid.UUID) -> Person | None:
         stmt = (
@@ -85,7 +85,7 @@ class DsgvoRepository:
                     {'org': self._org_id, 'person': person_id, 'capability': capability})).mappings().all()
         except DBAPIError as error:
             if getattr(error.orig, 'sqlstate', None) == '42501':
-                raise HTTPException(409, 'Complete financial and source access is required to review retention or export this person') from error
+                raise HTTPException(409, 'Für die Prüfung der Aufbewahrungsfristen und den Export der Daten dieser Person ist der Zugriff auf alle zugehörigen Finanzdaten und Quellen erforderlich.') from error
             raise
         return [RetentionBinding(kind=row['kind'], entity_type=row['entity_type'],
             entity_id=row['entity'], retention_until=row['until_date']) for row in rows]

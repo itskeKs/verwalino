@@ -17,6 +17,7 @@ import json
 import re
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pdfplumber
 import pytest
@@ -131,6 +132,28 @@ def test_a_label_that_is_not_one_of_the_nine_shows_as_stored():
     assert category_display_label("Kaltwasser") == "Kaltwasser"
     assert category_display_label("Bankgebühren eines anderen Kontos") == "Bankgebühren eines anderen Kontos"
     assert [category_display_label(stored) for stored in ("Muellbeseitigung", "Strassenreinigung")] == ["Müllbeseitigung", "Straßenreinigung"]
+
+
+@pytest.mark.no_db
+@pytest.mark.engine_m4_20
+async def test_a_refused_weg_statement_names_the_category_with_umlauts(monkeypatch):
+    from dataclasses import replace
+
+    from fastapi import HTTPException
+
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden2Abrechnungsspitze
+
+    # The engine refuses the position by its stored label, because it has no key for the owners.
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    inp = replace(inp, cost_positions=(
+        replace(inp.cost_positions[0], label="Muellbeseitigung", owner_distribution_key=None),))
+    monkeypatch.setattr(WegSettlementService, "_load_weg_input", AsyncMock(return_value=inp))
+    with pytest.raises(HTTPException) as refused:
+        await WegSettlementService(None, None, None)._compute_weg_engine(None, None)
+    assert (refused.value.status_code, refused.value.detail) == (422, (
+        "WEG-Berechnung nicht möglich: Für die Kostenposition „Müllbeseitigung“ fehlt ein gültiger Verteilerschlüssel "
+        "für die Eigentümer. Bitte ergänzen Sie ihn an der Kostenposition."))
 
 
 @pytest.mark.no_db
@@ -310,7 +333,7 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/visual_extract_service.py::create", "error.detail"): _PASSED_ON,
     ("services/weg_dunning_fee_service.py::_refused", "message"): ("services/weg_dunning_fee_service.py::_refused.message",),
     (_WEG + "_compute_report_engine", "exc"): _WEG_ENGINE,
-    (_WEG + "_compute_weg_engine", "exc"): _WEG_ENGINE,
+    (_WEG + "_compute_weg_engine", "_engine_refusal()"): (_WEG + "_engine_refusal", *_WEG_ENGINE),
     (_WEG + "_compute_weg_engine", "_cost_cap_refusal()"): (_WEG + "_cost_cap_refusal",),
     (_WEG + "_compute_weg_engine", "_levy_owner_refusal()"): (_WEG + "_levy_owner_refusal",),
     (_WEG + "_compute_weg_engine", "_owner_overlap_refusal()"): (_WEG + "_owner_overlap_refusal",),
@@ -324,116 +347,7 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/weg_statement_resolution.py::_recipients_on", "exc"): _WEG_ENGINE,
 }
 
-BASELINE: dict[str, int] = {  # English refusals left, per file under backend/app
-    "api/accounting_scopes.py": 1,
-    "api/auth.py": 3,
-    "api/bank_accounts.py": 3,
-    "api/cost_entries.py": 1,
-    "api/dunning.py": 3,
-    "api/economic_plans.py": 1,
-    "api/extraction_revisions.py": 2,
-    "api/financial_input_coverage.py": 5,
-    "api/fristen.py": 1,
-    "api/intake_batches.py": 2,
-    "api/invoice_documents.py": 8,
-    "api/leases.py": 6,
-    "api/logical_documents.py": 1,
-    "api/mandates.py": 10,
-    "api/meetings.py": 3,
-    "api/meters.py": 5,
-    "api/organizations.py": 1,
-    "api/owner_profiles.py": 1,
-    "api/ownership.py": 3,
-    "api/payments.py": 4,
-    "api/persons.py": 1,
-    "api/preconditions.py": 2,
-    "api/property_knowledge.py": 2,
-    "api/reports.py": 4,
-    "api/sepa.py": 2,
-    "api/settlements.py": 1,
-    "api/tasks.py": 1,
-    "api/users.py": 5,
-    "api/vendors.py": 2,
-    "api/weg_settlements.py": 7,
-    "core/iban.py": 4,
-    "core/live_principal.py": 2,
-    "core/rbac.py": 1,
-    "core/request_id.py": 1,
-    "core/runtime_budget.py": 2,
-    "core/tenant.py": 1,
-    "core/uploads.py": 1,
-    "engine/distribution.py": 7,
-    "engine/dunning.py": 5,
-    "engine/heating_settlement.py": 3,
-    "engine/heizkosten.py": 18,
-    "engine/index_rent.py": 9,
-    "engine/periods.py": 9,
-    "engine/rounding.py": 5,
-    "engine/settlement.py": 3,
-    "engine/weg.py": 25,
-    "engine/wirtschaftsplan.py": 9,
-    "repositories/document_ref_repo.py": 2,
-    "repositories/dsgvo_repo.py": 2,
-    "repositories/fristen_repo.py": 1,
-    "repositories/property_knowledge_query_repo.py": 1,
-    "services/access_coverage_service.py": 7,
-    "services/accounting_scope_service.py": 8,
-    "services/allocation_adoption_service.py": 4,
-    "services/allocation_treatment_service.py": 2,
-    "services/assignment_service.py": 1,
-    "services/attachment_service.py": 15,
-    "services/authorization_service.py": 5,
-    "services/bank_import_service.py": 15,
-    "services/context_decision_service.py": 2,
-    "services/cost_entry_service.py": 23,
-    "services/dashboard_kpi_service.py": 6,
-    "services/datev_export.py": 5,
-    "services/declaration_approval_service.py": 6,
-    "services/declaration_import_service.py": 6,
-    "services/document_allocation_service.py": 2,
-    "services/dsgvo_service.py": 3,
-    "services/dunning_batch_service.py": 6,
-    "services/dunning_scope_service.py": 5,
-    "services/dunning_service.py": 18,
-    "services/duplicate_comparison_service.py": 4,
-    "services/economic_plan_service.py": 21,
-    "services/exception_service.py": 5,
-    "services/financial_computation_service.py": 2,
-    "services/financial_input_policy.py": 5,
-    "services/financial_scope_service.py": 16,
-    "services/fristen_service.py": 5,
-    "services/history_source_access.py": 1,
-    "services/idempotency_service.py": 1,
-    "services/intake_service.py": 7,
-    "services/invoice_document_service.py": 8,
-    "services/invoice_processing_service.py": 2,
-    "services/invoice_review_service.py": 1,
-    "services/lease_rent_change_service.py": 11,
-    "services/mandate_document_service.py": 14,
-    "services/master_creation_service.py": 6,
-    "services/master_delete_service.py": 17,
-    "services/master_import_service.py": 28,
-    "services/meeting_service.py": 19,
-    "services/payment_service.py": 30,
-    "services/person_data_domain_service.py": 6,
-    "services/person_source_access.py": 1,
-    "services/property_data_domain_service.py": 8,
-    "services/property_document_service.py": 6,
-    "services/property_master_service.py": 1,
-    "services/property_source_admission_review_service.py": 12,
-    "services/property_source_classification_service.py": 11,
-    "services/report_service.py": 7,
-    "services/scope_control_service.py": 2,
-    "services/scope_payment_reconciliation_service.py": 3,
-    "services/sepa_export.py": 10,
-    "services/sepa_service.py": 28,
-    "services/settlement_service.py": 9,
-    "services/special_levy_service.py": 9,
-    "services/task_service.py": 5,
-    "services/visual_disclosure_service.py": 1,
-    "services/visual_extract_service.py": 5,
-    "services/weg_settlement_service.py": 16,
-}
+BASELINE: dict[str, int] = {}  # English refusals left, per file under backend/app
 
 
 def is_german(text: str) -> bool:

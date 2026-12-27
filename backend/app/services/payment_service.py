@@ -389,7 +389,7 @@ class PaymentService:
         if payment.payment_type != "KAUTION":
             return
         if payment.lease_agreement_id is None:
-            raise HTTPException(422, "Deposit payments require a lease agreement")
+            raise HTTPException(422, "Für eine Kautionszahlung ist ein Mietvertrag erforderlich. Bitte wählen Sie den Mietvertrag aus.")
         with self._session.no_autoflush:
             account = await self._accounts.get_by_id(payment.bank_account_id)
             if account is None:
@@ -399,12 +399,12 @@ class PaymentService:
             lease = await self._leases.get_by_id(payment.lease_agreement_id)
             tenant = await TenantProfileRepository(self._session, self._org_id).get_by_id(payment.tenant_profile_id)
             if lease is None or tenant is None:
-                raise HTTPException(404, "Deposit sources not accessible")
+                raise HTTPException(404, "Mietvertrag, Mieter oder Einheit der Kaution nicht gefunden oder nicht zugänglich. Bitte prüfen Sie die Auswahl von Mietvertrag und Mieter.")
             unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
             if unit is None:
-                raise HTTPException(404, "Deposit sources not accessible")
+                raise HTTPException(404, "Mietvertrag, Mieter oder Einheit der Kaution nicht gefunden oder nicht zugänglich. Bitte prüfen Sie die Auswahl von Mietvertrag und Mieter.")
             if unit.property_id != account.property_id or lease.tenant_profile_id != tenant.id:
-                raise HTTPException(422, "Deposit lease, tenant and account must belong together")
+                raise HTTPException(422, "Mietvertrag, Mieter und Bankkonto der Kaution passen nicht zusammen. Bitte wählen Sie den Mieter des Vertrags und ein Konto desselben Objekts.")
 
     async def _reserve_evidence(self, payment, *, complete):
         from app.services.reserve_ledger_service import ReserveLedgerService
@@ -425,7 +425,7 @@ class PaymentService:
             ("reserve_cost_entry_id", CostEntryRepository, {"code": "RESERVE_FUNDING_SOURCE_NOT_FOUND", "message": "Finanzierungsbeleg nicht gefunden."}),
             ("reserve_register_entry_id", RegisterEntryRepository, {"code": "RESERVE_FUNDING_SOURCE_NOT_FOUND", "message": "Finanzierungsbeleg nicht gefunden."}),
             ("bank_account_id", BankAccountRepository, "Bankkonto nicht gefunden."),
-            ("tenant_profile_id", TenantProfileRepository, "Tenant profile not found"),
+            ("tenant_profile_id", TenantProfileRepository, "Mieter nicht gefunden."),
             ("owner_profile_id", OwnerProfileRepository, "Eigentümer nicht gefunden."),
             ("lease_agreement_id", LeaseAgreementRepository, "Mietvertrag nicht gefunden."),
             ("settlement_run_id", SettlementRunRepository, "Abrechnung nicht gefunden."),
@@ -475,7 +475,7 @@ class PaymentService:
         account = parents["bank_account_id"]
 
         if not account.is_active:
-            raise HTTPException(409, "Bank account is inactive; use an active account for new payments")
+            raise HTTPException(409, "Das Bankkonto ist inaktiv. Neue Zahlungen können nur mit einem aktiven Bankkonto erfasst werden.")
 
         payment = Payment(
             organization_id=self._org_id,
@@ -539,12 +539,12 @@ class PaymentService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         payment = await self._repo.get_by_id(payment_id)
         if payment is None:
-            raise HTTPException(status_code=404, detail="Payment not found")
+            raise HTTPException(status_code=404, detail="Zahlung nicht gefunden.")
         parents = await self._resolve_parents(updates)
         if payment.status == "booked" or payment.cancelled_at is not None:
             raise HTTPException(
                 status_code=409,
-                detail="Cannot edit a booked payment; correct via Storno + Neubuchung",
+                detail="Eine gebuchte oder verworfene Zahlung kann nicht geändert werden. Korrekturen gebuchter Zahlungen erfolgen durch Storno und Neubuchung.",
             )
 
         if payment.bank_transaction_id and any(
@@ -573,10 +573,10 @@ class PaymentService:
         # If the bank account changes, re-mirror property_id (ADR-0010).
         if "bank_account_id" in updates and updates["bank_account_id"] is not None:
             if updates["bank_account_id"] != payment.bank_account_id and await self._repo.is_scope_bound(payment.id):
-                raise HTTPException(409, "Discard the scoped draft and create a replacement to change its account")
+                raise HTTPException(409, "Das Konto dieses Entwurfs kann nicht geändert werden. Bitte verwerfen Sie den Entwurf und legen Sie einen neuen an.")
             account = parents["bank_account_id"]
             if account.id != payment.bank_account_id and not account.is_active:
-                raise HTTPException(409, "Bank account is inactive; use an active account")
+                raise HTTPException(409, "Das Bankkonto ist inaktiv. Bitte wählen Sie ein aktives Bankkonto.")
             payment.bank_account_id = account.id
             payment.property_id = account.property_id
 
@@ -610,7 +610,7 @@ class PaymentService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         payment = await self._repo.get_by_id(payment_id)
         if payment is None:
-            raise HTTPException(status_code=404, detail="Payment not found")
+            raise HTTPException(status_code=404, detail="Zahlung nicht gefunden.")
         if payment.bank_transaction_id:
             if (payment.payment_type != 'RUECKLAGENENTNAHME' or payment.status != 'draft'
                     or payment.cancelled_at is not None or payment.booked_at is not None or payment.booked_by is not None
@@ -622,7 +622,7 @@ class PaymentService:
             transactions = BankTransactionRepository(self._session, self._org_id)
             transaction = await transactions.get_by_id_for_update(payment.bank_transaction_id)
             if transaction is None:
-                raise HTTPException(404, 'Bank transaction not found')
+                raise HTTPException(404, 'Bankumsatz nicht gefunden.')
             previous_status = transaction.status
             transaction.status = 'NEU'
             await transactions.update(transaction)
@@ -633,7 +633,7 @@ class PaymentService:
         if payment.status == "booked":
             raise HTTPException(
                 status_code=409,
-                detail="Cannot delete a booked payment (GoBD); reverse it via Storno",
+                detail="Eine gebuchte Zahlung kann nicht gelöscht werden (GoBD). Korrekturen erfolgen durch Storno und Neubuchung.",
             )
         if payment.cancelled_at is not None:
             return
@@ -665,11 +665,11 @@ class PaymentService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         payment = await self._repo.get_by_id(payment_id)
         if payment is None:
-            raise HTTPException(status_code=404, detail="Payment not found")
+            raise HTTPException(status_code=404, detail="Zahlung nicht gefunden.")
         if payment.status != "draft" or payment.cancelled_at is not None:
             raise HTTPException(
                 status_code=409,
-                detail=f"Cannot book from status '{payment.status}'",
+                detail="Diese Zahlung kann in ihrem aktuellen Status nicht gebucht werden. Bitte laden Sie die Seite neu.",
             )
 
         if payment.unit_id is not None:
@@ -756,17 +756,17 @@ class PaymentService:
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         original = await self._repo.get_by_id(payment_id)
         if original is None:
-            raise HTTPException(status_code=404, detail="Payment not found")
+            raise HTTPException(status_code=404, detail="Zahlung nicht gefunden.")
         if original.status != "booked":
             raise HTTPException(
                 status_code=409,
-                detail="Only booked payments are reversed via Storno; delete a draft instead",
+                detail="Nur gebuchte Zahlungen können storniert werden.",
             )
         if original.reversed_by_id is not None:
-            raise HTTPException(status_code=409, detail="This payment has already been reversed")
+            raise HTTPException(status_code=409, detail="Diese Zahlung wurde bereits storniert. Bitte laden Sie die Seite neu.")
         if original.reverses_id is not None:
             raise HTTPException(
-                status_code=409, detail="A Storno row cannot itself be reversed"
+                status_code=409, detail="Eine Stornobuchung kann nicht selbst storniert werden. Bitte erfassen Sie bei Bedarf eine neue Zahlung."
             )
 
         if original.payment_type == 'RUECKLAGENENTNAHME':
@@ -834,7 +834,7 @@ class PaymentService:
         deposit_rows = await self._repo.list_by_filters(payment_type="KAUTION", status="booked")
         if any(p.reversed_by_id is None and p.reverses_id is None
                and p.lease_agreement_id not in lease_ids for p in deposit_rows):
-            raise HTTPException(409, "Deposit payments require complete coherent lease sources")
+            raise HTTPException(409, "Die Kautionsübersicht kann nicht erstellt werden, weil eine Kautionszahlung keinem sichtbaren Mietvertrag zugeordnet ist oder nicht zu dessen Objekt oder Mieter passt. Bitte prüfen Sie die Zuordnung der Kautionszahlungen.")
         rows = []
         for lease in leases:
             payments = await self._repo.list_for_lease(lease.id)
@@ -845,16 +845,16 @@ class PaymentService:
             unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
             profile = await TenantProfileRepository(self._session, self._org_id).get_by_id(lease.tenant_profile_id)
             if unit is None or profile is None:
-                raise HTTPException(404, "Complete deposit sources not accessible")
+                raise HTTPException(404, "Sie haben keinen Zugriff auf alle Einheiten, Objekte und Personen dieser Kautionsübersicht.")
             if any(p.payment_type == "KAUTION" and p.status == "booked"
                    and p.reversed_by_id is None and p.reverses_id is None
                    and (p.property_id != unit.property_id or p.tenant_profile_id != lease.tenant_profile_id)
                    for p in payments):
-                raise HTTPException(409, "Deposit payments require complete coherent lease sources")
+                raise HTTPException(409, "Die Kautionsübersicht kann nicht erstellt werden, weil eine Kautionszahlung keinem sichtbaren Mietvertrag zugeordnet ist oder nicht zu dessen Objekt oder Mieter passt. Bitte prüfen Sie die Zuordnung der Kautionszahlungen.")
             prop = await PropertyRepository(self._session, self._org_id).get_by_id(unit.property_id)
             person = await PersonRepository(self._session, self._org_id).get_by_id(profile.person_id)
             if prop is None or person is None:
-                raise HTTPException(404, "Complete deposit sources not accessible")
+                raise HTTPException(404, "Sie haben keinen Zugriff auf alle Einheiten, Objekte und Personen dieser Kautionsübersicht.")
             rows.append({
                 "lease_agreement_id": str(lease.id),
                 "tenant_profile_id": str(lease.tenant_profile_id),
@@ -1114,11 +1114,11 @@ class PaymentService:
             if plan is None:
                 raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
             if plan.property_id != unit.property_id:
-                raise HTTPException(422, 'Property differs from economic plan')
+                raise HTTPException(422, 'Der Wirtschaftsplan gehört nicht zum Objekt der Einheit. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört.')
             await context.enter(plan, computation=True)
             sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
             if sphere is not None and (period_start < plan.period_start or period_end > plan.period_end):
-                raise HTTPException(422, 'Report period is outside economic plan')
+                raise HTTPException(422, 'Der Zeitraum liegt nicht vollständig im Zeitraum des Wirtschaftsplans.')
             if plan.status == "finalized":
                 charges = await self.unit_plan_charges(plan, unit.id, plan.period_start if for_dunning else period_start,
                                                        plan.period_end if for_dunning else period_end)
@@ -1171,13 +1171,13 @@ class PaymentService:
         if plan is None:
             raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if any(unit.property_id != plan.property_id for unit in units.values()):
-            raise HTTPException(422, 'Property differs from economic plan')
+            raise HTTPException(422, 'Der Wirtschaftsplan gehört nicht zum Objekt der Einheit. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört.')
         await context.enter(plan, computation=True)
         sphere = await self._unit_report_scope(context, accounting_scope_id, first, period_start, period_end)
         if sphere is not None:
             await self._require_units_in_scope(wanted[1:])
             if period_start < plan.period_start or period_end > plan.period_end:
-                raise HTTPException(422, 'Report period is outside economic plan')
+                raise HTTPException(422, 'Der Zeitraum liegt nicht vollständig im Zeitraum des Wirtschaftsplans.')
         charges: dict[uuid.UUID, list[ExpectedCharge]] = {unit_id: [] for unit_id in wanted}
         if plan.status == "finalized":
             advance_lines, _history, prop = await self._owner_plan_inputs(plan)
@@ -1245,7 +1245,7 @@ class PaymentService:
                 "SELECT property_source_security_mode(:org)='PREPARATION' OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:profiles AS uuid[])) AS p(id) "
                 "WHERE profile_source_access(:org,'owner_profile',p.id,'read') IS NOT TRUE)"),
                 {'org': self._org_id, 'profiles': sorted(owner_ids, key=str)}):
-            raise HTTPException(404, 'Owner profile not accessible')
+            raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Eigentümer, deren Hausgeld oder Zahlungen dafür benötigt werden.')
 
     @staticmethod
     def _unit_levies(allocations) -> dict[uuid.UUID, list[ExpectedCharge]]:
@@ -1474,9 +1474,9 @@ class PaymentService:
         """
         if property_id is not None:
             if sphere is not None and sphere.property_id != property_id:
-                raise HTTPException(422, 'Property differs from accounting scope')
+                raise HTTPException(422, 'Das Objekt passt nicht zum gewählten Abrechnungskreis.')
             if plan is not None and plan.property_id != property_id:
-                raise HTTPException(422, 'Property differs from economic plan')
+                raise HTTPException(422, 'Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört.')
             return property_id
         if sphere is not None:
             return sphere.property_id

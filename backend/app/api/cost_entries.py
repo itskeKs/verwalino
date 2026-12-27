@@ -177,7 +177,7 @@ async def _require_cost_exports(db, auth, items, property_id):
                 "SELECT profile_source_access(:org,'vendor',:profile,'read') "
                 "AND profile_source_access(:org,'vendor',:profile,'export')"),
                 {'org': auth.organization_id, 'profile': item.vendor_id}):
-                raise HTTPException(404, 'Financial contact not exportable')
+                raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie die Daten mindestens eines Dienstleisters nicht exportieren dürfen.')
 
 
 @router.get('/export.csv')

@@ -27,7 +27,7 @@ class DunningScopeService:
         if not await self.session.scalar(text("SELECT report_scope_source_access(:org,:scope,'prepare',:lease,:owner,:property)"),
                 {'org': self.org_id, 'scope': sphere.id if sphere is not None else None,
                  'lease': lease_id, 'owner': owner_id, 'property': property_id}):
-            raise HTTPException(404, 'Complete dunning sources not accessible')
+            raise HTTPException(404, 'Die Daten für diese Mahnung sind nicht vollständig zugänglich.')
         return sphere
 
     async def history(self, *, tenant_id=None, owner_id=None, unit_id=None, owner_ids=()):
@@ -39,7 +39,7 @@ class DunningScopeService:
             complete = await self.session.scalar(text('SELECT dunning_history_complete(:org,:tenant,:owner)'),
                 {'org': self.org_id, 'tenant': tenant_id, 'owner': owner_id})
         if not complete:
-            raise HTTPException(409, 'Review unclassified dunning history before calculating an escalation level')
+            raise HTTPException(409, 'Die Mahnstufe kann nicht bestimmt werden, weil sich die bisherige Mahnhistorie nicht vollständig nach Abrechnungskreisen auswerten lässt.')
 
     async def attach(self, notice, sphere, period_start, period_end, *, lease_id=None, plan_id=None, levy_ids=()):
         if sphere is None:
@@ -59,16 +59,16 @@ class DunningScopeService:
         contact_capability = 'export' if capability == ScopeCapability.EXPORT else 'read' if capability == ScopeCapability.READ else 'prepare'
         if not await self.session.scalar(text('SELECT dunning_source_access(:org,:notice,:capability)'),
                 {'org': self.org_id, 'notice': notice.id, 'capability': contact_capability}):
-            raise HTTPException(404, 'Dunning property sources not accessible')
+            raise HTTPException(404, 'Objektdaten für diese Mahnung nicht gefunden oder nicht zugänglich.')
         if not await self.session.scalar(text(
                 'SELECT dunning_notice_contact_access(:org,:tenant,:owner,:unit,:status,CAST(:frozen AS jsonb),CAST(:items AS jsonb),:capability)'),
                 {'org': self.org_id, 'tenant': notice.tenant_profile_id, 'owner': notice.owner_profile_id, 'unit': notice.unit_id,
                  'status': notice.status, 'frozen': json.dumps(notice.frozen_display_names),
                  'items': json.dumps(notice.included_items), 'capability': contact_capability}):
-            raise HTTPException(404, 'Dunning recipient source not accessible')
+            raise HTTPException(404, 'Empfängerdaten dieser Mahnung nicht gefunden oder nicht zugänglich.')
         if not await self.session.scalar(text('SELECT dunning_scope_access(:org,:notice,:capability)'),
                 {'org': self.org_id, 'notice': notice.id, 'capability': capability.value}):
-            raise HTTPException(404, 'Dunning notice not accessible')
+            raise HTTPException(404, 'Mahnung nicht gefunden oder nicht zugänglich.')
         context = await self.session.scalar(select(DunningScopeContext).where(
             DunningScopeContext.organization_id == self.org_id,
             DunningScopeContext.dunning_notice_id == notice.id))

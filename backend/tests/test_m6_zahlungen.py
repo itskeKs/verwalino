@@ -2228,7 +2228,7 @@ class TestPaymentAPI:
             value_date="2025-06-01", booked_on="2026-11-08T08:00:00", reversed_on="2026-11-08T09:00:00")
         again = await client_a_clerk.post(f"/api/payments/{original['id']}/reverse")
         assert again.status_code == 409, again.text
-        assert again.json()["detail"] == "This payment has already been reversed"
+        assert again.json()["detail"] == "Diese Zahlung wurde bereits storniert. Bitte laden Sie die Seite neu."
         assert (await client_a_clerk.get(f"/api/payments/{original['id']}")).json()["reversed_by_id"] == storno["id"]
 
     @pytest.mark.asyncio

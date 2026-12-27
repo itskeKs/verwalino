@@ -363,7 +363,7 @@ def decode_compute_extras(payload: dict) -> ComputeExtras:
 # columns (lease_agreement, ownership_history) pass through; service_period_* (no
 # EXCLUDE, fachlich inclusive) and the UI-supplied settlement-period bounds are NOT
 # converted. Without it the engine would re-count the shared boundary day of two
-# adjacent records and raise "Overlapping lease periods" (the live 500 on a
+# adjacent records and raise PeriodOverlapError (the live 500 on a
 # DB-legal Auszug-D / Einzug-D adjacency).
 
 
@@ -441,7 +441,7 @@ class SettlementService:
             raise HTTPException(404, "Abrechnung nicht gefunden.")
         await scope.enter(run, capability=capability)
         if run.status != "finalized" or run.superseded_by_id is not None or run.run_type != "BK_MIETER":
-            raise HTTPException(409, "Advance proposal requires an active finalized BK settlement")
+            raise HTTPException(409, "Einen Vorschlag für die Vorauszahlung gibt es nur zu einer finalisierten, nicht durch eine Korrektur ersetzten Betriebskostenabrechnung. Bitte laden Sie die Seite neu.")
         return run
 
     @staticmethod
@@ -515,7 +515,7 @@ class SettlementService:
             if max(amount, heating_amount) >= Decimal("1000000000000"):
                 raise ValueError("Proposed advance exceeds rental amount storage")
         except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError) as exc:
-            raise HTTPException(409, "Frozen settlement lacks a valid advance proposal basis") from exc
+            raise HTTPException(409, "Aus den festgeschriebenen Daten dieser Abrechnung lässt sich kein Vorschlag für die Vorauszahlung berechnen.") from exc
         return {
             "lease_agreement_id": str(run.lease_agreement_id),
             "tenant_cost": f"{operating_cost:.2f}", "heating_tenant_cost": f"{heating_cost:.2f}", "months": format(months, "f"),
@@ -567,7 +567,7 @@ class SettlementService:
         if lease is None:
             raise HTTPException(status_code=404, detail="Mietvertrag nicht gefunden.")
         if lease.unit_id is None:
-            raise HTTPException(status_code=422, detail="Lease has no unit")
+            raise HTTPException(status_code=422, detail="Diesem Mietvertrag ist keine Einheit zugeordnet.")
 
         run = SettlementRun(
             organization_id=self._org_id,
@@ -727,11 +727,11 @@ class SettlementService:
 
         run = await self._get_tenant_advance_draft(run_id)
         if not run.period_start.year <= period_year <= run.period_end.year:
-            raise HTTPException(422, "DERIVED reference year must belong to the settlement period")
+            raise HTTPException(422, "Das Bezugsjahr muss im Abrechnungszeitraum liegen.")
         if run.lease_agreement_id is None:
             raise HTTPException(
                 status_code=422,
-                detail="DERIVED advance payments require a lease addressee on the run",
+                detail="Vorauszahlungen lassen sich nur für eine Abrechnung mit Mietvertrag aus den Zahlungen ableiten.",
             )
         await FinancialScopeService(self._session, self._org_id, self._user_id).enter(run, computation=True)
         pay_svc = PaymentService(self._session, self._org_id, self._user_id)
@@ -1152,10 +1152,10 @@ class SettlementService:
         if original.status != "finalized":
             raise HTTPException(
                 status_code=409,
-                detail="Only finalized runs are corrected via a new run; edit a draft directly",
+                detail="Eine Korrektur gibt es nur zu einem finalisierten Vorgang. Einen Entwurf können Sie direkt bearbeiten.",
             )
         if original.superseded_by_id is not None:
-            raise HTTPException(status_code=409, detail="This run has already been superseded")
+            raise HTTPException(status_code=409, detail="Zu diesem Vorgang gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.")
 
         new_run = SettlementRun(
             organization_id=self._org_id,
@@ -1334,7 +1334,7 @@ class SettlementService:
         entries = await self._runs.active_cost_entries_for_period(run.property_id,allocation_run.period_start,allocation_run.period_end)
         found = next(((entry,category) for entry,category in entries if entry.id==cost_entry_id),None)
         if found is None or found[1] is None or found[1].code not in {'HEIZUNG_ZENTRAL','WARMWASSER_ZENTRAL'}:
-            raise HTTPException(404,'Heating cost source not found')
+            raise HTTPException(404,'Kostenposition für Heizung oder Warmwasser nicht gefunden.')
         units = await UnitRepository(self._session,self._org_id).list_by_property(run.property_id)
         kind = 'HEATING' if found[1].code == 'HEIZUNG_ZENTRAL' else 'HOT_WATER'
         return await HeatingInputService(self._session,self._org_id,self._runs).candidates(
@@ -1651,7 +1651,7 @@ class SettlementService:
     ) -> SettlementInput:
         """Load ORM rows and map them to the engine's frozen dataclasses."""
         if run.lease_agreement_id is None:
-            raise HTTPException(status_code=422, detail="Run has no addressee lease")
+            raise HTTPException(status_code=422, detail="Dieser Abrechnung ist kein Mietvertrag zugeordnet.")
 
         # Property (frozen copy).
         from app.repositories.property_repo import PropertyRepository
@@ -1723,12 +1723,12 @@ class SettlementService:
                     # including when this lease's statement is clipped.
                     value = metric.consumption
                     if not value.is_finite() or value < 0:
-                        raise HTTPException(422, f"Handeingabe VERBRAUCH für Einheit {unit.number} muss endlich und nichtnegativ sein.")
+                        raise HTTPException(422, f"Der von Hand eingegebene Verbrauch der Einheit {unit.number} muss eine Zahl ab 0 sein.")
                 else:
                     source = suggestions.get(str(unit.id))
                     if source is None or source["consumption"] is None:
                         reason = source["reason"] if source else "Handeingabe erforderlich: Verbrauchsbasis fehlt."
-                        raise HTTPException(422, f"VERBRAUCH für Einheit {unit.number}: {reason}")
+                        raise HTTPException(422, f"Verbrauch für Einheit {unit.number}: {reason}")
                     value = Decimal(source["consumption"])
                     self._meter_sources.append(source)
                 consumptions[unit.id] = value

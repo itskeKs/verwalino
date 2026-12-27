@@ -223,12 +223,12 @@ async def test_another_propertys_bank_account_refuses_deposit_creation_and_assig
     created = await api.post('/api/payments', json={**line, 'direction': 'IN', 'value_date': '2025-06-03',
         'bank_account_id': str(ids['other_bank'])})
     assert created.status_code == 422, created.text
-    assert created.json()['detail'] == 'Deposit lease, tenant and account must belong together'
+    assert created.json()['detail'] == 'Mietvertrag, Mieter und Bankkonto der Kaution passen nicht zusammen. Bitte wählen Sie den Mieter des Vertrags und ein Konto desselben Objekts.'
 
     tid = await transaction(bank_db, ids, bank='other_bank', amount='1500.00', purpose='Deposit from unrelated property')
     assigned = await api.post(f'{BASE}/{tid}/assign', json={'lines': [line]})
     assert assigned.status_code == 422, assigned.text
-    assert assigned.json()['detail'] == 'Lease, tenant and bank account must belong to the same target'
+    assert assigned.json()['detail'] == 'Mietvertrag, Mieter und Bankkonto müssen zusammengehören. Bitte wählen Sie einen Mietvertrag aus dem Objekt des Bankkontos und den Mieter dieses Vertrags.'
     assert await bank_db.scalar(text("SELECT status FROM bank_transaction WHERE id = :id"), {'id': uuid.UUID(tid)}) == 'NEU'
     assert (await api.get('/api/payments', params={'bank_account_id': str(ids['other_bank'])})).json() == []
 

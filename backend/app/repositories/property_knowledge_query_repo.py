@@ -86,7 +86,7 @@ class PropertyKnowledgeQueryRepository:
             row = (await self._session.execute(text(command), params)).mappings().one_or_none()
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) == "55000":
-                raise HTTPException(status_code=503, detail="Reviewed knowledge budget unavailable") from None
+                raise HTTPException(status_code=503, detail="Für Fragen an das Gebäudewissen fehlt eine geprüfte Budgetregel, die zur aktuellen Konfiguration passt. Bitte wenden Sie sich an Ihre Administration.") from None
             if getattr(exc.orig, "sqlstate", None) == "42501":
                 raise HTTPException(status_code=404, detail="Objekt nicht gefunden.") from exc
             raise

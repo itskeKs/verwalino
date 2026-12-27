@@ -30,12 +30,12 @@ EEA_COUNTRIES = frozenset('AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI
 def validate_creditor_id(value) -> str:
     value = _compact(value)
     if re.fullmatch(r'[A-Z]{2}[0-9]{2}[A-Z0-9]{3}[A-Z0-9]{1,28}',value) is None or value[:2] not in SEPA_COUNTRIES:
-        raise ValueError('Invalid SEPA creditor identifier')
+        raise ValueError('Die Gläubiger-ID ist ungültig. Bitte prüfen Sie die Gläubiger-ID.')
     if value[:2] == 'DE' and (len(value) != 18 or not value[7:].isdigit() or value[7] != '0'):
-        raise ValueError('A German creditor identifier has 18 characters and an eleven-digit national part starting with zero')
+        raise ValueError('Eine deutsche Gläubiger-ID hat 18 Zeichen und endet mit einem elfstelligen nationalen Teil, der mit 0 beginnt.')
     # EPC §1.5.2 explicitly excludes the three-character business code.
     if _mod97(value[7:] + value[:4]) != 1:
-        raise ValueError('Invalid creditor identifier checksum')
+        raise ValueError('Die Prüfziffer der Gläubiger-ID ist ungültig. Bitte prüfen Sie die Gläubiger-ID.')
     return value
 
 
@@ -47,7 +47,7 @@ def identifier(value: str) -> str:
 
 def _text(value, maximum):
     if not isinstance(value,str) or not value.strip() or len(value)>maximum or any(ord(c)<32 or ord(c)==127 for c in value):
-        raise ValueError(f'Provide nonempty SEPA text of at most {maximum} characters without controls')
+        raise ValueError(f'Eine Angabe (zum Beispiel Name, Ort, Straße oder Postleitzahl) fehlt, ist länger als {maximum} Zeichen oder enthält Steuerzeichen. Bitte prüfen Sie die Angaben zu Gläubiger und Mietern.')
     return value.strip()
 
 
@@ -56,7 +56,7 @@ def validate_bic(value):
         return None
     value = _compact(value)
     if re.fullmatch(r'[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?',value) is None:
-        raise ValueError('Invalid BIC')
+        raise ValueError('Die BIC ist ungültig. Bitte prüfen Sie die BIC beim Bankkonto oder im Mandat.')
     return value
 
 
@@ -181,21 +181,21 @@ def _agent(parent, tag, iban, bic):
     elif iban[:2] in EEA_COUNTRIES:
         _child(_child(bank,'Othr'),'Id','NOTPROVIDED')
     else:
-        raise ValueError('A BIC is required for this non-EEA SEPA bank')
+        raise ValueError('Für eine Bank außerhalb des EWR ist eine BIC erforderlich. Bitte prüfen Sie die BIC beim Bankkonto und in den Mandaten.')
 
 
 def render_sepa(config: SepaRequest, creditor: dict, bank: dict, rows: list[dict], *, generated_at=None) -> bytes:
     """Serialize admitted frozen rows; local validation never contacts a bank."""
     try:
         if not rows:
-            raise ValueError('No positive monthly rent to collect')
+            raise ValueError('Für diesen Monat ist keine Miete einzuziehen.')
         with localcontext() as context:
             context.prec=40
             total = sum((Decimal(row['amount']) for row in rows),Decimal('0.00'))
         for row in rows:
             amount = Decimal(row['amount'])
             if not amount.is_finite() or not Decimal('.01') <= amount <= Decimal('999999999.99'):
-                raise ValueError('CORE amount must be 0.01–999999999.99 EUR')
+                raise ValueError('Jeder Einzugsbetrag muss zwischen 0,01 und 999.999.999,99 EUR liegen.')
         document = ET.Element(f'{{{NAMESPACE}}}Document')
         initiation = _child(document,'CstmrDrctDbtInitn')
         header = _child(initiation,'GrpHdr')
@@ -245,4 +245,4 @@ def render_sepa(config: SepaRequest, creditor: dict, bank: dict, rows: list[dict
         _schema().assertValid(etree.fromstring(content,etree.XMLParser(resolve_entities=False,no_network=True)))
         return content
     except (ValueError,etree.DocumentInvalid) as error:
-        raise HTTPException(422,f'SEPA file validation failed: {error if isinstance(error,ValueError) else "EPC profile schema mismatch"}') from error
+        raise HTTPException(422,f'Die SEPA-Datei konnte nicht erstellt werden: {error if isinstance(error,ValueError) else "Die Datei entspricht nicht dem vorgeschriebenen SEPA-Format. Bitte prüfen Sie die Angaben zu Gläubiger, Bankkonto und Mietern."}') from error

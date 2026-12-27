@@ -22,7 +22,7 @@ describe("LoginPage", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401))
         .mockImplementationOnce(
           () => new Promise<Response>((resolve) => {
             resolveLogin = resolve;
@@ -46,9 +46,9 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText("E-Mail")).toBeDisabled();
     expect(screen.getByLabelText("Passwort")).toBeDisabled();
 
-    resolveLogin?.(jsonResponse({ detail: "Invalid credentials" }, 401));
+    resolveLogin?.(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid credentials");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.");
     await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
     expect(screen.getByLabelText("E-Mail")).toHaveValue("alpha@example.test");
     expect(screen.getByLabelText("Passwort")).toHaveAttribute("autocomplete", "current-password");
@@ -70,7 +70,7 @@ describe("LoginPage", () => {
             pending_token: "pending-token",
           }),
         )
-        .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401)),
+        .mockResolvedValueOnce(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401)),
     );
     const user = userEvent.setup();
 
@@ -90,7 +90,7 @@ describe("LoginPage", () => {
     await user.type(screen.getByLabelText("6-stelliger Code"), "123456");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid credentials");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.");
     // A wrong code is refused exactly like a wrong password, with the same message.
   });
 
@@ -287,13 +287,13 @@ describe("LoginPage hint for an account that lost its second factor", () => {
   it("keeps the refused password generic: the hint appears on neither the form nor its alert", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
-      .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401)));
+      .mockResolvedValueOnce(jsonResponse({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401)));
     const user = userEvent.setup();
     render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
     await user.type(await screen.findByLabelText("E-Mail"), "unknown@example.test");
     await user.type(screen.getByLabelText("Passwort"), "not-the-right-password");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Invalid credentials$/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Anmeldung fehlgeschlagen\. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut\.$/);
     expect(screen.queryByText(/Admin-Rechten|Betreiber/)).not.toBeInTheDocument();
   });
 });

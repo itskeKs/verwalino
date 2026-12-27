@@ -95,7 +95,7 @@ class DeclarationApprovalService:
         capability = 'prepare' if item.mode == 'NEW_PROPERTY' and item.status != 'APPLIED' else 'approve'
         if not await self._session.scalar(text('SELECT property_import_runtime_access(:org,:job,:capability)'),
                 {'org': self._organization_id, 'job': item.id, 'capability': capability}):
-            raise HTTPException(404, "Declaration import not accessible")
+            raise HTTPException(404, "Dieser Import ist nicht zugänglich.")
         if item.status == "APPLIED":
             # Explicit publication receipts already require current authority in
             # PREPARATION; the runtime gate adds this requirement for legacy rows
@@ -103,7 +103,7 @@ class DeclarationApprovalService:
             if item.publication_domain_id is not None and not await self._session.scalar(text(
                     "SELECT property_source_access(:org,'declaration_import',:id,'approve')"),
                     {'org': self._organization_id, 'id': item.id}):
-                raise HTTPException(404, "Declaration import not accessible")
+                raise HTTPException(404, "Dieser Import ist nicht zugänglich.")
             if item.approval_idempotency_key == request.idempotency_key and item.approval_result_json is not None:
                 if (item.approval_request_digest is not None and item.approval_request_digest != digest
                         or item.approval_request_digest is None and request.new_property_audience is not None):
@@ -119,18 +119,18 @@ class DeclarationApprovalService:
         domain_service = PropertyDataDomainService(self._session, auth)
         if item.mode == 'NEW_PROPERTY' and audience is None and await self._session.scalar(text(
                 'SELECT property_source_security_mode(:org)'), {'org':self._organization_id}) != 'PREPARATION':
-            raise HTTPException(422, 'Explicit new-property audience required')
+            raise HTTPException(422, 'Für das neue Objekt müssen die Gebäudedatenrechte ausdrücklich festgelegt werden. Dafür sind Administratorrechte erforderlich.')
         if audience is not None:
             await domain_service._require_administration()
             if item.mode != "NEW_PROPERTY":
-                raise HTTPException(422, "New audience requires a new-property import")
+                raise HTTPException(422, "Gebäudedatenrechte können hier nur beim Import eines neuen Objekts festgelegt werden.")
             if item.initiated_by != self._user_id or not await self._session.scalar(text(
                 "SELECT property_source_access(:org,'declaration_import',:id,'prepare')"),
                 {"org": self._organization_id, "id": item.id}):
-                raise HTTPException(404, "Declaration import not accessible")
+                raise HTTPException(404, "Sie können die Gebäudedatenrechte bei diesem Import nicht festlegen. Das ist nur möglich, wenn Sie den Import selbst gestartet und alle Dokumente selbst hochgeladen haben und keines der Dokumente zu einem anderen Import oder schon zu einem Objekt gehört.")
             if not any(grant.user_id == self._user_id and {'read','prepare','approve'} <= grant.capabilities
                        for grant in audience.grants):
-                raise HTTPException(422, "Explicit publisher read, prepare and approve grant required")
+                raise HTTPException(422, "Bitte erteilen Sie sich selbst für das neue Objekt ausdrücklich die Rechte „Lesen“, „Bearbeiten“ und „Freigeben“.")
 
         await lock_quota(self._session, self._organization_id)
         candidates = await self._reviews.lock_all_candidates(import_id)

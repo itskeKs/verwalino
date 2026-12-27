@@ -95,7 +95,7 @@ async def task_reader_db(auth: AuthContext = Depends(get_current_user),
     # become apparently successful empty task lists either.
     role = await db.scalar(text('SELECT scope_actor_role(:org)'), {'org': auth.organization_id})
     if role not in {'OWNER_ADMIN', 'CLERK', 'READ_ONLY'}:
-        raise HTTPException(403, 'Organization member role required')
+        raise HTTPException(403, 'Dafür ist eine Rolle in dieser Organisation erforderlich.')
     return db
 
 

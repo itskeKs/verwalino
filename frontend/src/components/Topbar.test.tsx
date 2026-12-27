@@ -45,6 +45,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -133,6 +134,9 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should call changePassword API with correct parameters', async () => {
+    // A successful change logs out 1500 ms later and nothing cancels that timer. On a fake clock it
+    // ends with this test instead of calling logout in a later one.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     mockChangePassword.mockResolvedValue(undefined);
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
@@ -169,7 +173,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should handle API 401 error gracefully', async () => {
-    mockChangePassword.mockRejectedValue(new ApiError(401, 'Invalid credentials'));
+    mockChangePassword.mockRejectedValue(new ApiError(401, 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.'));
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
 
@@ -203,6 +207,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should call logout on successful password change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     mockChangePassword.mockResolvedValue(undefined);
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
@@ -230,9 +235,8 @@ describe('T14: Password Change Dialog', () => {
       fireEvent.click(saveButton);
     });
 
-    // Wait for success and logout (1500ms delay in implementation)
-    await waitFor(() => {
-      expect(mockLogout).toHaveBeenCalledTimes(1);
-    }, { timeout: 3000 });
+    // The logout follows the success message after 1500 ms.
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 });

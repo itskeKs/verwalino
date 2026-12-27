@@ -18,13 +18,13 @@ class ContextDecisionService(IntakeService):
           (SELECT id FROM exception_case_event e WHERE e.organization_id=d.organization_id AND e.case_id=d.case_id ORDER BY revision_number DESC LIMIT 1) AS case_event_id
           FROM assignment_proposal p JOIN logical_document l ON l.organization_id=p.organization_id AND l.id=p.logical_document_id LEFT JOIN exception_dependency d ON d.organization_id=p.organization_id AND d.assignment_proposal_id=p.id AND d.cause='scope_hint_conflict'
           WHERE p.organization_id=:org AND p.id=:proposal'''),{'org':self.auth.organization_id,'proposal':proposal})).mappings().first()
-        if basis is None:raise HTTPException(404,'Context comparison inaccessible')
+        if basis is None:raise HTTPException(404,'Kontextabgleich nicht gefunden oder nicht zugänglich.')
         return {**dict(basis),**preview}
 
     async def detail(self,target):
         row=(await self.db.execute(text(f'SELECT {FIELDS} FROM context_decision d WHERE d.organization_id=:org AND d.id=:target'),
           {'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None:raise HTTPException(404,'Context comparison inaccessible')
+        if row is None:raise HTTPException(404,'Kontextabgleich nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def history(self,logical,before,limit):

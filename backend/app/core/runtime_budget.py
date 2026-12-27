@@ -24,7 +24,7 @@ async def attest_runtime_budget(db,organization_id,user_id,policy: str):
     except DBAPIError as exc:
         code = getattr(exc.orig, 'sqlstate', '') or ''
         if exc.connection_invalidated or code.startswith('08'):
-            raise HTTPException(503,'Trusted budget runtime unavailable') from None
+            raise HTTPException(503,'Die Prüfung der Budgeteinstellungen ist derzeit nicht verfügbar. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, informieren Sie den Betreiber der Installation.') from None
         raise
     except (RuntimeError,OSError):
-        raise HTTPException(503,'Trusted budget runtime unavailable') from None
+        raise HTTPException(503,'Die Prüfung der Budgeteinstellungen ist derzeit nicht verfügbar. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, informieren Sie den Betreiber der Installation.') from None

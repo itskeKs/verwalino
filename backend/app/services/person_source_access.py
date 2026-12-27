@@ -10,4 +10,4 @@ async def require_contact_creation(db, org_id):
 
 async def require_person_prepare(db, org_id, person_id):
     if not await db.scalar(text("SELECT person_source_access(:org,:person,'prepare')"),{'org':org_id,'person':person_id}):
-        raise HTTPException(404, 'Contact preparation access unavailable')
+        raise HTTPException(404, 'Kontakt nicht gefunden oder nicht zur Bearbeitung zugänglich.')

@@ -56,7 +56,9 @@ async def unhandled_error(request: Request, error: Exception) -> JSONResponse:
         finally:
             request_state.reset(state_token)
     return JSONResponse(status_code=500, content={
-        "detail": "Internal Server Error", "request_id": request.state.request_id,
+        "detail": "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. "
+                  "Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.",
+        "request_id": request.state.request_id,
     }, headers={"X-Request-ID": request.state.request_id})
 
 

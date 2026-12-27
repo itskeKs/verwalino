@@ -37,7 +37,7 @@ async def test_strict_first_financial_insert_requires_scope(migrator_session, sc
         async with client(ids) as api:
             response = await api.post('/api/bank-accounts', json={'property_id': str(ids['other_property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'No scope'})
             assert response.status_code == 409, response.text
-            assert response.json() == {'detail': 'Select an exact accounting scope for this property'}
+            assert response.json() == {'detail': 'Für dieses Objekt ist ein Abrechnungskreis erforderlich. Bitte wählen Sie einen Abrechnungskreis oder ordnen Sie bei einer Korrektur zuerst den ursprünglichen Datensatz einem Abrechnungskreis zu.'}
 
 
 @pytest.mark.parametrize('mode', ['ENFORCED', 'PAUSED'])
@@ -53,12 +53,12 @@ async def test_financial_creation_preserves_scope_and_pause_order(migrator_sessi
         response = await api.post('/api/bank-accounts', json=body)
         if mode == 'PAUSED':
             assert response.status_code == 404, response.text
-            assert response.json() == {'detail': 'Financial creation is paused'}
+            assert response.json() == {'detail': 'Das Anlegen von Finanzdaten ist derzeit pausiert.'}
         elif scoped:
             assert response.status_code == 201, response.text
         else:
             assert response.status_code == 409, response.text
-            assert response.json() == {'detail': 'Select an exact accounting scope for this property'}
+            assert response.json() == {'detail': 'Für dieses Objekt ist ein Abrechnungskreis erforderlich. Bitte wählen Sie einen Abrechnungskreis oder ordnen Sie bei einer Korrektur zuerst den ursprünglichen Datensatz einem Abrechnungskreis zu.'}
 
 
 @pytest.mark.parametrize('field,route,table', [
@@ -90,7 +90,7 @@ async def test_strict_foreign_and_unknown_financial_parents_are_identical(migrat
             response = await api.post(f'/api/{route}', json=body | {field: str(parent)})
             assert response.status_code == 404, response.text
             responses.append(response.json())
-        assert responses == [{'detail': 'Objekt nicht gefunden.' if field == 'property_id' else 'Management mandate not found'}] * 2
+        assert responses == [{'detail': 'Objekt nicht gefunden.' if field == 'property_id' else 'Mandat nicht gefunden.'}] * 2
     assert await read_value(count, ids) == before
 
 
@@ -128,7 +128,8 @@ async def test_strict_scoped_clerk_creates_weg_draft_without_property_read_acces
             response = await api.post('/api/weg-settlements', json=body | {'property_id': str(parent)})
             assert response.status_code == 422, response.text
             responses.append(response.json())
-        assert responses == [{'detail': 'Economic plan belongs to a different property'}] * 2
+        assert responses == [{'detail': 'Der Wirtschaftsplan gehört zu einem anderen Objekt. '
+                                       'Bitte wählen Sie einen Wirtschaftsplan dieses Objekts.'}] * 2
         assert await read_value(count, ids) == before
 
 
@@ -167,9 +168,9 @@ async def test_scope_only_clerk_must_supply_both_plan_dates(migrator_session, sc
 
 
 @pytest.mark.parametrize('mode,mandate,scoped,status,detail', [
-    ('PAUSED', True, False, 404, 'Financial creation is paused'),
-    ('ENFORCED', True, False, 404, 'Management mandate not found'),
-    ('ENFORCED', False, False, 409, 'Select an exact accounting scope for this property'),
+    ('PAUSED', True, False, 404, 'Das Anlegen von Finanzdaten ist derzeit pausiert.'),
+    ('ENFORCED', True, False, 404, 'Mandat nicht gefunden.'),
+    ('ENFORCED', False, False, 409, 'Für dieses Objekt ist ein Abrechnungskreis erforderlich. Bitte wählen Sie einen Abrechnungskreis oder ordnen Sie bei einer Korrektur zuerst den ursprünglichen Datensatz einem Abrechnungskreis zu.'),
 ])
 async def test_missing_plan_dates_do_not_mask_parent_scope_or_pause_errors(
     migrator_session, scope_seed, mode, mandate, scoped, status, detail,

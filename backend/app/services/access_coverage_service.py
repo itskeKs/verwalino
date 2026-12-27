@@ -40,11 +40,11 @@ class AccessCoverageService:
         except DBAPIError as exc:
             code = getattr(exc.orig, 'sqlstate', None)
             if code == '42501':
-                raise HTTPException(404, 'Coverage evidence not accessible') from None
+                raise HTTPException(404, 'Die benötigten Daten wurden nicht gefunden oder sind nicht zugänglich.') from None
             if code in {'23505','40001'}:
-                raise HTTPException(409, 'Coverage request conflicts or evidence changed; create a new snapshot') from None
+                raise HTTPException(409, 'Der Auftrag widerspricht einem früheren Auftrag, oder die Prüfgrundlage hat sich geändert oder ist noch nicht vollständig geklärt. Bitte laden Sie die Seite neu und erfassen Sie bei Bedarf einen neuen Prüfstand.') from None
             if code == '22023':
-                raise HTTPException(422, 'Invalid coverage request') from None
+                raise HTTPException(422, 'Der Auftrag ist ungültig. Bitte prüfen Sie Ihre Angaben.') from None
             raise
 
     async def source_security_status(self):
@@ -83,7 +83,7 @@ class AccessCoverageService:
 
     async def page(self, snapshot, query, *, disposition=False):
         if query.q:
-            raise HTTPException(422, 'Coverage pages do not search protected source content')
+            raise HTTPException(422, 'In den Prüfeinträgen kann nicht gesucht werden, weil ihre Inhalte geschützt sind.')
         signer = URLSafeTimedSerializer(settings.session_secret, salt='hv-access-disposition-v1' if disposition else 'hv-access-coverage-v1')
         scope = [str(self.auth.organization_id),str(self.auth.user_id),str(snapshot)]
         kind, resource = None, None
@@ -94,7 +94,7 @@ class AccessCoverageService:
                     raise ValueError('Cursor context mismatch')
                 kind, resource = value['kind'], uuid.UUID(value['id'])
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422, 'Invalid or expired coverage cursor') from None
+                raise HTTPException(422, 'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         command = 'access_disposition_page' if disposition else 'access_coverage_page'
         rows = await self.command(f'SELECT {command}(:org,:snapshot,:kind,:resource,:take)',
             {'snapshot':snapshot,'kind':kind,'resource':resource,'take':query.limit+1})
@@ -104,7 +104,7 @@ class AccessCoverageService:
 
     async def headers(self, query):
         if query.q:
-            raise HTTPException(422, 'Coverage history does not search protected content')
+            raise HTTPException(422, 'In den Prüfständen kann nicht gesucht werden, weil ihre Inhalte geschützt sind.')
         signer = URLSafeTimedSerializer(settings.session_secret, salt='hv-access-coverage-history-v1')
         scope = [str(self.auth.organization_id),str(self.auth.user_id)]
         instant, resource = None, None
@@ -117,7 +117,7 @@ class AccessCoverageService:
                 if instant.tzinfo is None:
                     raise ValueError('Timestamp must include timezone')
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422, 'Invalid or expired coverage cursor') from None
+                raise HTTPException(422, 'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows = await self.command('SELECT access_coverage_headers(:org,:instant,:resource,:take)',
                                   {'instant':instant,'resource':resource,'take':query.limit+1})
         visible = rows[:query.limit]

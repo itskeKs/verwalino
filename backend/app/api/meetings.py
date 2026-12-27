@@ -247,7 +247,7 @@ async def get_meeting(
     repo = OwnersMeetingRepository(db, auth.organization_id)
     m = await repo.get_by_id(meeting_id)
     if m is None:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+        raise HTTPException(status_code=404, detail="Versammlung nicht gefunden.")
     return _meeting_out(m)
 
 
@@ -466,7 +466,7 @@ async def meeting_invitation_pdf(
     await svc.require_source_access("owners_meeting", meeting_id, "export")
     meeting = await OwnersMeetingRepository(db, auth.organization_id).get_by_id(meeting_id)
     if meeting is None:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+        raise HTTPException(status_code=404, detail="Versammlung nicht gefunden.")
     recipients = await svc.invitation_recipients(meeting)
     agenda = list(await AgendaItemRepository(db, auth.organization_id).list_for_meeting(meeting_id))
     prop_name, prop_address = await svc.resolve_property_display(meeting.property_id)
@@ -498,7 +498,7 @@ async def meeting_protocol_pdf(
     meeting_repo = OwnersMeetingRepository(db, auth.organization_id)
     meeting = await meeting_repo.get_by_id(meeting_id)
     if meeting is None:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+        raise HTTPException(status_code=404, detail="Versammlung nicht gefunden.")
 
     agenda_repo = AgendaItemRepository(db, auth.organization_id)
     resolution_repo = ResolutionRepository(db, auth.organization_id)

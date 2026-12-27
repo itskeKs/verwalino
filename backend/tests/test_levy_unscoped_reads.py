@@ -27,8 +27,8 @@ pytestmark = pytest.mark.asyncio
 PERIOD = {'period_start': '2025-01-01', 'period_end': '2025-12-31'}
 SCOPE_REQUIRED = ('Wählen Sie einen eindeutigen Abrechnungskreis und prüfen Sie noch nicht zugeordnete Daten, '
                   'bevor Sie die Zahlungen berechnen.')
-MONITOR_SCOPE_REQUIRED = ('The organization-wide deadline monitor is unavailable for classified financial data; '
-                          'a scoped view is required')
+MONITOR_SCOPE_REQUIRED = ('Der Fristenmonitor über alle Objekte ist für Finanzdaten mit Abrechnungskreis nicht verfügbar. '
+                          'Bitte wählen Sie einen Abrechnungskreis.')
 READS = ('context', 'fristen', 'open_items', 'mietkonto_lease', 'open_items_lease', 'mietkonto_unit',
          'mietkonto_unit_plan', 'dunning_owner', 'dunning_tenant')
 SCOPE_REQUIRED_READS = tuple(name for name in READS if name not in ('context', 'fristen'))
@@ -119,7 +119,7 @@ async def test_enforced_sources_keep_refusing_an_unscoped_read_with_the_plain_40
         # An economic plan on another property is itself hidden from this caller, which is a different refusal; the unit
         # is hidden by the enforcement like any row of the property, so it is not found.
         for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan', 'dunning_owner'}:
-            assert answers[name] == (404, {'detail': 'Complete report sources not accessible'}), name
+            assert answers[name] == (404, {'detail': 'Die dafür benötigten Daten sind nicht vollständig zugänglich. Bitte prüfen Sie Ihre Berechtigungen und wählen Sie, falls möglich, einen Abrechnungskreis.'}), name
         assert answers['mietkonto_unit'] == (404, {'detail': 'Einheit nicht gefunden.'})
         assert answers['dunning_owner'] == (404, {'detail': 'Einheit nicht gefunden.'})
 
@@ -379,7 +379,7 @@ async def test_levy_still_asks_for_a_scope_where_the_property_is_classified_or_h
         await create(api, ids)
         # The levy's own properties, one of them with the levy as its only classified finance.
         for key in ('property', 'c_property'):
-            assert await annual_overview(api, ids, key) == (409, {'detail': 'Select an exact accounting scope for this property'}), key
+            assert await annual_overview(api, ids, key) == (409, {'detail': 'Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.'}), key
         # A property that has a scope of its own is read through it, as before this change.
         assert await annual_overview(api, ids, 'd_property') == (409, {'detail': SCOPE_REQUIRED})
         scoped = await api.get('/api/reports/property-year', params={'property_id': str(ids['d_property']), 'year': 2025, 'accounting_scope_id': str(ids['d_scope'])})
@@ -772,7 +772,7 @@ async def test_levy_leaves_the_downloads_of_a_property_without_a_scope_as_before
         assert await downloads(api, ids) == before
 
 
-REFUSED_FOR_THE_LEVY_PROPERTY = {'detail': 'Select an exact accounting scope for this property'}
+REFUSED_FOR_THE_LEVY_PROPERTY = {'detail': 'Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.'}
 
 
 async def grant_export(db, ids, scope):
@@ -914,7 +914,7 @@ SEPA = '/api/payments/sepa'
 SEPA_ROUTES = ('GET /api/payments/sepa/accounts/{bank_id}', 'PUT /api/payments/sepa/accounts/{bank_id}/creditor',
                'POST /api/payments/sepa/accounts/{bank_id}/mandates', 'PUT /api/payments/sepa/mandates/{mandate_id}',
                'POST /api/payments/sepa/mandates/{mandate_id}/revoke', 'POST /api/payments/sepa/preview', 'POST /api/payments/sepa.xml')
-SEPA_REFUSED = (404, {'detail': 'Complete rent sources not accessible'})
+SEPA_REFUSED = (404, {'detail': 'Die Mietdaten dieses Objekts sind nicht vollständig zugänglich.'})
 BANK_IBAN = 'DE02200505501015871393'
 GENERATED = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}')
 
@@ -1102,7 +1102,7 @@ async def test_caller_without_access_to_the_levy_scope_uses_the_sepa_routes_of_t
         assert refused == dict.fromkeys(SEPA_ROUTES, SEPA_REFUSED)
         # The account that is bound to the levy's scope is as hidden from the caller as the scope is: it is not found.
         hidden = await blind.get(f"{SEPA}/accounts/{ids['bank']}")
-        assert (hidden.status_code, hidden.json()) == (404, {'detail': 'Bank account not accessible'})
+        assert (hidden.status_code, hidden.json()) == (404, {'detail': 'Bankkonto nicht gefunden oder nicht zugänglich.'})
 
 
 async def test_foreign_organization_reaches_no_sepa_route_of_the_account_without_a_scope(levy_db, levy_fixture, client_b_admin):
@@ -1113,7 +1113,7 @@ async def test_foreign_organization_reaches_no_sepa_route_of_the_account_without
         mandate_id = await configure_sepa_account(api, ids, 'm', 'BEFORE-LEVY')
         await create(api, ids)
     answers = await sepa_routes(client_b_admin, ids, 'm', 'FOREIGN', mandate_id=mandate_id)
-    bank, unknown_mandate = {'detail': 'Bank account not accessible'}, {'detail': 'Mandate not accessible'}
+    bank, unknown_mandate = {'detail': 'Bankkonto nicht gefunden oder nicht zugänglich.'}, {'detail': 'Mandat nicht gefunden oder nicht zugänglich.'}
     assert answers == {
         'PUT /api/payments/sepa/accounts/{bank_id}/creditor': (404, bank),
         'POST /api/payments/sepa/accounts/{bank_id}/mandates': (404, bank),

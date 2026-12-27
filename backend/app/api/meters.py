@@ -143,7 +143,7 @@ async def list_meters(
         if unit is None:
             raise HTTPException(404, "Einheit nicht gefunden.")
         if property_id is not None and unit.property_id != property_id:
-            raise HTTPException(422, "Unit does not belong to the specified property")
+            raise HTTPException(422, "Die Einheit gehört nicht zu diesem Objekt.")
         await require_meter_property(db, auth, unit.property_id)
     repo = MeterRepository(db, auth.organization_id)
 
@@ -179,7 +179,7 @@ async def get_meter(
     repo = MeterRepository(db, auth.organization_id)
     meter = await repo.get_by_id(meter_id)
     if not meter:
-        raise HTTPException(404, "Meter not found")
+        raise HTTPException(404, "Zähler nicht gefunden.")
 
     return {
         "id": str(meter.id),
@@ -216,7 +216,7 @@ async def create_meter(
             raise HTTPException(404, "Einheit nicht gefunden.")
         if unit.property_id != body.property_id:
             raise HTTPException(
-                422, "Unit does not belong to the specified property"
+                422, "Die Einheit gehört nicht zu diesem Objekt."
             )
 
     meter = Meter(
@@ -253,7 +253,7 @@ async def patch_meter(
     repo = MeterRepository(db, auth.organization_id)
     meter = await repo.get_by_id_for_update(meter_id)
     if not meter:
-        raise HTTPException(404, "Meter not found")
+        raise HTTPException(404, "Zähler nicht gefunden.")
 
     # Check source access (read capability for reading, prepare for writing)
     await require_property_master(
@@ -299,7 +299,7 @@ async def list_readings(
     meter_repo = MeterRepository(db, auth.organization_id)
     meter = await meter_repo.get_by_id(meter_id)
     if not meter:
-        raise HTTPException(404, "Meter not found")
+        raise HTTPException(404, "Zähler nicht gefunden.")
 
     reading_repo = MeterReadingRepository(db, auth.organization_id)
     readings = await reading_repo.list_by_meter(meter_id)
