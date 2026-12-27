@@ -102,3 +102,14 @@ it.each([
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });
+
+it("names a right it does not know in German, never by its code", async () => {
+  vi.spyOn(api,"get").mockImplementation(async url=>url.includes("/items") ? {items:[{
+    ...item,references:{strict_audience:[{user_id:"team-2",capabilities:["archive"]}]},
+    audience:[{grant_id:"grant-1",user_id:"team-1",effective_capabilities:["archive"],capabilities:["archive"]}],
+  }],next_cursor:null} : {items:[snapshot],next_cursor:null});
+  render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
+  chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
+  expect(await screen.findByText("Teamkennung team-1: Unbekannt")).toBeVisible();
+  expect(screen.getByText("Teamkennung team-2: Unbekannt")).toBeVisible();
+});

@@ -203,6 +203,18 @@ describe("LoginPage second step (issue #208, user check step 4)", () => {
     await screen.findByLabelText("6-stelliger Code");
   }
 
+  it("lets a long address in the heading text of the second step break inside the card", async () => {
+    stubSignIn({});
+    const user = userEvent.setup();
+    render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
+    const address = `${"verwaltung".repeat(5)}@example.test`;
+    await user.type(await screen.findByLabelText("E-Mail"), address);
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    await screen.findByLabelText("6-stelliger Code");
+    expect(screen.getByText(address)).toHaveClass("breakable-token");
+  });
+
   it.each([
     [9, "Angemeldet. Es verbleiben 9 Wiederherstellungscodes."],
     [1, "Angemeldet. Es verbleibt 1 Wiederherstellungscode."],

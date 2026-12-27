@@ -28,7 +28,7 @@ export function LegalAssentsSection() {
     <ListState flush loading={!assents && !error} error={error} empty={assents?.length === 0 ? "Keine Zustimmungen aufgezeichnet." : null} />
     {assents && assents.length > 0 && <ul className="grid gap-2 [&>*]:!my-0">
       {assents.map((assent) => <li key={assent.document}>
-        <strong>{DOCUMENT_LABELS[assent.document] ?? assent.document}</strong>
+        <strong>{DOCUMENT_LABELS[assent.document] ?? "Unbekanntes Dokument"}</strong>
         {" — Version "}<BreakableText>{assent.version}</BreakableText>{", bestätigt am "}
         {formatDateTime(assent.assented_at)}
         {" durch "}<BreakableText>{assent.admin_name}</BreakableText>
