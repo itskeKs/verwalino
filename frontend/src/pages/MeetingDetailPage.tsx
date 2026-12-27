@@ -1021,7 +1021,7 @@ export function MeetingDetailPage() {
                   })
                 }
               >
-                <option value="">(keinem TOP zugeordnet)</option>
+                <option value="">Ohne TOP</option>
                 {agendaItems.map((a) => (
                   <option key={a.id} value={a.id}>
                     TOP {a.item_number}: {a.title}

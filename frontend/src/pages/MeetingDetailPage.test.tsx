@@ -1,5 +1,6 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
+import { nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -238,4 +239,14 @@ it("breaks long free text without spelling out ordinary words and names unknown 
   expect(screen.getAllByText("Unbekannter Status")).toHaveLength(2);
   expect(screen.getByText("Unbekannter Typ")).toBeVisible();
   expect(screen.getByText("Unbekanntes Ergebnis")).toBeVisible();
+});
+
+it("offers a resolution outside the agenda as „Ohne TOP“", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties" || url.endsWith("/agenda") || url.endsWith("/resolutions")) return json([]);
+    return json(meeting);
+  }));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss (ohne TOP)" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: /TOP/ })).options[0].text).toBe("Ohne TOP");
 });
