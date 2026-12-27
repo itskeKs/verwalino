@@ -29,7 +29,7 @@ from app.core.temporal import (
     db_exclusive_to_api_inclusive,
     inclusive_last_day_to_db_exclusive,
 )
-from app.repositories.lease_agreement_repo import LeaseAgreementRepository
+from app.repositories.lease_agreement_repo import LeaseAgreementRepository, tenant_name_order
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.models.lease_agreement import LeaseAgreement
@@ -162,7 +162,7 @@ async def list_leases(
     elif unit_id:
         items = await repo.list_by_unit(unit_id)
     else:
-        items = await repo.list_all()
+        items = await repo.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
     return [_to_out(la) for la in items]
 
 

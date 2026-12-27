@@ -67,7 +67,7 @@ async def list_documents(
     if cost_entry_id:
         items = await repo.list_by_cost_entry(cost_entry_id)
     else:
-        items = await repo.list_all()
+        items = await repo.list_all(InvoiceDocument.created_at)
     return [_to_out(d) for d in items]
 
 

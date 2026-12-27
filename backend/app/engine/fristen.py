@@ -532,9 +532,9 @@ def build_fristenmonitor(
             _STATUS_RANK.get(it.status, 99),
             it.due_date or date.max,
             it.kind,
-            it.reference,
         )
 
+    # Stable: items that tie keep the order the caller passes them in (properties in German order).
     return sorted(items, key=_key)
 
 

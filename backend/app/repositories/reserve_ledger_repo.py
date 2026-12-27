@@ -16,6 +16,7 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
@@ -360,7 +361,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
     async def contribution_options(self, run):
         rows = await self._session.execute(select(Unit.id, Unit.number,
             text('reserve_contribution_headroom(unit.organization_id,:run,unit.id)')).where(
-                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(Unit.number, Unit.id),
+                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(unit_number_order(), Unit.id),
             {'run': run.id})
         return [{'unit_id': str(unit), 'unit_number': number, 'remaining': format(max(Decimal('0'), remaining), '.2f')}
                 for unit, number, remaining in rows]

@@ -16,6 +16,11 @@ T = TypeVar("T")
 GERMAN_COLLATION = "de-DE-x-icu"
 
 
+def german_order(column):
+    """ORDER BY key of a text column in German alphabetical order; a missing value sorts first."""
+    return collate(func.coalesce(column, ""), GERMAN_COLLATION)
+
+
 class Page(BaseModel, Generic[T]):
     items: list[T]
     next_cursor: str | None
@@ -37,7 +42,7 @@ async def page_rows(session, auth, model, sort_column, search_columns, query: Pa
                     *, filters=(), context: str = "", joins=()):
     signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v2")
     scope = [str(auth.organization_id), str(auth.user_id), model.__tablename__, query.q, context]
-    order = collate(func.coalesce(sort_column, ""), GERMAN_COLLATION)
+    order = german_order(sort_column)
     statement = select(model, order.label("page_order")).where(
         model.organization_id == auth.organization_id, *filters)
     for target, condition in joins:

@@ -18,6 +18,7 @@ from app.core.live_principal import (
 from app.core.tenant import AuthContext, get_current_user, get_db, require_write_dep
 from app.models.meter import Meter
 from app.repositories.meter_repo import MeterReadingRepository, MeterRepository
+from app.repositories.pagination import german_order
 from app.services.meter_service import ReadingCreate, MeterReadingService
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
@@ -153,7 +154,7 @@ async def list_meters(
     elif unit_id:
         meters = await repo.list_by_unit(unit_id)
     else:
-        meters = await repo.list_all()
+        meters = await repo.list_all(german_order(Meter.meter_number))
 
     return [
         {

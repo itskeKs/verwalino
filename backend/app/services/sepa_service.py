@@ -18,6 +18,7 @@ from app.models.sepa import SepaCreditor, SepaMandate
 from app.models.tenant_profile import TenantProfile
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.person_repo import person_name_order
 from app.services.datev_export import DatevExportService
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.report_service import ReportService
@@ -115,7 +116,8 @@ class SepaService:
 
     async def account(self, bank_id):
         bank=await self._bank(bank_id)
-        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(bank.property_id,date.min,date.max)
+        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
+            bank.property_id,date.min,date.max,*person_name_order())
         tenants={}
         for lease,person in targets:
             allowed=_processing(person)
@@ -219,7 +221,8 @@ class SepaService:
                 raise ValueError('Creditor bank details changed; explicitly renew configuration and mandates')
         except ValueError as error:
             raise HTTPException(422,str(error)) from error
-        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(bank.property_id,body.period_start,body.period_end)
+        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
+            bank.property_id,body.period_start,body.period_end,*person_name_order())
         totals={}
         with localcontext() as context:
             context.prec=40
@@ -271,6 +274,9 @@ class SepaService:
             context.prec=40
             total=format(sum((Decimal(r['amount']) for r in rows),Decimal('0.00')),'.2f')
         await self.require_export(bank,scope_id)
-        preview={'rows':[{k:r[k] for k in ('tenant_profile_id','name','mandate_id','reference','amount','sequence_type','lease_ids')} for r in rows],
+        # The preview lists the tenants by name; the file and its digest keep their own order.
+        rank={str(tenant_id):index for index,tenant_id in enumerate(totals)}
+        preview={'rows':[{k:r[k] for k in ('tenant_profile_id','name','mandate_id','reference','amount','sequence_type','lease_ids')}
+                for r in sorted(rows,key=lambda r:rank[r['tenant_profile_id']])],
             'total':total,'source_digest':digest}
         return preview,creditor_values,bank_values,rows,bank,scope_id

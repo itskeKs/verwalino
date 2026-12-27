@@ -37,7 +37,8 @@ from app.repositories.payment_repo import PaymentRepository
 from app.services.payment_service import PaymentAccountWarning, PaymentService, payment_counterparty_error
 from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.financial_scope_service import FinancialScopeService
-from app.repositories.lease_agreement_repo import LeaseAgreementRepository
+from app.repositories.lease_agreement_repo import LeaseAgreementRepository, tenant_name_order
+from app.models.lease_agreement import LeaseAgreement
 
 from app.api.sepa import router as sepa_router
 
@@ -339,7 +340,8 @@ async def all_lease_open_items(
     """Return one complete view; a denied lease must never disappear silently."""
     await FinancialScopeService(db, auth.organization_id, auth.user_id).select_report_scope(
         accounting_scope_id, scope_type='MIET', period_start=period_start, period_end=period_end)
-    leases = await LeaseAgreementRepository(db, auth.organization_id).list_all()
+    leases = await LeaseAgreementRepository(db, auth.organization_id).list_all(
+        *tenant_name_order(), LeaseAgreement.valid_from)
     service = PaymentService(db, auth.organization_id, auth.user_id)
     rows = []
     for lease in leases:

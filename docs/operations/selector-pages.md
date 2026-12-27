@@ -89,6 +89,22 @@ check paging, the bounded bank-account filter with its retained selection and
 the empty contact search. `features/user_creation.feature` covers the user list.
 No installation, deployment or external account is required.
 
+## Order of unpaged lists and pickers
+
+Lists and pickers without paging come in a stated order from the server, names in the same German
+order as the pages:
+
+- persons, tenants, owners and service providers by last name, then first name;
+- leases, deposits, open items and reminder candidates by the tenant's name, SEPA previews and the
+  owner inputs of a WEG statement by name;
+- properties, management mandates, bank accounts, meters and users by name, unit numbers in natural
+  order (2 before 10);
+- letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
+  oldest first.
+
+`backend/tests/test_list_order_guard.py` fails for a query or a sort that states no order or orders a
+name by the database's default.
+
 ## Deleting unused erroneous entries
 
 T56 introduced this workflow.

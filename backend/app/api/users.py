@@ -28,7 +28,7 @@ from app.models.membership import Membership
 from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository as CanonicalAuditRepository
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -163,7 +163,7 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
 ):
     repo = UserRepository(db, auth.organization_id)
-    users = await repo.list_all()
+    users = await repo.list_all(german_order(User.display_name))
     roles = await user_roles(db, auth.organization_id, users)
     return [user_out(user, roles.get(user.id)) for user in users]
 

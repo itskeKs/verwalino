@@ -542,7 +542,7 @@ async def test_input_owners_include_buyer_missing_from_frozen_plan(client_a_admi
     run = await input_owner_draft(api, w)
     response = await api.get(f"/api/weg-settlements/{run}/input-owners")
     assert response.status_code == 200, response.text
-    assert response.json() == sorted([w["seller"], w["buyer"]])
+    assert response.json() == [w["buyer"], w["seller"]]  # by first name, not by id
     values = {"reserve_override_reason": "Reviewed synthetic opening balance", "reserve_opening_balance": "0.00",
               "paid_advances": [{"owner_profile_id": w["seller"], "paid_total": "0.00"}]}
     incomplete = await api.post("/api/financial-input-coverage", json={
@@ -592,7 +592,7 @@ async def test_input_owners_read_auth_type_isolation_and_no_effects(
     async with ownership_client(w, "user_a_readonly_id") as reader:
         response = await reader.get(path)
         assert response.status_code == 200, response.text
-        assert response.json() == sorted([w["seller"], w["buyer"]])
+        assert response.json() == [w["buyer"], w["seller"]]  # by first name, not by id
     assert (await client_b_admin.get(path)).status_code == 404
     assert (await api.get(f"/api/weg-settlements/{uuid.uuid4()}/input-owners")).status_code == 404
     assert (await api.get(f"/api/weg-settlements/{asset.json()['id']}/input-owners")).status_code == 404
@@ -655,7 +655,7 @@ async def test_input_owners_exact_partial_scope_period_and_live_grant(client_a_a
     async with ownership_client(w, "user_a_readonly_id") as reader:
         response = await reader.get(path)
         assert response.status_code == 200, response.text
-        assert response.json() == sorted([w["seller"], w["buyer"]])
+        assert response.json() == [w["buyer"], w["seller"]]  # by first name, not by id
         with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
             cur.execute("UPDATE scope_grant SET revoked_at=clock_timestamp(),revoked_by=%s WHERE id=%s",
                         (str(w["user_a_admin_id"]), grant))
@@ -701,7 +701,7 @@ async def test_input_owners_requires_complete_live_property_and_contact_sources(
     async with ownership_client(w, "user_a_readonly_id") as reader:
         response = await reader.get(path)
         assert response.status_code == 200, response.text
-        assert response.json() == sorted([w["seller"], w["buyer"]])
+        assert response.json() == [w["buyer"], w["seller"]]  # by first name, not by id
         revoked = await api.post(f"/api/property-data-domains/{domain}/grants/{property_receipt}/revoke")
         assert revoked.status_code == 204, revoked.text
         # A visible draft is not authority to leak a shortened list of input owners.

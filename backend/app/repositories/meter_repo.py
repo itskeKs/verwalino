@@ -9,6 +9,7 @@ from sqlalchemy import Select, and_, func, or_
 from app.models.meter import Meter, MeterReading
 from app.models.property import Property
 from app.repositories.base import TenantRepository
+from app.repositories.pagination import german_order
 
 
 class MeterRepository(TenantRepository[Meter]):
@@ -20,7 +21,7 @@ class MeterRepository(TenantRepository[Meter]):
             .join(Property, and_(Property.id == Meter.property_id,
                                  Property.organization_id == self._org_id))
             .where(func.property_master_access(self._org_id, Meter.property_id, "read"))
-            .order_by(Meter.meter_number, Meter.id)
+            .order_by(german_order(Meter.meter_number), Meter.id)
         )
 
     async def list_by_property(self, property_id: uuid.UUID) -> Sequence[Meter]:

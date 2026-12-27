@@ -196,8 +196,11 @@ class LetterService:
         return document_out(row)
 
     async def _documents(self, where, params):
-        return (await self.db.execute(text(f"""SELECT * FROM letter_document
-            WHERE organization_id=:org AND {where} ORDER BY person_id,id"""),
+        # Newest first; the letters of one issue share the time and follow the German order of the recipients.
+        return (await self.db.execute(text(f"""SELECT d.* FROM (SELECT * FROM letter_document
+            WHERE organization_id=:org AND {where}) d
+            LEFT JOIN person p ON p.organization_id=d.organization_id AND p.id=d.person_id
+            ORDER BY d.created_at DESC, p.last_name COLLATE "de-DE-x-icu", p.first_name COLLATE "de-DE-x-icu", d.id"""),
             {"org": self.org, **params})).mappings().all()
 
     async def list_documents(self, property_id):

@@ -91,7 +91,7 @@ from app.repositories.economic_plan_repo import (
     EconomicPlanLineRepository,
     EconomicPlanRepository,
 )
-from app.repositories.lease_agreement_repo import LeaseAgreementRepository
+from app.repositories.lease_agreement_repo import LeaseAgreementRepository, tenant_name_order
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
 from app.repositories.payment_repo import PaymentRepository, SCOPE_REQUIRED_MESSAGE
 from app.repositories.person_repo import PersonRepository
@@ -829,14 +829,14 @@ class PaymentService:
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).select_read_scope(accounting_scope_id)
         if sphere is not None and sphere.scope_type != "MIET":
             raise HTTPException(422, "Accounting scope does not support this report type")
-        leases = await self._leases.list_all()
+        leases = await self._leases.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
         lease_ids = {lease.id for lease in leases}
         deposit_rows = await self._repo.list_by_filters(payment_type="KAUTION", status="booked")
         if any(p.reversed_by_id is None and p.reverses_id is None
                and p.lease_agreement_id not in lease_ids for p in deposit_rows):
             raise HTTPException(409, "Deposit payments require complete coherent lease sources")
         rows = []
-        for lease in sorted(leases, key=lambda item: str(item.id)):
+        for lease in leases:
             payments = await self._repo.list_for_lease(lease.id)
             result = deposit_statement(lease.deposit or Decimal("0.00"),
                                        [to_payment_input(p) for p in payments])

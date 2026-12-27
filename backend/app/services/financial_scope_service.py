@@ -9,6 +9,7 @@ from app.core.tenant import AuthContext
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.bank_account import BankAccount
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.pagination import german_order
 from app.repositories.mandate_repo import MandateRepository
 from app.repositories.payment_repo import SCOPE_REQUIRED_MESSAGE
 from app.services.authorization_service import AuthorizationService
@@ -53,7 +54,7 @@ class FinancialScopeService:
             BankAccount.organization_id == self.org_id, BankAccount.property_id == property_id,
             ~exists().where(AccountingScopeBinding.organization_id == BankAccount.organization_id,
                             AccountingScopeBinding.bank_account_id == BankAccount.id),
-        ).order_by(BankAccount.label, BankAccount.id))).all()
+        ).order_by(german_order(BankAccount.label), BankAccount.id))).all()
         if not labels:
             return HTTPException(409, {'code': 'SCOPE_INPUTS_UNCLASSIFIED', 'message':
                 'Für dieses Objekt gibt es noch Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. '

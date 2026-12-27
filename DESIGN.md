@@ -786,7 +786,7 @@ one `.actions` cell. IBANs are grouped in fours and wrap between the groups; the
 Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
 never break between the number and „€“ (a cell with an amount and a direction word, „Guthaben 600,00 €“, is an amount cell too); the audit check `amounts` keeps it and
 fails on the old form with the word in brackets after the amount („-600,00 € (Guthaben)“), the check `direction` on a minus beside a direction word. Property
-searches keep the server's order by lowercased name and ID, without German collation.
+searches keep the server's German order by name and ID.
 
 Free text never widens a table, a card or the page, whatever its length, and an ordinary word is never taken apart.
 A counterparty, purpose, reference, bank, account, scope, tenant, property or unit in a cell of
@@ -2313,7 +2313,7 @@ The plan editor shows the category name, including „historische Kategorie“ w
 applicable, and the German distribution key, for example „Miteigentumsanteile“.
 The category ID and code stay out of the caption. Hausgeld choices use written
 months such as „März 2027“. Paged property, person and scope choices retain the
-server's case-insensitive order without German collation.
+server's German order.
 
 Forms follow the shared rhythm. Captions sit 6 px above controls, related controls
 8 px apart, fields 16 px apart and sections 24 px apart. The container owns each
@@ -2648,8 +2648,8 @@ imports and on a design token nothing reads.
   Tenant statements use row headers for overview, preview and totals. The statement
   list, cost lines, heating periods, correction comparison, Hausgeld, deadlines and
   letter history use the same stacked tables. The calculation engine version stays
-  off the page. Paged property, person and scope choices retain the server order
-  by lowercased name and cursor key without German collation.
+  off the page. Paged property, person and scope choices retain the server's German
+  order by name and cursor key.
   Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
@@ -2724,9 +2724,11 @@ imports and on a design token nothing reads.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
-  searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. The full property list
-  uses German numeric collation; the paged property and accounting scope selectors retain server
-  ordering across pages pending a backend change.
+  searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. Options keep the
+  server's order: German alphabetical order, persons by last name then first name, unit numbers
+  naturally ([order](docs/operations/selector-pages.md#order-of-unpaged-lists-and-pickers)). The full
+  property list is sorted in the browser with German numeric collation; in paged selectors digits
+  compare one at a time.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
   button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
@@ -3638,8 +3640,7 @@ results use `Notice`. A save confirmation of the inbox pages („Aufteilung als 
 hints, so a failed extraction shows one explanation and one retry. The usage card of an invoice
 or inbox document (`ModelUsage`) is a `card grid gap-4` like the one of the declaration import.
 No month picker or confirmation is introduced. The existing discard action stays immediate.
-Paged property and person choices keep the server's case-insensitive ordering without German
-collation.
+Paged property and person choices keep the server's German ordering.
 
 The following historical comparison predates stacking. The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
 confirmed gardening cost dated `2026-12-31` for `1250.00`. The mobile before image

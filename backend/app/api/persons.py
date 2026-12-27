@@ -18,7 +18,7 @@ from app.core.tenant import (
     get_current_user,
     require_write_dep,
 )
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_name_order
 from app.models.person import Person
 
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
@@ -67,7 +67,7 @@ async def list_persons(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = PersonRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(*person_name_order())
     return await _outputs(db, items)
 
 

@@ -21,6 +21,7 @@ from app.models.owner_profile import OwnerProfile
 
 from app.models.person import Person
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.person_repo import person_name_order
 
 router = APIRouter(prefix="/api/owner-profiles", tags=["owner-profiles"])
 
@@ -45,7 +46,7 @@ async def list_owner_profiles(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = OwnerProfileRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(*person_name_order(OwnerProfile.person_id))
     if person_id:
         items = [i for i in items if i.person_id == person_id]
     return [_to_out(p) for p in items]

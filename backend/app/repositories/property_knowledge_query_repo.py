@@ -22,6 +22,7 @@ from app.models.property_document import PropertyDocument
 from app.models.property_document_relation import PropertyDocumentRelation
 from app.models.property_rule import PropertyRule, PropertyRuleRelation, PropertyRuleSource
 from app.models.property_knowledge_query_run import PropertyKnowledgeQueryRun
+from app.repositories.pagination import german_order
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,7 @@ class PropertyKnowledgeQueryRepository:
                 PropertyDocument.organization_id == self._organization_id,
                 PropertyDocument.property_id == property_id,
                 PropertyDocument.archived_at.is_(None),
-            ).order_by(PropertyDocument.document_date, PropertyDocument.title, PropertyDocument.id)
+            ).order_by(PropertyDocument.document_date, german_order(PropertyDocument.title), PropertyDocument.id)
         )
         return tuple(rows)
 
@@ -198,7 +199,7 @@ class PropertyKnowledgeQueryRepository:
                 PropertyRule.property_id == property_id,
                 PropertyRule.status.in_(tuple(statuses)),
                 self._has_active_rule_source(PropertyRule.id, property_id),
-            ).order_by(PropertyRule.topic, PropertyRule.title, PropertyRule.id)
+            ).order_by(german_order(PropertyRule.topic), german_order(PropertyRule.title), PropertyRule.id)
         )
         return tuple(rows)
 
@@ -350,7 +351,7 @@ class PropertyKnowledgeQueryRepository:
             select(candidates).order_by(
                 candidates.c.score.desc(),
                 candidates.c.kind,
-                candidates.c.title,
+                german_order(candidates.c.title),
                 candidates.c.item_id,
                 candidates.c.subject_id,
                 candidates.c.subject_kind,

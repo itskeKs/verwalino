@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from app.models.cost_entry import CostEntry
 from app.repositories.cost_chain import countable
+from app.repositories.pagination import german_order
 from app.models.economic_plan import EconomicPlan
 from app.models.invoice_document import InvoiceDocument
 from app.models.lease_agreement import LeaseAgreement
@@ -46,7 +47,7 @@ class FristenRepository:
         stmt = (
             select(Property)
             .where(Property.organization_id == self._org_id)
-            .order_by(Property.name, Property.id)
+            .order_by(german_order(Property.name), Property.id)
         )
         if property_id is not None:
             stmt = stmt.where(Property.id == property_id)

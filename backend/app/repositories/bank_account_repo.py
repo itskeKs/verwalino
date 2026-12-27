@@ -17,6 +17,7 @@ from app.models.property import Property
 
 from app.models.bank_account import BankAccount
 from app.repositories.base import TenantRepository
+from app.repositories.pagination import german_order
 
 
 class BankAccountRepository(TenantRepository[BankAccount]):
@@ -44,7 +45,7 @@ class BankAccountRepository(TenantRepository[BankAccount]):
         )).outerjoin(AccountingScope, and_(
             AccountingScope.organization_id == AccountingScopeBinding.organization_id,
             AccountingScope.id == AccountingScopeBinding.scope_id,
-        )).where(BankAccount.organization_id == self._org_id).order_by(BankAccount.label, BankAccount.id)
+        )).where(BankAccount.organization_id == self._org_id).order_by(german_order(BankAccount.label), BankAccount.id)
         if property_id is not None:
             statement = statement.where(BankAccount.property_id == property_id)
         return (await self._session.execute(statement)).all()

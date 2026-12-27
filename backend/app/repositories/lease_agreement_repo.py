@@ -13,6 +13,15 @@ from app.models.unit import Unit
 from app.models.person import Person
 from app.models.tenant_profile import TenantProfile
 from app.repositories.base import TenantRepository
+from app.repositories.pagination import german_order
+
+
+def tenant_name_order():
+    """ORDER BY keys for leases: the tenant's last name, then first name, both in German order."""
+    return tuple(german_order(
+        select(column).join(TenantProfile, TenantProfile.person_id == Person.id)
+        .where(TenantProfile.id == LeaseAgreement.tenant_profile_id).scalar_subquery()
+    ) for column in (Person.last_name, Person.first_name))
 
 
 class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
@@ -88,7 +97,8 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
             {'org': self._org_id, 'lease': lease_id, 'last_day': last_day, 'window': window, 'formats': list(keys)})
         return {keys[key] for key in incompatible or ()}
 
-    async def matching_targets(self, property_id, period_start, period_end):
+    async def matching_targets(self, property_id, period_start, period_end, *order):
+        """Leases of the property in the period with their tenants, by `order` and then by lease id."""
         statement = select(LeaseAgreement, Person).join(Unit, and_(
             Unit.id == LeaseAgreement.unit_id, Unit.organization_id == self._org_id,
         )).join(TenantProfile, and_(
@@ -100,5 +110,5 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
             LeaseAgreement.organization_id == self._org_id, Unit.property_id == property_id,
             LeaseAgreement.valid_from <= period_end,
             or_(LeaseAgreement.valid_to.is_(None), LeaseAgreement.valid_to > period_start),
-        ).order_by(LeaseAgreement.id)
+        ).order_by(*order, LeaseAgreement.id)
         return (await self._session.execute(statement)).all()
