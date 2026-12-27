@@ -4,8 +4,7 @@
 #   scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>
 #
 # <sha> is the full id of the commit the review covered; <file> holds the merge comment (reviewed SHA, gates with
-# results, user check outcome, follow-up issues) and is posted with one line appended that says which CI case applied.
-# The caller holds the maintainer lock
+# results, user check outcome, follow-up issues) and is posted as it is. The caller holds the maintainer lock
 # (MAINTAINER_LOCK, a directory whose `info` names a PR number and a time); this script neither takes nor releases
 # it, and refuses without it. It takes the merge lock (MERGE_LOCK) for its run and releases only what it took, also on
 # failure and on interrupt. In order:
@@ -13,13 +12,10 @@
 #   1. take the merge lock, waiting while another merge holds it (at most LOCK_WAIT_SECONDS);
 #   2. check that the PR is open and based on main, that its head is the reviewed commit (or that commit plus merges
 #      of main, which an earlier run of this script left behind) and that no other open PR is based on its branch;
-#   3. when main gained commits since the branch last contained it, leave the branch as it is if they touch no file
-#      the PR touches, no migration, no workflow file and no shared test infrastructure and the head is green;
-#      otherwise merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push
-#      the PR branch when that produced a commit; that is the only push, and never to main;
-#   4. unless step 3 left the head as it is, wait for CI on that commit: every check passed or skipped, one bounded
-#      wait (CI_WAIT_SECONDS);
-#   5. post the note file, with the CI case of step 3, as a comment on the PR;
+#   3. merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push the PR
+#      branch when that produced a commit; that is the only push, and never to main;
+#   4. wait for CI on that commit: every check passed or skipped, one bounded wait (CI_WAIT_SECONDS);
+#   5. post the note file as a comment on the PR;
 #   6. merge with a merge commit (never squash, never an admin override) pinned to that commit, and delete the branch;
 #   7. tick the acceptance boxes of the issues the PR closes, and close those that are still open;
 #   8. remove the issue worktree and its local branch when the tree is clean and no process uses it;
@@ -58,7 +54,6 @@ BRANCH=""
 HEAD_SHA=""
 TARGET_SHA=""
 CLOSING=""
-CI_CASE=""
 MERGE_COMMIT=""
 HOLD_LOCK=0
 LOCK_INFO=""
@@ -315,75 +310,6 @@ check_pr() {
   require_no_dependents
 }
 
-# ---- step 3: whether main has to go into the branch --------------------------
-
-# The first change main gained since the branch last contained it that asks for a new CI run, nothing when there is
-# none. Decided by the paths git lists; a rename counts with its old and its new name.
-main_change_that_needs_ci() {
-  python3 -I -c '
-import subprocess, sys
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-root, main, head = sys.argv[1:]
-
-def changed(revisions):
-    done = subprocess.run(["git", "-C", root, "diff", "--name-only", "--no-renames", "-z", revisions], capture_output=True)
-    if done.returncode:
-        sys.exit(done.stderr.decode("utf-8", "replace"))
-    return [path for path in done.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
-
-def kind(path):
-    if path in mine:
-        return "a file the PR touches"
-    if path.startswith("backend/migrations/"):
-        return "a migration"
-    if path.startswith(".github/workflows/"):
-        return "a workflow file"
-    if (path.startswith(("scripts/", "backend/tests/bdd/steps/"))
-            or path in ("Makefile", "backend/tests/conftest.py", "backend/tests/bdd/conftest.py")
-            or path.rsplit("/", 1)[-1] in ("uv.lock", "package-lock.json")):
-        return "shared test infrastructure"
-    return None
-
-mine = set(changed(main + "..." + head))
-for path in changed(head + "..." + main):
-    if kind(path):
-        print("%s (%s)" % (kind(path), path))
-        break
-' "$ROOT" "$REMOTE/$MAIN" "$HEAD_SHA"
-}
-
-# 0 when two reads, CI_POLL_SECONDS apart, show the same green checks on exactly the head: the rule of the wait,
-# without waiting for checks that are not done.
-head_is_green() {
-  local first second
-  first="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || return 1
-  case "$first" in "state=OPEN"$'\n'"head=$HEAD_SHA"$'\n'"ci=green "*) ;; *) return 1 ;; esac
-  nap "$CI_POLL_SECONDS"
-  second="$(pr_view state,headRefOid,statusCheckRollup 2>/dev/null | ci_snapshot)" || return 1
-  [ "$second" = "$first" ]
-}
-
-# Sets CI_CASE, the line the note gets. 0: the head is merged as it is, without a second CI wait.
-skip_second_wait() {
-  local change
-  if is_ancestor "$REMOTE/$MAIN" "$HEAD_SHA"; then
-    CI_CASE="not needed, $MAIN was already in the branch and CI was waited for on its head."
-    return 1
-  fi
-  change="$(main_change_that_needs_ci)" || die "cannot compare $MAIN with $BRANCH; nothing was merged"
-  if [ -n "$change" ]; then
-    CI_CASE="done, $MAIN changed $change."
-  elif ! head_is_green; then
-    CI_CASE="done, CI was not green on $HEAD_SHA."
-  else
-    CI_CASE="skipped, CI is green on $HEAD_SHA and $MAIN gained no change to a file the PR touches, a migration, a workflow file or shared test infrastructure."
-    TARGET_SHA="$HEAD_SHA"
-    echo "Second CI wait: $CI_CASE"
-    return 0
-  fi
-  return 1
-}
-
 # ---- step 3: main into the branch ---------------------------------------------
 
 update_branch() {
@@ -446,8 +372,7 @@ wait_for_ci() {
 
 merge_pr() {
   local status=0 state facts key value
-  { cat "$NOTE"; printf '\n\nSecond CI wait: %s\n' "$CI_CASE"; } \
-    | gh pr comment "$PR" -R "$REPO" --body-file - >/dev/null \
+  gh pr comment "$PR" -R "$REPO" --body-file "$NOTE" >/dev/null \
     || die "the note was not posted on PR #$PR; nothing was merged"
   echo "Posted $NOTE on PR #$PR."
   gh pr merge "$PR" -R "$REPO" --merge --delete-branch --match-head-commit "$TARGET_SHA" </dev/null || status=$?
@@ -621,10 +546,8 @@ main() {
   trap 'exit 129' HUP
   take_merge_lock
   check_pr
-  if ! skip_second_wait; then
-    update_branch
-    wait_for_ci
-  fi
+  update_branch
+  wait_for_ci
   require_no_dependents
   merge_pr
   finish_issues
