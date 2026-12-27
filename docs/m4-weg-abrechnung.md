@@ -3268,7 +3268,7 @@ The page fills „Kontostand · <Konto>“ from it with `amountInputValue` (`12.
 saved, and leaves an account that has no entry empty (placeholder „Unbekannt“): an empty field means nothing was entered, never 0,00.
 Because the API takes no unknown balance (`BankBalanceIn.balance` is a required decimal), „Berechnen“, „Finalisieren“ and
 „Datengrundlage speichern“ refuse an empty Kontostand in the page and name the account at its field instead of sending `""`, which
-the API answered with „Invalid decimal for balance:“ (the English text itself is #643). The other typed values of the form are not
+the API refused with a text that named no account (German since #643: „Der Wert „“ ist kein gültiger Betrag.“). The other typed values of the form are not
 returned and are entered again after a reload (#606).
 
 ## Special-levy resolution authority (#203)

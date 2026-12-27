@@ -459,7 +459,7 @@ class WegSettlementService:
         """
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, capability=ScopeCapability.PREPARE)
         if plan.property_id != property_id:
             raise HTTPException(
@@ -720,18 +720,18 @@ class WegSettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(run)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "WEG_JAHRESABRECHNUNG":
             raise HTTPException(status_code=422, detail="Run is not a WEG-Jahresabrechnung")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Run is '{run.status}'; only draft runs can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return run
 
@@ -739,18 +739,18 @@ class WegSettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(run)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "VERMOEGENSBERICHT":
             raise HTTPException(status_code=422, detail="Run is not a Vermögensbericht")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Run is '{run.status}'; only draft runs can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return run
 
@@ -867,7 +867,7 @@ class WegSettlementService:
         """
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
-            raise HTTPException(404, "Economic plan not found")
+            raise HTTPException(404, "Wirtschaftsplan nicht gefunden.")
         scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
         start = period_start if period_start is not None else plan.period_start
         end = period_end if period_end is not None else plan.period_end
@@ -930,7 +930,7 @@ class WegSettlementService:
         prop_repo = PropertyRepository(self._session, self._org_id)
         prop = await prop_repo.get_by_id(run.property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         units = await self._runs.units_for_property(run.property_id)
         ownership = await self._runs.ownership_for_property(run.property_id)
@@ -956,7 +956,7 @@ class WegSettlementService:
 
         plan = await self._plans.get_by_id(run.economic_plan_id)
         if plan is None:
-            raise HTTPException(404, "Economic plan not found")
+            raise HTTPException(404, "Wirtschaftsplan nicht gefunden.")
         reserves = ReserveLedgerService(self._session, self._org_id, self._user_id)
         # The reserve ledger is computed from the payment record (#1120): one record, which the ledger, the paid Hausgeld, the
         # levy figures and the frozen snapshot all read (#1062).
@@ -1304,7 +1304,7 @@ class WegSettlementService:
         accounts = BankAccountRepository(self._session, self._org_id)
         for balance in inputs.bank_balances or ():
             if await accounts.get_by_id(balance.bank_account_id) is None:
-                raise HTTPException(404, "Bank account not found")
+                raise HTTPException(404, "Bankkonto nicht gefunden.")
 
     async def _compute_report_engine(
         self, run: SettlementRun, inputs: AssetReportInputs

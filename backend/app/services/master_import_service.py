@@ -217,7 +217,7 @@ class MasterImportService:
         mode = await self.db.scalar(text('SELECT property_source_security_mode(:org)'),
                                     {'org': self.auth.organization_id})
         if mode == 'PAUSED':
-            raise HTTPException(404, 'Source effects are paused')
+            raise HTTPException(404, 'Quellen- und Finanzaktionen sind derzeit pausiert.')
         result['source_digest'] = _digest(command, mode)
         if result['counts']['properties']:
             if mode != 'PREPARATION' and command.data_audience is None:

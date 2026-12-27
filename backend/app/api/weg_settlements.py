@@ -367,7 +367,7 @@ def _dec(value: str | None, field: str) -> Decimal | None:
             raise ValueError('finite amount required')
         return result
     except (InvalidOperation, ValueError):
-        raise HTTPException(status_code=422, detail=f"Invalid decimal for {field}: {value}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 async def _weg_extras(body: WegComputeRequest | None, svc: WegSettlementService, run_id: uuid.UUID, *, capability=ScopeCapability.PREPARE) -> WegComputeExtras:
@@ -714,7 +714,7 @@ async def input_owners(
     if not await db.scalar(text(
         "SELECT property_financial_disclosure_access(:org,:property,'read')"),
         {'org': auth.organization_id, 'property': run.property_id}):
-        raise HTTPException(404, 'Complete property sources not accessible')
+        raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
     return sorted(await CoverageDeclarationRepository(db, auth.organization_id).owner_ids(run))
 
 

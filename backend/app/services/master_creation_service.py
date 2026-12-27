@@ -116,13 +116,13 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     if idempotency_key is not None:
         receipt = await receipts.get(idempotency_key)
         if receipt and receipt['request_digest'] != digest:
-            raise HTTPException(409, 'Idempotency-Key already used with a different request')
+            raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
         prior = receipt['property_id'] if receipt else None
         if prior:
             await require_property_master(db, auth.organization_id, prior)
             saved = await repo.get_by_id(prior)
             if saved is None:
-                raise HTTPException(404, 'Property not accessible')
+                raise HTTPException(404, 'Objekt nicht gefunden oder nicht zugänglich.')
             return saved
     await require_counts(db, auth.organization_id, properties=1)
     property_id = uuid.uuid4()
@@ -165,7 +165,7 @@ def parse_unit_area(value: str, field: str) -> Decimal:
 async def create_unit(db, auth, body: UnitCreate):
     property_id = uuid.UUID(body.property_id)
     if await PropertyRepository(db, auth.organization_id).get_by_id(property_id) is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     await require_property_master(db, auth.organization_id, property_id)
     _validate_usage_type(body.usage_type)
     await require_counts(db, auth.organization_id, units=1)
@@ -253,7 +253,7 @@ async def lock_unit_property(
     property_repo = PropertyRepository(db, org_id)
     prop = await property_repo.get_by_id_for_update(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     return prop
 
 

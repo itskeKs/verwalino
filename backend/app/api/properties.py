@@ -138,7 +138,7 @@ async def get_property(
     repo = PropertyRepository(db, auth.organization_id)
     p = await repo.get_by_id(property_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     return _to_out(p)
 
 
@@ -160,7 +160,7 @@ async def settlement_periods(
 
     prop = await PropertyRepository(db, auth.organization_id).get_by_id(property_id)
     if prop is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     if year is None:
         current_start, _ = period_for_date(prop.fiscal_year_start_month, booking_date(datetime.now(timezone.utc)))
         start_years = range(current_start.year - 1, current_start.year - 4, -1)
@@ -195,7 +195,7 @@ async def update_property(
     repo = PropertyRepository(db, auth.organization_id)
     prop = await repo.get_by_id(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
     if body.management_type is not None:
         _validate_management_type(body.management_type)
@@ -230,7 +230,7 @@ async def confirm_mea_scale(
     property_repo = PropertyRepository(db, auth.organization_id)
     prop = await property_repo.get_by_id_for_update(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     if (
         prop.mea_scale_status != "LEGACY_UNCONFIRMED"
         or body.expected_scale_status != prop.mea_scale_status

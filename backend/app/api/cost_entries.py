@@ -159,7 +159,7 @@ def _render_cost_entries_csv(items: list[CostEntry]) -> bytes:
 async def _require_cost_exports(db, auth, items, property_id):
     if property_id is not None:
         if await PropertyRepository(db, auth.organization_id).get_by_id(property_id) is None:
-            raise HTTPException(404, 'Property not accessible')
+            raise HTTPException(404, 'Objekt nicht gefunden oder nicht zugänglich.')
         await require_property_master(db, auth.organization_id, property_id, 'export')
     scopes = FinancialScopeService(db, auth.organization_id, auth.user_id)
     for item in items:
@@ -168,7 +168,7 @@ async def _require_cost_exports(db, auth, items, property_id):
         if not await db.scalar(text(
             "SELECT financial_scope_access(:org,'cost_entry',:id,'export')"),
             {'org': auth.organization_id, 'id': item.id}):
-            raise HTTPException(404, 'Financial row not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie mindestens einen Eintrag nicht exportieren dürfen.')
         async with scopes.using(item, capability=ScopeCapability.EXPORT) as scope_id:
             if scope_id is None:
                 await scopes.require_export(item)
@@ -208,7 +208,7 @@ async def get_cost_entry(
     repo = CostEntryRepository(db, auth.organization_id)
     entry = await repo.get_by_id(entry_id)
     if entry is None:
-        raise HTTPException(status_code=404, detail="Cost entry not found")
+        raise HTTPException(status_code=404, detail="Kostenposition nicht gefunden.")
     amounts = await repo.bank_open_amounts([entry.id])
     counted = await repo.counted_entry_ids([entry.id])
     return _to_out(entry, amounts.get(entry.id), counted.get(entry.id))

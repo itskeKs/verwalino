@@ -308,7 +308,7 @@ async def test_an_issuer_who_may_not_read_the_scope_gets_the_unknown_sentence_no
 
         async def without_read(self, scope_id, capability):
             if capability == ScopeCapability.READ:
-                raise HTTPException(404, 'Accounting scope not accessible')
+                raise HTTPException(404, 'Abrechnungskreis nicht gefunden oder nicht zugänglich.')
             return await original(self, scope_id, capability)
 
         with monkeypatch.context() as patch:

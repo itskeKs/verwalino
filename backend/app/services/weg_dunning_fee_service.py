@@ -55,7 +55,7 @@ class WegDunningFeeService:
         # A property of another organization looks like one that does not exist, as everywhere.
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None:
-            raise HTTPException(404, "Property not found")
+            raise HTTPException(404, "Objekt nicht gefunden.")
         return prop
 
     async def held(self, property_id: uuid.UUID) -> list[WegDunningFee]:

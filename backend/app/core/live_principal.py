@@ -19,11 +19,11 @@ async def require_live_principal(db: AsyncSession, auth: AuthContext, *, writer:
     if role is None or await validate_session_principal(
         db, auth.user_id, auth.organization_id, auth.session_version
     ) is None:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+        raise HTTPException(status_code=401, detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
     if administrator and role != 'OWNER_ADMIN':
         raise HTTPException(status_code=403, detail="Administrator required")
     if writer and role not in {"OWNER_ADMIN", "CLERK"}:
-        raise HTTPException(status_code=403, detail="Writer required")
+        raise HTTPException(status_code=403, detail="Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.")
 
 
 async def get_live_writer_db(

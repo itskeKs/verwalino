@@ -87,7 +87,7 @@ class PropertyKnowledgeQueryRepository:
             if getattr(exc.orig, "sqlstate", None) == "55000":
                 raise HTTPException(status_code=503, detail="Reviewed knowledge budget unavailable") from None
             if getattr(exc.orig, "sqlstate", None) == "42501":
-                raise HTTPException(status_code=404, detail="Property not found") from exc
+                raise HTTPException(status_code=404, detail="Objekt nicht gefunden.") from exc
             raise
         if row is None:
             return None

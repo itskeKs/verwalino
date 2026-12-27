@@ -53,7 +53,7 @@ function renderMeaProperty(managementType: ManagementType, mea: (string | null)[
 }
 
 it.each([
-  [new ApiError(404, "Property not found"), "Objekt nicht gefunden."],
+  [new ApiError(404, "Objekt nicht gefunden."), "Objekt nicht gefunden."],
   [new ApiError(404, "Synthetic missing record"), "Objekt nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
   [new Error("Synthetic network failure"), "Error: Synthetic network failure"],

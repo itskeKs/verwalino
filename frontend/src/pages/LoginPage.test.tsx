@@ -59,7 +59,7 @@ describe("LoginPage", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
         .mockResolvedValueOnce(
           jsonResponse({
             user_id: "u1",
@@ -131,7 +131,7 @@ describe("LoginPage", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
         .mockResolvedValueOnce(
           jsonResponse({
             user_id: "u1",
@@ -187,7 +187,7 @@ describe("LoginPage second step (issue #208, user check step 4)", () => {
 
   function stubSignIn(answer: Record<string, unknown>) {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
       .mockResolvedValueOnce(jsonResponse({ ...principal, second_factor_required: true, pending_token: "pending-token" }))
       .mockResolvedValueOnce(jsonResponse({ ...principal, ...answer }))
       .mockResolvedValueOnce(jsonResponse(principal));
@@ -260,7 +260,7 @@ describe("LoginPage hint for an account that lost its second factor", () => {
 
   async function signInToSecondStep(user: ReturnType<typeof userEvent.setup>) {
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
       .mockResolvedValueOnce(jsonResponse({ ...principal, second_factor_required: true, pending_token: "pending-token" })));
     render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
     await user.type(await screen.findByLabelText("E-Mail"), "sabine@example.test");
@@ -286,7 +286,7 @@ describe("LoginPage hint for an account that lost its second factor", () => {
 
   it("keeps the refused password generic: the hint appears on neither the form nor its alert", async () => {
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
       .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401)));
     const user = userEvent.setup();
     render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
@@ -316,7 +316,7 @@ describe("LoginPage after the session ended", () => {
 
   it("says so when a browser tab that held a session is refused on the next load", async () => {
     await holdASession();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     expect(await screen.findByRole("note")).toHaveTextContent(ended);
     expect(screen.getByRole("heading", { name: "Anmelden" })).toBeInTheDocument();
@@ -325,7 +325,7 @@ describe("LoginPage after the session ended", () => {
   });
 
   it("shows the plain sign-in to a visitor who never held a session", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await screen.findByRole("heading", { name: "Anmelden" });
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
@@ -334,7 +334,7 @@ describe("LoginPage after the session ended", () => {
   it("drops the notice once the user signs in again", async () => {
     await holdASession();
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
       .mockResolvedValueOnce(jsonResponse(principal)));
     const user = userEvent.setup();
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
