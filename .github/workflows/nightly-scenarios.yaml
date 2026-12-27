@@ -31,7 +31,8 @@ jobs:
     concurrency:
       group: scenario-issues-${{ github.repository }}
       cancel-in-progress: false
-    timeout-minutes: 45
+    # 1.5 times a full run of one leg: about 112 minutes, from the PR scenario shards of 96334057 plus setup.
+    timeout-minutes: 170
     # The legs share the issue-update concurrency group above, so they run one after the other:
     # each rewrites the one collected issue.
     strategy:
