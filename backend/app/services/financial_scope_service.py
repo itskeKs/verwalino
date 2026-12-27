@@ -108,7 +108,7 @@ class FinancialScopeService:
         await self.lock_inputs()
         selected = await self.session.scalar(text("SELECT NULLIF(current_setting('app.current_scope_id',true),'')::uuid"))
         if selected is not None and scope_id is not None and selected != scope_id:
-            raise HTTPException(409, 'Report scope differs from its financial source')
+            raise HTTPException(409, 'Der gewählte Abrechnungskreis weicht vom Abrechnungskreis der zugrunde liegenden Finanzdaten ab.')
         scope_id = scope_id or selected
         if scope_id is None:
             await self.require_report_sources(None, lease_id=lease_id, owner_id=owner_id, property_id=property_id)
@@ -137,7 +137,7 @@ class FinancialScopeService:
             return
         if scope_id is None and await self.levy_refuses_unscoped_read():
             raise ScopeRequired()
-        raise HTTPException(404, 'Complete report sources not accessible')
+        raise HTTPException(404, 'Die dafür benötigten Daten sind nicht vollständig zugänglich. Bitte prüfen Sie Ihre Berechtigungen und wählen Sie, falls möglich, einen Abrechnungskreis.')
 
     async def levy_refuses_unscoped_read(self):
         """Whether a special levy, not hidden sources, made the unscoped source check fail.
@@ -156,65 +156,65 @@ class FinancialScopeService:
                                   property_id=None):
         """Read-only statement context, including an inherited plan context."""
         if period_start > period_end:
-            raise HTTPException(422, 'Report period must not end before it starts')
+            raise HTTPException(422, 'Das Ende des Zeitraums darf nicht vor dem Beginn liegen.')
         sphere = await self.select_read_scope(scope_id, lease_id=lease_id, owner_id=owner_id, property_id=property_id)
         if sphere is None:
             return None
         if sphere.scope_type != scope_type:
             raise HTTPException(422, 'Die Art des gewählten Abrechnungskreises passt nicht zu dieser Auswertung.')
         if period_start < sphere.valid_from or sphere.valid_to is not None and period_end > sphere.valid_to:
-            raise HTTPException(422, 'Report period is outside accounting scope')
+            raise HTTPException(422, 'Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.')
         return sphere
 
     async def prepare_new(self, subject, scope_id=None):
         await self.lock_inputs()
         mode = await self.session.scalar(text('SELECT property_source_security_mode(:org)'), {'org': self.org_id})
         if mode == 'PAUSED':
-            raise HTTPException(404, 'Financial creation is paused')
+            raise HTTPException(404, 'Das Anlegen von Finanzdaten ist derzeit pausiert.')
         if not await PropertyRepository(self.session, self.org_id).exists_for_financial_creation(subject.property_id):
             raise HTTPException(404, 'Objekt nicht gefunden.')
         mandate_id = getattr(subject, 'management_mandate_id', None)
         if mandate_id is not None and await MandateRepository(self.session, self.org_id).get_by_id(mandate_id) is None:
-            raise HTTPException(404, 'Management mandate not found')
+            raise HTTPException(404, 'Mandat nicht gefunden.')
         requested_scope = None
         if scope_id is not None:
             requested_scope = await AuthorizationService(self.session,
                 AuthContext(self.user_id, self.org_id, 'live database role required')).require(scope_id, ScopeCapability.PREPARE)
         selected = await self.session.scalar(text("SELECT NULLIF(current_setting('app.current_scope_id',true),'')::uuid"))
         if scope_id is not None and selected is not None and scope_id != selected:
-            raise HTTPException(409, 'Creation scope differs from its financial source')
+            raise HTTPException(409, 'Der gewählte Abrechnungskreis weicht vom Abrechnungskreis der Ausgangsdaten ab. Bitte wählen Sie denselben Abrechnungskreis.')
         scope_id = scope_id or selected
         if scope_id is None:
             if mode != 'PREPARATION' or await self.session.scalar(text(
                     'SELECT property_has_classified_finance(:org,:property)'),
                     {'org': self.org_id, 'property': subject.property_id}):
-                raise HTTPException(409, 'Select an exact accounting scope for this property')
+                raise HTTPException(409, 'Für dieses Objekt ist ein Abrechnungskreis erforderlich. Bitte wählen Sie einen Abrechnungskreis oder ordnen Sie bei einer Korrektur zuerst den ursprünglichen Datensatz einem Abrechnungskreis zu.')
             return None
         sphere = requested_scope or await AuthorizationService(self.session, AuthContext(self.user_id, self.org_id, 'live database role required')).require(scope_id, ScopeCapability.PREPARE)
         if sphere.property_id != subject.property_id:
             raise HTTPException(422, 'Der Abrechnungskreis gehört zu einem anderen Objekt.')
         if sphere.scope_type == 'SEV':
-            raise HTTPException(422, 'SEV financial adapters are not available yet')
+            raise HTTPException(422, 'Für die Sondereigentumsverwaltung (SEV) sind diese Finanzfunktionen noch nicht verfügbar.')
         if hasattr(subject, 'management_mandate_id'):
             if subject.management_mandate_id is not None and subject.management_mandate_id != sphere.management_mandate_id:
-                raise HTTPException(422, 'Financial mandate must match accounting scope')
+                raise HTTPException(422, 'Das Mandat passt nicht zum gewählten Abrechnungskreis.')
             subject.management_mandate_id = sphere.management_mandate_id
         start = getattr(subject, 'service_period_from', getattr(subject, 'period_start', None))
         end = getattr(subject, 'service_period_to', getattr(subject, 'period_end', None))
         if start is not None and (start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to):
-            raise HTTPException(422, 'Financial period is outside accounting scope')
+            raise HTTPException(422, 'Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.')
         kind = subject.__tablename__
         incompatible = (kind == 'economic_plan' and sphere.scope_type != 'WEG'
             or kind == 'settlement_run' and (subject.run_type == 'BK_MIETER') == (sphere.scope_type == 'WEG')
             or kind == 'bank_account' and (sphere.scope_type == 'WEG' and subject.account_type == 'KAUTION'
                 or sphere.scope_type != 'WEG' and subject.account_type == 'RUECKLAGE'))
         if incompatible:
-            raise HTTPException(422, 'Financial accounting type differs from scope')
+            raise HTTPException(422, 'Die Art des gewählten Abrechnungskreises passt nicht zu diesem Bankkonto, dieser Abrechnung oder diesem Wirtschaftsplan.')
         await self.session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': str(scope_id)})
         unit_id = getattr(subject, 'unit_id', None)
         if unit_id is not None and not await self.session.scalar(text('SELECT unit_in_financial_context(:org,:unit)'),
                 {'org': self.org_id, 'unit': unit_id}):
-            raise HTTPException(422, 'Financial unit is outside accounting scope')
+            raise HTTPException(422, 'Die Einheit gehört nicht zum gewählten Abrechnungskreis.')
         return sphere
 
     async def enter(self, subject, *, capability=ScopeCapability.READ, computation=False):
@@ -234,7 +234,7 @@ class FinancialScopeService:
             if computation and await self.session.scalar(text(
                 'SELECT property_has_classified_finance(:org,:property)'),
                 {'org': self.org_id, 'property': subject.property_id}):
-                raise HTTPException(409, 'Classify this financial draft before calculating a scoped property')
+                raise HTTPException(409, 'Dieser Datensatz hat noch keinen Abrechnungskreis. Bei diesem Objekt ist die Zuordnung zu einem Abrechnungskreis vor der Berechnung erforderlich.')
             return None
         auth = AuthContext(self.user_id, self.org_id, 'live database role required')
         await AuthorizationService(self.session, auth).require(scope_id, capability)
@@ -253,7 +253,7 @@ class FinancialScopeService:
         scope_id = await self.enter(subject, capability=ScopeCapability.EXPORT)
         if scope_id is None and await self.session.scalar(text(
                 'SELECT property_source_security_mode(:org)'), {'org': self.org_id}) != 'PREPARATION':
-            raise HTTPException(404, 'Financial export requires a reviewed accounting scope')
+            raise HTTPException(404, 'Für den Export ist ein geprüfter Abrechnungskreis erforderlich.')
         if not await self.session.scalar(text("SELECT property_financial_disclosure_access(:org,:property,'export')"),
                 {'org': self.org_id, 'property': subject.property_id}):
-            raise HTTPException(404, 'Financial source export not accessible')
+            raise HTTPException(404, 'Sie dürfen die Finanzdaten dieses Objekts nicht exportieren.')

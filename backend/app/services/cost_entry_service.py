@@ -78,7 +78,7 @@ class CostEntryService:
             if vendor is None:
                 raise HTTPException(404, "Dienstleister nicht gefunden.")
             if selecting_vendor and not vendor.is_active:
-                raise HTTPException(409, "Vendor is inactive; select an active vendor for new costs")
+                raise HTTPException(409, "Der Dienstleister ist inaktiv. Bitte wählen Sie für neue Kosten einen aktiven Dienstleister.")
         if entry.vendor_id and not await self._session.scalar(text(
             "SELECT profile_reference_access(:org,'vendor',:vendor)"),
             {'org': self._org_id, 'vendor': entry.vendor_id}):
@@ -86,12 +86,12 @@ class CostEntryService:
         if entry.management_mandate_id:
             mandate = await MandateRepository(self._session, self._org_id).get_by_id(entry.management_mandate_id)
             if mandate is None:
-                raise HTTPException(404, "Management mandate not found")
+                raise HTTPException(404, "Mandat nicht gefunden.")
             if prop.management_type != "MISCH" and mandate.mandate_type != prop.management_type:
-                raise HTTPException(422, "Management mandate does not match property management type")
+                raise HTTPException(422, "Das Mandat passt nicht zur Verwaltungsart des Objekts.")
         category = await CostCategoryRepository(self._session).get_by_id(entry.cost_category_id)
         if category is None or category.plan_version != entry.cost_category_plan_version:
-            raise HTTPException(422, "Cost category/version not found")
+            raise HTTPException(422, "Kategorie oder Kategorieversion nicht gefunden.")
 
     async def create(self, entry: CostEntry, *, accounting_scope_id: uuid.UUID | None = None, source_document_id: uuid.UUID | None = None,
                      idempotency_key: str | None = None, request_digest: str | None = None) -> CostEntry:
@@ -101,9 +101,9 @@ class CostEntryService:
         confirm is always an explicit second step.
         """
         if entry.status not in {"needs_review", "draft_extracted"}:
-            raise HTTPException(422, "New costs must be drafts; confirmation is a separate action")
+            raise HTTPException(422, "Neue Kostenpositionen können nur als Entwurf angelegt werden. Die Bestätigung ist ein eigener Schritt.")
         if entry.source != "MANUAL" and source_document_id is None:
-            raise HTTPException(422, "Imported costs require source_document_id")
+            raise HTTPException(422, "Für importierte Kosten ist ein Beleg erforderlich.")
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         await self._validate_scope(entry, selecting_vendor=True)
         idem = IdempotencyService(self._session, self._org_id, self._user_id)
@@ -116,15 +116,15 @@ class CostEntryService:
                 if previous is None:
                     raise HTTPException(404, "Kostenposition nicht gefunden.")
                 if source_document_id and await self._doc_repo.get_by_id(source_document_id) is None:
-                    raise HTTPException(404, "Source document not found")
+                    raise HTTPException(404, "Beleg nicht gefunden.")
                 return previous
         doc = None
         if source_document_id:
             doc = await self._doc_repo.get_by_id_for_update(source_document_id)
             if doc is None:
-                raise HTTPException(404, "Source document not found")
+                raise HTTPException(404, "Beleg nicht gefunden.")
             if doc.status != "active" or doc.released_at or doc.cost_entry_id:
-                raise HTTPException(409, "Source document is already linked, released or superseded")
+                raise HTTPException(409, "Der Beleg ist bereits zugeordnet, freigegeben oder durch eine neue Version ersetzt. Bitte laden Sie die Seite neu.")
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).prepare_new(entry, accounting_scope_id)
         entry.organization_id = self._org_id
         entry = await self._repo.create(entry)
@@ -192,7 +192,7 @@ class CostEntryService:
         if entry.status == "confirmed":
             raise HTTPException(
                 status_code=409,
-                detail="Cannot edit a confirmed cost entry; create a correction version instead",
+                detail="Eine bestätigte Kostenposition kann nicht geändert werden. Änderungen sind nur über eine Korrektur möglich.",
             )
 
         selecting_vendor = "vendor_id" in updates and updates["vendor_id"] != entry.vendor_id
@@ -249,32 +249,32 @@ class CostEntryService:
         if "confirmed" not in allowed:
             raise HTTPException(
                 status_code=409,
-                detail=f"Cannot confirm from status '{entry.status}'",
+                detail="Diese Kostenposition kann in ihrem aktuellen Status nicht bestätigt werden. Bitte laden Sie die Seite neu.",
             )
 
         # Validate required fields for confirmation (section 2.3)
         errors = []
         if entry.cost_category_id is None:
-            errors.append("cost_category_id is required")
+            errors.append("Bitte wählen Sie eine Kategorie.")
         if entry.gross_amount is None:
-            errors.append("gross_amount is required")
+            errors.append("Bitte geben Sie den Bruttobetrag an.")
         if entry.invoice_date is None:
-            errors.append("invoice_date is required")
+            errors.append("Bitte geben Sie das Rechnungsdatum an.")
         if entry.service_period_from is None:
-            errors.append("service_period_from is required")
+            errors.append("Bitte geben Sie den Beginn des Leistungszeitraums an.")
         if entry.service_period_to is None:
-            errors.append("service_period_to is required")
+            errors.append("Bitte geben Sie das Ende des Leistungszeitraums an.")
         if entry.tenant_apportionable is None:
-            errors.append("tenant_apportionable is required")
+            errors.append("Bitte geben Sie die Umlagefähigkeit an.")
         if errors:
-            raise HTTPException(status_code=422, detail="; ".join(errors))
+            raise HTTPException(status_code=422, detail=" ".join(errors))
 
         now = datetime.now(timezone.utc)
 
         await self._validate_scope(entry)
         doc = await self._doc_repo.get_active_for_cost_entry(entry_id)
         if entry.source != "MANUAL" and doc is None:
-            raise HTTPException(422, "Imported cost has no active source document")
+            raise HTTPException(422, "Diese importierte Kostenposition hat keinen aktiven Beleg und kann deshalb nicht bestätigt werden.")
 
         # 2. Freeze the cost entry
         entry.status = "confirmed"
@@ -293,9 +293,10 @@ class CostEntryService:
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"Document integrity check failed for document {doc.id} "
-                        f"(hash mismatch between upload and confirm). "
-                        f"Confirm aborted."
+                        "Die Integritätsprüfung des Belegs ist fehlgeschlagen, weil die gespeicherte Datei fehlt "
+                        "oder nicht mehr mit der hochgeladenen Datei übereinstimmt. "
+                        "Die Kostenposition wurde nicht bestätigt. "
+                        "Bitte informieren Sie den Betreiber der Installation."
                     ),
                 )
 
@@ -350,7 +351,7 @@ class CostEntryService:
         if "rejected" not in allowed:
             raise HTTPException(
                 status_code=409,
-                detail=f"Cannot reject from status '{entry.status}'",
+                detail="Diese Kostenposition kann in ihrem aktuellen Status nicht verworfen werden. Bitte laden Sie die Seite neu.",
             )
 
         entry.status = "rejected"
@@ -378,8 +379,8 @@ class CostEntryService:
         correction that is still open (confirm or reject it first), a confirmed item that a confirmed
         correction has replaced, a rejected item that was corrected already or was never a correction.
         """
-        not_correctable = HTTPException(409, "Only confirmed entries can be corrected via new version")
-        replaced = HTTPException(409, "This entry has already been superseded")
+        not_correctable = HTTPException(409, "Nur bestätigte Kostenpositionen und verworfene Korrekturen können durch eine neue Version korrigiert werden.")
+        replaced = HTTPException(409, "Diese Kostenposition wurde bereits durch eine Korrektur ersetzt. Bitte laden Sie die Seite neu.")
         if entry.status not in ("confirmed", "rejected"):
             raise not_correctable
         chain, seen = [entry], {entry.id}
@@ -444,7 +445,7 @@ class CostEntryService:
             WHERE l.organization_id=:org AND l.cost_entry_id=:cost AND a.kind='intake_reviewed')"""),
             {"org": self._org_id, "cost": base.id})
         if adopted:
-            raise HTTPException(409, "Reviewed split costs require a correction of the complete allocation set")
+            raise HTTPException(409, "Diese Kosten stammen aus einer geprüften Aufteilung. Bitte korrigieren Sie die gesamte Aufteilung statt der einzelnen Kostenposition.")
 
         # Create the new entry with corrected values
         new_entry = CostEntry(
