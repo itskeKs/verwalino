@@ -67,11 +67,9 @@ MENTIONS = {
     ('services/meeting_service.py', 'owners'): 1,  # error payload, no snapshot
     ('services/dunning_scope_service.py', 'owners'): 2,  # bind parameter
     ('repositories/payment_repo.py', 'owners'): 2,  # bind parameter
-    ('engine/weg.py', 'owners'): 3,  # error message text, no snapshot
     ('declarations/prompts.py', 'owners'): 1,  # prompt text for the model
     ('schemas/accounting_scope.py', 'owners'): 1,  # error message text
     ('services/organization_archive.py', 'owners'): 1,  # error message text, owners of a block unit
-    ('services/special_levy_service.py', 'owners'): 1,  # error message text
 }
 # Attributes, keyword arguments and annotated class fields named like the result of a statement: the engine result
 # and its inputs, the snapshot writers, the response models. Per file, kind, function (class for a field) and name.
