@@ -606,6 +606,8 @@ it('names an unknown kind of movement in German and breaks long free text', asyn
   expect(cell).toHaveTextContent('Sonstige Buchung · Sonstige Buchung');
   expect(cell).not.toHaveTextContent('NEW_');
   expect(Array.from(cell.querySelectorAll('.breakable-token'), token => token.textContent)).toEqual(['r', 'o', 'p', 'u', 'c'].map(long));
+  // A link in a table cell is a flex box: its caption and its name stand in one child, or they fall apart.
+  expect(Array.from(cell.querySelectorAll('a'), link => Array.from(link.childNodes, node => node.nodeName))).toEqual([['SPAN'], ['SPAN']]);
 });
 
 it.each([['Korrektur ändern / löschen', 'Korrektur löschen', true], ['Korrektur zurücknehmen', 'Zurücknehmen', false]] as const)('puts „Abbrechen“ before the destructive action of %s', async (action, destructive, amount) => {

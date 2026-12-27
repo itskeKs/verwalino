@@ -464,6 +464,8 @@ it("shows every account empty for a draft that has no saved Kontostand", async (
   await reloadDraft(undefined);
   for (const account of ACCOUNTS) expect(screen.getByLabelText(`Kontostand · ${account.label}`)).toHaveValue("");
   expect(screen.getByLabelText("Kontostand · Giro")).toHaveAttribute("placeholder", "Unbekannt");
+  // The label is a grid: a long account name stays one item of it.
+  expect(screen.getByLabelText("Kontostand · Giro").closest("label")!.firstElementChild).toHaveTextContent("Kontostand · Giro");
 });
 
 it.each(["Berechnen", "Finalisieren"])("names the account without a Kontostand at its field when %s is pressed and sends nothing", async (action) => {

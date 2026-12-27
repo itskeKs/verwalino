@@ -267,7 +267,7 @@ export function AssetReportDetailPage() {
             {accounts.map((account) => {
               const refused = balanceRefusal?.field === balanceLabel(account);
               return <Fragment key={account.id}>
-                <label><BreakableText>{balanceLabel(account)}</BreakableText>
+                <label><span><BreakableText>{balanceLabel(account)}</BreakableText></span>
                   <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
                     aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
                     onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
