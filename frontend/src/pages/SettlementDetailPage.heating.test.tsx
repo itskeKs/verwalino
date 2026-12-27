@@ -96,7 +96,8 @@ it("restores saved config and overrides on reload, and explicitly clears interna
 });
 it("requires manual VOLUME bases for every slice and warns of 15% deduction without consumption fields", async () => {
   show(); await activate(); change("Grundkostenschlüssel", "VOLUME");
-  await waitFor(() => expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME"));
+  await screen.findByLabelText("Grundmenge 1 01.01.2025–30.06.2025");
+  expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME");
   expect(screen.getByRole("button", { name: "Berechnen" })).toBeDisabled();
   change("Grundmenge 1 01.01.2025–30.06.2025", "100,5"); change("Grundmenge 1 01.07.2025–31.12.2025", "101");
   fireEvent.click(screen.getByLabelText("Verbrauch erfasst"));
@@ -188,7 +189,8 @@ const laterBase = "Grundmenge 1 01.07.2025–31.12.2025";
 const buttons = ["Berechnen", "Vorschau", "Finalisieren"];
 it("keeps a pasted German quantity as typed and sends it as the exact decimal", async () => {
   show(); await activate(); change("Grundkostenschlüssel", "VOLUME");
-  await waitFor(() => expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME"));
+  await screen.findByLabelText(baseLabel);
+  expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME");
   change(baseLabel, "1.234,5"); change(laterBase, "1234,5"); change(useLabel, "1.234,5");
   expect(screen.getByLabelText(baseLabel)).toHaveValue("1.234,5");
   expect(screen.getByLabelText(laterBase)).toHaveValue("1234,5");

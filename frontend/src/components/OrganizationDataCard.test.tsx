@@ -30,8 +30,8 @@ it("downloads the real archive only on explicit request", async () => {
   render(<OrganizationDataCard />);
   expect(api.getDownload).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(screen.getByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect(await screen.findByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(api.getDownload).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:organization");
 });
@@ -197,7 +197,8 @@ it("shows nothing about the import when the export can be imported", async () =>
   vi.mocked(api.getDownload).mockResolvedValue(archive());
   render(<OrganizationDataCard />);
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText(HANDOFF)).toBeVisible();
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
 });
 
@@ -209,7 +210,9 @@ it("replaces the statement when the next export fits, and drops it when the next
   fireEvent.click(button());
   expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
-  await waitFor(() => expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument());
+  // The earlier statement goes as the export starts; the handoff sentence comes when it has ended.
+  expect(await screen.findByText(HANDOFF)).toBeVisible();
+  expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(button());
   expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
