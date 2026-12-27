@@ -411,6 +411,27 @@ async def further_areas(browser_world):
         assert measured[0] <= measured[1] and measured[2] <= measured[3], (height, measured)
 
 
+@then("with every group open it ends inside the window and leaves the header in place")
+@browser_step
+async def every_group_open(browser_world):
+    page = browser_world.page
+    for height in (720, 900):
+        await resize_window(page, 1280, height)
+        await browser_world.visit("/users")
+        await page.locator(".app-desktop-nav .navigation-more > summary").click()
+        panel = page.locator(".app-desktop-nav .navigation-groups")
+        for group in await panel.locator(".navigation-group").all():
+            if await group.get_attribute("open") is None:
+                await group.locator("summary").click()
+        topbar = page.locator(".app-topbar")
+        before = (await topbar.bounding_box())["y"]
+        # The focus scrolls its target into view: a panel reaching below the window would move the whole shell up with it.
+        await panel.locator("a").last.focus()
+        measured = await panel.evaluate("panel => [panel.scrollHeight - panel.clientHeight, panel.getBoundingClientRect().bottom, innerHeight]")
+        assert measured[1] <= measured[2], (height, measured)
+        assert (await topbar.bounding_box())["y"] == before, height
+
+
 @then("the cards of the settings page have the same width")
 @browser_step
 async def settings_cards(browser_world):

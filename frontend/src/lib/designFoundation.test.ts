@@ -337,8 +337,9 @@ it("breaks the manual key of the second factor only where its line is full, and 
   expect([column.get("flex"), column.get("min-width")]).toEqual(["1 1 14rem", "0"]);
 });
 
-it("lets the further-areas menu use the height below the header", () => {
-  expect(declarationsFor(".app-desktop-nav .navigation-groups").get("max-height")).toBe("calc(100dvh - 96px)");
+it("ends the further-areas menu inside the window", () => {
+  // 3 px top rule, 59 px top bar and 44 px navigation row above the panel, 8 px below it.
+  expect(declarationsFor(".app-desktop-nav .navigation-groups").get("max-height")).toBe("calc(100dvh - 114px)");
 });
 
 it("spaces the search bar of a list on the rhythm scale", () => {

@@ -94,6 +94,7 @@ Feature: Shared building blocks in their details
     And the records of the shared details exist
     When the foundation is opened at 1280 pixels
     Then the menu of further areas fits without a scrollbar at 800 and 900 pixels height
+    And with every group open it ends inside the window and leaves the header in place
 
   Scenario: The settings cards have one width
     Given an administrator of "Verwaltung Alpha" is signed in

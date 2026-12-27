@@ -142,7 +142,9 @@
   top: 100%;
   inset-inline: auto 0;
   width: min(440px, calc(100vw - 32px));
-  max-height: calc(100dvh - 96px);
+  /* Above it stand the 3 px top rule, the 59 px top bar and the 44 px navigation row, and it ends 8 px above the window's edge.
+     A panel that reached below the window would let the browser scroll the clipped shell, header and all, to show its entry. */
+  max-height: calc(100dvh - 114px);
   overflow: auto;
   padding: 8px;
   border: 1px solid hsl(var(--ui-border));
