@@ -26,7 +26,7 @@ from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world a
 
 pytestmark = pytest.mark.asyncio
 
-NOTHING_OVERDUE = (422, 'Für den ausgewählten Mieter gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
+NOTHING_OVERDUE = (422, 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit.')
 
 
 async def new_lease(api, w, *, valid_from, rent, number, advance='0.00'):
@@ -103,6 +103,24 @@ async def test_a_surplus_of_the_next_year_does_not_settle_the_rent_that_the_old_
         row = next(row for row in new['open_items'] if row['payment_type'] == 'KALTMIETE' and row['period_month'] == 1)
         assert (row['soll'], row['ist'], row['open_amount']) == ('500.00', '1000.00', '-500.00')
         assert (new['balance'], new['due_balance'], new['not_yet_due_balance']) == ('5000.00', '-500.00', '5500.00')
+
+
+async def test_the_refusal_speaks_of_the_chosen_lease_and_the_grace_days_only(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        # One tenant, two leases of 500.00 from 1 April 2026: April of the first is paid, April of the second is not.
+        paid, account = await new_lease(api, w, valid_from='2026-04-01', rent='500.00', number='Paid')
+        owing, _ = await new_lease(api, w, valid_from='2026-04-01', rent='500.00', number='Owing')
+        await pay(api, w, paid, account, '500.00', 2026, 4, '2026-04-02')
+        refused = await notice(api, w, paid, '2026-04-01', '2026-04-30', '2026-04-15')
+        assert (refused.status_code, refused.json()['detail']) == NOTHING_OVERDUE
+        # The rent of the second is overdue on 15 April, but still within 14 days of grace: nothing outside of them.
+        late = {'tenant_profile_id': str(w['tenant']), 'lease_agreement_id': owing, 'period_start': '2026-04-01',
+                'period_end': '2026-04-30', 'reference_date': '2026-04-15'}
+        graced = await api.post('/api/dunning/tenant', json={**late, 'grace_days': 14})
+        assert (graced.status_code, graced.json()['detail']) == NOTHING_OVERDUE
+        demanded = await api.post('/api/dunning/tenant', json=late)
+        assert (demanded.status_code, demanded.json()['principal_amount']) == (201, '500.00')
 
 
 async def test_a_period_that_ends_inside_a_month_does_not_shorten_that_month(rent_world):
