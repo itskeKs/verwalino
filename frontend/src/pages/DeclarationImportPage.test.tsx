@@ -288,6 +288,7 @@ describe("Teilungserklärung upload wizard", () => {
       fireEvent.change(input, {
         target: { files: [new File(["%PDF"], "Erklärung.pdf", { type: "application/pdf" })] },
       });
+      expect(screen.getByRole("button", { name: "Ausgewählte PDFs hochladen" }).parentElement).toHaveClass("actions");
       fireEvent.click(screen.getByRole("button", { name: "Ausgewählte PDFs hochladen" }));
     } else if (action === "start") {
       const start = await screen.findByRole("button", { name: "Import starten" });

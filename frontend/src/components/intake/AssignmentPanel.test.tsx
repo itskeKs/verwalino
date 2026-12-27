@@ -58,6 +58,7 @@ it('retains a stale draft until explicit adoption and never chooses a scope auto
   // The 409 triggers a fresh read; the adopt button is disabled while it runs, and a click on a disabled button is ignored.
   await screen.findByText('Existing manual choice');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }));
   expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
 });

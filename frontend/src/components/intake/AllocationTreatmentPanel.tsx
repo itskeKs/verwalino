@@ -134,7 +134,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Behandlungsprüfungen angezeigt.</p>}
       {!canReview && <p>Eine aktuelle, berechtigte Kostenaufteilung wird benötigt.</p>}
       {draft && authorized && (canReview || submitted) && <>
-        {stale && !submitted && <div className="grid gap-2"><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div>}
+        {stale && !submitted && <div className="grid gap-2"><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><div className="actions"><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div></div>}
         <p>Eigentümer- und Mieterverteilung sind getrennte Sichtweisen. Der Eigentümerbetrag bleibt der volle Zeilenbetrag; er wird nicht um den Mieteranteil vermindert.</p>
         <fieldset disabled={blocked || submitted || !canReview} className="grid gap-4 min-w-0">
           {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 grid gap-4 rounded-md border border-border p-3"><h3>Behandlung · Zeile {index + 1}</h3>

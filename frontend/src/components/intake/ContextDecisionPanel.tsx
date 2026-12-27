@@ -103,7 +103,9 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
       {!canReview && <p>Für eine neue Kontextprüfung werden eine aktuelle Zuordnung, deren Feldprüfung und die nötigen Rechte für ein vollständiges WEG- oder Mietobjekt benötigt.</p>}
       {draft && draftAuthorized && (canReview || submitted) && <>
         {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden die bisherigen Eingaben geleert.</p>
-          <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button>
+          </div></div>}
         <h3>Zu vergleichende Objekt- und Kreisangaben</h3><Snapshot value={draft.preview.snapshot} />
         <fieldset disabled={blocked || submitted || !canReview} className="grid gap-4 min-w-0">
           <div className="select-caption-stack"><label className="block" htmlFor="context-locator">{draft.preview.page_start === null ? 'Angegebener XML-Pfad' : 'Seite der Objektangabe'}</label>

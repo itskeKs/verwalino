@@ -148,6 +148,7 @@ it('does not automatically reuse treatment on a changed category snapshot', asyn
   const rendered = await renderTreatment(); await fill(); current = { ...preview, snapshot_digest: 'changed' };
   rendered.rerender(<AllocationTreatmentPanel {...props} parentGeneration={1} />);
   const reset = await screen.findByRole('button', { name: 'Neue Behandlungsgrundlage übernehmen' });
+  expect(reset.parentElement).toHaveClass('actions');
   expect(screen.getByLabelText('Exakter Mieterbetrag · Zeile 1')).toHaveValue('-10,00');
   expect(screen.getByRole('button', { name: 'Behandlungsprüfung speichern' })).toBeDisabled();
   fireEvent.click(reset); expect(nativeSelect(screen.getByLabelText('Aufwandsart · Zeile 1'))).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();

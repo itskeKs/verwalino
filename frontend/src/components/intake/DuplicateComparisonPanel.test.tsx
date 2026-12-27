@@ -26,6 +26,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('shows exact review evidence, requires choice and prevents distinct verdict on identical bytes', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url))); render(<DuplicateComparisonPanel {...props} />); await select();
+  expect(screen.getByRole('button', { name: 'Belege gegenüberstellen · R-123' }).parentElement).toHaveClass('actions');
   expect(nativeSelect(screen.getByLabelText('Ergebnis des Belegvergleichs'))).toHaveValue(''); expect(screen.getByRole('button', { name: 'Belegvergleich speichern' })).toBeDisabled();
   expect(screen.queryByRole('option', { hidden: true, name: 'Verschiedene Belege' })).not.toBeInTheDocument();
   expect(screen.getByText(/Abweichende Felder: Umsatzsteuerbetrag/)).toBeInTheDocument();

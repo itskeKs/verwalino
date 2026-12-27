@@ -65,6 +65,7 @@ it('retains the exact reviewed plan choice through a lost reply', async () => {
   render(<PlanSuccessorSelector runId="draft" onApplied={applied} onBlockedChange={blocked} />);
   fireEvent.click(screen.getByRole('button', { name: 'Nachfolger des Wirtschaftsplans prüfen' }));
   const apply = await screen.findByRole('button', { name: 'Geprüften Wirtschaftsplan übernehmen' }); expect(apply).toBeDisabled();
+  expect(apply.parentElement).toHaveClass('actions');
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reviewed revised obligations' } });
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reviewed complete corrected plan' } }); expect(apply).toBeDisabled();

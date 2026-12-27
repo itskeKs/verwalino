@@ -64,6 +64,7 @@ it('preserves edits on conflict until the user adopts the newest revision', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' })); await screen.findByText('Geprüfte Aufteilung · Version 1');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Zwei getrennte Rechnungen gesichtet');
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Neueste Aufteilung übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Neueste Aufteilung übernehmen' }));
   expect(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');

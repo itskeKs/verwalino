@@ -490,9 +490,11 @@ export function DeclarationImportPage() {
             ))}
           </div>
         )}
-        <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
-          {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
+            {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
+          </button>
+        </div>
       </section>
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-processing-heading">

@@ -109,7 +109,9 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
       {!canReview && <p>Die Feldprüfung ist derzeit nur lesbar.</p>}
       {canReview && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
-          <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button>
+          </div></div>}
         <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
         <fieldset disabled={blocked || submitted || !ready} className="min-w-0 grid gap-4">
           <div className="select-caption-grid grid min-w-0 gap-4 md:grid-cols-2">

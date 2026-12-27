@@ -60,6 +60,7 @@ it('preserves stale entries until the new property snapshot is explicitly adopte
   render(<ContextDecisionPanel {...props} />); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Kontextprüfung speichern' }));
   await screen.findByText(/Die Kontextgrundlage wurde geändert oder wird gerade bearbeitet/);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   expect(screen.getByLabelText('Zitat zur Objektzuordnung')).toHaveValue('Original property address');
   expect(screen.getByRole('button', { name: 'Kontextprüfung speichern' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' }));

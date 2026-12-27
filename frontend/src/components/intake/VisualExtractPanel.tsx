@@ -99,9 +99,11 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
         <a className="link" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>
         <p>{formatDateTime(item.created_at)} · <BreakableText>{item.reason}</BreakableText>
         {item.partition_revision_id !== partitionId && ' · frühere Aufteilung'}</p>
-        <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
+        </div>
       </li>)}</ul>}
-      {next && <button className="btn" disabled={blocked || loading} onClick={() => setCursor(next)}>Ältere Auszüge</button>}
+      {next && <div className="actions"><button className="btn" disabled={blocked || loading} onClick={() => setCursor(next)}>Ältere Auszüge</button></div>}
     </div>}
     {disclosure && <VisualDisclosurePanel key={disclosure.id} artifact={disclosure} canRead={canRead && !accessDenied}
       canPublish={canGenerate} parentGeneration={parentGeneration} onPendingChange={setDisclosurePending} />}

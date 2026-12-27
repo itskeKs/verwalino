@@ -86,7 +86,9 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       {view.more && <p>Hier werden die letzten 20 lesbaren Vorschläge angezeigt.</p>}
       {view.partition.can_review && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Die aktuelle Grundlage muss ausdrücklich übernommen werden. Ihre Formulareingaben werden dabei zurückgesetzt.</p>
-          <button className="btn" disabled={blocked} onClick={() => { setDraft(fresh(view, extractionId)); setConflict(false); setError(null); }}>Aktuelle Grundlage übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked} onClick={() => { setDraft(fresh(view, extractionId)); setConflict(false); setError(null); }}>Aktuelle Grundlage übernehmen</button>
+          </div></div>}
         {evidenceReady && <ContextCandidatesPanel logicalId={logicalId} partitionId={view.partition.current?.id ?? null} extractionId={extractionId}
           disabled={blocked || submitted || stale || !ready} parentGeneration={parentGeneration + generation}
           onPick={candidate => { if (!blocked && !submitted && !stale && ready) setDraft({ ...draft,

@@ -140,7 +140,9 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       {!state.can_review && <p>Die Aufteilung ist derzeit nur lesbar.</p>}
       {state.can_review && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Für eine neue Prüfung übernehmen Sie zuerst den aktuellen Stand. Dabei werden die Eingaben in diesem Formular zurückgesetzt.</p>
-          <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button>
+          </div></div>}
         <fieldset disabled={blocked || submitted} className="min-w-0 grid gap-4">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
           <div className="max-h-64 overflow-auto grid gap-2">{documents.map((item, index) => <label key={item.id}>

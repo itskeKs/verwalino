@@ -102,7 +102,9 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
         <p>Die bisherige Entwurfsberechnung wird zurückgesetzt. Prüfen Sie anschließend Zahlungen und Datengrundlage und berechnen Sie erneut.</p>
         <label className="select-caption-stack">Grundlage der Auswahl<textarea className="block w-full" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
         <label className="choice-hang"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /><span>Nachfolger und seine Soll-Vorschüsse für diesen Abrechnungskontext geprüft.</span></label>
-        <button className="btn" disabled={disabled || busy || !!pending || !confirmed || !reason.trim()} onClick={() => void apply()}>Geprüften Wirtschaftsplan übernehmen</button>
+        <div className="actions">
+          <button className="btn" disabled={disabled || busy || !!pending || !confirmed || !reason.trim()} onClick={() => void apply()}>Geprüften Wirtschaftsplan übernehmen</button>
+        </div>
       </fieldset>
     </>}
     {pending && <div className="actions">

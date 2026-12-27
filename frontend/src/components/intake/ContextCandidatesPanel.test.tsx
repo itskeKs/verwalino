@@ -11,6 +11,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.resto
 it('shows exact evidence and copies only after an explicit action', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json(value))); render(<ContextCandidatesPanel {...props} />);
   await screen.findByText(/Seite 2: „Objekt-ID/); expect(props.onPick).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Als manuelle Auswahl übernehmen: WEG Test' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Als manuelle Auswahl übernehmen: WEG Test' }));
   expect(props.onPick).toHaveBeenCalledWith(value.items[0]);
 });
