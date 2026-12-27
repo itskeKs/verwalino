@@ -84,8 +84,10 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
     {logical && !memberIds.includes(logical) && <p>Dieser Beleg gehört nicht zur aktuellen geprüften Aufteilung. Vorhandene Auszüge bleiben im Verlauf.</p>}
     {logical && !supported && <p>Ein Auszug kann höchstens 20 PDF-Seiten umfassen.</p>}
     {!canGenerate && <p>Für die Erstellung sind Bearbeitungs- und Exportrechte auf das Original erforderlich.</p>}
-    {canGenerate && <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
-      {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>}
+    {canGenerate && <div className="actions">
+      <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
+        {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>
+    </div>}
     {error && !logical && <p role="alert" className="error-text">{error}</p>}
     {saved && canRead && !accessDenied && <Notice tone="success" sticky onClose={() => setSaved(null)}>Auszug gespeichert. <a className="link underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></Notice>}
     {logical && canRead && <div className="grid gap-2">

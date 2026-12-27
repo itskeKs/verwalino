@@ -76,7 +76,9 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
         <label className="block">Begründung der wiederverwendbaren Zuordnung<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value, consent: false })} /></label>
         <label className="choice-hang"><input type="checkbox" checked={draft.consent} onChange={e => setDraft({ ...draft, consent: e.target.checked })} /><span>Kennung, Ziel und Zeitraum geprüft. Berechtigte Personen dieses Objekts dürfen diese Zuordnung als Hinweis wiederverwenden.</span></label>
       </fieldset>
-      <button className="btn" disabled={blocked || (!submitted && (stale || !view?.can_activate || !draft.start || !draft.end || draft.start > draft.end || !draft.reason.trim() || !draft.consent))} onClick={() => void save()}>{submitted ? 'Dieselbe Zuordnung erneut speichern' : 'Zuordnung zur Wiederverwendung speichern'}</button>
+      <div className="actions">
+        <button className="btn" disabled={blocked || (!submitted && (stale || !view?.can_activate || !draft.start || !draft.end || draft.start > draft.end || !draft.reason.trim() || !draft.consent))} onClick={() => void save()}>{submitted ? 'Dieselbe Zuordnung erneut speichern' : 'Zuordnung zur Wiederverwendung speichern'}</button>
+      </div>
     </>}
   </section>;
 }

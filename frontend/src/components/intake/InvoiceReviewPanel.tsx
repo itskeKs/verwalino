@@ -122,7 +122,9 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
           <div className="select-caption-stack"><label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
           <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
+        </div>
       </>}
     </>}
   </section><DuplicateComparisonPanel reviewId={history?.items[0]?.id ?? null} ready={ready && history?.items[0]?.assignment_proposal_id === proposal?.id}

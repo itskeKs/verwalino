@@ -103,8 +103,10 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
         </fieldset>
         {draft.mappingNote && <p className="break-words">Dieser Hinweis wird Ihrer Begründung angefügt: {mappingNote(draft.mappingNote, formatDate)}</p>}
         {submittedReason.length > 1000 && <p role="alert">Bitte die Begründung kürzen. Zusammen mit dem gespeicherten Hinweis sind höchstens 1000 Zeichen möglich.</p>}
-        <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.scope || !draft.reason.trim() || submittedReason.length > 1000))} onClick={() => void save()}>
-          {submitted ? 'Denselben Zuordnungsvorschlag erneut senden' : 'Zuordnung vorschlagen'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.scope || !draft.reason.trim() || submittedReason.length > 1000))} onClick={() => void save()}>
+            {submitted ? 'Denselben Zuordnungsvorschlag erneut senden' : 'Zuordnung vorschlagen'}</button>
+        </div>
       </>}
     </>}
     {extraction !== undefined && <InvoiceReviewPanel logicalId={logicalId} proposal={view?.items[0] ?? null} extraction={extraction}

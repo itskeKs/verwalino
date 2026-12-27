@@ -89,7 +89,9 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
         <label className="block">Begründung des Abschlusses<textarea className="block w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
         {status.source_review_required && <label className="choice-hang"><input type="checkbox" checked={sourceReviewed} onChange={event => setSourceReviewed(event.target.checked)} /><span>Aktuelle Belegversion und ihren Nachweis in der verwendeten Deckungserklärung geprüft.</span></label>}
         <label className="choice-hang"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /><span>Aktuelle Berechnung, manuelle Eingaben und erforderlichen Abschluss geprüft.</span></label>
-        <button className="btn" disabled={disabled || !reason.trim() || !confirmed || status.source_review_required && !sourceReviewed} onClick={() => void send()}>Folgearbeit verbindlich abschließen</button>
+        <div className="actions">
+          <button className="btn" disabled={disabled || !reason.trim() || !confirmed || status.source_review_required && !sourceReviewed} onClick={() => void send()}>Folgearbeit verbindlich abschließen</button>
+        </div>
       </fieldset>}
       {status.history.length > 0 && <details><summary>Bisherige Abschlussnachweise ({status.history.length})</summary><div className="grid min-w-0 gap-4"><ol className="grid gap-2">{status.history.map(receipt => <li key={receipt.id}>{formatDateTime(receipt.completed_at)} · <BreakableText>{receipt.reason}</BreakableText></li>)}</ol></div></details>}
     </>}

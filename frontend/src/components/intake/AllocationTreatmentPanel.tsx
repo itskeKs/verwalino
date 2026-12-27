@@ -150,7 +150,9 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
           <div className="select-caption-stack"><label className="block" htmlFor="treatment-reason">Begründung der Behandlungsprüfung</label><textarea id="treatment-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
           <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Behandlung jeder Zeile anhand der Unterlagen geprüft; offene Fragen ausdrücklich erfasst.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Behandlungsprüfung erneut senden' : 'Behandlungsprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Behandlungsprüfung erneut senden' : 'Behandlungsprüfung speichern'}</button>
+        </div>
       </>}
     </>}
     <AllocationAdoptionPanel logicalId={logicalId} reviewId={view?.history.items[0]?.id ?? null} ready={ready} parentBusy={blocked} parentGeneration={parentGeneration + generation} />

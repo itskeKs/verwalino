@@ -107,7 +107,9 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       empty={null} />
     {saved !== null && <Notice tone="success" sticky onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
     {state && <>
-      <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
+      <div className="actions" hidden={inspecting && canInspect}>
+        <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
+      </div>
       <div className="intake-review-grid" data-inspecting={inspecting && canInspect}>
       <section className="intake-source-pane grid gap-4" aria-label="Originalseiten">
         <h3 ref={sourceHeading} tabIndex={-1}>Originalseiten</h3>
@@ -213,7 +215,9 @@ function RangeCreator({ refId, documents, pages, disabled, onDenied, onCreated, 
     </fieldset>
     {exists && !submitted && <p>Dieser Seitenbereich ist bereits in der Auswahl vorhanden.</p>}
     {documents.length >= 200 && <p>Die Höchstzahl von 200 Belegvorschlägen ist erreicht.</p>}
-    <button className="btn" disabled={disabled || busy || (!submitted && !valid)} onClick={() => void create()}>{submitted ? 'Denselben Seitenbereich erneut senden' : 'Seitenbereich anlegen'}</button>
+    <div className="actions">
+      <button className="btn" disabled={disabled || busy || (!submitted && !valid)} onClick={() => void create()}>{submitted ? 'Denselben Seitenbereich erneut senden' : 'Seitenbereich anlegen'}</button>
+    </div>
     {error && <p role="alert" className="error-text">{error}</p>}
   </div></details>;
 }

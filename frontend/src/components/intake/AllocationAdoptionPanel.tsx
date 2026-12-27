@@ -96,7 +96,9 @@ export function AllocationAdoptionPanel({ logicalId, reviewId, ready, parentBusy
         <label className="choice-hang"><input type="checkbox" checked={draft.costs} onChange={event => setDraft({ ...draft, costs: event.target.checked })} /><span>Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</span></label>
         <label className="choice-hang"><input type="checkbox" checked={draft.disclosure} onChange={event => setDraft({ ...draft, disclosure: event.target.checked })} /><span>Vollständiges Original geprüft; Freigabe für diesen Abrechnungskreis bestätigen.</span></label>
       </fieldset>
-      <button className="btn" disabled={blocked || (!submitted && (!eligible || stale || !draft.costs || !draft.disclosure || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kostenübernahme erneut senden' : 'Teilkosten bestätigen und Original freigeben'}</button>
+      <div className="actions">
+        <button className="btn" disabled={blocked || (!submitted && (!eligible || stale || !draft.costs || !draft.disclosure || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kostenübernahme erneut senden' : 'Teilkosten bestätigen und Original freigeben'}</button>
+      </div>
     </>}
     <VisualAllocationAdoptionPanel logicalId={logicalId} reviewId={reviewId} enabled={sourceVariant === 'visual' && (!view?.result || visualPending)} parentBusy={baseBlocked || replacementPending}
       generation={parentGeneration + generation} onPending={setVisualPending} onConfirmed={() => setGeneration(value => value + 1)} />

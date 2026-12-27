@@ -114,13 +114,19 @@ export function AllocationProposalPanel({ logicalId, contextDecisionId, ready, p
             <div className="select-caption-stack"><label htmlFor={`allocation-description-${line.key}`}>Beschreibung · Zeile {index + 1}</label><input id={`allocation-description-${line.key}`} className={inputClass} maxLength={1000} value={line.description} onChange={event => edit(index, 'description', event.target.value)} /></div>
             <div className="grid gap-4 md:grid-cols-2"><div className="select-caption-stack"><label htmlFor={`allocation-gross-${line.key}`}>Brutto · Zeile {index + 1}</label><input id={`allocation-gross-${line.key}`} className={inputClass} maxLength={19} value={line.gross} onChange={event => edit(index, 'gross', event.target.value)} /></div>
               <div className="select-caption-stack"><label htmlFor={`allocation-vat-${line.key}`}>Umsatzsteuer · Zeile {index + 1}</label><input id={`allocation-vat-${line.key}`} className={inputClass} maxLength={19} value={line.vat} disabled={draft.preview.vat_amount === null} placeholder={draft.preview.vat_amount === null ? 'unbekannt' : ''} onChange={event => edit(index, 'vat', event.target.value)} /></div></div>
-            <button className="btn" disabled={draft.lines.length === 1} onClick={() => setDraft({ ...draft, acknowledged: false, lines: draft.lines.filter((_, i) => i !== index) })}>Zeile {index + 1} entfernen</button>
+            <div className="actions">
+              <button className="btn" disabled={draft.lines.length === 1} onClick={() => setDraft({ ...draft, acknowledged: false, lines: draft.lines.filter((_, i) => i !== index) })}>Zeile {index + 1} entfernen</button>
+            </div>
           </div>)}
-          <button className="btn" disabled={draft.lines.length >= 100} onClick={() => setDraft({ ...draft, acknowledged: false, lines: [...draft.lines, blank()] })}>Zeile hinzufügen</button>
+          <div className="actions">
+            <button className="btn" disabled={draft.lines.length >= 100} onClick={() => setDraft({ ...draft, acknowledged: false, lines: [...draft.lines, blank()] })}>Zeile hinzufügen</button>
+          </div>
           <div className="select-caption-stack"><label htmlFor="allocation-reason">Begründung der Aufteilung in Kostenarten</label><textarea id="allocation-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
           <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Zeilen, Kostenarten und Beträge am ausgewählten Original geprüft.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !canPropose || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Aufteilung erneut senden' : 'Aufteilungsvorschlag speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !canPropose || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Aufteilung erneut senden' : 'Aufteilungsvorschlag speichern'}</button>
+        </div>
       </>}
     </>}
     <AllocationTreatmentPanel logicalId={logicalId} allocationId={view?.history.items[0]?.id ?? null}

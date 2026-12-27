@@ -52,7 +52,9 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
       <label className="choice-hang"><input type="checkbox" checked={disclosure} onChange={event => setDisclosure(event.target.checked)} /><span>{visual ? 'Aufbewahrten Auszug geprüft; dieselben Seiten als dauerhaften Beleg der Korrektur bestätigen.' : replacement ? 'Bisheriges und neues Original verglichen; der neue Beleg ersetzt den bisherigen und wird im Abrechnungskreis dauerhaft aufbewahrt.' : 'Vollständiges Original geprüft; neue Belegversion im Abrechnungskreis freigeben.'}</span></label>
       <label className="choice-hang"><input type="checkbox" checked={followups} onChange={event => setFollowups(event.target.checked)} /><span>Alle angezeigten Folgen geprüft; erforderliche Folgearbeiten bleiben offen.</span></label>
     </fieldset>
-    <button className="btn" disabled={disabled || !reason.trim() || !costs || !disclosure || !followups || !hasMappings || overCapacity || !preview.preview_digest || (visual && !preview.visual_content_sha256)} onClick={() => submit({ treatment_review_id: reviewId, preview_digest: preview.preview_digest!, reason: reason.trim(), costs_confirmed: true, ...(visual ? { visual_content_sha256: preview.visual_content_sha256!, retained_visual_source_reviewed: true as const } : { whole_original_disclosure_reviewed: true as const }), downstream_followups_reviewed: true, ...(covered.length ? { bank_coverage_successors: successors } : {}) })}>{replacement ? 'Beleg und alle Teilkosten verbindlich ersetzen' : 'Gesamte Aufteilung verbindlich korrigieren'}</button>
+    <div className="actions">
+      <button className="btn" disabled={disabled || !reason.trim() || !costs || !disclosure || !followups || !hasMappings || overCapacity || !preview.preview_digest || (visual && !preview.visual_content_sha256)} onClick={() => submit({ treatment_review_id: reviewId, preview_digest: preview.preview_digest!, reason: reason.trim(), costs_confirmed: true, ...(visual ? { visual_content_sha256: preview.visual_content_sha256!, retained_visual_source_reviewed: true as const } : { whole_original_disclosure_reviewed: true as const }), downstream_followups_reviewed: true, ...(covered.length ? { bank_coverage_successors: successors } : {}) })}>{replacement ? 'Beleg und alle Teilkosten verbindlich ersetzen' : 'Gesamte Aufteilung verbindlich korrigieren'}</button>
+    </div>
   </div>;
 }
 
@@ -98,7 +100,9 @@ export function AllocationCorrectionPanel({ allocationId, reviewId, parentBusy, 
     <CorrectionFollowups items={receipt?.receipt.impacts ?? []} parentBusy={parentBusy} generation={parentGeneration} />
     {error && <p role="alert" className="error-text">{error}</p>}
     {sending && <p role="status">Bestätige vollständige Korrektur…</p>}
-    {unknown && <button className="btn" disabled={sending || parentBusy} onClick={() => void send()}>Dieselbe Korrektur erneut senden</button>}
+    {unknown && <div className="actions">
+      <button className="btn" disabled={sending || parentBusy} onClick={() => void send()}>Dieselbe Korrektur erneut senden</button>
+    </div>}
     {allocationId && <AllocationCorrectionPreview sourceVariant={sourceVariant} allocationId={allocationId} reviewId={reviewId} parentBusy={parentBusy || sending || unknown} parentGeneration={parentGeneration + generation}
       confirmation={preview => reviewId && <Confirmation key={preview.preview_digest} preview={preview} reviewId={reviewId} disabled={parentBusy || sending || unknown} submit={body => void send(body)} />} />}
   </div>;

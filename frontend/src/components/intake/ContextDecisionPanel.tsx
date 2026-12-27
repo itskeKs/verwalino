@@ -113,7 +113,9 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
           <div className="select-caption-stack"><label className="block" htmlFor="context-note">Begründung des Kontextvergleichs</label><textarea id="context-note" className={inputClass} maxLength={2000} value={draft.note} onChange={event => edit('note', event.target.value)} /></div>
           <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Objektangabe im ausgewählten Original mit den angezeigten Objekt- und Kreisangaben verglichen.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.note.trim() || !draft.quotation.trim() || !draft.locator.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kontextprüfung erneut senden' : 'Kontextprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.note.trim() || !draft.quotation.trim() || !draft.locator.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kontextprüfung erneut senden' : 'Kontextprüfung speichern'}</button>
+        </div>
       </>}
     </>}
   </section><AllocationProposalPanel logicalId={logicalId} contextDecisionId={latestDecision?.id ?? null}
