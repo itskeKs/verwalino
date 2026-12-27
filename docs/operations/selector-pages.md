@@ -108,7 +108,8 @@ order as the pages:
 - the proposals of a declaration import by their heading: units by number in natural order, rules by title,
   assignments by designation, document relations by the title of their document and then of the target;
   legal references, property fields and a new MEA scale, headed by words of a fixed list, follow;
-- the co-owners of one unit in a special levy by name, the meters of a handover protocol by meter number.
+- the co-owners of one unit in a special levy and as landlords in a lease contract or letter by name, the
+  meters of a handover protocol by meter number.
 
 Last names with the same base letters count as equal, and the first name decides: „adler“ and „Adler“,
 „Schäfer“ and „Schafer“, „Straße“ and „Strasse“. „Schaefer“ is another spelling and comes before „Schäfer“.

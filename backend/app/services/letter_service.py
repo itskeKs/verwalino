@@ -126,13 +126,16 @@ class LetterService:
             raise HTTPException(404, 'Einheit nicht zugänglich')
         owners = []
         if landlords:
-            owners = (await self.db.execute(text("""SELECT h.id,h.organization_id,h.unit_id,h.owner_profile_id,
+            found = text("""SELECT h.id,h.organization_id,h.unit_id,h.owner_profile_id,
                 p.id person_id,p.first_name,p.last_name,p.company_name,p.street,p.zip_code,p.city,
                 profile_source_access(:org,'owner_profile',o.id,'export') allowed
                 FROM ownership_history h JOIN owner_profile o ON o.id=h.owner_profile_id AND o.organization_id=h.organization_id
                 JOIN person p ON p.id=o.person_id AND p.organization_id=o.organization_id
                 WHERE h.organization_id=:org AND h.unit_id=:unit AND h.corrected_at IS NULL AND h.valid_from<=:day
-                  AND (h.valid_to IS NULL OR h.valid_to>:day) ORDER BY h.id"""),
+                  AND (h.valid_to IS NULL OR h.valid_to>:day)""").columns(column('id'), column('person_id')).subquery('landlord')
+            # Co-owners stand in the document by name.
+            owners = (await self.db.execute(
+                select(text('landlord.*')).select_from(found).order_by(person_name_order(found.c.person_id), found.c.id),
                 {'org': self.org, 'unit': unit.id, 'day': lease.valid_from})).mappings().all()
             for owner in owners:
                 if not owner['allowed']:

@@ -403,6 +403,27 @@ async def test_dated_combined_contract_labels_heating_and_keeps_the_issued_origi
         assert (await api.get(old_url)).content == original
 
 
+async def test_coowners_stand_in_a_lease_contract_as_landlords_by_name(rent_world, rent_db):
+    import json
+    w = rent_world
+    # The ids of the ownership rows run against the German order of the names.
+    for number, name in enumerate(('Zimmer', 'Özdemir', 'Adler'), start=1):
+        params = {'org': w['org'], 'unit': w['unit'], 'person': uuid.uuid4(), 'owner': uuid.uuid4(), 'name': name,
+                  'street': f'{name}weg', 'history': uuid.UUID(int=number)}
+        await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) "
+                          "VALUES (:person,:org,'Co',:name,:street,'12345','Teststadt')"), params)
+        await mutate(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')"), params)
+        await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
+                          "VALUES (:history,:org,:unit,:owner,'2025-01-01',33.3333)"), params)
+    async with api_client(w) as api:
+        response = await api.post(f"/api/leases/{w['lease']}/contract", json=contract_body())
+        assert response.status_code == 201, response.text
+    saved = (await rent_db.execute(text('SELECT body FROM letter_document WHERE id=:id'), {'id': response.json()['id']})).scalar_one()
+    values = json.loads(saved)['variables']
+    assert values['vermieter.name'] == 'Co Adler\nCo Özdemir\nCo Zimmer'
+    assert values['vermieter.adresse'].splitlines()[::2] == ['Adlerweg', 'Özdemirweg', 'Zimmerweg']
+
+
 async def test_lease_contract_ignores_a_circular_template_named_mietvertrag(rent_world):
     async with api_client(rent_world) as api:
         template = await create_template(api, name='Mietvertrag', subject='Rundschreiben', body='Termin für die Hausversammlung')

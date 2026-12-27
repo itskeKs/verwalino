@@ -212,9 +212,6 @@ ID_ORDERS = {
         services/bank_import_service.py:BankImportService._suggestions
         services/letter_service.py:LetterService.issue
     """,
-    "the landlords are written into the stored letter in this order": """
-        services/letter_service.py:LetterService.variables
-    """,
     "passages of a document without a name; stable, a page order is not decided": """
         repositories/declaration_review_repo.py:DeclarationReviewRepository.evidence_for
     """,
