@@ -1,6 +1,8 @@
 import { useLayoutEffect, type RefObject } from "react";
 
 const listGap = 8;
+// A popup that scrolls within one side of its field needs at least this much of it, else it covers the field instead.
+const scrollableRoom = 200;
 
 export function anchorVisible(button: HTMLElement, rect = button.getBoundingClientRect()) {
   // Intersect the trigger with its clipping ancestors and the viewport. A
@@ -79,7 +81,9 @@ export function placePopup(button: HTMLButtonElement | HTMLInputElement, list: H
   const viewport = window.visualViewport;
   const viewLeft = (viewport?.offsetLeft ?? 0) + 8;
   const viewRight = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) - 8;
-  const viewTop = (viewport?.offsetTop ?? 0) + 8;
+  // Outside a dialog a popup stays below the app header, which sits above the scrolling content.
+  const shell = button.closest("dialog, [role=dialog], [role=alertdialog]") ? null : document.querySelector(".app-main");
+  const viewTop = Math.max((viewport?.offsetTop ?? 0) + 8, (shell?.getBoundingClientRect().top ?? 0) + 8);
   const viewBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 8;
   if (rect.width && rect.height && (rect.right < viewLeft - 8 || rect.left > viewRight + 8 || rect.bottom < viewTop - 8 || rect.top > viewBottom + 8)) return false;
   const room = Math.max(0, viewRight - viewLeft);
@@ -91,10 +95,17 @@ export function placePopup(button: HTMLButtonElement | HTMLInputElement, list: H
   if (overflow === "clamp") {
     list.style.maxHeight = `${Math.max(0, viewBottom - viewTop)}px`;
     const height = list.getBoundingClientRect().height;
+    // Opened upwards it ends above the caption of the field, not just above the field.
+    const anchor = Math.min(viewBottom, labelTop(button, rect.top, listLeft, listLeft + width));
     const below = viewBottom - rect.bottom - listGap;
-    const above = rect.top - listGap - viewTop;
-    const top = height > below && above > below ? rect.top - listGap - height : rect.bottom + listGap;
-    list.style.top = `${Math.max(viewTop, Math.min(top, viewBottom - height))}px`;
+    const above = anchor - listGap - viewTop;
+    const flip = height > below && above > below;
+    // Where neither side holds it, it scrolls inside the one it opens to.
+    const room = flip ? above : below;
+    const shown = height > room && room >= scrollableRoom ? room : height;
+    if (shown < height) list.style.maxHeight = `${shown}px`;
+    const top = flip ? anchor - listGap - shown : rect.bottom + listGap;
+    list.style.top = `${Math.max(viewTop, Math.min(top, viewBottom - shown))}px`;
     return true;
   }
   const scrollTop = list.scrollTop;

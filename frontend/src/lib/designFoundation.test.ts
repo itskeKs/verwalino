@@ -139,6 +139,14 @@ it("puts the message of a refused choice on its own line below the checkbox row"
   expect(declarationsFor("[data-field-error]::after").get("flex-basis")).toBe("100%");
 });
 
+// A plain text link is coloured and underlined at rest. Its rule has the specificity of the preflight reset `a` it has to beat;
+// the cells of a list carry their own, stronger rule (table.test.ts). A link around a `BreakableText` holds `.breakable-token`.
+const bareLink = 'a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br, .breakable-token))))';
+it("colours and underlines a plain text link above the preflight reset", () => {
+  const link = declarationsFor(bareLink);
+  expect([link.get("color"), link.get("text-decoration")]).toEqual(["hsl(var(--primary))", "underline"]);
+});
+
 it("reserves icon space and leaves structural links to their components", () => {
   expect.soft(declarationsFor("a:not([class])").has("text-decoration")).toBe(false);
   expect(styles["../index.css"]).toContain("padding-inline-start: var(--field-text-start, 12px)");
@@ -244,7 +252,8 @@ it("keeps structural defaults weak and limits important declarations", () => {
       if (d.important && !invariants.get(key)?.includes(d.prop)) issues.push(key);
     });
     if (file === "../index.css") for (const selector of rule.selectors) {
-      if (/^:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
+      // `a:where(...)` has the specificity of the preflight reset it has to beat, and no more.
+      if (/^(?:[a-z]+)?:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
       const nodes = parseSelector().astSync(selector).first.nodes;
       if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
         issues.push(selector);
@@ -294,4 +303,104 @@ it("keeps literal text sizes at 14px even in unseeded states", () => {
     for (const match of source.matchAll(/\btext-\[(?:length:)?([^\]]+)\]/g)) check(file, match[1]);
   }
   expect(issues).toEqual([]);
+});
+
+function declarationsIn(path: string, selector: string, media?: RegExp) {
+  const values = new Map<string, string>();
+  postcss.parse(styles[path]).walkRules(rule => {
+    const at = rule.parent?.type === "atrule" ? (rule.parent as postcss.AtRule).params : "";
+    if (rule.selectors.includes(selector) && (media ? media.test(at) : !at)) rule.walkDecls(d => { values.set(d.prop, d.value); });
+  });
+  return values;
+}
+
+it("marks every invalid text field in the error colour, not only a refused one", () => {
+  // As specific as the base field rule or more, else the grey border of that rule wins.
+  for (const field of [':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])[aria-invalid="true"]', 'textarea[aria-invalid="true"]']) {
+    expect(declarationsFor(field).get("border-color"), field).toBe("hsl(var(--destructive))");
+  }
+});
+
+// `anywhere` lets the layout squeeze a word of an ordinary sentence; a long token still breaks with `break-word`.
+it("breaks only an over-long word on the settlement and WEG pages", () => {
+  for (const selector of [".settlement-detail", ".weg-page"]) expect(declarationsFor(selector).get("overflow-wrap"), selector).toBe("break-word");
+});
+
+it("gives the settings cards one width", () => {
+  for (const selector of [".personal-design", ".second-factor-settings"]) expect(declarationsFor(selector).has("max-width"), selector).toBe(false);
+});
+
+it("breaks the manual key of the second factor only where its line is full, and lets its column shrink", () => {
+  const key = declarationsFor(".second-factor-secret");
+  expect([key.get("overflow-wrap"), key.get("word-break")]).toEqual(["anywhere", "normal"]);
+  const column = declarationsFor(".second-factor-enrolment > :is(div)");
+  expect([column.get("flex"), column.get("min-width")]).toEqual(["1 1 14rem", "0"]);
+});
+
+it("lets the further-areas menu use the height below the header", () => {
+  expect(declarationsFor(".app-desktop-nav .navigation-groups").get("max-height")).toBe("calc(100dvh - 96px)");
+});
+
+it("spaces the search bar of a list on the rhythm scale", () => {
+  const bar = declarationsFor(".list-search");
+  expect([bar.get("gap"), bar.get("margin-bottom")]).toEqual(["8px", "16px"]);
+});
+
+it("keeps the title of a dialog 8 px above its body and the footer 16 px below it", () => {
+  expect(declarationsFor(".dialog-content").get("gap")).toBe("0");
+  expect(declarationsFor(".dialog-heading + .dialog-body").get("margin-top")).toBe("8px");
+  expect(declarationsFor(".dialog-content > * + .dialog-footer").get("margin-top")).toBe("16px");
+});
+
+it("draws the scrollbar of a long dialog in the dialog padding, clear of the fields", () => {
+  const body = declarationsFor(".dialog-body");
+  expect([body.get("padding-inline-end"), body.get("margin-inline-end")]).toEqual(["16px", "-16px"]);
+});
+
+it.each([
+  ["../index.css", ".dialog-close:hover", ".dialog-close:active"],
+  ["../components/ui/select.css", '.ui-select-option[data-active="true"]', '.ui-select-option:not([aria-disabled="true"]):active'],
+  ["../components/ui/notice.css", ".notice-close:hover", ".notice-close:active"],
+])("presses %s %s in a tone of its own", (path, hover, active) => {
+  const resting = declarationsIn(path, hover).get("background");
+  const pressed = declarationsIn(path, active).get("background");
+  expect(resting).toBeTruthy();
+  expect(pressed).toBeTruthy();
+  expect(pressed).not.toBe(resting);
+});
+
+it("lets the filters of a desktop row share it", () => {
+  expect(declarationsIn("../components/ui/select.css", ".compact-filter", /^\(min-width: 900px\)$/).get("max-width")).toBe("min(100%, 22rem)");
+});
+
+it("lets a long value of a phone field take two lines", () => {
+  const value = declarationsIn("../components/ui/select.css", ".ui-select-value", /^\(max-width: 899\.98px\)$/);
+  expect([value.get("white-space"), value.get("-webkit-line-clamp")]).toEqual(["normal", "2"]);
+  // The room around two lines is the value's, so the field keeps the padding of every other field.
+  expect(value.get("margin-block")).toBe("6px");
+});
+
+// The hovered calendar button has a background of its own and must not cover the 3 px focus ring of the field.
+it("keeps the painted box of the calendar button inside the focus ring of its field", () => {
+  const button = declarationsIn("../components/ui/date-field.css", ".ui-date button.ui-date-icon");
+  expect(button.get("border")).toBe("3px solid transparent");
+  expect(button.get("border-inline-start-width")).toBe("1px");
+  expect(button.get("padding-inline-end")).toBe("calc(var(--date-icon-padding) - 2px)");
+});
+
+it("insets the month and year selects of the calendar like a field", () => {
+  const trigger = declarationsIn("../components/ui/date-field.css", ".ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger");
+  expect(trigger.get("padding-inline")).toBe("12px");
+});
+
+it("gives the caption of a grouped search the field gap of 6 px", () => {
+  expect(declarationsFor(".property-selector > :is(legend)").get("margin-bottom")).toBe("6px");
+  expect(declarationsFor(".search-choice.select-caption-stack").get("row-gap")).toBe("8px");
+  expect(declarationsFor(".form-grid.select-caption-grid .search-choice.select-caption-stack").get("row-gap")).toBe("8px");
+});
+
+// The search and its choice are one group with its own gap: a margin of the further-results button would add to it.
+it("gives the further-results button of a grouped search no margin of its own", () => {
+  expect(declarationsFor(".load-more").get("margin-top")).toBe("1rem");
+  expect(declarationsFor(":is(.search-choice, .property-selector) > .load-more").get("margin-top")).toBe("0");
 });

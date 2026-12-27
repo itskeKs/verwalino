@@ -253,3 +253,28 @@ it("keeps the year menu bounded even when the displayed year is outside its wind
   expect(years).toHaveTextContent("2200");
   expect(years.parentElement!.querySelectorAll("option").length).toBeLessThanOrEqual(132);
 });
+
+/** A window of 768 px with the content area below a 64 px header and a tall calendar over a low field. */
+function lowField(labelTop?: number) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".app-main")) return new DOMRect(0, 64, 1024, 704);
+    if (this.matches(".ui-date-calendar")) return new DOMRect(0, 0, 298, 560);
+    if (this.matches("input")) return new DOMRect(100, 500, 150, 44);
+    if (this.matches("label") && labelTop !== undefined) return new DOMRect(100, labelTop, 150, 74);
+    return new DOMRect(0, 0, 0, 0);
+  });
+  render(<div className="app-main"><label>Datum<DateField defaultValue="2027-03-05" /></label></div>);
+  open();
+  const style = calendar().style;
+  return { top: parseFloat(style.top), height: parseFloat(style.maxHeight) };
+}
+
+it("keeps a calendar that opens upwards below the app header, scrolling inside the room that is left", () => {
+  expect(lowField()).toEqual({ top: 72, height: 420 });
+});
+
+it("keeps the caption of the field free above which the calendar opens", () => {
+  const { top, height } = lowField(470);
+  expect(top).toBe(72);
+  expect(top + height).toBe(470 - 8);
+});

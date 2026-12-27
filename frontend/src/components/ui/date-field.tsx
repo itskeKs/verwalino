@@ -301,7 +301,8 @@ export const DateField = forwardRef<HTMLInputElement, DateProps>(function DateFi
 
   function place() {
     return placePopup(input.current!, popup.current!, {
-      width: window.matchMedia?.("(pointer: coarse)").matches ? 326 : 298, overflow: "clamp",
+      // Wide enough that „September“ and the year stand whole in the header selects.
+      width: window.matchMedia?.("(pointer: coarse)").matches ? 344 : 320, overflow: "clamp",
     });
   }
   useAnchoredPopup(open, input, popup, wrapper, {

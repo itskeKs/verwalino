@@ -43,8 +43,11 @@
   height: auto;
   width: var(--date-icon-hit-width);
   font-size: var(--date-icon-font);
-  padding: 0 var(--date-icon-padding) 0 0;
-  border: 1px solid transparent;
+  padding: 0;
+  padding-inline-end: calc(var(--date-icon-padding) - 2px);
+  /* The hover and open fill stops inside the field's 3 px focus ring; the icon keeps its place. */
+  border: 3px solid transparent;
+  border-inline-start-width: 1px;
   background-clip: padding-box;
   margin: 0;
   border-radius: 0 var(--date-icon-radius) var(--date-icon-radius) 0;
@@ -86,14 +89,14 @@
 
 .ui-date-calendar .ui-date-header {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1.58fr) minmax(0, 1fr) 36px;
+  grid-template-columns: 36px minmax(0, 1.5fr) minmax(0, 1fr) 36px;
   gap: 8px;
   margin-bottom: 8px;
   align-items: stretch;
 }
 
 .ui-date-header > .ui-select { grid-template-columns: minmax(0, 1fr); }
-.ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger { padding-inline: 5px; gap: 4px; }
+.ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger { padding-inline: 12px; gap: 4px; }
 
 .ui-date-calendar button.ui-date-nav {
   min-width: 0;
@@ -147,7 +150,7 @@
 
 @media (pointer: coarse) {
   .ui-date-calendar table td { height: 44px; }
-  .ui-date-header { grid-template-columns: 44px minmax(0, 1.58fr) minmax(0, 1fr) 44px; }
+  .ui-date-header { grid-template-columns: 44px minmax(0, 1.5fr) minmax(0, 1fr) 44px; }
   .ui-date-calendar button.ui-date-nav { min-height: 44px; }
 }
 
