@@ -218,7 +218,7 @@ async def test_adoption_scope_recipient_reads_all_member_sources_but_not_private
                 await read_value(sql,ids,actor_key='clerk')
         for cost in adopted['costs']:
             correction=await api.post('/api/cost-entries/'+cost['cost_entry_id']+'/correction',json={'document_number':'Individual correction'})
-            assert correction.status_code==409 and 'complete allocation set' in correction.text
+            assert correction.status_code==409 and correction.json()=={'detail':'Diese Kosten stammen aus einer geprüften Aufteilung. Bitte korrigieren Sie die gesamte Aufteilung statt der einzelnen Kostenposition.'}
             with pytest.raises(DBAPIError,match='atomic set correction'):
                 await mutate(text("UPDATE cost_entry SET document_number='Altered' WHERE id=:cost"),{'cost':uuid.UUID(cost['cost_entry_id'])})
         with pytest.raises(DBAPIError,match='atomic set correction'):

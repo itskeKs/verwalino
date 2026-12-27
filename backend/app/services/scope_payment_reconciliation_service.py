@@ -40,7 +40,7 @@ class ScopePaymentReconciliationService(AuthorizationService):
             proof = await self.session.scalar(text('SELECT legacy_payment_proof(:org,:scope,:payment)'),
                 {'org': self.auth.organization_id, 'scope': scope_id, 'payment': row.id})
             items.append(LegacyPaymentCandidate(id=row.id, bank_account_id=row.bank_account_id,
-                bank_label=labels.get(row.bank_account_id, 'Unavailable account'), amount=str(row.amount),
+                bank_label=labels.get(row.bank_account_id, 'Konto nicht verfügbar'), amount=str(row.amount),
                 direction=row.direction, value_date=row.value_date, payment_type=row.payment_type, **proof))
         return Page(items=items, next_cursor=cursor)
 
@@ -54,10 +54,10 @@ class ScopePaymentReconciliationService(AuthorizationService):
         except DBAPIError as error:
             code = getattr(error.orig, 'sqlstate', None)
             if code == 'P0001':
-                raise HTTPException(409, 'Payment evidence changed, needs review, or the retry key belongs to another command. Reload the preview.') from None
+                raise HTTPException(409, 'Die Angaben zu mindestens einer ausgewählten Altzahlung haben sich inzwischen geändert oder müssen einzeln geprüft werden, oder dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Vorschau neu.') from None
             if code in {'22023', '22P02'}:
-                raise HTTPException(422, 'Invalid payment reconciliation command') from None
+                raise HTTPException(422, 'Die Auswahl der Zahlungen ist ungültig. Bitte laden Sie die Vorschau neu und wählen Sie erneut aus.') from None
             if code == '42501':
-                raise HTTPException(404, 'Reconciliation context not accessible') from None
+                raise HTTPException(404, 'Abrechnungskreis oder Zahlungen nicht gefunden oder nicht zugänglich.') from None
             raise
         return ReconciliationResult.model_validate(result)

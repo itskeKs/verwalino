@@ -11,7 +11,7 @@ SEPA_COUNTRIES = frozenset('AD AL AT BE BG CH CY CZ DE DK EE ES FI FR GB GI GR H
 
 def compact(value):
     if not isinstance(value, str):
-        raise ValueError('A bank identifier must be a string')
+        raise ValueError('Eine IBAN fehlt. Bitte prüfen Sie die Angaben beim Bankkonto und beim Kontakt des Mieters.')
     return value.replace(' ', '').upper()
 
 
@@ -27,9 +27,9 @@ def mod97(value):
 def validate_iban(value) -> str:
     value = compact(value)
     if re.fullmatch(r'[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}',value) is None or value[:2] not in SEPA_COUNTRIES:
-        raise ValueError('Provide a SEPA-country IBAN of 15–34 characters')
+        raise ValueError('Die IBAN ist ungültig. Sie muss aus einem SEPA-Land stammen und 15 bis 34 Zeichen haben.')
     if value[:2] == 'DE' and (len(value) != 22 or not value[4:].isdigit()):
-        raise ValueError('A German IBAN has 22 characters and a numeric BBAN')
+        raise ValueError('Eine deutsche IBAN hat 22 Zeichen und besteht nach „DE“ nur aus Ziffern.')
     if mod97(value[4:] + value[:4]) != 1:
-        raise ValueError('Invalid IBAN checksum')
+        raise ValueError('Die Prüfziffer der IBAN ist ungültig. Bitte prüfen Sie die IBAN.')
     return value

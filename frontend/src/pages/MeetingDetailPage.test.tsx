@@ -32,9 +32,9 @@ it("does not offer invitation export while loading", () => {
 });
 
 it("does not offer invitation export after a denied meeting load", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Meeting source access unavailable" }, 404)));
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Versammlungsdaten nicht gefunden oder nicht zugänglich." }, 404)));
   mount();
-  expect(await screen.findByText(/Meeting source access unavailable/)).toBeInTheDocument();
+  expect(await screen.findByText(/Versammlungsdaten nicht gefunden oder nicht zugänglich\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Einladung als PDF" })).not.toBeInTheDocument();
 });
 

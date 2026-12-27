@@ -24,7 +24,7 @@ assigned month a share valued in 2026, v0.5.1, `main`'s m4.18.0 or this engine; 
 engine (in release order); Hausgeld 2025 loose, partial or tight against the Soll of 12.000,00; another share in 2025, in 2026,
 in both or in neither; 2026's Hausgeld loose or tight; with and without a plan reserve part of a tenth; corrections by m4.18.0
 (the production engine) and by m4.19.0. Beside them: a netted pair in either year, the share booked again after its Storno (a
-Storno itself cannot be reversed: „A Storno row cannot itself be reversed“, `payment_service.py`), a second owner with a pair
+Storno itself cannot be reversed: „Eine Stornobuchung kann nicht selbst storniert werden. …“, `payment_service.py`), a second owner with a pair
 of his own, a former owner credited in full (#917), and three years with a chained pair (2024 credits a share that 2025 takes
 back beside the share 2026 takes back).
 

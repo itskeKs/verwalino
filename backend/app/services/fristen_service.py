@@ -33,7 +33,7 @@ from app.engine.fristen import (
     build_fristenmonitor,
 )
 from app.engine.mietkonto import PT_SONDERZAHLUNG
-from app.repositories.fristen_repo import FristenRepository
+from app.repositories.fristen_repo import FristenRepository, MonitorScopeRequired
 from app.services.payment_service import PaymentService
 
 
@@ -86,11 +86,7 @@ class FristenService:
             return True
         try:
             await self._repo.require_complete_overview()
-        except HTTPException as exc:
-            if exc.status_code != 409 or exc.detail != (
-                'The organization-wide deadline monitor is unavailable for classified financial data; a scoped view is required'
-            ):
-                raise
+        except MonitorScopeRequired:
             return True
         return False
 
@@ -104,9 +100,9 @@ class FristenService:
         if sphere is None:
             await self._repo.require_complete_overview()
         elif sphere.scope_type not in ('MIET', 'WEG'):
-            raise HTTPException(422, 'Deadline monitor does not support this accounting scope type')
+            raise HTTPException(422, 'Der Fristenmonitor unterstützt diese Art von Abrechnungskreis nicht. Bitte wählen Sie einen Abrechnungskreis der Mietverwaltung oder der WEG.')
         elif reference_date < sphere.valid_from:
-            raise HTTPException(422, 'Reference date is before accounting scope')
+            raise HTTPException(422, 'Der Stichtag liegt vor dem Beginn des Abrechnungskreises. Bitte wählen Sie einen späteren Stichtag oder einen anderen Abrechnungskreis.')
         properties = await self._repo.list_properties(sphere.property_id if sphere else None)
         fiscal_obligations: list[FiscalYearObligationInput] = []
         wp_obligations: list[WirtschaftsplanObligationInput] = []
@@ -156,7 +152,7 @@ class FristenService:
             ps, pe = period_for_date(prop.fiscal_year_start_month, _to)
             label = period_label(ps, pe)
             if sphere and (ps < sphere.valid_from or sphere.valid_to is not None and pe > sphere.valid_to):
-                raise HTTPException(409, 'A partial fiscal-year scope requires reviewed deadline coverage before this overview is available')
+                raise HTTPException(409, 'Der Abrechnungskreis deckt ein Abrechnungsjahr des Objekts nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
             fy_map[label] = (ps, pe)
 
         if fy_map:
@@ -206,7 +202,7 @@ class FristenService:
                 if sphere.valid_to is not None and start > sphere.valid_to:
                     return
                 if start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to:
-                    raise HTTPException(409, 'A partial plan-year scope requires reviewed deadline coverage before this overview is available')
+                    raise HTTPException(409, 'Der Abrechnungskreis deckt das Wirtschaftsjahr nach dem Jahr des Stichtags nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
             finalized_years = await self._repo.finalized_plan_years(prop.id)
             wp_obligations.append(
                 WirtschaftsplanObligationInput(
@@ -240,7 +236,7 @@ class FristenService:
                 raise
             except Exception as error:
                 # A malformed input cannot be silently omitted from a total.
-                raise HTTPException(409, 'Deadline overview cannot calculate all lease inputs') from error
+                raise HTTPException(409, 'Die Fristenübersicht kann nicht berechnet werden, weil mindestens ein Mietvertrag nicht ausgewertet werden konnte. Bitte prüfen Sie die Mietverträge und Zahlungen. Besteht das Problem weiter, informieren Sie den Betreiber der Installation.') from error
         return total
 
     async def _owner_overdue_count(self, reference_date: date, sphere=None) -> int:

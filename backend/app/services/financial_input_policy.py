@@ -27,7 +27,7 @@ def normalize_values(value):
     if isinstance(value, Decimal) or isinstance(value, str) and re.fullmatch(r"-?\d+(?:\.\d+)?", value):
         number = Decimal(value)
         if not number.is_finite():
-            raise HTTPException(422, "Financial amounts must be finite")
+            raise HTTPException(422, "Alle Beträge müssen gültige Zahlen sein.")
         return format(number.normalize(), "f")
     if isinstance(value, (uuid.UUID, date)):
         return str(value)
@@ -42,7 +42,7 @@ def rental_values(run):
 
 def incomplete(code, component):
     raise HTTPException(422, {"code": "financial_inputs_incomplete", "blockers": [
-        {"code": code, "component": component, "action": "Review complete period inputs and record a coverage declaration"}]})
+        {"code": code, "component": component, "action": "Bitte prüfen Sie alle Angaben des Zeitraums. Danach kann die Datengrundlage bestätigt werden."}]})
 
 
 def reject_derived_reserve_totals(subject, kind, values):
@@ -128,13 +128,13 @@ class FinancialInputPolicy:
                     and any(normalize_values(values).get(field) is not None for field in (
                         'reserve_opening_balance', 'reserve_withdrawals_total', 'reserve_contributions_total'))):
                 raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
-            raise HTTPException(409, "Only draft inputs can be attested")
+            raise HTTPException(409, "Die Datengrundlage kann nur für Entwürfe bestätigt werden. Bitte laden Sie die Seite neu.")
         values = self.validate_values(subject, values, kind)
         if not reason.strip():
-            raise HTTPException(422, "A coverage reason is required, including for zero")
+            raise HTTPException(422, "Bitte geben Sie die Grundlage der Prüfung an, auch bei einem Betrag von 0.")
         for doc_id in source_document_ids:
             if await self.documents.get_by_id(uuid.UUID(doc_id)) is None:
-                raise HTTPException(404, "Source document not found")
+                raise HTTPException(404, "Beleg nicht gefunden.")
         await self.repo.lock_sources()
         await self.validate_scope_coverage(subject, kind, values)
         if kind == 'settlement' and subject.run_type in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT'):
@@ -164,7 +164,7 @@ class FinancialInputPolicy:
     async def require(self, subject, kind, values):
         await FinancialScopeService(self.session, self.org_id, self.user_id).enter(subject, computation=True)
         if not settings.financial_computation_enabled:
-            raise HTTPException(503, "Financial computation is temporarily disabled; existing records remain available")
+            raise HTTPException(503, "Finanzberechnungen sind vorübergehend deaktiviert. Vorhandene Daten bleiben abrufbar.")
         values = self.validate_values(subject, values, kind)
         await self.repo.lock_sources()
         await self.validate_scope_coverage(subject, kind, values)
