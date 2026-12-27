@@ -1,14 +1,14 @@
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { CircleCheck, CircleAlert, Info, TriangleAlert, X } from "lucide-react";
 import { focusPageHeading } from "./page-focus";
-import { canTakeFocus, controlsAfter, recentControl } from "./focus-return";
+import { canTakeFocus, controlsInPlace, originControl } from "./focus-return";
 import "./notice.css";
 
-/** The focus fell to the body with the closed notice: back to the control that was used, else (a saved form and its button are
- *  gone) to the first control that stood after the notice, else to the page heading. The page does not move. */
-function returnFocus(following: HTMLElement[]) {
+/** The focus fell to the body with the closed notice: to the first of `controls` that can take it, else to the page heading.
+ *  The page does not move. */
+function returnFocus(controls: (HTMLElement | null)[]) {
   if (document.activeElement !== document.body) return;
-  [recentControl(), ...following].find(canTakeFocus)?.focus({ preventScroll: true });
+  controls.find(canTakeFocus)?.focus({ preventScroll: true });
   focusPageHeading();
 }
 
@@ -30,7 +30,7 @@ type Props = { tone: keyof typeof tones; children: ReactNode; id?: string;
   // `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page. It sits over
   // the content below it, so it always has the way out: the „Schließen“ button, and the next edit of any field closes it too.
   // Every save confirmation of a page is `sticky` with `onClose` (DESIGN.md "Notices"). The button leaves with the notice: when
-  // it had the focus, the focus goes back to where the user was (`returnFocus`) instead of falling to the document body.
+  // it had the focus, the focus goes back to where the message came from (`returnFocus`) instead of falling to the document body.
   { sticky: true; onClose: () => void } | { sticky?: false; onClose?: () => void }
 );
 
@@ -60,6 +60,11 @@ export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView,
   }, [autoFocus, children]);
   // Only a text can be compared between renders; other content counts as the same message, so a re-render never scrolls.
   const message = typeof children === "string" ? children : null;
+  // Where the message came from is taken when it appears: on the way to „Schließen“ the keyboard passes other controls.
+  const origin = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    origin.current = originControl();
+  }, [message]);
   useEffect(() => {
     if (inView) notice.current?.scrollIntoView?.({ block: "nearest" });
   }, [inView, message]);
@@ -67,9 +72,9 @@ export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView,
     <Icon aria-hidden="true" size={20} />
     <div>{children}</div>
     {onClose && <button type="button" className="notice-close" onClick={() => {
-      const following = controlsAfter(notice.current);
+      const controls = [origin.current, ...controlsInPlace(notice.current)];
       onClose();
-      setTimeout(() => returnFocus(following));
+      setTimeout(() => returnFocus(controls));
     }}>
       <X aria-hidden="true" size={18} />
       <span className="sr-only">Schließen</span>

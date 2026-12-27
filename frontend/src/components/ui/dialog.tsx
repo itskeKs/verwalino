@@ -73,7 +73,7 @@ const DialogContent = React.forwardRef<
           restoreFocus(target);
         }
         // The restoration itself may have generated focusin. Forget that interaction too.
-        forgetRecentControl();
+        forgetRecentControl(target);
       }}
     >
       {header.length > 0 && <div className="dialog-heading">{header}</div>}

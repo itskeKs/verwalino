@@ -7,6 +7,9 @@ const leavingSelector = ".notice-close";
 let lastFocused: HTMLElement | null = null;
 let lastPointer: HTMLElement | null = null;
 let lastWasPointer = false;
+// A dialog forgets the interaction when it closes. The confirmation of what it did appears after that and still has to know
+// where the user was: the control the last dialog went back to.
+let dialogOpener: HTMLElement | null = null;
 
 function rememberFocus(event: FocusEvent | MouseEvent) {
   // Re-activating a restored button by keyboard fires click without a new focusin.
@@ -45,15 +48,28 @@ export function recentControl() {
   return candidates.find(target => target?.isConnected && !target.closest(dialogSelector)) ?? null;
 }
 
-export function forgetRecentControl() {
+export function forgetRecentControl(returnedTo: HTMLElement | null) {
   lastFocused = null;
   lastPointer = null;
+  dialogOpener = returnedTo;
 }
 
-/** The controls that follow `element` within its parent, in reading order. Read them before the element leaves. */
-export function controlsAfter(element: HTMLElement | null) {
-  return Array.from(element?.parentElement?.querySelectorAll<HTMLElement>(interactiveSelector) ?? [])
-    .filter(control => !element!.contains(control) && element!.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING);
+/** The control that a message which appears now came from: the one used last, else the one the last dialog went back to. */
+export function originControl() {
+  const origin = (lastWasPointer ? lastPointer : lastFocused) ?? dialogOpener;
+  return origin?.isConnected && !origin.closest(dialogSelector) ? origin : null;
+}
+
+/** What took the place of a form that closed on saving: the controls that follow `notice` in its own card, in reading order.
+ *  A control in a list belongs to a record and is never taken: the next keystroke would act on a record the user did not
+ *  choose. Read them before the notice leaves. */
+export function controlsInPlace(notice: HTMLElement | null) {
+  const card = notice?.closest(".card");
+  return Array.from(card?.querySelectorAll<HTMLElement>(interactiveSelector) ?? []).filter(control => {
+    const list = control.closest("table, ul, ol");
+    return !notice!.contains(control) && notice!.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING
+      && !(list && card!.contains(list));
+  });
 }
 
 export function canTakeFocus(control: HTMLElement | null): control is HTMLElement {

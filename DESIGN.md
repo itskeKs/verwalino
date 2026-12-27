@@ -203,10 +203,12 @@ edit in a field outside it and with navigation to another page (the page and its
 Every save confirmation of the master data pages is such a notice (household, meters, documents, data
 protection, tenancy, ownership, person, property), so none stays without „Schließen“ and none stays
 after the next edit. When closing it leaves the focus on `body`, the focus returns, without scrolling, to the
-control it came from, the last one used outside a dialog (`ui/focus-return.ts`, which the dialog focus return
-reads too); where that control is gone, as after a form that closed itself on saving, to the first control that stood
-after the notice in its card; else to the page heading (the first `h1` of `main`, `tabindex="-1"`,
-`ui/page-focus.ts`). The keyboard focus never falls to `body`.
+control the message came from: the last one used outside a dialog when the message appeared, so the controls the
+keyboard passes on its way to „Schließen“ do not count; after a dialog or a confirmation, the control that opened it
+(`ui/focus-return.ts`, which the dialog focus return reads too). Where that control is gone or disabled, as after a
+form that closed itself on saving, the focus goes to the first control after the notice in its own card that stands
+in no list or table (those act on one record each, which the reader did not choose); else to the page heading (the
+first `h1` of `main`, `tabindex="-1"`, `ui/page-focus.ts`). The keyboard focus never falls to `body`.
 
 Not measured, so a review has to look at them: a margin before the first or after the last
 child of a wrapper, padding used as spacing, the inside of links and buttons, the margin
@@ -278,7 +280,8 @@ it returns focus to the remembered control when focus has fallen back to the doc
 If the control is gone, disabled or cannot take focus, the first `h1` in `main` receives
 focus with `tabindex="-1"`, outside the normal Tab order and without scrolling the page.
 The dialog respects a caller that cancels close autofocus or moves focus elsewhere and
-forgets the remembered controls after closing.
+forgets the remembered controls after closing; only the one it went back to is kept for a
+confirmation that appears afterwards („Form rhythm“, the save confirmation).
 
 The task list right after „Bearbeiten“ of the second task was opened with Enter and closed with Escape,
 with synthetic data on the test database:
