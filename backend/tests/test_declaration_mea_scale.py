@@ -214,7 +214,8 @@ async def test_manual_mea_write_is_blocked_without_confirmed_scale(
     property_id = _insert_legacy_property(seed_data, suffix="2")
     response = await _create_unit(client_a_admin, property_id, "500")
     assert response.status_code == 409
-    assert "MEA scale" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern.")
 
 
 @pytest.mark.asyncio

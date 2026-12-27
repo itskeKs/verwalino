@@ -96,7 +96,7 @@ class PropertySourceClassificationService(AuthorizationService):
             if (context.property_id,context.content_sha256,context.source_context_digest)!=(body.property_id,body.content_sha256,body.source_context_digest) or not context.quiescent:
                 raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert, oder der Import dieser Quelle wird noch verarbeitet. Bitte laden Sie die Liste neu und prüfen Sie das aktuelle Original erneut.')
             if body.decision=='ADMITTED' and not context.can_admit:
-                raise HTTPException(404,'Diese Quelle kann nicht freigegeben werden, weil sie archiviert ist oder ihre Herkunft oder Verknüpfung das nicht zulässt.')
+                raise HTTPException(404,'Diese Quelle kann nicht freigegeben werden, weil sie archiviert ist, nicht von Ihnen hochgeladen wurde oder mit mehreren Importen oder einem nicht in dieses Objekt übernommenen Import verknüpft ist.')
             row=PropertySourceClassification(organization_id=self.auth.organization_id,domain_id=context.domain_id,grant_id=context.grant_id,
                 reviewed_by=self.auth.user_id,request_key=key,**body.model_dump())
             async with self.session.begin_nested():

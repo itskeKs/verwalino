@@ -127,7 +127,7 @@ class DeclarationApprovalService:
             if item.initiated_by != self._user_id or not await self._session.scalar(text(
                 "SELECT property_source_access(:org,'declaration_import',:id,'prepare')"),
                 {"org": self._organization_id, "id": item.id}):
-                raise HTTPException(404, "Sie können die Gebäudedatenrechte bei diesem Import nicht festlegen. Das ist nur möglich, wenn Sie den Import selbst gestartet und alle Dokumente selbst hochgeladen haben.")
+                raise HTTPException(404, "Sie können die Gebäudedatenrechte bei diesem Import nicht festlegen. Das ist nur möglich, wenn Sie den Import selbst gestartet und alle Dokumente selbst hochgeladen haben und keines der Dokumente zu einem anderen Import oder schon zu einem Objekt gehört.")
             if not any(grant.user_id == self._user_id and {'read','prepare','approve'} <= grant.capabilities
                        for grant in audience.grants):
                 raise HTTPException(422, "Bitte erteilen Sie sich selbst für das neue Objekt ausdrücklich die Rechte „Lesen“, „Bearbeiten“ und „Freigeben“.")

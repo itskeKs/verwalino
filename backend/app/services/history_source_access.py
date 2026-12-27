@@ -13,4 +13,7 @@ async def require_history_prepare(db, org_id, kind, row):
         "SELECT property_history_row_access(:org,:kind,CAST(:context AS jsonb),'prepare')"),
         {'org': org_id, 'kind': kind, 'context': json.dumps(context)})
     if not allowed:
-        raise HTTPException(status_code=404, detail="Dieses Miet- oder Eigentumsverhältnis ist nicht zur Bearbeitung zugänglich.")
+        raise HTTPException(status_code=404, detail=(
+            "Das Miet- oder Eigentumsverhältnis kann nicht angelegt, geändert oder gelöscht werden, weil Ihnen das Recht "
+            "„Bearbeiten“ für das Objekt fehlt, Objekt oder Kontakt für Sie nicht vollständig zugänglich ist, der Kontakt "
+            "anonymisiert ist oder Quellen- und Finanzaktionen pausiert sind."))

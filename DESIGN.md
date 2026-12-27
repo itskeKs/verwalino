@@ -2898,8 +2898,7 @@ weight 600 (`keyValue`, `lib/utils.ts`), the same pair of styles as every usage 
 kind, the key of the file and what the file said for it („Objekt P1 · Gartenhof“, „Einheit U1 · Nummer 1“, „Person C1 · Ada
 Test“), never by its stored id, and links to the record. Times the API writes as text (the upload time of a mandate
 document, `2026-12-24 18:15:40.073756+00:00`) go through the one German formatter („24.12.2026, 19:15 Uhr“).
-The server's refusal sentences are English; the response carries no codes to map them, so they are shown as
-sent (open, #1514).
+The server's refusal sentences are German; the response carries no codes, so they are shown as sent.
 Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
 EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlicher Bezug: Grundbuch“,
 „Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
