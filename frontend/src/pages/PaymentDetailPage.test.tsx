@@ -108,7 +108,7 @@ it.each(['booked', 'evidenced'])('offers no release for a %s imported payout', a
 it.each([
   [new ApiError(404, "Zahlung nicht gefunden."), "Zahlung nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new Error("Synthetic network failure"), "Synthetic network failure"],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -190,4 +190,27 @@ it('edits the period month of a draft by name before the year and patches its nu
   chooseOption(month, '3');
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(payment.period_month).toBe(3));
+});
+
+const showPayment = (id: string) => render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[`/zahlungen/${id}`]}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
+
+it('keeps the way back and the title when the payment cannot be loaded', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+  showPayment('gone');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.');
+  expect(screen.getByRole('heading', { level: 1, name: 'Zahlung' })).toBeVisible();
+  expect(screen.getByRole('link', { name: '← Alle Zahlungen' })).toHaveAttribute('href', '/zahlungen');
+  expect(screen.getByRole('button', { name: 'Erneut laden' })).toBeEnabled();
+});
+
+it('names an unreachable server in German when booking fails', async () => {
+  const draft = { id: 'draft', property_id: 'property', bank_account_id: 'bank', payment_type: 'KALTMIETE', amount: '700.00', direction: 'IN', value_date: '2026-03-01', status: 'draft' };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/book')) throw new TypeError('Failed to fetch');
+    return json(url === '/api/payments/draft' ? draft : []);
+  }));
+  showPayment('draft');
+  fireEvent.click(await screen.findByRole('button', { name: 'Buchen' }));
+  await confirmInApp('Buchen');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.');
 });

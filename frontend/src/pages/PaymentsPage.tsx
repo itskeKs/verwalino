@@ -49,7 +49,7 @@ import type {
   OwnershipRecord,
 } from "../api/types";
 import type { PaymentListQuery } from "../api/endpoints";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { amountReader } from "../lib/germanAmount";
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
@@ -171,7 +171,7 @@ export function PaymentsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(err instanceof ApiError ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (current()) setLoading(false); });
@@ -224,7 +224,8 @@ export function PaymentsPage() {
         URL.revokeObjectURL(url);
       }
     } catch (reason) {
-      if (current()) setDownloadError(reason instanceof Error ? reason.message : "CSV konnte nicht geladen werden.");
+      // A lost request (a TypeError of fetch) already says to try again.
+      if (current()) setDownloadError(`${errorMessage(reason)}${reason instanceof TypeError ? "" : " Bitte CSV herunterladen erneut versuchen."}`);
     } finally {
       if (current()) { lifecycle.current.downloading = false; setDownloading(false); }
     }
@@ -269,6 +270,8 @@ export function PaymentsPage() {
     setShowForm(true);
   }
 
+  // A new payment or SEPA file starts only on an open account; the filter keeps the ended ones for their history.
+  const openAccounts = bankAccounts.filter(account => account.is_active !== false);
   const isTenantType = TENANT_TYPES.has(form.payment_type);
   const reserveProperty = bankAccounts.find(account => account.id === form.bank_account_id)?.property_id;
   // An owner payment names the unit it pays (#1124): the units the owner held in the property of the chosen account.
@@ -299,11 +302,7 @@ export function PaymentsPage() {
         navigate(`/zahlungen/${created.id}`);
       }
     } catch (err) {
-      if (err instanceof ApiError) {
-        setFormError(err.message);
-      } else {
-        setFormError(String(err));
-      }
+      setFormError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -324,7 +323,7 @@ export function PaymentsPage() {
         </button>
         <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
       </div>
-      {showSepa && <div id="payments-sepa" className="card"><SepaExport bankAccounts={bankAccounts} properties={properties} /></div>}
+      {showSepa && <div id="payments-sepa" className="card"><SepaExport bankAccounts={openAccounts} properties={properties} /></div>}
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-2 [&>*]:!my-0">
@@ -349,7 +348,7 @@ export function PaymentsPage() {
           <option value="">Alle Konten</option>
           {bankAccounts.map((a) => (
             <option key={a.id} value={a.id}>
-              {getAccountLabel(a.id)}
+              {`${getAccountLabel(a.id)}${a.is_active === false ? " (beendet)" : ""}`}
             </option>
           ))}
         </Select>
@@ -369,7 +368,7 @@ export function PaymentsPage() {
       </div>
 
       {downloading && <p>CSV wird geladen…</p>}
-      {downloadError && <Notice tone="error">{downloadError} Bitte CSV herunterladen erneut versuchen.</Notice>}
+      {downloadError && <Notice tone="error">{downloadError}</Notice>}
       {currentDataset && <div className="grid gap-2 [&>*]:!my-0">
         <p>Listensaldo: <output aria-label="Listensaldo" className="amount">{formatMoney(payments.reduce((total, payment) => total + (payment.direction === "OUT" ? -centsFromDecimal(payment.amount) : centsFromDecimal(payment.amount)), 0n))}</output></p>
         <p>Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen Zahlungen und Stornos je Filter. Kein tatsächlicher Kontostand.</p>
@@ -390,8 +389,8 @@ export function PaymentsPage() {
           <h2>Neue Zahlung anlegen</h2>
           <form onSubmit={handleSubmit} onChangeCapture={() => setFormError(null)} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`select-caption-grid form-grid [&>*]:!my-0 ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             {formError && <div className="form-full-width"><Notice tone="error">{formError}</Notice></div>}
-            {!loading && !error && !bankAccounts.length && <div className="form-full-width">
-              <Notice tone="info">Kein Bankkonto vorhanden. Legen Sie unter <ListBackLink className="link underline" to="/bankkonten">Bankkonten</ListBackLink> ein Konto an.</Notice>
+            {!loading && !error && !openAccounts.length && <div className="form-full-width">
+              <Notice tone="info">{bankAccounts.length ? "Kein aktives Bankkonto" : "Kein Bankkonto"} vorhanden. Legen Sie unter <ListBackLink className="link underline" to="/bankkonten">Bankkonten</ListBackLink> ein Konto an.</Notice>
             </div>}
             <label>
               Bankkonto *
@@ -404,7 +403,7 @@ export function PaymentsPage() {
                 }
               >
                 <option value="">Konto wählen</option>
-                {bankAccounts.map((a) => (
+                {openAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {getAccountLabel(a.id)}
                   </option>
