@@ -253,7 +253,7 @@ def evaluate_bk_obligations(
             items.append(
                 DeadlineItem(
                     kind=KIND_BK_ABRECHNUNG,
-                    reference=f"{ob.property_name} -- BK {ob.fiscal_year_label}",
+                    reference=f"{ob.property_name} – BK {ob.fiscal_year_label}",
                     due_date=deadline,
                     status=STATUS_OK,
                     is_statutory=True,
@@ -268,12 +268,12 @@ def evaluate_bk_obligations(
         items.append(
             DeadlineItem(
                 kind=KIND_BK_ABRECHNUNG,
-                reference=f"{ob.property_name} -- BK {ob.fiscal_year_label}",
+                reference=f"{ob.property_name} – BK {ob.fiscal_year_label}",
                 due_date=deadline,
                 status=status,
                 is_statutory=True,
                 property_id=ob.property_id,
-                detail="Frist = Abrechnungszeitraum-Ende + 12 Monate (section 556 III BGB).",
+                detail="Frist = Abrechnungszeitraum-Ende + 12 Monate (§ 556 Abs. 3 BGB).",
             )
         )
     return items
@@ -323,7 +323,7 @@ def evaluate_weg_obligations(
                 subject="Jahresabrechnung",
                 done_detail="Finalisierte WEG-Jahresabrechnung vorhanden.",
                 open_detail=(
-                    "[section 18/fachlich] PROVISORISCHE Frist (WEMoG setzt keine "
+                    "Vorläufige Frist (WEMoG setzt keine "
                     "harte Kalenderfrist); fachlich zu bestätigen."
                 ),
             )
@@ -336,10 +336,10 @@ def evaluate_weg_obligations(
                 reference_date,
                 kind=KIND_WEG_VERMOEGENSBERICHT,
                 done=ob.has_finalized_vermoegensbericht,
-                subject="Vermögensbericht (section 28 IV WEG)",
+                subject="Vermögensbericht (§ 28 Abs. 4 WEG)",
                 done_detail="Finalisierter Vermögensbericht vorhanden.",
                 open_detail=(
-                    "[section 18/fachlich] PROVISORISCHE Frist; fachlich zu bestätigen."
+                    "Vorläufige Frist; fachlich zu bestätigen."
                 ),
             )
         )
@@ -361,7 +361,7 @@ def _weg_item(
         return [
             DeadlineItem(
                 kind=kind,
-                reference=f"{ob.property_name} -- {subject} {ob.fiscal_year_label}",
+                reference=f"{ob.property_name} – {subject} {ob.fiscal_year_label}",
                 due_date=deadline,
                 status=STATUS_OK,
                 is_provisional=True,
@@ -375,7 +375,7 @@ def _weg_item(
     return [
         DeadlineItem(
             kind=kind,
-            reference=f"{ob.property_name} -- {subject} {ob.fiscal_year_label}",
+            reference=f"{ob.property_name} – {subject} {ob.fiscal_year_label}",
             due_date=deadline,
             status=status,
             is_provisional=True,
@@ -410,13 +410,13 @@ def evaluate_wirtschaftsplan_obligations(
             if status == STATUS_UPCOMING and (deadline - reference_date).days > LOOK_AHEAD_DAYS:
                 continue
             detail = (
-                "[section 18/fachlich] PROVISORISCHE Frist (Plan für das kommende "
+                "Vorläufige Frist (Plan für das kommende "
                 "Jahr); fachlich zu bestätigen."
             )
         items.append(
             DeadlineItem(
                 kind=KIND_WIRTSCHAFTSPLAN,
-                reference=f"{ob.property_name} -- Wirtschaftsplan {ob.plan_year}",
+                reference=f"{ob.property_name} – Wirtschaftsplan {ob.plan_year}",
                 due_date=deadline,
                 status=status,
                 is_provisional=True,
@@ -446,13 +446,14 @@ def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
                 detail="Keine überfälligen offenen Posten.",
             )
         ]
+    items = "überfälliger" if overdue.overdue_item_count == 1 else "überfällige"
     return [
         DeadlineItem(
             kind=KIND_OFFENE_POSTEN,
             reference="Überfällige offene Posten",
             due_date=None,
             status=STATUS_OVERDUE,
-            detail=f"{overdue.overdue_item_count} überfällige(r) Posten (Mahnwesen prüfen).",
+            detail=f"{overdue.overdue_item_count} {items} Posten (Mahnwesen prüfen).",
         )
     ]
 

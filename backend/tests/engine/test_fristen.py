@@ -13,6 +13,7 @@ hand-computed expected values. Covers:
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 
@@ -313,6 +314,37 @@ class TestWirtschaftsplan:
 
 
 # ---------------------------------------------------------------------------
+# Wording: /fristen and „Heute“ print the reference and the detail as they are.
+# ---------------------------------------------------------------------------
+class TestWording:
+    def _printed(self):
+        day = date(2026, 6, 2)
+        plan = WirtschaftsplanObligationInput(property_id=uuid.uuid4(), property_name="Hauptstr 5", plan_year=2025, has_finalized_plan=False)
+        items = [
+            *evaluate_bk_obligations([_bk_ob()], day),
+            *evaluate_bk_obligations([_bk_ob(has_finalized_bk=True)], day),
+            *evaluate_weg_obligations([_bk_ob(management_type="WEG")], day),
+            *evaluate_weg_obligations([_bk_ob(management_type="WEG", has_finalized_weg_abrechnung=True, has_finalized_vermoegensbericht=True)], day),
+            *evaluate_wirtschaftsplan_obligations([plan], day),
+        ]
+        return [f"{item.reference} | {item.detail}" for item in items]
+
+    def test_no_english_no_marker_and_no_ascii_dash(self):
+        printed = self._printed()
+        assert len(printed) == 7
+        assert [line for line in printed if re.search(r"\bsection\b|\[|PROVISORISCH|\(r\)| -- ", line)] == []
+
+    def test_the_law_is_cited_with_a_section_sign(self):
+        printed = self._printed()
+        assert "Frist = Abrechnungszeitraum-Ende + 12 Monate (§ 556 Abs. 3 BGB)." in printed[0]
+        assert any("Vermögensbericht (§ 28 Abs. 4 WEG) 2024" in line for line in printed)
+
+    def test_an_open_weg_deadline_is_called_preliminary(self):
+        printed = self._printed()
+        assert sum("Vorläufige Frist" in line for line in printed) == 3
+
+
+# ---------------------------------------------------------------------------
 # Overdue items + retention (nachrichtlich)
 # ---------------------------------------------------------------------------
 class TestNachrichtlich:
@@ -323,6 +355,13 @@ class TestNachrichtlich:
         assert items[0].status == STATUS_OVERDUE
         assert items[0].due_date is None
         assert items[0].detail.startswith(f"{count} ")
+
+    @pytest.mark.parametrize(("count", "sentence"), [
+        (1, "1 überfälliger Posten (Mahnwesen prüfen)."),
+        (24, "24 überfällige Posten (Mahnwesen prüfen)."),
+    ])
+    def test_the_overdue_items_are_counted_in_the_right_number(self, count, sentence):
+        assert evaluate_overdue_items(OverdueItemsInput(overdue_item_count=count))[0].detail == sentence
 
     def test_no_overdue_items_ok(self):
         items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=0))
