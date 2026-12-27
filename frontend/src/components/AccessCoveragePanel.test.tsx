@@ -93,11 +93,17 @@ it.each([
       return { items: [snapshot], next_cursor: null };
     });
     render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
-    if (failing === "/items") chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
+    if (failing === "/items") {
+      chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
+      // The list of the select scrolls to its active option; the refusal of the entries arrives in a later task.
+      scroll.mockClear();
+    }
     await screen.findByRole("alert");
-    scroll.mockClear();
+    expect(scroll).not.toHaveBeenCalled();
     for (const times of [1, 2]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
+      // The press itself does not move the page to the message it is about to replace.
+      expect(scroll).toHaveBeenCalledTimes(times - 1);
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }

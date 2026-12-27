@@ -89,6 +89,8 @@ it("brings a failed reload into view, not the failed first load", async () => {
     expect(scroll).not.toHaveBeenCalled();
     for (const times of [1, 2]) {
       fireEvent.click(screen.getByRole("button", { name: "Quarantäne neu laden" }));
+      // The press itself does not move the page to the message it is about to replace.
+      expect(scroll).toHaveBeenCalledTimes(times - 1);
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }

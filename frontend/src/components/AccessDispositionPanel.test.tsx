@@ -83,18 +83,23 @@ it("never treats receipt replay as a verified current assessment", async () => {
   expect(screen.queryByRole("button", { name: "Altbestandsentscheidung speichern" })).not.toBeInTheDocument();
 });
 
-it("brings a failed retry of the entries into view, not the failed first load", async () => {
+it.each([
+  ["/items", "Entscheidungseinträge erneut laden"],
+  ["/disposition", "Entscheidungsgrundlage erneut laden"],
+])("brings a failed reload of %s into view, not the failed first load", async (failing, label) => {
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
   try {
     vi.spyOn(api, "get").mockImplementation(async url => {
-      if (url.includes("/items")) return later(new Error("lost"));
-      return state;
+      if (url.endsWith(failing) || url.includes(`${failing}?`)) return later(new Error("lost"));
+      return url.includes("/items") ? { items, next_cursor: null } : state;
     });
     render(<AccessDispositionPanel snapshotId="snapshot" />);
-    await screen.findByText("Entscheidungseinträge nicht verfügbar.");
+    await screen.findByRole("alert");
     expect(scroll).not.toHaveBeenCalled();
     for (const times of [1, 2]) {
-      fireEvent.click(screen.getByRole("button", { name: "Entscheidungseinträge erneut laden" }));
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      // The press itself does not move the page to the message it is about to replace.
+      expect(scroll).toHaveBeenCalledTimes(times - 1);
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
