@@ -13,6 +13,13 @@ from tests.test_reserve_ledger import ledger_of, reserve_world
 # Byte order would give Adler, Oswald, Zimmermann, Ärmel, Özdemir.
 SORTED = ["Adler", "Ärmel", "Oswald", "Özdemir", "Zimmermann"]
 MIXED = ["Zimmermann", "Özdemir", "Oswald", "Ärmel", "Adler"]
+# Last names that differ only in case, in an umlaut or in ß and ss are one name, and the first name decides:
+# adler = Adler, Schafer = Schäfer = SCHÄFER, Strasse = Straße. „ae“, „oe“ and „ue“ are two letters: Mueller and
+# Schaefer are names of their own. People who tie on both names come by the plain spelling first.
+PEOPLE = [("anton", "Adler"), ("Bernd", "Adler"), ("clara", "adler"), ("Doris", "ADLER"), ("Otto", "Ärmel"),
+          ("Karl", "Mueller"), ("Anna", "Müller"), ("zoe", "Müller"), ("Paul", "Ober"), ("Emre", "Öztürk"),
+          ("Tom", "Schaefer"), ("Anna", "Schafer"), ("Anna", "Schäfer"), ("Ute", "Schafer"), ("Vera", "SCHÄFER"),
+          ("Ida", "Straße"), ("Jan", "Strasse"), ("Anna", "Zimmermann")]
 
 
 async def _post(client, path, body):
@@ -54,6 +61,25 @@ async def test_properties_mandates_bank_accounts_and_meters_come_in_german_order
     assert await _listed(client_a_admin, "/api/bank-accounts", accounts) == SORTED
     assert await _listed(client_a_admin, "/api/meters", meters) == SORTED
     assert await _listed(client_a_admin, "/api/meters", meters, property_id=home) == SORTED
+
+
+@pytest.mark.asyncio
+async def test_last_names_that_differ_only_in_case_umlauts_or_sharp_s_are_ordered_by_first_name(client_a_admin):
+    home = await _property(client_a_admin)
+    people, tenants, leases = {}, {}, {}
+    for number, (first, last) in enumerate(PEOPLE[1::2][::-1] + PEOPLE[::2], 1):
+        person = (await _post(client_a_admin, "/api/persons", {"first_name": first, "last_name": last}))["id"]
+        tenant = (await _post(client_a_admin, "/api/tenant-profiles", {"person_id": person}))["id"]
+        unit = (await _post(client_a_admin, "/api/units", {
+            "property_id": home, "number": str(number), "usage_type": "WOHNUNG"}))["id"]
+        lease = (await _post(client_a_admin, "/api/leases", {
+            "unit_id": unit, "tenant_profile_id": tenant, "valid_from": "2026-01-01",
+            "base_rent": "100.00", "advance_payment": "10.00"}))["id"]
+        people[person] = tenants[tenant] = leases[lease] = (first, last)
+
+    assert await _listed(client_a_admin, "/api/persons", people) == PEOPLE
+    assert await _listed(client_a_admin, "/api/tenant-profiles", tenants) == PEOPLE
+    assert await _listed(client_a_admin, "/api/leases", leases) == PEOPLE
 
 
 @pytest.mark.asyncio

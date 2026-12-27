@@ -103,6 +103,12 @@ order as the pages:
 - letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
   oldest first.
 
+Last names with the same base letters count as equal, and the first name decides: „adler“ and „Adler“,
+„Schäfer“ and „Schafer“, „Straße“ and „Strasse“. „Schaefer“ is another spelling and comes before „Schäfer“.
+Case, umlauts and ß decide only between people whose first names are equal too; the id ends every order.
+All these lists use one key, `person_name_order()` in `backend/app/repositories/person_repo.py`. A company
+stands under the last name of its contact.
+
 `backend/tests/test_list_order_guard.py` reads the backend source. It fails for a statement that is read as
 more than one row and has no `ORDER BY` of its own, unless the function is listed there with the reason; for a
 `list_all()` that names only the id; and for SQL or a Python sort that orders a known name column by the

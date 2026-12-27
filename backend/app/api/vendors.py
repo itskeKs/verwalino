@@ -63,7 +63,7 @@ async def list_vendors(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = VendorRepository(db, auth.organization_id)
-    items = await repo.list_all(*person_name_order(Vendor.person_id))
+    items = await repo.list_all(person_name_order(Vendor.person_id))
     if person_id:
         items = [i for i in items if i.person_id == person_id]
     return [_to_out(v) for v in items]

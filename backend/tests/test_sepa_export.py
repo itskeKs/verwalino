@@ -13,6 +13,7 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client, post_change
+from tests.test_scoped_account_statements import mutate
 
 IBAN = 'DE89370400440532013000'
 CREDITOR = 'DE98ZZZ09999999999'
@@ -151,6 +152,39 @@ async def test_sepa_october_persisted_mandate_real_xsds_and_no_booking(sepa_worl
         assert await rent_db.scalar(text('SELECT count(*) FROM payment WHERE organization_id=:org'), w) == before
         after = await api.get(account_url(w))
         assert after.json() == stored.json(), 'Download is not bank execution and never advances mandate state'
+
+
+@pytest.mark.asyncio
+async def test_sepa_picker_and_preview_list_the_tenants_by_name(sepa_world):
+    w = sepa_world
+    # The tenant of the world is „Synthetic T23 tenant“. The ids run against the names: the file keeps them, the page does not.
+    low, high = uuid.uuid4().int >> 8, uuid.uuid4().int | 0xff << 120
+    others = [{**w, 'person': uuid.uuid4(), 'unit': uuid.uuid4(), 'tenant': uuid.UUID(int=id_), 'lease': uuid.UUID(int=id_),
+               'first': first, 'last': last, 'number': str(number), 'iban': IBAN}
+              for number, (id_, first, last) in enumerate([(low, 'Emil', 'Zimmermann'), (high, 'Zoe', 'ärmel'), (high - 1, 'Ada', 'Ärmel')], 2)]
+    for other in others:
+        for statement in (
+                "INSERT INTO person(id,organization_id,first_name,last_name,iban,street,zip_code,city) VALUES (:person,:org,:first,:last,:iban,'Testweg 1','12345','Teststadt')",
+                "INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (:tenant,:org,:person)",
+                "INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,:number,'WOHNUNG')",
+                "INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,base_rent,advance_payment) VALUES (:lease,:org,:unit,:tenant,'2026-01-01',600,100)"):
+            await mutate(text(statement), other)
+    names = ['Ada Ärmel', 'Zoe ärmel', 'Synthetic T23 tenant', 'Emil Zimmermann']
+    async with api_client(w) as api:
+        await configure(api, w)
+        for other in others:
+            created = await api.post(account_url(w)+'/mandates', json=mandate(other, reference='SYNTHETIC-'+other['number']))
+            assert created.status_code == 201, created.text
+        account = await api.get(account_url(w))
+        assert [row['name'] for row in account.json()['tenants']] == names
+        body = export_body(w)
+        preview = await api.post('/api/payments/sepa/preview', json=body)
+        assert preview.status_code == 200, preview.text
+        assert [row['name'] for row in preview.json()['rows']] == names
+        xml = await api.post('/api/payments/sepa.xml', json={**body, 'expected_source_digest': preview.json()['source_digest']})
+        assert xml.status_code == 200, xml.text
+        debtors = etree.fromstring(xml.content).xpath('//p:Dbtr/p:Nm/text()', namespaces=NS)
+        assert debtors == ['Emil Zimmermann', 'Synthetic T23 tenant', 'Ada Ärmel', 'Zoe ärmel']
 
 
 @pytest.mark.asyncio

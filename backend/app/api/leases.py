@@ -162,7 +162,7 @@ async def list_leases(
     elif unit_id:
         items = await repo.list_by_unit(unit_id)
     else:
-        items = await repo.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
+        items = await repo.list_all(tenant_name_order(), LeaseAgreement.valid_from)
     return [_to_out(la) for la in items]
 
 

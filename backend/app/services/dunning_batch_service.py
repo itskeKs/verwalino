@@ -47,7 +47,7 @@ class DunningBatchService:
             body.period_start, body.period_end)
         # Same full lease/statement path as /payments/open-items. The complete
         # report-source check above precedes RLS enumeration; denials aren't skips.
-        leases = await self.dunning._leases.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
+        leases = await self.dunning._leases.list_all(tenant_name_order(), LeaseAgreement.valid_from)
         candidates, sources = [], []
         for lease in leases:
             if sphere is not None and not await self.session.scalar(text(

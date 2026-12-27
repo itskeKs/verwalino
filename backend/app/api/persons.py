@@ -67,7 +67,7 @@ async def list_persons(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = PersonRepository(db, auth.organization_id)
-    items = await repo.list_all(*person_name_order())
+    items = await repo.list_all(person_name_order())
     return await _outputs(db, items)
 
 

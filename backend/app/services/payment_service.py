@@ -829,7 +829,7 @@ class PaymentService:
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).select_read_scope(accounting_scope_id)
         if sphere is not None and sphere.scope_type != "MIET":
             raise HTTPException(422, "Die Art des gewählten Abrechnungskreises passt nicht zu dieser Auswertung.")
-        leases = await self._leases.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
+        leases = await self._leases.list_all(tenant_name_order(), LeaseAgreement.valid_from)
         lease_ids = {lease.id for lease in leases}
         deposit_rows = await self._repo.list_by_filters(payment_type="KAUTION", status="booked")
         if any(p.reversed_by_id is None and p.reverses_id is None

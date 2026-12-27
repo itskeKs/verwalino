@@ -341,7 +341,7 @@ async def all_lease_open_items(
     await FinancialScopeService(db, auth.organization_id, auth.user_id).select_report_scope(
         accounting_scope_id, scope_type='MIET', period_start=period_start, period_end=period_end)
     leases = await LeaseAgreementRepository(db, auth.organization_id).list_all(
-        *tenant_name_order(), LeaseAgreement.valid_from)
+        tenant_name_order(), LeaseAgreement.valid_from)
     service = PaymentService(db, auth.organization_id, auth.user_id)
     rows = []
     for lease in leases:

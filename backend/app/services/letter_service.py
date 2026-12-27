@@ -7,11 +7,13 @@ import re
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import column, select, text
 
 from app.core.pdf import render_pdf
 from app.core.storage import compute_sha256, get_store, put_document
+from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
+from app.repositories.person_repo import person_name_order
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.core.temporal import db_exclusive_to_api_inclusive
@@ -197,11 +199,10 @@ class LetterService:
 
     async def _documents(self, where, params):
         # Newest first; the letters of one issue share the time and follow the German order of the recipients.
-        return (await self.db.execute(text(f"""SELECT d.* FROM (SELECT * FROM letter_document
-            WHERE organization_id=:org AND {where}) d
-            LEFT JOIN person p ON p.organization_id=d.organization_id AND p.id=d.person_id
-            ORDER BY d.created_at DESC, p.last_name COLLATE "de-DE-x-icu", p.first_name COLLATE "de-DE-x-icu", d.id"""),
-            {"org": self.org, **params})).mappings().all()
+        d = text(f"SELECT * FROM letter_document WHERE organization_id=:org AND {where}").columns(
+            column("id"), column("person_id"), column("created_at")).subquery("d")
+        statement = select(text("d.*")).select_from(d).order_by(d.c.created_at.desc(), person_name_order(d.c.person_id), d.c.id)
+        return (await self.db.execute(statement, {"org": self.org, **params})).mappings().all()
 
     async def list_documents(self, property_id):
         await self._lock()
@@ -239,7 +240,8 @@ class LetterService:
         prop = await PropertyRepository(self.db, self.org).get_by_id(body.property_id)
         if prop is None:
             raise HTTPException(404, "Objekt nicht zugänglich")
-        targets = await LeaseAgreementRepository(self.db, self.org).matching_targets(body.property_id, body.as_of, body.as_of)
+        targets = await LeaseAgreementRepository(self.db, self.org).matching_targets(
+            body.property_id, body.as_of, body.as_of, LeaseAgreement.id)
         people = {}
         for lease, person in targets:
             people.setdefault(person.id, (lease, person))

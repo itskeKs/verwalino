@@ -13,15 +13,13 @@ from app.models.unit import Unit
 from app.models.person import Person
 from app.models.tenant_profile import TenantProfile
 from app.repositories.base import TenantRepository
-from app.repositories.pagination import german_order
+from app.repositories.person_repo import person_name_order
 
 
 def tenant_name_order():
-    """ORDER BY keys for leases: the tenant's last name, then first name, both in German order."""
-    return tuple(german_order(
-        select(column).join(TenantProfile, TenantProfile.person_id == Person.id)
-        .where(TenantProfile.id == LeaseAgreement.tenant_profile_id).scalar_subquery()
-    ) for column in (Person.last_name, Person.first_name))
+    """ORDER BY key for leases: the name of the tenant's person (`person_name_order`)."""
+    return person_name_order(select(TenantProfile.person_id).where(
+        TenantProfile.id == LeaseAgreement.tenant_profile_id).correlate(LeaseAgreement).scalar_subquery())
 
 
 class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):

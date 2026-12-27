@@ -2790,7 +2790,8 @@ imports and on a design token nothing reads.
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
   searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. Options keep the
-  server's order: German alphabetical order, persons by last name then first name, unit numbers
+  server's order: German alphabetical order, persons by last name then first name (case, umlauts and
+  ß do not separate equal last names), unit numbers
   naturally ([order](docs/operations/selector-pages.md#order-of-unpaged-lists-and-pickers)). The full
   property list is sorted in the browser with German numeric collation. Paged selectors differ in two
   points: persons with the same last name follow no order by first name, and digits compare one at a time.

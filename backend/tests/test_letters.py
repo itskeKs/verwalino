@@ -104,15 +104,28 @@ async def test_letters_parallel_replay_and_empty_period(rent_world):
         assert len((await api.get("/api/letters/documents", params={"property_id": str(w["property"])})).json()) == 1
 
 
-async def add_recipient(w):
+async def add_recipient(w, first="Berta", last="Rundbrief", number="2"):
     ids = {"org": w["org"], "property": w["property"], "person": uuid.uuid4(),
-           "tenant": uuid.uuid4(), "unit": uuid.uuid4(), "lease": uuid.uuid4()}
-    await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Berta','Rundbrief')"), ids)
+           "tenant": uuid.uuid4(), "unit": uuid.uuid4(), "lease": uuid.uuid4(), "first": first, "last": last, "number": number}
+    await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,:first,:last)"), ids)
     await mutate(text("INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (:tenant,:org,:person)"), ids)
-    await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,'2','WOHNUNG')"), ids)
+    await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,:number,'WOHNUNG')"), ids)
     await mutate(text("""INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,valid_to,base_rent,advance_payment)
         VALUES (:lease,:org,:unit,:tenant,'2026-01-01','2026-07-01',600,100)"""), ids)
     return ids
+
+
+async def test_the_letters_of_one_run_follow_the_recipients_names(rent_world):
+    # The tenant of the world is „Synthetic T23 tenant“; case, umlauts and ß of a last name do not decide before the first name.
+    for number, (first, last) in enumerate([("Zoe", "Straße"), ("Berta", "T23 Tenant"), ("Ute", "Ärmel"), ("Jan", "Strasse")], 2):
+        await add_recipient(rent_world, first, last, str(number))
+    names = ["Ute Ärmel", "Jan Strasse", "Zoe Straße", "Berta T23 Tenant", "Synthetic T23 tenant"]
+    async with api_client(rent_world) as api:
+        issued = await api.post("/api/letters/issue", json=issue_body(rent_world, await create_template(api)))
+        assert issued.status_code == 201, issued.text
+        assert [row["recipient_name"] for row in issued.json()] == names
+        listed = await api.get("/api/letters/documents", params={"property_id": str(rent_world["property"])})
+        assert [row["recipient_name"] for row in listed.json()] == names
 
 
 async def test_letters_all_current_people_deduplicated_and_exclusive_end(rent_world):
