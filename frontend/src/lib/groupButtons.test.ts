@@ -128,10 +128,9 @@ it("finds a further page whose failure is not handed in", () => {
 // The others report a list or card that failed to load and stand in place of its content; their number per file is fixed here,
 // so a new notice has to pick one of the two.
 const failedLoads: Record<string, number> = {
-  "pages/SettingsPage": 1, "components/OrganizationDataCard": 1, "pages/PermissionsPage": 2, "pages/AccountingScopesPage": 1,
-  "pages/AccessPreparationPage": 1, "pages/SourceAdmissionReviewsPage": 1, "components/AccessDispositionPanel": 1,
-  "components/AccessCoveragePanel": 2, "components/ScopePaymentReconciliation": 1, "pages/PersonDataDomainsPage": 1,
-  "pages/PropertyDataDomainsPage": 1, "pages/SourceClassificationsPage": 1, "components/SourceSecurityNotice": 1, "pages/SetupPage": 1,
+  "pages/SettingsPage": 1, "components/OrganizationDataCard": 1, "pages/AccountingScopesPage": 1, "pages/SourceAdmissionReviewsPage": 1,
+  "components/ScopePaymentReconciliation": 1, "pages/PersonDataDomainsPage": 1, "pages/PropertyDataDomainsPage": 1,
+  "pages/SourceClassificationsPage": 1, "components/SourceSecurityNotice": 1, "pages/SetupPage": 1,
 };
 
 function unseenRefusals(file: string, source: string) {
