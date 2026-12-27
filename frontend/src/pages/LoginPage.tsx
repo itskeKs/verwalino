@@ -12,6 +12,9 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 
+// The sentence of the server's own refusal, shown when no answer arrives.
+const LOGIN_FAILED = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.";
+
 export function LoginPage({ signupEnabled = false, mailAvailable = false }: { signupEnabled?: boolean; mailAvailable?: boolean }) {
   const { login, completeSecondFactor, reloadSession, sessionEnded } = useAuth();
   const [email, setEmail] = useState("");
@@ -41,7 +44,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError("Anmeldung fehlgeschlagen");
+        setError(LOGIN_FAILED);
       }
     } finally {
       setLoading(false);
@@ -63,7 +66,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError("Anmeldung fehlgeschlagen");
+        setError(LOGIN_FAILED);
       }
     } finally {
       setLoading(false);

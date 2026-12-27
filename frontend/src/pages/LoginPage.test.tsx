@@ -94,6 +94,34 @@ describe("LoginPage", () => {
     // A wrong code is refused exactly like a wrong password, with the same message.
   });
 
+  it("shows the whole sentence of the server when no answer arrives, at the password and at the code", async () => {
+    const refusal = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(jsonResponse({ second_factor_required: true, pending_token: "pending-token" }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch")),
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter><AuthProvider>
+        <LoginPage />
+      </AuthProvider></MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    await user.type(await screen.findByLabelText("6-stelliger Code"), "123456");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+  });
+
   it("offers the one-time recovery code when the authenticator app is not at hand", async () => {
     vi.stubGlobal(
       "fetch",
