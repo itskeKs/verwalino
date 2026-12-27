@@ -216,8 +216,6 @@ async def test_the_statement_lines_and_pdf_show_the_category_with_umlauts(client
 # exception that a route forwards. The scan reads them from the syntax tree. A text is German when it has no English
 # function word and either an umlaut, ß, „ or a German function word; a bare code is not German. Where a refusal takes
 # its text from elsewhere (a helper, `str(exc)`), ``FORWARDS`` names that source; a source that is not listed fails.
-# ``BASELINE`` counts the English refusals that are left, per file: a new one fails, and a translated one fails until
-# its file's count is lowered.
 
 GERMAN_WORDS = frozenset("""
 alle allen aller alles als am auch auf aus bei beim bereits bis bitte damit das dass dem den der des die diese diesem
@@ -236,7 +234,7 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 _MIMIC = "the framework's own answer for a page that does not exist here"
 _CAUGHT = "caught at once and answered in German"
-KEPT_ENGLISH = {  # (file, text) -> why it stays English
+KEPT_ENGLISH = {  # (file, text, or the code of a refusal without one) -> why it stays
     ("main.py", "Not Found"): _MIMIC,
     ("api/setup.py", "Not Found"): _MIMIC,
     ("api/setup.py", "Method Not Allowed"): _MIMIC,
@@ -247,6 +245,7 @@ KEPT_ENGLISH = {  # (file, text) -> why it stays English
     ("engine/bank_import.py", "invalid date format"): _CAUGHT,
     ("services/sepa_export.py", "Identifiers must use 1–35 SEPA characters, without leading/trailing or repeated slashes"):
         "only request validators call it; the client shows its own sentence for a 422",
+    ("services/financial_input_policy.py", "financial_inputs_incomplete"): "the client words it from the codes of its blockers",
 }
 
 _PASSED_ON: tuple[str, ...] = ()  # the detail of another refusal, scanned where that one is written
@@ -347,8 +346,6 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/weg_statement_resolution.py::_recipients_on", "exc"): _WEG_ENGINE,
 }
 
-BASELINE: dict[str, int] = {}  # English refusals left, per file under backend/app
-
 
 def is_german(text: str) -> bool:
     if re.fullmatch(r"[A-Z0-9_]+|[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+", text):
@@ -401,7 +398,7 @@ class RefusalScan:
 
     def __init__(self, sources, forwards):
         self.modules = {rel: _Module(rel, source) for rel, source in sources.items()}
-        self.texts = {}     # (file, line, column) -> the text; None for a code without a sentence
+        self.texts = {}     # (file, line, column) -> the text, or the code of a refusal without one; None for neither
         self.computed = {}  # (file::function, expression) -> first line
         self.seen = set()   # expressions already read: locals refer to each other in many ways
         self.bound = {}     # function -> its bindings
@@ -422,7 +419,7 @@ class RefusalScan:
         found = {}
         for (rel, line, _), text in sorted(self.texts.items()):
             if (text is None or not is_german(text)) and (rel, text) not in kept:
-                found.setdefault(rel, []).append((line, text or "a code without a message"))
+                found.setdefault(rel, []).append((line, text or "no sentence"))
         return found
 
     # --- where refusals are written
@@ -450,14 +447,18 @@ class RefusalScan:
                 name, keywords = _name(node.func), {keyword.arg: keyword.value for keyword in node.keywords}
                 if name == "dict" and "message" in keywords:
                     self._read(module, keywords["message"])
-                elif name == "JSONResponse" and isinstance(keywords.get("content"), ast.Dict):
-                    for key, value in zip(keywords["content"].keys, keywords["content"].values):
-                        if isinstance(key, ast.Constant) and key.value == "detail":
-                            self._read(module, value)
+                elif name == "JSONResponse":
+                    content = keywords.get("content") or (node.args[0] if node.args else None)
+                    if isinstance(content, ast.Dict):
+                        for key, value in zip(content.keys, content.values):
+                            if isinstance(key, ast.Constant) and key.value == "detail":
+                                self._read(module, value)
                 elif name in HTTP_ERRORS or name == "__init__" and self._initializes_http_error(module, node):
                     detail = keywords.get("detail") or (node.args[1] if len(node.args) > 1 else None)
                     if detail:
                         self._read(module, detail)
+                    else:  # the framework then answers with the English name of the status
+                        self._add(module, node, None)
                 elif name in self.subclasses:
                     for value in [*node.args, *(value for key, value in keywords.items() if key not in ("status_code", "headers"))]:
                         if not (isinstance(value, ast.Constant) and isinstance(value.value, int)):
@@ -515,8 +516,9 @@ class RefusalScan:
                 elif not strict:
                     for value in node.values:
                         read(value)
-                elif keys == ["code"]:
-                    self._add(module, node, None)
+                elif "code" in keys and None not in keys:  # `{**detail}` may bring the message
+                    code = node.values[keys.index("code")]
+                    self._add(module, node, code.value if isinstance(code, ast.Constant) else None)
                 else:
                     for key, value in zip(node.keys, node.values):
                         if key is None:  # `{**detail}`
@@ -737,13 +739,9 @@ def refusals():
 
 
 @pytest.mark.no_db
-def test_the_english_refusals_left_in_a_file_match_the_baseline(refusals):
-    found = refusals.english(KEPT_ENGLISH)
-    wrong = [f"{file}: {len(found.get(file, ()))} English, BASELINE says {BASELINE.get(file, 0)}"
-             + "".join(f"\n    {line}: {text!r}" for line, text in found.get(file, ()))
-             for file in sorted({*found, *BASELINE}) if len(found.get(file, ())) != BASELINE.get(file, 0)]
-    assert not wrong, ("A refusal is written in German where it is raised. More than the baseline: translate the new text. "
-                       "Fewer: lower BASELINE.\n" + "\n".join(wrong))
+def test_every_refusal_is_written_in_german(refusals):
+    wrong = [f"{file}:{line} {text!r}" for file, found in refusals.english(KEPT_ENGLISH).items() for line, text in found]
+    assert not wrong, "A refusal is written in German where it is raised:\n" + "\n".join(wrong)
 
 
 @pytest.mark.no_db
@@ -783,9 +781,14 @@ def test_a_german_text_is_told_from_an_english_one_and_a_code(text, german):
     ('raise HTTPException(409, {"code": "ALREADY_APPLIED"})', 1),
     ('raise HTTPException(409, {"code": "ALREADY_APPLIED", "message": "Bereits übernommen."})', 0),
     ('raise HTTPException(503, "QA_DISABLED")', 1),
+    ('raise HTTPException(422, {"code": "EXTRACT_UNAVAILABLE", "reason": cause})', 1),
+    ('raise HTTPException(422, {"code": "BLOCKED", **found})', 0),
+    ('raise HTTPException(404)', 1),
+    ('raise HTTPException(status_code=404, headers={})', 1),
     ('TEXT = "Run is locked"\nraise HTTPException(409, TEXT)', 1),
     ('class Refused(HTTPException):\n    pass\nraise Refused("Run is locked")', 1),
     ('JSONResponse(status_code=429, content={"detail": "Too many attempts"})', 1),
+    ('JSONResponse({"detail": "Too many attempts"}, 429)', 1),
     ('blockers = [{"code": "X", "message": "Run is locked"}]', 1),
     ('log.warning("Run is locked")\nraise ValueError("Run is locked")', 0),
 ])
