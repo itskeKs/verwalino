@@ -337,7 +337,7 @@ describe("LoginPage after the session ended", () => {
     await holdASession();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
-    expect(await screen.findByRole("status")).toHaveTextContent(ended);
+    expect(await screen.findByRole("note")).toHaveTextContent(ended);
     expect(screen.getByRole("heading", { name: "Anmelden" })).toBeInTheDocument();
     // The notice does not take the focus from the first field.
     expect(screen.getByLabelText("E-Mail")).toHaveFocus();
@@ -347,7 +347,7 @@ describe("LoginPage after the session ended", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await screen.findByRole("heading", { name: "Anmelden" });
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
   it("drops the notice once the user signs in again", async () => {
@@ -357,7 +357,7 @@ describe("LoginPage after the session ended", () => {
       .mockResolvedValueOnce(jsonResponse(principal)));
     const user = userEvent.setup();
     render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
-    await screen.findByRole("status");
+    await screen.findByRole("note");
     await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
     await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));

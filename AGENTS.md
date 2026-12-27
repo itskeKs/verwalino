@@ -243,8 +243,10 @@ Report cleanup in one line in the status/report, never in a repository file.
 | `python -m tests.offline_invoice_processing <form>` (from `backend/`, test database settings sourced) | the invoice path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures`, `stub start` / `stub stop`, `process --organization <name> [--fail-extraction]`, `discard`; called by the session that launches the acceptance of an invoice change, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 | `python -m tests.offline_inbox_processing <form>` (from `backend/`, test database settings sourced) | the inbox path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures` (the samples and the page script that hands them to `/posteingang`), `stub start` / `stub stop`, `local --organization <name>`, `process --organization <name> [--fail-extraction]`, `status --organization <name>`, `discard`; called by the session that launches the acceptance of a change to `/posteingang` or the intake workers, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 
-CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. A red job is fixed, not
-skipped. Do not bypass the hook to land code.
+CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. The backend suite and the
+browser scenarios each run as eight shards behind one result job; `Backend checks` fails when a test
+or scenario is in no shard or in two. A red job is fixed, not skipped. Do not bypass the hook to land
+code.
 
 Update docs in the same PR under the [documentation contract](.claude/rules/docs.md); a change to the
 look or copy of the frontend updates [DESIGN.md](DESIGN.md).

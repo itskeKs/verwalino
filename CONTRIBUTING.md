@@ -178,8 +178,9 @@ Pytest includes these stderr diagnostics with the named failure; synthetic conte
 verify the dump, but do not identify the holder from the historical CI hangs.
 Keep targeted runs short (`timeout 1500 make test-backend PYTEST_ARGS="…"`); a legitimately
 longer test needs an explicit `@pytest.mark.timeout(...)` with a reason.
-CI runs eight backend shards with a 30-minute limit each, and the hosted API scenarios as four
-further jobs; local `make test` still runs the whole backend suite in one process.
+CI runs eight backend shards with a 30-minute limit each, the hosted API scenarios as four
+further jobs and the browser scenarios as eight ([below](#pull-requests)); local `make test` still runs
+the whole backend suite in one process.
 
 Hosted signup acceptance sends real SMTP to the local Mailpit inbox. Start it once with
 `docker compose -f infra/docker-compose.declaration-test.yml up -d mailpit` and leave it
@@ -284,7 +285,8 @@ green:
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
 | `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs |
 | `frontend` | eslint, TypeScript, vitest |
-| `browser` | locked Chromium, real UI journeys (`make test-browser`) |
+| `browser-shards` | eight disjoint selections of the `@browser` scenarios (`make test-browser`), each with locked Chromium and its own Postgres, API and Vite stack |
+| `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded |
 | `docs` | no broken relative links; paired rule parity and Codex hook contracts |
 
 Backend CI uses `pytest-split --splits 8 --group N --splitting-algorithm least_duration`
@@ -333,6 +335,25 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `backend/migrations/versions/` | Alembic migrations; committed ones are never edited |
 | `backend/tests/` | unit and API tests; `bdd/` binds scenarios, `bdd/browser.py` owns browser fixtures, `bdd/report.py` writes reports, `bdd/steps/browser_*.py` shares browser steps |
 | `features/` | API and `@browser` Gherkin scenarios (executable specs) |
+The browser scenarios are split the same way, `--splits 8` with least duration, with committed
+timings of their own in `backend/.test_durations_browser` (the backend file holds them only as
+skipped tests). `backend_test_shards.py check 8 --browser` fails when a `@browser` scenario is in no
+shard or in two, and `scripts/test-backend-shards.py` fails when the workflow runs other groups than
+the checked ones. `make test-browser` without extra arguments still runs all of them in one process.
+To reproduce a shard, run it with the same committed timings:
+
+```sh
+make test-browser PYTEST_ARGS="-q -p no:randomly --splits 8 --group 3 --splitting-algorithm least_duration --durations-path .test_durations_browser"
+```
+
+Every successful run uploads the merged `browser-test-durations` artifact. Refresh the baseline as
+above, when a browser shard of a green main run takes more than 15 minutes:
+
+```sh
+gh run download RUN_ID -R itskeKs/verwalino -n browser-test-durations -D backend
+git diff -- backend/.test_durations_browser
+```
+
 | `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
 | `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |

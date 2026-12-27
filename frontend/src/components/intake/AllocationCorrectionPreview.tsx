@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { centsFromDecimal, formatDate, formatMoney } from '../../lib/format';
 import { correctionPreviewApi, visualAllocationApi, allocationReplacementsApi, type CorrectionImpact, type CorrectionPreview } from '../../api/allocationAdoptions';
@@ -12,7 +12,8 @@ export function AllocationCorrectionPreview({ allocationId, reviewId, parentBusy
   const [preview, setPreview] = useState<CorrectionPreview | null>(null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => {
+  // A layout effect: the reset is done before the next click. Run a task later, it aborted the request such a click had started.
+  useLayoutEffect(() => {
     request.current?.abort(); setPreview(null); setError(null); setBusy(false);
     return () => request.current?.abort();
   }, [allocationId, reviewId, parentBusy, parentGeneration, sourceVariant, replacement]);

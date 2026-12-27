@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ContextPreview } from '../../api/contextDecisions';
@@ -23,6 +24,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); props.
 it('requires explicit source comparison and clears acknowledgement after edits', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('context-preview') ? preview : empty)));
   render(<ContextDecisionPanel {...props} />); await fill();
+  // History and preview once: the draft they produce must not load them again behind the filled form.
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(screen.getByText(/Synthetic street 4/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kontextprüfung speichern' })).toBeEnabled();
   fireEvent.change(screen.getByLabelText('Zitat zur Objektzuordnung'), { target: { value: 'Correction' } });
@@ -57,9 +60,17 @@ it('preserves stale entries until the new property snapshot is explicitly adopte
     if (init?.method === 'POST') { advanced = true; return json({}, 409); }
     return json(url.includes('context-preview') ? { ...preview, snapshot_digest: advanced ? 'b'.repeat(64) : preview.snapshot_digest } : empty);
   }));
-  render(<ContextDecisionPanel {...props} />); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Kontextprüfung speichern' }));
+  // Whether "adopt" was clickable, for every committed state that showed it.
+  const offered: boolean[] = [];
+  render(<Profiler id="panel" onRender={() => {
+    const adopt = screen.queryByRole('button', { name: 'Neue Kontextgrundlage übernehmen' });
+    if (adopt) offered.push(!adopt.hasAttribute('disabled'));
+  }}><ContextDecisionPanel {...props} /></Profiler>);
+  await fill(); fireEvent.click(screen.getByRole('button', { name: 'Kontextprüfung speichern' }));
   await screen.findByText(/Die Kontextgrundlage wurde geändert oder wird gerade bearbeitet/);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' })).toBeEnabled());
+  // Not clickable before the new basis has arrived: the first state offering it is still loading.
+  expect(offered[0]).toBe(false);
   expect(screen.getByLabelText('Zitat zur Objektzuordnung')).toHaveValue('Original property address');
   expect(screen.getByRole('button', { name: 'Kontextprüfung speichern' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' }));

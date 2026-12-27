@@ -31,7 +31,7 @@ it("downloads the real archive only on explicit request", async () => {
   expect(api.getDownload).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(screen.getByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect((await screen.findByText(HANDOFF)).closest("[role=status]")).not.toBeNull();
   expect(api.getDownload).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:organization");
 });
@@ -88,7 +88,7 @@ it("clears the file and disables more imports after success even when the lifecy
   expect(input.files?.[0].name).toBe("organisation.tar.gz");
   fireEvent.click(submit);
   const outcome = await screen.findByText("Import abgeschlossen: 5 Datensätze aus dem Archiv verarbeitet.");
-  expect(outcome).toHaveAttribute("role", "status");
+  expect(outcome.closest("[role=status]")).not.toBeNull();
   expect(submit.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(input).toHaveValue("");
   expect(input.files).toHaveLength(0);
@@ -96,6 +96,34 @@ it("clears the file and disables more imports after success even when the lifecy
   expect(submit).toBeDisabled();
   fireEvent.click(submit);
   expect(uploadFormData).toHaveBeenCalledTimes(1);
+});
+
+// A request that the real client lost: the browser's rejection, marked as a lost connection.
+async function lostRequest() {
+  const { api: real } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  return real.get("/api/lost").catch((reason: unknown) => reason);
+}
+const UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+
+it("says that the server cannot be reached, not the browser's own text, when the import is lost", async () => {
+  vi.mocked(api.get).mockResolvedValue(AVAILABLE);
+  vi.mocked(uploadFormData).mockRejectedValue(await lostRequest());
+  render(<OrganizationDataCard />);
+  fireEvent.change(await screen.findByLabelText("Exportarchiv"), { target: { files: [new File(["archive"], "organisation.tar.gz")] } });
+  fireEvent.click(screen.getByRole("button", { name: "Daten importieren" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(UNREACHABLE);
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+});
+
+it("says that the server cannot be reached, not the browser's own text, when the export is lost", async () => {
+  vi.mocked(api.getDownload).mockRejectedValue(await lostRequest());
+  render(<OrganizationDataCard />);
+  fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(UNREACHABLE);
+  expect(alert).not.toHaveTextContent("Failed to fetch");
 });
 
 it.each(["IMPORT_INTEGRITY_REFUSAL", "IMPORT_USER_ADDRESS_HELD"])("gives conditional transfer guidance only for an integrity refusal (%s)", async code => {
@@ -188,7 +216,7 @@ it("states under the button that an export above the import capacity cannot be i
   render(<OrganizationDataCard />);
   expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  expect(await screen.findByText(STATEMENT)).toHaveAttribute("role", "status");
+  expect((await screen.findByText(STATEMENT)).closest("[role=note]")).not.toBeNull();
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Daten exportieren" }).compareDocumentPosition(screen.getByText(STATEMENT)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
@@ -197,7 +225,8 @@ it("shows nothing about the import when the export can be imported", async () =>
   vi.mocked(api.getDownload).mockResolvedValue(archive());
   render(<OrganizationDataCard />);
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText(HANDOFF)).toBeVisible();
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
 });
 
@@ -209,7 +238,9 @@ it("replaces the statement when the next export fits, and drops it when the next
   fireEvent.click(button());
   expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
-  await waitFor(() => expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument());
+  // The earlier statement goes as the export starts; the handoff sentence comes when it has ended.
+  expect(await screen.findByText(HANDOFF)).toBeVisible();
+  expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(button());
   expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
@@ -239,7 +270,7 @@ it("announces the download handoff in the deletion preview without a capacity no
   fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
-  expect(await within(dialog).findByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect((await within(dialog).findByText(HANDOFF)).closest("[role=status]")).not.toBeNull();
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(within(dialog).queryByText(STATEMENT)).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");

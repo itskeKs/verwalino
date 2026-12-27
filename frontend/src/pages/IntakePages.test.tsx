@@ -165,7 +165,8 @@ it('counts a document that waits for the organizations setup as received and kee
   const counts = { waiting: 0, received: 1, processing: 0, review: 0, confirmed: 0, failed: 6 };
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, item_count: 7, counts, items: [received, ...waiting, failed, blocked] })));
   page('/posteingang/batch-1');
-  await screen.findByRole('heading', { name: 'Dokumentenstapel' });
+  // The page heading is there before the batch; the counts come with it.
+  await screen.findByRole('region', { name: 'Verarbeitungsstand' });
   expect(tile('Empfangen')).toHaveTextContent('5');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('2');
   expect(screen.getAllByText('Empfangen').filter(element => element.className.includes('badge'))).toHaveLength(5);
@@ -178,7 +179,7 @@ it('does not poll for a document that waits for the setup of the organization', 
   vi.stubGlobal('fetch', fetch);
   try {
     page('/posteingang/batch-1');
-    await screen.findByRole('heading', { name: 'Dokumentenstapel' });
+    await screen.findByRole('region', { name: 'Verarbeitungsstand' });
     expect(tile('Empfangen')).toHaveTextContent('1');
     const loads = fetch.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);

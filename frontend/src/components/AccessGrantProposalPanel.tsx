@@ -3,6 +3,9 @@ import { Select } from "./ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
+import { BreakableText } from "./ui/BreakableText";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 
 export interface CoverageGrantItem {
   id: string; kind: string; resource_id: string; references: Record<string, unknown>;
@@ -26,6 +29,9 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
   const [loaded,setLoaded] = useState(false);
   const [reload,setReload] = useState(0);
   const [busy,setBusy] = useState(false);
+  // Load, entry and save refuse at their own button: the list of entries stands between them.
+  const [loadError,setLoadError] = useState<string|null>(null);
+  const [addError,setAddError] = useState<string|null>(null);
   const [error,setError] = useState<string|null>(null);
   const [changes,setChanges] = useState<Change[]>([]);
   const [selected,setSelected] = useState("");
@@ -40,8 +46,8 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
   useEffect(()=>{
     let live = true;
     api.get<Proposal|null>(`/api/access-preparation/snapshots/${snapshotId}/grant-proposal`).then(row=>{
-      if(live){setProposal(row);setLoaded(true);setError(null);}
-    }).catch(()=>{if(live){setLoaded(false);setError("Gespeicherter Vorschlag nicht verfügbar. Bitte erneut laden.");}});
+      if(live){setProposal(row);setLoaded(true);setLoadError(null);}
+    }).catch(()=>{if(live){setLoaded(false);setLoadError("Gespeicherter Vorschlag nicht verfügbar. Bitte erneut laden.");}});
     return ()=>{live=false;};
   },[snapshotId,reload]);
   const entries = items.filter(item=>target(item));
@@ -54,28 +60,28 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
   function add(now: number) {
     if (!audience || !member || !person || changes.length>=100) return;
     if (changes.some(c=>c.domain_kind===audience.kind && c.audience_id===audience.id && c.user_id===member)) {
-      setError("Für diesen Bereich und dieses Teammitglied ist bereits eine Änderung vorgemerkt.");return;
+      setAddError("Für diesen Bereich und dieses Teammitglied ist bereits eine Änderung vorgemerkt.");return;
     }
-    if (action==="revoke" && !previous) {setError("Es gibt keine bestehende Freigabe zum Widerrufen.");return;}
-    if (action==="set" && (!person.references.active || !person.references.role)) {setError("Neue Freigaben benötigen ein aktives Teammitglied mit gültiger Mitgliedschaft.");return;}
+    if (action==="revoke" && !previous) {setAddError("Es gibt keine bestehende Freigabe zum Widerrufen.");return;}
+    if (action==="set" && (!person.references.active || !person.references.role)) {setAddError("Neue Freigaben benötigen ein aktives Teammitglied mit gültiger Mitgliedschaft.");return;}
     const until = expiry ? new Date(expiry) : null;
-    if (action==="set" && until && (!Number.isFinite(until.getTime()) || until.getTime()<=now)) {setError("Das Ablaufdatum muss in der Zukunft liegen.");return;}
+    if (action==="set" && until && (!Number.isFinite(until.getTime()) || until.getTime()<=now)) {setAddError("Das Ablaufdatum muss in der Zukunft liegen.");return;}
     setChanges([...changes,{domain_kind:audience.kind,audience_id:audience.id,user_id:member,expected_grant_id:previous?.grant_id ?? null,
       capabilities:action==="revoke" ? [] : caps.filter(c=>choices.includes(c)).sort(),expires_at:action==="revoke" ? null : until?.toISOString() ?? null}]);
-    setError(null);
+    setAddError(null); setError(null);
   }
   async function save() {
     if(inFlight.current || !loaded || !complete || !reviewed || !changes.length)return;
     const body = JSON.stringify({manifest_digest:digest,changes});
     if(request.current?.body!==body)request.current={body,key:crypto.randomUUID()};
-    inFlight.current=true;setBusy(true);setError(null);
+    inFlight.current=true;setBusy(true);setError(null);setAddError(null);
     try {setProposal(await api.post<Proposal>(`/api/access-preparation/snapshots/${snapshotId}/grant-proposals`,JSON.parse(body),{headers:{"Idempotency-Key":request.current.key}}));}
     catch(e){setError(e instanceof ApiError && e.status===409 ? "Der Prüfstand ist veraltet oder hat bereits einen Vorschlag. Gespeicherten Vorschlag laden oder einen neuen Prüfstand erfassen." : "Vorschlag nicht bestätigt. Erneut versuchen; derselbe Auftrag wird wiederverwendet.");}
     finally{inFlight.current=false;setBusy(false);}
   }
   async function accept() {
     if(inFlight.current || !loaded || !proposal || proposal.acceptance || !ack)return;
-    acceptKey.current ??= crypto.randomUUID();inFlight.current=true;setBusy(true);setError(null);
+    acceptKey.current ??= crypto.randomUUID();inFlight.current=true;setBusy(true);setError(null);setAddError(null);
     try{
       const receipt=await api.post<Acceptance>(`/api/access-preparation/grant-proposals/${proposal.id}/accept`,{proposal_digest:proposal.proposal_digest,acknowledged:true},{headers:{"Idempotency-Key":acceptKey.current}});
       setProposal({...proposal,acceptance:receipt});
@@ -83,21 +89,24 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     finally{inFlight.current=false;setBusy(false);}
   }
   function summary(c:Change) {
-    return <><p className="break-all">{labels[c.domain_kind]} · Bereich {c.audience_id} · Team {c.user_id}</p>
+    return <><p>{labels[c.domain_kind]} · Bereich <BreakableText>{c.audience_id}</BreakableText> · Team <BreakableText>{c.user_id}</BreakableText></p>
       <p>{c.capabilities.length ? `${c.expected_grant_id ? "Ersetzen" : "Neu erteilen"}: ${c.capabilities.map(cap=>labels[cap]).join(", ")}` : "Bestehende Freigabe widerrufen"}</p>
       <p>{c.expires_at ? `Gültig bis ${formatDateTime(c.expires_at)}` : "Ohne Ablaufdatum"}</p>
-      {c.expected_grant_id && <p className="break-all text-sm">Bisherige Freigabe: {c.expected_grant_id}</p>}</>;
+      {c.expected_grant_id && <p>Bisherige Freigabe: <BreakableText>{c.expected_grant_id}</BreakableText></p>}</>;
   }
-  return <section className="space-y-3" aria-label="Freigabevorschlag">
-    <h3>Konkrete Teamfreigaben vorschlagen</h3>
-    <p>Gebäude-, Kontakt- und Finanzdaten haben getrennte Leserkreise. Das Speichern erteilt keine Rechte. Die ausdrückliche Annahme setzt alle vorgeschlagenen Änderungen gemeinsam um.</p>
+  return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabevorschlag">
+    <div className="grid gap-2 [&>*]:!my-0">
+      <h3>Konkrete Teamfreigaben vorschlagen</h3>
+      <p>Gebäude-, Kontakt- und Finanzdaten haben getrennte Leserkreise. Das Speichern erteilt keine Rechte. Die ausdrückliche Annahme setzt alle vorgeschlagenen Änderungen gemeinsam um.</p>
+    </div>
+    {loadError && <Notice tone="error" inView={reload > 0}>{loadError}</Notice>}
     <div className="actions">
       <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
     </div>
-    {!loaded && !error && <p role="status">Vorschlag wird geladen…</p>}
+    {!loaded && !loadError && <ListState flush loading error={null} empty={null} />}
     {proposal ? <>
-      <ul className="space-y-2">{proposal.changes.map((c,i)=><li className="card space-y-1" key={i}>{summary(c)}</li>)}</ul>
-      {proposal.acceptance ? <p role="status">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</p> : <>
+      <ul className="grid gap-4 [&>*]:!my-0">{proposal.changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}</li>)}</ul>
+      {proposal.acceptance ? <Notice tone="success">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</Notice> : <>
         <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
         <div className="actions">
           <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
@@ -106,24 +115,25 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     </> : loaded && <>
       {(!complete || !reviewed) && <p>Alle Einträge laden und den Prüfstand als geprüft vermerken, bevor Änderungen vorgeschlagen werden.</p>}
       <form onSubmit={event => event.preventDefault()}>
-      <fieldset disabled={busy || !complete || !reviewed} className="space-y-3">
+      <fieldset disabled={busy || !complete || !reviewed} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
         <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=>{const t=target(item)!;return <option key={item.id} value={item.id}>{labels[t.kind]} · {item.resource_id}</option>;})}</Select></label>
         <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {String(item.references.role ?? "Ohne Rolle")}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
-        {action==="set" && <><div className="flex flex-wrap gap-3">{choices.map(cap=><label className="flex gap-1" key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>
-          <label className="select-caption-stack">Ablaufdatum (optional)<DateTimeField className="block w-full border rounded-md p-2" value={expiry} onChange={e=>setExpiry(e.target.value)} /></label></>}
+        {action==="set" && <><div className="scope-capabilities flex [&>*]:!my-0">{choices.map(cap=><label key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>
+          <label className="select-caption-stack">Ablaufdatum (optional)<DateTimeField value={expiry} onChange={e=>setExpiry(e.target.value)} /></label></>}
+        {addError && <Notice tone="error" inView>{addError}</Notice>}
         <div className="actions">
           <button className="btn" type="button" disabled={!audience || !member || changes.length>=100}
             onClick={event => { if (event.currentTarget.form?.reportValidity()) add(Date.now()); }}>Änderung vormerken</button>
         </div>
-        <ul className="space-y-2">{changes.map((c,i)=><li className="card space-y-1" key={i}>{summary(c)}<button className="btn" type="button" onClick={()=>setChanges(changes.filter((_,n)=>n!==i))}>Änderung entfernen</button></li>)}</ul>
+        {changes.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}<div className="actions"><button className="btn" type="button" onClick={()=>setChanges(changes.filter((_,n)=>n!==i))}>Änderung entfernen</button></div></li>)}</ul>}
         <div className="actions">
           <button className="btn" type="button" disabled={!changes.length} onClick={()=>void save()}>Vorschlag zur Prüfung speichern</button>
         </div>
       </fieldset>
       </form>
     </>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

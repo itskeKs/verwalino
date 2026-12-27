@@ -123,6 +123,8 @@ describe("SettlementDetailPage with database distribution keys", () => {
     expect(screen.queryByRole("button", { name: "PDF herunterladen" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Berechnen" }));
     await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expected));
+    // The running calculation keeps the action buttons disabled, and a disabled button loses the click.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalisieren" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Finalisieren" }));
     await confirmInApp("Finalisieren");
     await waitFor(() => expect(api.finalizeSettlement).toHaveBeenCalledWith("run-1", expected));
@@ -902,8 +904,8 @@ describe("T31 meter consumption prefill", () => {
     fireEvent.change(screen.getByLabelText('Heizkosten-Vorauszahlung (EUR)'), { target: { value: '1000,00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('run-1', { heating_advance_payments_total: '1000.00' }));
+    await waitFor(() => expect(screen.getByText('Heizkosten-Vorauszahlungen').closest('tr')).toHaveTextContent('(Manuell)'));
     expect(screen.getByText('Vorauszahlungen', { exact: true }).closest('tr')).toHaveTextContent('(Aus Zahlungen ermittelt)');
-    expect(screen.getByText('Heizkosten-Vorauszahlungen').closest('tr')).toHaveTextContent('(Manuell)');
   });
 
   it('keeps an unchanged unknown operating total when entering heating advances', async () => {

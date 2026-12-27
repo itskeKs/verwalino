@@ -104,25 +104,29 @@ async function responseError(response: Response): Promise<ApiError> {
   return error;
 }
 
+// The one place a request leaves the browser: a lost connection is marked, whichever call lost it.
+async function send(url: string, options: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    if (error instanceof Error && error.name !== "AbortError" && !options.signal?.aborted) networkFailures.add(error);
+    throw error;
+  }
+}
+
 async function request<T>(
   url: string,
   options: RequestInit = {},
   responseType: "json" | "blob" | "download" = "json",
 ): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      ...options,
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        ...options.headers,
-      },
-    });
-  } catch (error) {
-    if (error instanceof Error && error.name !== "AbortError" && !options.signal?.aborted) networkFailures.add(error);
-    throw error;
-  }
+  const res = await send(url, {
+    ...options,
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
   if (!res.ok) throw await responseError(res);
 
@@ -180,7 +184,7 @@ export async function uploadFormData<T>(
   url: string,
   formData: FormData,
 ): Promise<T> {
-  const res = await fetch(url, {
+  const res = await send(url, {
     method: "POST",
     credentials: "include",
     body: formData,

@@ -34,6 +34,13 @@ it("keeps the query token through reload, posts once on submit and clears it aft
   expect(sessionStorage.getItem(tokenKey)).toBeNull();
   expect(screen.getByRole("link", { name: "Zur Anmeldung" })).toHaveAttribute("href", "/login");
 });
+it("says that the server cannot be reached when the acceptance is lost, and keeps the token", async () => {
+  vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+  open(); fill();
+  await userEvent.click(screen.getByRole("button", { name: "Passwort festlegen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(sessionStorage.getItem(tokenKey)).toBe("private-token");
+});
 it("explains mismatching passwords before submitting", async () => {
   open(); fill("different-password-123");
   await userEvent.click(screen.getByRole("button", { name: "Passwort festlegen" }));

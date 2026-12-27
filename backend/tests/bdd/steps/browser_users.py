@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import expect
 from pytest_bdd import parsers, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, native
+from tests.bdd.steps.browser_common import browser_step, button, native, value_cell
 
 EMAIL = "team-audit@example.invalid"
 NAME = "Katharina Muster-Beispielhausen"
@@ -94,9 +94,9 @@ def keyboard_create(browser_world):
 def created_row(browser_world):
     async def run():
         page = browser_world.page
-        row = page.get_by_role("row").filter(has=page.get_by_role("cell", name=EMAIL, exact=True))
-        await expect(row.get_by_role("cell", name=NAME, exact=True)).to_be_visible()
-        await expect(row.get_by_role("cell", name="Lesender Benutzer", exact=True)).to_be_visible()
+        row = page.get_by_role("row").filter(has=value_cell(page, EMAIL))
+        await expect(value_cell(row, NAME)).to_be_visible()
+        await expect(value_cell(row, "Lesender Benutzer")).to_be_visible()
         await expect(creation_form(page).locator('input[type="password"]')).to_have_value("")
     browser_world.run(run())
 

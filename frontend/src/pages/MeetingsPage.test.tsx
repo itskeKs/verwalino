@@ -67,7 +67,7 @@ it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %
   await confirmInApp("Als durchgeführt markieren");
   fireEvent.click(await screen.findByRole("button", { name: "In Beschluss-Sammlung" }));
   await waitFor(() => expect(transfer).toHaveBeenCalledOnce());
+  expect(await screen.findByRole("button", { name: "Übernommen" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "+ TOP hinzufügen" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "+ Beschluss" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Übernommen" })).toBeDisabled();
 });
