@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "./dialog";
 import { Button } from "./button";
 import { Confirm, type Confirmation } from "./useConfirm";
+import { BreakableText } from "./BreakableText";
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<Confirmation | null>(null);
@@ -30,8 +31,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     {children}
     {options && <Dialog open onOpenChange={open => { if (!open) finish(false); }}>
       <DialogContent onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus(); }}>
-        <DialogTitle>{options.title}</DialogTitle>
-        <DialogDescription className="break-words">{options.description}</DialogDescription>
+        {/* The texts carry names of records. */}
+        <DialogTitle><BreakableText>{options.title}</BreakableText></DialogTitle>
+        <DialogDescription><BreakableText>{options.description}</BreakableText></DialogDescription>
         <DialogFooter>
           {options.destructive && cancelButton}
           <Button type="button" variant={options.destructive ? "destructive" : "primary"} onClick={() => finish(true)}>{options.action}</Button>

@@ -77,6 +77,19 @@ it("resolves destructive confirmation on cancel, Escape and acceptance", async (
   }
 });
 
+it("breaks a long name in the title and the description of a confirmation like any other free text", () => {
+  const name = "Vorderhausundseitenflügelgemeinschaftsanlage";
+  function Trigger() {
+    const confirm = useConfirm();
+    return <button onClick={() => void confirm({ title: `${name} löschen?`, description: `${name} entfällt.`, action: "Löschen" })}>Start</button>;
+  }
+  render(<ConfirmProvider><Trigger /></ConfirmProvider>);
+  fireEvent.click(screen.getByText("Start"));
+  const dialog = screen.getByRole("dialog");
+  expect([...dialog.querySelectorAll(".breakable-token")].map(token => token.textContent)).toEqual([name, name]);
+  expect(dialog.querySelector(".break-words")).toBeNull();
+});
+
 it.each([["info","note"], ["success","status"], ["warning","note"], ["error","alert"]] as const)("announces %s", (tone, role) => {
   render(<Notice tone={tone}>Nachricht</Notice>);
   expect(screen.getByRole(role)).toHaveTextContent("Nachricht");
