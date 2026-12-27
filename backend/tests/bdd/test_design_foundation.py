@@ -478,11 +478,35 @@ ROW = '<div class="row">' + WRAPPER
     ("touching", 1280, '<div style="display:contents;overflow:auto"><a href="/">Link</a></div><button>Next</button>', True),
 ])
 def test_boxless_content_is_read_where_it_is_drawn(browser_world, name, width, markup, fails):
-    browser_world.run(check_boxless(browser_world.page, name, width, markup, fails))
+    browser_world.run(check_sample(browser_world.page, name, width, markup, fails))
 
 
-async def check_boxless(page, name, width, markup, fails):
+async def check_sample(page, name, width, markup, fails):
     await page.set_viewport_size({"width": width, "height": 800})
     await page.set_content(f"<!doctype html><style>body {{margin:0; font:16px/20px monospace}} {BREAKABLE_TEXT.read_text()}</style><main>{markup}</main>")
     failures = (await page.evaluate(AUDIT, [name]))["failures"]
     assert bool(failures) is fails and all(item.startswith(name + " ") for item in failures), failures
+
+
+# Two settled layouts that the measurements would take for defects: below 900 px a long value of a select is read on two lines and its field
+# grows with them, and a dialog keeps 8 px under its title and 16 px above its footer (DESIGN.md).
+SELECT = ('<button class="ui-select-trigger" style="display:flex;align-items:center;width:160px;min-height:44px;box-sizing:border-box;'
+          'padding:0 12px;border:1px solid;font:inherit"><span class="ui-select-value" style="min-width:0;margin-block:6px;line-height:1.35;'
+          'text-align:left;overflow-wrap:anywhere">')
+DIALOG = ('<div class="dialog-content" role="dialog" style="display:flex;flex-direction:column"><div>Titel</div><div style="margin-top:8px">Text</div>'
+          '<div class="dialog-footer actions" style="margin-top:{}px"><button>OK</button></div></div>')
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "width", "markup", "fails"), [
+    ("height", 360, SELECT + "Gebuehren Nebenkosten</span></button>", False),
+    ("height", 360, SELECT + "Gebuehren Nebenkosten Verwaltung</span></button>", True),
+    ("height", 360, SELECT.replace("min-height:44px", "height:57px") + "Kurz</span></button>", True),
+    ("height", 1280, SELECT + "Gebuehren Nebenkosten</span></button>", True),
+    ("words", 360, SELECT + "modell-" + "x" * 40 + "</span></button>", False),
+    ("words", 360, SELECT.replace("overflow-wrap:anywhere", "word-break:break-all") + "Gebuehren Nebenkosten</span></button>", True),
+    ("rhythm", 360, DIALOG.format(16), False),
+    ("rhythm", 360, DIALOG.format(8), True),
+])
+def test_settled_layouts_are_measured_by_their_own_rule(browser_world, name, width, markup, fails):
+    browser_world.run(check_sample(browser_world.page, name, width, markup, fails))

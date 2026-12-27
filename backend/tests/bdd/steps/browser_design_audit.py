@@ -183,9 +183,14 @@ AUDIT = r"""names => {
         fail(main, 'page', 'missing record or controls');
     },
     height() {
+      // Below 900 px a long value of a select is read on two lines, and its field grows by the second one.
+      const twoLines = e => {
+        const value = e.querySelector(':scope > .ui-select-value');
+        return mobile && value && textLines(value).length > 1 && rect(e).height - 44 <= parseFloat(style(value).lineHeight);
+      };
       for (const e of controls) {
         const h = rect(e).height;
-        if (h < 43.5 || (h > 44.5 && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
+        if (h < 43.5 || (h > 44.5 && !twoLines(e) && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
           fail(e,'height',h);
       }
     },
@@ -607,13 +612,15 @@ AUDIT = r"""names => {
             if (!lines.some(r => r.top > lines[0].top + 1)) continue;
             // An amount keeps its own rules (a number may wrap between its digits in a narrow column).
             if (!control && /^\p{N}+$/u.test(token[0])) continue;
-            // A button that carries a record's own text (`.btn--data`) breaks a token only when that token, in one piece, is wider
-            // than the line the button can offer: the pieces on the lines add up to its width.
-            const data = parent.closest('.btn--data');
+            // A button that carries a record's own text (`.btn--data`), or the value of a select, breaks a token only when that token, in
+            // one piece, is wider than the line it can offer: the pieces on the lines add up to its width. The line of a select's value is
+            // the value's own width, beside the arrow.
+            const data = parent.closest('.btn--data,.ui-select-value');
             if (data) {
               const holder = around(data), box = style(holder), own = style(data);
-              const line = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
-                - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
+              const line = data.matches('.ui-select-value') ? data.clientWidth
+                : holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
+                  - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
               if (lines.reduce((sum, r) => sum + r.width, 0) > line + .5) continue;
             }
             if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
@@ -756,8 +763,14 @@ AUDIT = r"""names => {
           const previous = rows[i-1];
           // The gap between two rows is free space when one side hands it out with an auto margin.
           const handedOut = i && (freeRow || previous.cells.some(box => auto(box.e,'bottom')) || row.cells.some(box => auto(box.e,'top')));
-          // A separate caption and its field are one group, distinct from the gap to the next field.
-          if (i && !handedOut) measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',row.top-previous.bottom,previous.cells.at(-1),row.cells[0]);
+          // A separate caption and its field are one group, distinct from the gap to the next field. A dialog keeps 16 px above its
+          // footer and 8 px under its title, so the gap above the footer is none of its rows'.
+          if (i && !handedOut) {
+            const above = row.top - previous.bottom;
+            if (!parent.matches('.dialog-content') || !row.cells[0].e.matches('.dialog-footer'))
+              measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',above,previous.cells.at(-1),row.cells[0]);
+            else if (Math.abs(above - 16) >= .5) report(parent, 'footer gap', above);
+          }
           row.cells.forEach((box,j) => {
             const before = row.cells[j-1];
             const free = j && (freeColumn || auto(before.e,'right') || auto(box.e,'left'));
