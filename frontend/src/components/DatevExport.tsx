@@ -169,7 +169,7 @@ export function DatevExport({ properties }: { properties: Property[] }) {
           </fieldset>)}
           {sources.banks.length === 0 && sources.categories.length === 0 && sources.payment_types.length === 0 && <ListState flush loading={false} error={null} empty="Keine Quellen vorhanden." />}
         </fieldset>
-        <div><label><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} /> <span>Ich habe alle Zuordnungen und Verrechnungskonten geprüft und bestätige Bruttobuchungen ohne Steuerautomatik, Umsatzsteueraufteilung oder BU-Schlüssel.</span></label></div>
+        <div><label className="choice-hang"><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} /> <span>Ich habe alle Zuordnungen und Verrechnungskonten geprüft und bestätige Bruttobuchungen ohne Steuerautomatik, Umsatzsteueraufteilung oder BU-Schlüssel.</span></label></div>
         <div className="actions">
           <button className="btn btn--primary" type="submit" disabled={!validConfig || !!busy}>{busy === "preview" ? "DATEV-Vorschau wird erstellt…" : "DATEV-Vorschau erstellen"}</button>
         </div>

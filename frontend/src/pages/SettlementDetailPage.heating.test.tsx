@@ -96,6 +96,10 @@ it("restores saved config and overrides on reload, and explicitly clears interna
 });
 it("requires manual VOLUME bases for every slice and warns of 15% deduction without consumption fields", async () => {
   show(); await activate(); change("Grundkostenschlüssel", "VOLUME");
+  // Each choice of the card hangs its padding, so its box starts where the text and the fields start.
+  for (const name of ["Intern nach HeizkostenV abrechnen: Heizung", "Verbrauch erfasst", "§ 7 Sonderfall: zwingend 70 % Verbrauchsanteil"]) {
+    expect(screen.getByLabelText(name).closest("label")).toHaveClass("choice-hang");
+  }
   await waitFor(() => expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME"));
   expect(screen.getByRole("button", { name: "Berechnen" })).toBeDisabled();
   change("Grundmenge 1 01.01.2025–30.06.2025", "100,5"); change("Grundmenge 1 01.07.2025–31.12.2025", "101");

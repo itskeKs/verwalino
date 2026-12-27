@@ -40,6 +40,8 @@ async function configure() {
   for (const [label, value] of [["Beraternummer *", "00123"], ["Mandantennummer *", "00456"], ["Sachkontenlänge *", "4"], ["Bankkonto Objektbank *", "1234"], ["Zahlungstyp Kaltmiete *", "5678"], ["Kategorie Wasser Konto *", "2345"], ["Kategorie Wasser Gegenkonto *", "6789"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
+  // The confirmation stands among the text of the card, so its box starts at the text edge of the fields.
+  expect(screen.getByRole("checkbox").closest("label")).toHaveClass("choice-hang");
   await user.click(screen.getByRole("checkbox"));
   return user;
 }
