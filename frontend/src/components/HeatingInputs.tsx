@@ -36,10 +36,10 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
       const source = config ? candidates.sourceFor(config) : undefined;
       return <fieldset className="grid gap-4" key={option.id} disabled={disabled}>
         <legend>{option.label}</legend>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={Boolean(config)} onChange={event => onChange(event.target.checked
+        <label><input type="checkbox" checked={Boolean(config)} onChange={event => onChange(event.target.checked
           ? [...configs, { cost_entry_id: option.id, kind: option.kind, consumption_fraction: "", base_key: "AREA", consumption_recorded: true,
             mandatory_seventy_percent: false, meter_type: "", slices: [] }]
-          : configs.filter(current => current.cost_entry_id !== option.id))} />Intern nach HeizkostenV abrechnen: {option.label}</label>
+          : configs.filter(current => current.cost_entry_id !== option.id))} /><span>Intern nach HeizkostenV abrechnen: <BreakableText>{option.label}</BreakableText></span></label>
         {config && <>
           <p>{config.kind === "HEATING" ? "Heizung" : "Warmwasser"} · Externe Messdienstbeträge für diese Position werden nicht gesendet.</p>
           <div className="select-caption-grid form-grid">
@@ -50,11 +50,11 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
               <option value="VOLUME">Volumen (manuell je Zeitraum)</option>
             </Select></label>
             <MeterType value={config.meter_type} onChange={meter_type => update(config, { meter_type, slices: [] })} />
-            <label className="flex items-start gap-2"><input type="checkbox" checked={config.consumption_recorded} onChange={event => update(config, {
+            <label><input type="checkbox" checked={config.consumption_recorded} onChange={event => update(config, {
               consumption_recorded: event.target.checked, slices: config.slices.map(slice => { const next = { ...slice }; delete next.consumption; return next; }),
-            })} />Verbrauch erfasst</label>
-            {config.kind === "HEATING" && <label className="flex items-start gap-2"><input type="checkbox" checked={config.mandatory_seventy_percent}
-              onChange={event => update(config, { mandatory_seventy_percent: event.target.checked })} />§ 7 Sonderfall: zwingend 70 % Verbrauchsanteil</label>}
+            })} /><span>Verbrauch erfasst</span></label>
+            {config.kind === "HEATING" && <label><input type="checkbox" checked={config.mandatory_seventy_percent}
+              onChange={event => update(config, { mandatory_seventy_percent: event.target.checked })} /><span>§ 7 Sonderfall: zwingend 70 % Verbrauchsanteil</span></label>}
           </div>
           <p>Verbrauchsanteil und §-7-Sonderfall bewusst wählen; es werden keine Gebäudeeigenschaften angenommen. Zählertyp ausdrücklich auswählen oder eingeben.</p>
           {!fractionValid(config.consumption_fraction) && <p>Verbrauchsanteil zwischen 0,50 und 0,70 eingeben.</p>}

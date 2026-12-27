@@ -673,7 +673,7 @@ describe("T28 monthly advance proposal", () => {
     if (failure === "network") fetchProposal.mockRejectedValueOnce(new TypeError("Netzwerk nicht erreichbar"));
     else fetchProposal.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Serverprüfung fehlgeschlagen" }), { status: Number(failure) }));
     accept();
-    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Netzwerk nicht erreichbar" : "Serverprüfung fehlgeschlagen");
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Der Server ist nicht erreichbar." : "Serverprüfung fehlgeschlagen");
     expect(dateValue(screen.getByLabelText("Übernehmen ab", { exact: true }))).toBe("2026-03-15");
     expect(screen.getByText("100,00 €")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Vorauszahlungen übernehmen" })).toBeEnabled());
@@ -701,7 +701,7 @@ describe("T28 monthly advance proposal", () => {
     fetchProposal.mockRejectedValueOnce(new TypeError("Verbindung unterbrochen"));
     showProposal();
     const region = await screen.findByRole("region", { name: "Vorauszahlungsvorschlag" });
-    expect(await within(region).findByRole("alert")).toHaveTextContent("Verbindung unterbrochen");
+    expect(await within(region).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
     expect(region).not.toHaveTextContent("0,00 €");
     expect(screen.queryByLabelText("Übernehmen ab")).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Erneut laden" }));
@@ -1160,7 +1160,7 @@ it("keeps the departing tenant's saved share and evidence together and returns f
   const trigger = within(saved).getByRole("button", { name: "Kostenposition und Beleg ansehen" });
   fireEvent.click(trigger);
   const evidence = await screen.findByRole("region", { name: "Kostenposition und Beleg" });
-  expect(await within(evidence).findByText("Versicherung-2025.pdf")).toBeVisible();
+  expect(await within(evidence).findByRole("link", { name: "Versicherung-2025.pdf" })).toBeVisible();
   expect(evidence).toHaveTextContent("3.650,00 €"); expect(evidence).toHaveTextContent("273 / 365 Tage");
   const back = within(evidence).getByRole("button", { name: "Zurück zur Kostenaufstellung" });
   fireEvent.click(back); expect(trigger).toHaveFocus();
@@ -1180,7 +1180,7 @@ it("keeps the departing tenant's saved share and evidence together and returns f
 
 // The label of the result carries its direction (Nachzahlung, Guthaben), so its amount is shown without a sign.
 it.each([
-  ["-144.60", "Guthaben", "144,60 €"], ["144.60", "Nachzahlung", "144,60 €"], ["0.00", "Saldo", "0,00 €"], ["-0.01", "Guthaben", "0,01 €"],
+  ["-144.60", "Guthaben", "144,60 €"], ["144.60", "Nachzahlung", "144,60 €"], ["0.00", "Ergebnis", "0,00 €"], ["-0.01", "Guthaben", "0,01 €"],
 ])("shows the result %s as %s %s, in the statement and in its preview, without a sign", async (balance, label, shown) => {
   const result = { ...consumptionDraft, total_cost: "2015.40", balance } as SettlementRun;
   vi.mocked(api.getSettlement).mockResolvedValue(result);
@@ -1202,7 +1202,7 @@ it.each([
 it.each([
   ["-144.60", "-600.00", "Guthaben", "144,60 €", "Guthaben 600,00 €"],
   ["144.60", "120.00", "Nachzahlung", "144,60 €", "Nachzahlung 120,00 €"],
-  ["0.00", "0.00", "Saldo", "0,00 €", "0,00 €"],
+  ["0.00", "0.00", "Ergebnis", "0,00 €", "0,00 €"],
 ])("shows the summary of a statement with the result %s and the subtotal %s by their direction, without a sign", async (balance, subtotal, word, amount, part) => {
   const line = (id: string, line_type: string, label: string, value: string, note: string | null = null): SettlementLine => ({
     id, cost_entry_id: null, line_type, cost_category_code: null, label, distribution_key: null, total_amount: null, distribution_base_total: null,
@@ -1401,4 +1401,68 @@ it("distinguishes cost versions and clears a previous refusal after joint succes
   fireEvent.click(screen.getByText("Gemeinsam finalisieren"));
   await screen.findByText("2 Korrekturen finalisiert.");
   expect(screen.queryByText(/Früherer Fehler/)).toBeNull();
+});
+
+const costLine = (id: string, label: string, code: string | null): SettlementLine => ({
+  id, cost_entry_id: null, line_type: "COST", cost_category_code: code, label, distribution_key: "WOHNFLAECHE", total_amount: "100.00",
+  distribution_base_total: "100", distribution_base_share: "50", time_share_days: 365, time_share_total_days: 365, amount: "50.00", sort_order: 1, note: null,
+});
+const statementRows = () => within(screen.getByRole("region", { name: "Gespeicherte Berechnung" })).getAllByRole("row");
+
+it("names a cost category once per row and only where the line is called something else", async () => {
+  vi.mocked(api.listCostCategories).mockResolvedValue([{ id: "category-1", code: "WASSER", label: "Wasser" }] as never);
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...consumptionDraft, lines: [costLine("a", "Wasser", "WASSER"), costLine("b", "Frischwasser Haus A", "WASSER")] });
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  await screen.findByRole("region", { name: "Gespeicherte Berechnung" });
+  const [, same, other] = statementRows();
+  expect(within(same).getAllByText("Wasser")).toHaveLength(1);
+  expect(within(other).getByText("Frischwasser Haus A")).toBeVisible();
+  expect(within(other).getByText("Wasser")).toBeVisible();
+});
+
+it("explains the derivation of the advance payments in a line under its button, not in a tooltip", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...consumptionDraft, snapshot_sha256: null });
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  const button = await screen.findByRole("button", { name: "Aus Zahlungen ableiten" });
+  expect(button).not.toHaveAttribute("title");
+  expect(button).toHaveAccessibleDescription("Beide Vorauszahlungssummen aus erfassten NK- und HK-Zahlungen ableiten.");
+});
+
+it("shows the snapshot of a finalized statement as text without a second copy in a tooltip", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValue(finalized);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  expect((await screen.findByText("original-snapshot", { selector: "code" }))).not.toHaveAttribute("title");
+});
+
+it.each([
+  ["a refused read", () => vi.mocked(api.getSettlement).mockRejectedValue(new ApiError(500, "Abrechnung nicht lesbar.")), "Abrechnung nicht lesbar."],
+  ["another statement's answer", () => vi.mocked(api.getSettlement).mockResolvedValue({ ...consumptionDraft, id: "run-9" }), "Abrechnung nicht gefunden."],
+])("keeps the title, the way back and a retry around %s", async (_, fail, message) => {
+  fail();
+  showProposal();
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Betriebskostenabrechnung");
+  expect(screen.getByRole("link", { name: /Alle Abrechnungen/ })).toHaveAttribute("href", "/abrechnungen");
+  vi.mocked(api.getSettlement).mockResolvedValue(consumptionDraft);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "Übersicht" })).toBeVisible();
+});
+
+it("says that the server cannot be reached, never the browser's own words, for a lost advance proposal", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValue(finalized);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  showProposal();
+  const section = (await screen.findByRole("heading", { name: "Vorauszahlungsvorschlag" })).closest("section")!;
+  expect(await within(section).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
+
+it("counts one day and one person day of a vacancy in the singular", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...consumptionDraft, vacancy_attribution: [{ unit_number: "1", cost_label: "Wasser", person_days: 1, days: 1, amount: "1.00" }] } as never);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  expect(await screen.findByText("1 Personentag · 1 Tag")).toBeVisible();
 });

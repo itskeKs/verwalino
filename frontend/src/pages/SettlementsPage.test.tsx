@@ -30,7 +30,7 @@ beforeEach(() => {
     rows = created; return { created, skipped: [] };
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show(path = "/abrechnungen") { return render(<MemoryRouter initialEntries={[path]}><SettlementsPage /></MemoryRouter>); }
 async function open(path?: string) {
   const view = show(path);
@@ -351,9 +351,26 @@ it("shows a straddling lease error alongside successful batch drafts and existin
     errors: [{ lease_agreement_id: "lease-3", code: "settlement_period_conflict", error: "Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags." }],
   });
   fireEvent.click(submit);
-  expect(await within(region).findByRole("status")).toHaveTextContent("1 Entwürfe angelegt · 1 bereits vorhanden");
+  expect(await within(region).findByRole("status")).toHaveTextContent("1 Entwurf angelegt · 1 bereits vorhanden");
   expect(within(region).getByRole("alert")).toHaveTextContent("Wohnung 3 — Ada Mieter");
   expect(within(region).getByRole("alert")).toHaveTextContent("Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags.");
+});
+
+it("says that the server cannot be reached, never the browser's own words, when a batch or a single draft is lost", async () => {
+  const { submit, region } = await open();
+  vi.mocked(api.post).mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(submit);
+  expect(await within(region).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(region).not.toHaveTextContent("Failed to fetch");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const form = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" }).parentElement!;
+  chooseOption(within(form).getByLabelText(/^Objekt/), "property-1");
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), "lease-1");
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-01-01" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2025-12-31" } });
+  fireEvent.submit(form.querySelector("form")!);
+  expect(await within(form).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });
 
 function HistoryState() { return <p data-testid="history-state">{JSON.stringify(useLocation().state)}</p>; }
@@ -417,7 +434,7 @@ it("lists only leases of the selected property and resets the tenant context whe
 });
 
 // The „Ergebnis“ column names the direction like the statement's own result row does: a word and an amount without a sign.
-it.each([["-144.60", "Guthaben 144,60 €"], ["144.60", "Nachzahlung 144,60 €"], ["0.00", "Saldo 0,00 €"], ["-0.01", "Guthaben 0,01 €"], [null, "—"]])(
+it.each([["-144.60", "Guthaben 144,60 €"], ["144.60", "Nachzahlung 144,60 €"], ["0.00", "0,00 €"], ["-0.01", "Guthaben 0,01 €"], [null, "—"]])(
   "shows the result %s of a statement as %s", async (balance, shown) => {
     rows = [{ ...created[0], status: "finalized", balance } as unknown as SettlementRun];
     show();

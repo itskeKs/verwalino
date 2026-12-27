@@ -157,7 +157,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
         setProposal(value);
       })
       .catch((err: unknown) => {
-        if (active) setLoadError(err instanceof Error ? err.message : String(err));
+        if (active) setLoadError(errorMessage(err));
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -180,7 +180,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
       const change = await applyAdvanceProposal(runId, { valid_from: validFrom });
       if (mounted.current) setResult(change);
     } catch (err) {
-      if (mounted.current) setApplyError(err instanceof Error ? err.message : String(err));
+      if (mounted.current) setApplyError(errorMessage(err));
     } finally {
       busy.current = false;
       if (mounted.current) setSaving(false);
@@ -781,7 +781,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       <div className="grid gap-2">
                         <strong><BreakableText>{ln.label}</BreakableText></strong>
                       {ln.cost_entry_id && <div><button type="button" className="btn" aria-expanded={evidence?.line === ln && evidence.source === source} onClick={event => setEvidence({ line: ln, origin: event.currentTarget, source, row: idx })}>Kostenposition und Beleg ansehen</button></div>}
-                      {ln.cost_category_code && (
+                      {ln.cost_category_code && getCategoryLabel(ln.cost_category_code) !== ln.label && (
                         <div className="muted">
                           <BreakableText>{getCategoryLabel(ln.cost_category_code)}</BreakableText>
                         </div>
@@ -837,8 +837,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
                     <tr
                       key={ln.id || `summary-${idx}`}>
                       <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><BreakableText>{result ? result.word : ln.label}</BreakableText></th>
-                      {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
-                        {result ? result.amount : ln.line_type === "SUBTOTAL" ? settlementDirected(ln.amount) : formatMoney(centsFromDecimal(ln.amount))}
+                      {(ln.line_type !== "SUBTOTAL" || ln.note) && <td>
+                        <span className="tabular-nums">{result ? result.amount : ln.line_type === "SUBTOTAL" ? settlementDirected(ln.amount) : formatMoney(centsFromDecimal(ln.amount))}</span>
                       </td>}
                     </tr>
                   );
@@ -866,7 +866,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           <h3>Personenzahl</h3>
           <p>Personenzahlen und Leerstand in der Haushaltshistorie jeder Einheit pflegen. Die Abrechnung verwendet die gespeicherten Personentage.</p>
           <ul className="grid gap-2">{units.filter(unit => unit.property_id === run?.property_id).map(unit => <li key={unit.id}>
-            <Link className="link underline" to={`/objekte/${encodeURIComponent(unit.property_id)}/einheiten/${encodeURIComponent(unit.id)}`}>Haushalt für Einheit {unit.number} bearbeiten</Link>
+            <Link className="link underline" to={`/objekte/${encodeURIComponent(unit.property_id)}/einheiten/${encodeURIComponent(unit.id)}`}><span><BreakableText>{`Haushalt für Einheit ${unit.number} bearbeiten`}</BreakableText></span></Link>
           </li>)}</ul>
         </>}
         {needsConsumption(genericEntries) && consumptionLoading && <p>Zählerbasis wird geladen …</p>}
@@ -884,7 +884,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             <div className="form-grid [&>*]:!my-0">
               {visibleExternals.map((ext, idx) => (
                 <label key={`ext-${idx}`}>
-                  {costLabel(ext.cost_entry_id)}
+                  <span><BreakableText>{costLabel(ext.cost_entry_id)}</BreakableText></span>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -908,7 +908,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             <div className="form-grid [&>*]:!my-0">
               {manualAmounts.map((man, idx) => (
                 <label key={`man-${idx}`}>
-                  {costLabel(man.cost_entry_id)}
+                  <span><BreakableText>{costLabel(man.cost_entry_id)}</BreakableText></span>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -946,7 +946,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 <div key={`metric-${idx}`} className="contents">
                   {needsConsumption(genericEntries) && (
                     <label>
-                      Verbrauch ({getUnitLabel(m.unit_id)})
+                      <span><BreakableText>{`Verbrauch (${getUnitLabel(m.unit_id)})`}</BreakableText></span>
                       <input
                         type="text"
                         inputMode="decimal"
@@ -983,7 +983,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   )}
                   {run?.status !== "draft" && m.person_count !== null && (
                     <label>
-                      Personenzahl ({getUnitLabel(m.unit_id)})
+                      <span><BreakableText>{`Personenzahl (${getUnitLabel(m.unit_id)})`}</BreakableText></span>
                       <input
                         type="number"
                         min="0"
@@ -1015,8 +1015,15 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
   // --- Rendering ---
 
-  if (loading || error) return <ListState loading={loading} error={error} retry={reload} empty={null} />;
-  if (!run || run.id !== runId || !context) return <Notice tone="error">Abrechnung nicht gefunden.</Notice>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (error || !run || run.id !== runId || !context) return (
+    <div className="today settlement-journey settlement-detail">
+      <p><ListBackLink to="/abrechnungen" className="link">&larr; Alle Abrechnungen</ListBackLink></p>
+      <h1>Betriebskostenabrechnung</h1>
+      <ListState flush loading={false} error={error ?? "Abrechnung nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const replacementStatus = replacement?.id === run.superseded_by_id ? replacement?.status : undefined;
   return (
@@ -1051,7 +1058,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           {run.snapshot_sha256 && (
             <div className="break-all">
               Snapshot SHA-256:{" "}
-              <code title={run.snapshot_sha256}>
+              <code>
                 {run.snapshot_sha256}
               </code>
             </div>
@@ -1094,7 +1101,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 <span className="muted">
                   ({originLabel(run.advance_payments_source)})
                 </span></div>
-                {isDraft && canWrite && !editingAdvance && (
+                {isDraft && canWrite && !editingAdvance && (<>
                   <div className="actions">
                     <button
                       className="btn btn--small"
@@ -1106,12 +1113,13 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       className="btn btn--small"
                       onClick={handleDeriveAdvance}
                       disabled={actionLoading}
-                      title="Beide Vorauszahlungssummen aus erfassten NK- und HK-Zahlungen ableiten"
+                      aria-describedby="settlement-derive-hint"
                     >
                       Aus Zahlungen ableiten
                     </button>
                   </div>
-                )}
+                  <p id="settlement-derive-hint" className="muted">Beide Vorauszahlungssummen aus erfassten NK- und HK-Zahlungen ableiten.</p>
+                </>)}
                 </div>
               </td>
             </tr>
@@ -1222,7 +1230,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
         {actionError && (
           <Notice tone="error">
             <div className="grid gap-2">
-              <p><strong>Fehler:</strong> {actionError}</p>
+              <p><strong>Fehler:</strong> <BreakableText>{actionError}</BreakableText></p>
               {correctiveStep(actionErrorCode)}
             </div>
           </Notice>
@@ -1332,8 +1340,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
         <h2>Leerstand – Eigentümeranteile</h2>
         <p className="muted">Aus der gespeicherten Berechnung. Diese Anteile verbleiben beim Eigentümer.</p>
         <ul className="grid gap-4">{run.vacancy_attribution.map((share, index) => <li key={index} className="grid gap-2">
-          <strong>Einheit {share.unit_number} · {share.cost_label}</strong>
-          <div>{share.person_days.toLocaleString('de-DE')} Personentage · {share.days.toLocaleString('de-DE')} Tage</div>
+          <strong><BreakableText>{`Einheit ${share.unit_number} · ${share.cost_label}`}</BreakableText></strong>
+          <div>{share.person_days.toLocaleString('de-DE')} {share.person_days === 1 ? "Personentag" : "Personentage"} · {share.days.toLocaleString('de-DE')} {share.days === 1 ? "Tag" : "Tage"}</div>
           <div className="font-semibold tabular-nums">{formatMoney(centsFromDecimal(share.amount))} (Eigentümer)</div>
         </li>)}</ul>
       </section>}
