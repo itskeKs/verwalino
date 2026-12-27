@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 from app.engine.distribution import (
@@ -45,8 +46,12 @@ from app.engine.types import (
     ComputationStep,
     CostPositionInput,
     EngineResult,
+    LeasePeriodInput,
+    OwnerPeriodInput,
+    PeriodOverlapError,
     ResultLine,
     SettlementInput,
+    UnitInput,
     VacancyShare,
 )
 
@@ -57,6 +62,16 @@ class EngineValidationError(ValueError):
     Carries a structured message with position/unit context so the caller can
     surface exactly what is wrong instead of producing a partial snapshot.
     """
+
+
+def _unit_cover(
+    unit: UnitInput, start: date, end: date, leases: list[LeasePeriodInput], owner_periods: list[OwnerPeriodInput],
+) -> list[CoverPeriod]:
+    """The cover of one unit; the refusal of overlapping leases names the unit."""
+    try:
+        return build_unit_cover(unit.id, start, end, leases, owner_periods)
+    except PeriodOverlapError as exc:
+        raise PeriodOverlapError(f"Bei Einheit {unit.number}: {exc}") from exc
 
 
 def commercial_preallocation_amount(pos: CostPositionInput, total: Decimal) -> Decimal | None:
@@ -94,15 +109,16 @@ def _validate(inp: SettlementInput) -> None:
     leases_by_id = {l.lease_agreement_id: l for l in inp.lease_periods}
     if inp.target_lease_agreement_id not in leases_by_id:
         raise EngineValidationError(
-            f"target_lease_agreement_id {inp.target_lease_agreement_id} is not among "
-            f"the provided lease periods"
+            "Der Mietvertrag dieser Abrechnung gehört nicht zu diesem Objekt. "
+            "Bitte legen Sie die Abrechnung mit dem passenden Objekt und Mietvertrag neu an."
         )
 
     unit_ids = {u.id for u in inp.units}
     target = leases_by_id[inp.target_lease_agreement_id]
     if target.unit_id not in unit_ids:
         raise EngineValidationError(
-            f"target lease's unit {target.unit_id} is not among the provided units"
+            "Die Einheit des Mietvertrags gehört nicht zu diesem Objekt. "
+            "Bitte legen Sie die Abrechnung mit dem passenden Objekt und Mietvertrag neu an."
         )
 
     for pos in inp.cost_positions:
@@ -125,8 +141,8 @@ def _validate(inp: SettlementInput) -> None:
             key = pos.tenant_distribution_key
             if key is None or key not in ALL_KEYS:
                 raise EngineValidationError(
-                    f"Cost position {pos.category_code} ({pos.cost_entry_id}) has "
-                    f"invalid/absent tenant_distribution_key: {key}"
+                    f"Für die Kostenposition „{pos.label}“ fehlt ein gültiger Verteilerschlüssel für die Mieter. "
+                    "Bitte ergänzen Sie ihn an der Kostenposition."
                 )
 
 
@@ -189,9 +205,7 @@ def compute_bk_settlement(inp: SettlementInput) -> EngineResult:
     #    universe must be consistent even though we only bill one lease).
     covers_by_unit: dict[uuid.UUID, list[CoverPeriod]] = {}
     for unit in units:
-        covers_by_unit[unit.id] = build_unit_cover(
-            unit.id, inp.period_start, inp.period_end, leases, owner_periods
-        )
+        covers_by_unit[unit.id] = _unit_cover(unit, inp.period_start, inp.period_end, leases, owner_periods)
 
     cost_lines: list[ResultLine] = []
     computation: list[ComputationStep] = []
@@ -225,9 +239,7 @@ def compute_bk_settlement(inp: SettlementInput) -> EngineResult:
             if allocation_period is not None:
                 cover_start = max(cover_start, allocation_period[0])
                 cover_end = min(cover_end, allocation_period[1])
-            source_covers = {u.id: build_unit_cover(
-                u.id, cover_start, cover_end, leases, owner_periods,
-            ) for u in units}
+            source_covers = {u.id: _unit_cover(u, cover_start, cover_end, leases, owner_periods) for u in units}
             pool_total = effective_total(pos)
             commercial_total = commercial_preallocation_amount(pos, pool_total)
             split_pos = pos

@@ -4268,8 +4268,8 @@ load failure reads „Beschlüsse konnten nicht geladen werden. Bitte erneut lad
 and „Bitte laden Sie die Abrechnung erneut.“. Domain refusals retain their German
 server explanations: the server words access and missing-record refusals in German itself
 („Wirtschaftsplan nicht gefunden.“, „Abrechnung nicht gefunden.“, „Objekt nicht gefunden.“, „Bankkonto nicht gefunden.“);
-the page still maps the legacy details that are English on the server to „Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.“
-and „WEG-Abrechnung nicht gefunden.“. Missing owner or property labels use „—“.
+the page still shows the detail „Forbidden“, which the server no longer sends, as „Kein Zugriff. Bitte wenden Sie sich an die
+Verwaltung.“. Missing owner or property labels use „—“.
 
 Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
 database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2

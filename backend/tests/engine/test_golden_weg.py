@@ -12,6 +12,7 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -425,7 +426,9 @@ def test_financing_preserves_direct_owner_weights(key):
 def test_invalid_financing_cannot_create_a_negative_owner_cost(funded):
     inp = TestGolden2Abrechnungsspitze()._scenario()
     pos = replace(inp.cost_positions[0], reserve_funded_amount=Decimal(funded))
-    with pytest.raises(WegValidationError, match='invalid reserve financing'):
+    refusal = ('Die Finanzierung der Kostenposition „Bewirtschaftung“ aus der Rücklage ist ungültig. '
+               'Bitte prüfen Sie das Rücklagenbuch und den Verteilerschlüssel für die Eigentümer.')
+    with pytest.raises(WegValidationError, match=re.escape(refusal)):
         compute_weg_jahresabrechnung(replace(inp, cost_positions=(pos,)))
 
 
@@ -1010,7 +1013,9 @@ class TestWegFailLoud:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
-        with pytest.raises(WegValidationError, match="gap|owner"):
+        refusal = ("Bei Einheit 1: Vom 01.07.2025 bis 31.12.2025 ist kein Eigentümer erfasst. "
+                   "Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
     def test_missing_mea_escalates(self):
@@ -1059,7 +1064,9 @@ class TestWegFailLoud:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
-        with pytest.raises(WegValidationError, match="owner_distribution_key"):
+        refusal = ("Für die Kostenposition „x“ fehlt ein gültiger Verteilerschlüssel für die Eigentümer. "
+                   "Bitte ergänzen Sie ihn an der Kostenposition.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
 
@@ -1296,14 +1303,19 @@ class TestGolden12CoOwnerShares:
             Decimal("500.00"), Decimal("250.00"), Decimal("250.00"))
         assert all(o.owner_profile_id != CARLA for o in r.owners)
 
+    NO_SHARE = ("Bei Einheit 2 fehlt für einen Miteigentümer der MEA-Anteil im Zeitraum 01.01.2025 bis 31.12.2025. "
+                "Bitte ergänzen Sie ihn in der Eigentümer-Historie der Einheit.")
+    SHARE_NOT_POSITIVE = ("Bei Einheit 2 hat ein Miteigentümer keinen MEA-Anteil größer als 0. "
+                          "Bitte korrigieren Sie die Anteile in der Eigentümer-Historie der Einheit.")
+
     @pytest.mark.parametrize("shares,message", [
-        ((None, "0.5"), "has no mea_share"),
-        (("0.5", None), "has no mea_share"),
-        (("0.5", "0"), "non-positive mea_share"),
-        (("1.5", "-0.5"), "non-positive mea_share"),
+        ((None, "0.5"), NO_SHARE),
+        (("0.5", None), NO_SHARE),
+        (("0.5", "0"), SHARE_NOT_POSITIVE),
+        (("1.5", "-0.5"), SHARE_NOT_POSITIVE),
     ])
     def test_missing_or_non_positive_shares_keep_their_own_error(self, shares, message):
-        with pytest.raises(WegValidationError, match=message) as caught:
+        with pytest.raises(WegValidationError, match=re.escape(message)) as caught:
             compute_weg_jahresabrechnung(_co_owner_scenario(
                 [_whole_year(BERND, shares[0]), _whole_year(CARLA, shares[1])]))
         assert not isinstance(caught.value, weg_engine.WegShareSumError)
@@ -1405,11 +1417,14 @@ class TestGolden13SpecialLevy:
 
     @pytest.mark.parametrize("due", [date(2024, 12, 31), date(2026, 1, 1)])
     def test_a_levy_due_outside_the_period_is_refused_not_counted(self, due):
-        with pytest.raises(WegValidationError, match="not within the settlement period"):
+        refusal = (f"Eine Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} liegt außerhalb des Abrechnungszeitraums "
+                   "(01.01.2025 bis 31.12.2025).")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(_roof_scenario([_levy(ANNA, "3000.00", due)]))
 
     def test_a_negative_levy_share_is_refused(self):
-        with pytest.raises(WegValidationError, match="negative"):
+        refusal = "Eine Sonderumlage enthält für einen Eigentümer einen negativen Anteil."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(_roof_scenario([_levy(ANNA, "-1.00")]))
 
     @pytest.mark.parametrize("paid,balance,payment", [
@@ -1898,14 +1913,18 @@ class TestGolden15SpitzePerUnit:
 
     def test_the_hausgeld_soll_of_the_owners_and_of_the_units_must_add_up(self):
         inp = replace(_sold_unit("13500.00"), plan_units=(UnitPlanInput(_U(11), Decimal("12000.01")),))
-        with pytest.raises(WegValidationError, match="differs from the Soll of the units"):
+        refusal = ("Das Hausgeld-Soll der Eigentümer (12.000,00 €) weicht vom Hausgeld-Soll der Einheiten "
+                   "(12.000,01 €) ab. Bitte prüfen Sie den Wirtschaftsplan.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
     def test_a_soll_for_a_unit_that_is_not_in_the_property_or_given_twice_is_refused(self):
-        with pytest.raises(WegValidationError, match="not a unit of the property"):
+        refusal = "Der Wirtschaftsplan enthält ein Hausgeld-Soll für eine Einheit, die nicht zum Objekt gehört."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
                 UnitPlanInput(_U(11), Decimal("11000.00")), UnitPlanInput(_U(99), Decimal("1000.00")))))
-        with pytest.raises(WegValidationError, match="Duplicate plan Soll"):
+        refusal = "Für eine Einheit ist das Hausgeld-Soll doppelt enthalten."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
                 UnitPlanInput(_U(11), Decimal("6000.00")), UnitPlanInput(_U(11), Decimal("6000.00")))))
 
@@ -2272,7 +2291,7 @@ class TestGolden16OwnershipRows:
         assert isinstance(exc, WegValidationError) and not isinstance(exc, weg_engine.WegShareSumError)
         assert (exc.unit_id, exc.unit_number, exc.owner_profile_id) == (_U(10), "1", ANNA)
         assert (exc.period_start, exc.period_end) == (date(2025, 3, 1), date(2025, 9, 30))
-        assert "mea_share" not in str(exc) and "Co-ownership" not in str(exc)
+        assert "MEA-Anteil" not in str(exc) and "Miteigentümer" not in str(exc)
 
     def test_an_overlap_of_one_owner_is_refused_while_other_co_owners_are_active_too(self):
         with pytest.raises(weg_engine.WegOwnerOverlapError) as caught:

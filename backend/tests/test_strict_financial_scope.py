@@ -128,7 +128,8 @@ async def test_strict_scoped_clerk_creates_weg_draft_without_property_read_acces
             response = await api.post('/api/weg-settlements', json=body | {'property_id': str(parent)})
             assert response.status_code == 422, response.text
             responses.append(response.json())
-        assert responses == [{'detail': 'Economic plan belongs to a different property'}] * 2
+        assert responses == [{'detail': 'Der Wirtschaftsplan gehört zu einem anderen Objekt. '
+                                       'Bitte wählen Sie einen Wirtschaftsplan dieses Objekts.'}] * 2
         assert await read_value(count, ids) == before
 
 
