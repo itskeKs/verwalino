@@ -1095,7 +1095,7 @@ class TestM4VermoegensberichtE2E:
                 json=body | {"bank_balances": body["bank_balances"] + [balance]})
             assert response.status_code == 404, response.text
             responses.append(response.json())
-        assert responses == [{"detail": "Bank account not found"}] * 3
+        assert responses == [{"detail": "Bankkonto nicht gefunden."}] * 3
         assert await migrator_session.scalar(text("SELECT to_jsonb(r)::text FROM settlement_run r WHERE id=:id"), {"id": run_id}) == before
         assert await migrator_session.scalar(text("SELECT count(*) FROM settlement_line WHERE settlement_run_id=:id"), {"id": run_id}) == 0
 
@@ -2754,7 +2754,7 @@ async def test_paid_amount_errors_identify_the_owner_in_german(client_a_admin, c
     assert isinstance(detail, dict), detail
     assert detail['field'] == 'paid_total'
     assert detail['owner_profile_id'] == w['owner_a']
-    assert 'Hausgeld' in detail['message'] and 'Invalid decimal' not in detail['message']
+    assert 'Hausgeld' in detail['message'] and 'kein gültiger Betrag' not in detail['message']
     if not value.strip():
         assert detail['code'] == 'financial_inputs_incomplete'
         assert detail['blockers'][0]['code'] == 'owner_payment_coverage_missing'

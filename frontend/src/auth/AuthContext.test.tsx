@@ -1,5 +1,6 @@
+import { useLayoutEffect } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { AuthProvider } from "./AuthContext";
 import { useAuth } from "./useAuth";
@@ -106,7 +107,7 @@ describe("AuthProvider", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+        .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
         .mockResolvedValueOnce(jsonResponse({ ...session, recovery_codes_remaining: 9 }))
         .mockResolvedValueOnce(jsonResponse({ ...session, second_factor_enrolment_required: false }))
         .mockResolvedValueOnce(jsonResponse({ ...session, role: "clerk" })),
@@ -137,6 +138,9 @@ describe("AuthProvider", () => {
 });
 
 describe("AuthProvider: a session that ended", () => {
+  // Every state the provider put on screen, with the address it was shown at.
+  let shown: string[];
+  beforeEach(() => { shown = []; });
   afterEach(() => vi.restoreAllMocks());
 
   const principal = { user_id: "user-1", organization_id: "org-1", role: "admin" };
@@ -144,10 +148,13 @@ describe("AuthProvider: a session that ended", () => {
   function Ended() {
     const location = useLocation();
     const { loading, session: current, sessionEnded, logout, reloadSession } = useAuth();
+    const status = loading ? "loading" : current ? "signed in" : sessionEnded ? "ended" : "anonymous";
+    const address = location.pathname + location.search;
+    useLayoutEffect(() => { shown.push(`${status} at ${address}`); }, [status, address]);
     return (
       <>
-        <span>{loading ? "loading" : current ? "signed in" : sessionEnded ? "ended" : "anonymous"}</span>
-        <output data-testid="address">{location.pathname}{location.search}</output>
+        <span>{status}</span>
+        <output data-testid="address">{address}</output>
         <output data-testid="state">{JSON.stringify(location.state)}</output>
         <button onClick={() => logout()}>logout</button>
         <button onClick={() => reloadSession()}>reload</button>
@@ -170,20 +177,22 @@ describe("AuthProvider: a session that ended", () => {
 
   it("reports an ended session when a tab that held one is refused with 401", async () => {
     (await holdASession()).unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe("/");
     expect(screen.getByTestId("state").textContent).toBe("null");
+    expect(shown.filter(entry => entry.startsWith("ended"))).toEqual(["ended at /"]);
   });
 
   it("reports an ended session when reloading the session is refused with 401", async () => {
     await holdASession();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     screen.getByRole("button", { name: "reload" }).click();
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe("/");
     expect(screen.getByTestId("state").textContent).toBe("null");
+    expect(shown.filter(entry => entry.startsWith("ended"))).toEqual(["ended at /"]);
   });
 
   it("reports nothing after the user's own Abmelden", async () => {
@@ -193,15 +202,16 @@ describe("AuthProvider: a session that ended", () => {
     await screen.findByText("anonymous");
     expect(screen.getByTestId("address").textContent).toBe("/");
     expect(screen.getByTestId("state").textContent).toBe("null");
+    expect(shown.filter(entry => entry.startsWith("anonymous"))).toEqual(["anonymous at /"]);
     first.unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("anonymous");
   });
 
   it.each(["/passwort-zuruecksetzen", "/einladung", "/signup/confirm"])("preserves the public link %s even after a held session expires", async path => {
     (await holdASession()).unmount();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     render(<MemoryRouter initialEntries={[path + "?token=example"]}><AuthProvider><Ended /></AuthProvider></MemoryRouter>);
     await screen.findByText("ended");
     expect(screen.getByTestId("address").textContent).toBe(path + "?token=example");
@@ -218,7 +228,7 @@ describe("AuthProvider: a session that ended", () => {
   it("keeps working without browser storage", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
     renderEnded();
     await screen.findByText("anonymous");
   });

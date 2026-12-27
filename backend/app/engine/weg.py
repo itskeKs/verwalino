@@ -232,7 +232,7 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
     elif key == "VERBRAUCH":
         val = unit.consumption
     else:
-        raise DistributionError(f"Unknown weighted key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
     if val is None:
         raise DistributionError(
             f"Unit {unit.number} ({unit.id}) is missing the base quantity for "
@@ -240,7 +240,7 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
         )
     if val < 0:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) has negative base for key {key}: {val}"
+            f"Die Einheit {unit.number} hat für den Verteilerschlüssel einen negativen Wert. Bitte korrigieren Sie die Angabe."
         )
     return val
 
@@ -484,7 +484,7 @@ def _validate(inp: WegSettlementInput) -> None:
     """Pre-computation validation (m4 section 10.1). Escalate, never guess."""
     if inp.period_end < inp.period_start:
         raise WegValidationError(
-            f"period_end ({inp.period_end}) < period_start ({inp.period_start})"
+            f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
     if not inp.units:
         raise WegValidationError("WEG settlement has no units")
@@ -517,10 +517,7 @@ def _validate(inp: WegSettlementInput) -> None:
             == 0
         ):
             raise WegValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) service "
-                f"period [{pos.service_period_from}..{pos.service_period_to}] does "
-                f"not overlap settlement period "
-                f"[{inp.period_start}..{inp.period_end}]"
+                f"Der Leistungszeitraum der Kostenposition „{pos.label}“ ({pos.service_period_from:%d.%m.%Y} bis {pos.service_period_to:%d.%m.%Y}) liegt außerhalb des Abrechnungszeitraums ({inp.period_start:%d.%m.%Y} bis {inp.period_end:%d.%m.%Y})."
             )
         key = pos.owner_distribution_key
         if key is None or key not in ALL_KEYS:
@@ -664,7 +661,7 @@ def _distribute_one_position(
             w = weights[unit.id]
             cell_specs.append((unit.id, Fraction(w) / Fraction(weight_sum), w, weight_sum))
     else:
-        raise DistributionError(f"Unsupported distribution key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
 
     if not cell_specs:
         return []

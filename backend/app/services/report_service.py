@@ -77,7 +77,7 @@ class ReportService:
         await context.lock_inputs()
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None:
-            raise HTTPException(404, 'Property not found')
+            raise HTTPException(404, 'Objekt nicht gefunden.')
         if accounting_scope_id is None and await self._session.scalar(text(
             'SELECT property_has_classified_finance(:org,:property)'
         ), {'org': self._org_id, 'property': property_id}):
@@ -85,7 +85,7 @@ class ReportService:
         sphere = await context.select_read_scope(accounting_scope_id, property_id=property_id)
         if sphere is not None:
             if sphere.property_id != property_id:
-                raise HTTPException(422, 'Accounting scope belongs to another property')
+                raise HTTPException(422, 'Der Abrechnungskreis gehört zu einem anderen Objekt.')
             if not sphere.whole_property:
                 raise HTTPException(422, 'Object-year report requires a whole-property accounting scope')
             if sphere.scope_type not in {'MIET', 'WEG'} or (
@@ -99,7 +99,7 @@ class ReportService:
         if not await self._session.scalar(text(
             "SELECT property_financial_disclosure_access(:org,:property,'read')"
         ), {'org': self._org_id, 'property': property_id}):
-            raise HTTPException(404, 'Complete property sources not accessible')
+            raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
 
         return prop, sphere
 

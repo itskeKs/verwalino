@@ -29,7 +29,7 @@ async def property_period_run(session, org_id, run):
 
     prop = await PropertyRepository(session, org_id).get_by_id(run.property_id)
     if prop is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     start = period_for_date(prop.fiscal_year_start_month, run.period_start)[0]
     end = period_for_date(prop.fiscal_year_start_month, run.period_end)[1]
     return SimpleNamespace(property_id=run.property_id, period_start=start, period_end=end)

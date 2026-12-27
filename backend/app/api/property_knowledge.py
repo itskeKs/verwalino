@@ -30,7 +30,7 @@ RuleStatus = Literal[
     "EFFECTIVE", "SUPERSEDED", "NEEDS_CLARIFICATION", "RETRACTED",
 ]
 _HISTORY_STATUSES = frozenset(("SUPERSEDED", "RETRACTED"))
-_PROPERTY_NOT_FOUND_DETAIL = "Property not found"
+_PROPERTY_NOT_FOUND_DETAIL = "Objekt nicht gefunden."
 _knowledge_provider_cache = None
 
 

@@ -357,7 +357,7 @@ class PaymentService:
             return
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
-            raise HTTPException(404, "Unit not found")
+            raise HTTPException(404, "Einheit nicht gefunden.")
         refusal = payment_unit_refusal(
             payment_type=payment_type, owner_profile_id=owner_profile_id, payment_property_id=property_id,
             unit_property_id=unit.property_id,
@@ -393,7 +393,7 @@ class PaymentService:
         with self._session.no_autoflush:
             account = await self._accounts.get_by_id(payment.bank_account_id)
             if account is None:
-                raise HTTPException(404, "Bank account not found")
+                raise HTTPException(404, "Bankkonto nicht gefunden.")
             await FinancialScopeService(self._session, self._org_id, self._user_id).enter(
                 account, capability=ScopeCapability.READ)
             lease = await self._leases.get_by_id(payment.lease_agreement_id)
@@ -424,11 +424,11 @@ class PaymentService:
         for field, repository, detail in (
             ("reserve_cost_entry_id", CostEntryRepository, {"code": "RESERVE_FUNDING_SOURCE_NOT_FOUND", "message": "Finanzierungsbeleg nicht gefunden."}),
             ("reserve_register_entry_id", RegisterEntryRepository, {"code": "RESERVE_FUNDING_SOURCE_NOT_FOUND", "message": "Finanzierungsbeleg nicht gefunden."}),
-            ("bank_account_id", BankAccountRepository, "Bank account not found"),
+            ("bank_account_id", BankAccountRepository, "Bankkonto nicht gefunden."),
             ("tenant_profile_id", TenantProfileRepository, "Tenant profile not found"),
-            ("owner_profile_id", OwnerProfileRepository, "Owner profile not found"),
-            ("lease_agreement_id", LeaseAgreementRepository, "Lease agreement not found"),
-            ("settlement_run_id", SettlementRunRepository, "Settlement run not found"),
+            ("owner_profile_id", OwnerProfileRepository, "Eigentümer nicht gefunden."),
+            ("lease_agreement_id", LeaseAgreementRepository, "Mietvertrag nicht gefunden."),
+            ("settlement_run_id", SettlementRunRepository, "Abrechnung nicht gefunden."),
         ):
             if links.get(field) is not None:
                 parent = await repository(self._session, self._org_id).get_by_id(links[field])
@@ -690,7 +690,7 @@ class PaymentService:
                 raise HTTPException(422, "Das Zuordnungsjahr muss zwischen 1 und 9999 liegen.")
             lease = await self._leases.get_by_id(payment.lease_agreement_id)
             if lease is None:
-                raise HTTPException(404, "Lease agreement not found")
+                raise HTTPException(404, "Mietvertrag nicht gefunden.")
             history = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
             modes = self._assigned_advance_modes(lease, history, payment)
             if payment.payment_type == "HK_VORAUSZAHLUNG" and modes == {"COMBINED"}:
@@ -828,7 +828,7 @@ class PaymentService:
         """Complete deposit view in one rental source context, without date/account filters."""
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).select_read_scope(accounting_scope_id)
         if sphere is not None and sphere.scope_type != "MIET":
-            raise HTTPException(422, "Accounting scope does not support this report type")
+            raise HTTPException(422, "Die Art des gewählten Abrechnungskreises passt nicht zu dieser Auswertung.")
         leases = await self._leases.list_all(*tenant_name_order(), LeaseAgreement.valid_from)
         lease_ids = {lease.id for lease in leases}
         deposit_rows = await self._repo.list_by_filters(payment_type="KAUTION", status="booked")
@@ -878,7 +878,7 @@ class PaymentService:
             lease_id=lease_agreement_id)
         lease = await self._leases.get_by_id(lease_agreement_id)
         if lease is None:
-            raise HTTPException(status_code=404, detail="Lease agreement not found")
+            raise HTTPException(status_code=404, detail="Mietvertrag nicht gefunden.")
 
         return await self.tenant_statement_in_current_scope(
             lease, period_start, period_end, as_of=as_of, include_payment_dates=include_payment_dates, for_dunning=for_dunning)
@@ -903,7 +903,7 @@ class PaymentService:
         unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(unit.property_id) if unit else None
         if prop is None:
-            raise HTTPException(404, "Property not found")
+            raise HTTPException(404, "Objekt nicht gefunden.")
         # A surplus is set off within its calendar year (#806), so the statement reads the complete years the period
         # touches, whatever part of them the period names: the positions of the lease as it defines them (a lease
         # that begins or ends inside a month shortens it, the edge of the period does not) and the payments of
@@ -958,7 +958,7 @@ class PaymentService:
         self._unit_numbers = {u.id: u.number for u in await runs.units_for_property(plan.property_id)}
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(plan.property_id)
         if prop is None:
-            raise HTTPException(404, 'Property not found')
+            raise HTTPException(404, 'Objekt nicht gefunden.')
         if self._record_plans is not None:
             self._record_plans[plan.id] = advance_lines, history, prop
         return advance_lines, history, prop
@@ -1098,12 +1098,12 @@ class PaymentService:
         """
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
-            raise HTTPException(404, 'Unit not found')
+            raise HTTPException(404, 'Einheit nicht gefunden.')
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         if economic_plan_id is not None and accounting_scope_id is None:
             inherited_plan = await self._plans.get_by_id(economic_plan_id)
             if inherited_plan is None:
-                raise HTTPException(404, 'Economic plan not found')
+                raise HTTPException(404, 'Wirtschaftsplan nicht gefunden.')
             await context.enter(inherited_plan, computation=True)
         sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
         plan = None
@@ -1112,7 +1112,7 @@ class PaymentService:
             # Read after the scope is selected: a plan of another scope is hidden from it and not found.
             plan = await self._plans.get_by_id(economic_plan_id)
             if plan is None:
-                raise HTTPException(status_code=404, detail="Economic plan not found")
+                raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
             if plan.property_id != unit.property_id:
                 raise HTTPException(422, 'Property differs from economic plan')
             await context.enter(plan, computation=True)
@@ -1158,18 +1158,18 @@ class PaymentService:
             return {}
         units = {unit.id: unit for unit in await UnitRepository(self._session, self._org_id).list_by_ids(wanted)}
         if len(units) != len(wanted):
-            raise HTTPException(404, 'Unit not found')
+            raise HTTPException(404, 'Einheit nicht gefunden.')
         first = units[wanted[0]]
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         if accounting_scope_id is None:
             inherited_plan = await self._plans.get_by_id(economic_plan_id)
             if inherited_plan is None:
-                raise HTTPException(404, 'Economic plan not found')
+                raise HTTPException(404, 'Wirtschaftsplan nicht gefunden.')
             await context.enter(inherited_plan, computation=True)
         sphere = await self._unit_report_scope(context, accounting_scope_id, first, period_start, period_end)
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if any(unit.property_id != plan.property_id for unit in units.values()):
             raise HTTPException(422, 'Property differs from economic plan')
         await context.enter(plan, computation=True)
@@ -1223,7 +1223,7 @@ class PaymentService:
         if unit_ids and await self._session.scalar(text(
                 'SELECT EXISTS(SELECT 1 FROM unnest(CAST(:units AS uuid[])) AS u(id) '
                 'WHERE unit_in_financial_context(:org, u.id) IS NOT TRUE)'), {'org': self._org_id, 'units': unit_ids}):
-            raise HTTPException(404, 'Unit not found')
+            raise HTTPException(404, 'Einheit nicht gefunden.')
 
     async def _unit_report_scope(self, context, scope_id, unit, period_start: date, period_end: date):
         """The read context of a unit account; a unit that the selected accounting scope does not hold is not found."""
@@ -1231,7 +1231,7 @@ class PaymentService:
             period_end=period_end, property_id=unit.property_id)
         if sphere is not None and (sphere.property_id != unit.property_id or not await self._session.scalar(
                 text('SELECT unit_in_financial_context(:org,:unit)'), {'org': self._org_id, 'unit': unit.id})):
-            raise HTTPException(404, 'Unit not found')
+            raise HTTPException(404, 'Einheit nicht gefunden.')
         # Without a scope only a property whose finance is not classified into scopes can be read: otherwise the payments and
         # levies of its sibling scopes would be added up, and only an accounting scope says which are the unit's.
         if sphere is None and await self._session.scalar(
@@ -1722,7 +1722,7 @@ class PaymentService:
     async def _nk_advance_inputs(self, lease_agreement_id, *, payment_type="NK_VORAUSZAHLUNG", classify=False):
         lease = await self._leases.get_by_id(lease_agreement_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         rows = await self._repo.derived_for_nk_for_lease(lease_agreement_id, payment_type=payment_type)
         # The advances of a lease credit its statement whichever accounting scope's account received them (#805, as
         # the debt of #803): the ones the selected scope cannot read come as amounts only, selected like the ones it

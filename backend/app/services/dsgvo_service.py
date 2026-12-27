@@ -73,8 +73,8 @@ class DsgvoService:
         errors = {
             'INVALID': (422, 'Invalid privacy command'),
             'FORBIDDEN': (403, 'Current administrator and contact preparation rights required'),
-            'NOT_FOUND': (404, 'Person not found'),
-            'PAUSED': (409, 'Source effects are paused'),
+            'NOT_FOUND': (404, 'Person nicht gefunden.'),
+            'PAUSED': (409, 'Quellen- und Finanzaktionen sind derzeit pausiert.'),
             'INCOMPLETE': (409, 'Complete financial and source access is required'),
             'ACTIVE': (409, 'Person hat eine aktive vertragliche Beziehung'),
             'RETAINED': (409, f'Person ist aufbewahrungspflichtig gebunden bis {_iso(decision.governing_retention_until)}'),
@@ -130,7 +130,7 @@ class DsgvoService:
     async def _require_person(self, person_id: uuid.UUID, *, capability="read"):
         person = await self._repo.get_person(person_id)
         if person is None:
-            raise HTTPException(status_code=404, detail="Person not found")
+            raise HTTPException(status_code=404, detail="Person nicht gefunden.")
         await self._repo.require_complete_financial_context(person_id, capability=capability)
         return person
 

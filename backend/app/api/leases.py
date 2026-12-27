@@ -177,7 +177,7 @@ async def create_lease(
     tenant_profile_id = uuid.UUID(body.tenant_profile_id)
     unit = await UnitRepository(db, auth.organization_id).get_by_id(unit_id)
     if unit is None:
-        raise HTTPException(404, "Unit not found")
+        raise HTTPException(404, "Einheit nicht gefunden.")
     if await TenantProfileRepository(db, auth.organization_id).get_by_id(tenant_profile_id) is None:
         raise HTTPException(404, "Tenant profile not found")
     require_matching_advance_amounts(body.advance_mode, body.heating_advance_payment)
@@ -241,7 +241,7 @@ async def update_lease(
     repo = LeaseAgreementRepository(db, auth.organization_id)
     existing = await repo.get_by_id(lease_id)
     if not existing:
-        raise HTTPException(status_code=404, detail="Lease agreement not found")
+        raise HTTPException(status_code=404, detail="Mietvertrag nicht gefunden.")
 
     await require_history_prepare(db, auth.organization_id, "lease_agreement", existing)
     rate_fields = {"base_rent", "advance_payment", "heating_advance_payment", "deposit", "advance_mode"}
@@ -263,7 +263,7 @@ async def update_lease(
     if any(getattr(body, field) is not None for field in {"base_rent", "deposit"} & body.model_fields_set):
         unit = await UnitRepository(db, auth.organization_id).get_by_id(existing.unit_id)
         if unit is None:
-            raise HTTPException(404, "Unit not found")
+            raise HTTPException(404, "Einheit nicht gefunden.")
         base_rent = body.base_rent if body.base_rent is not None else existing.base_rent
         deposit = body.deposit if body.deposit is not None else existing.deposit
         try:
@@ -367,7 +367,7 @@ async def list_rent_changes(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     if await LeaseAgreementRepository(db, auth.organization_id).get_by_id(lease_id) is None:
-        raise HTTPException(404, "Lease agreement not found")
+        raise HTTPException(404, "Mietvertrag nicht gefunden.")
     rows = await LeaseRentChangeRepository(db, auth.organization_id).list_for_lease(lease_id)
     return [_rent_change_out(row) for row in rows]
 

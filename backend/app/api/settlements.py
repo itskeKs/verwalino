@@ -359,7 +359,7 @@ def _dec(value: str, field: str) -> Decimal:
     except (InvalidOperation, ValueError):
         if field == 'heating_advance_payments_total':
             raise HTTPException(422, 'Bitte geben Sie die Heizkosten-Vorauszahlung als endlichen, centgenauen EUR-Betrag ein.') from None
-        raise HTTPException(status_code=422, detail=f"Invalid decimal for {field}: {value}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 def _to_extras(body: ComputeRequest | None) -> ComputeExtras | None:
@@ -507,7 +507,7 @@ async def get_settlement(
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     run = await runs_repo.get_by_id(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Settlement run not found")
+        raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     svc = SettlementService(db, auth.organization_id, auth.user_id)
@@ -659,7 +659,7 @@ async def preview_settlement(
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     run = await runs_repo.get_by_id(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Settlement run not found")
+        raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
     result = await svc.preview(run_id, _to_extras(body))
     # Map the pure result lines to the output shape (no DB ids).
     out = _run_out(run, [])
@@ -728,7 +728,7 @@ async def get_settlement_pdf(
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     run = await runs_repo.get_by_id(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Settlement run not found")
+        raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
     if run.status != "finalized":
         raise HTTPException(
             status_code=409,

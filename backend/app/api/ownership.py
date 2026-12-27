@@ -90,9 +90,9 @@ async def create_ownership(
     unit_id = uuid.UUID(body.unit_id)
     owner_profile_id = uuid.UUID(body.owner_profile_id)
     if await UnitRepository(db, auth.organization_id).get_by_id(unit_id) is None:
-        raise HTTPException(404, "Unit not found")
+        raise HTTPException(404, "Einheit nicht gefunden.")
     if await OwnerProfileRepository(db, auth.organization_id).get_by_id(owner_profile_id) is None:
-        raise HTTPException(404, "Owner profile not found")
+        raise HTTPException(404, "Eigentümer nicht gefunden.")
     # API write edge (ADR-0006): the user enters the INCLUSIVE last day of ownership;
     # storage is HALF-OPEN [valid_from, valid_to) so persist the EXCLUSIVE bound
     # (last day + 1). valid_from unchanged; NULL stays open-ended. Lets a seamless

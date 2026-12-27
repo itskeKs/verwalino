@@ -90,7 +90,7 @@ async def get_person(
     repo = PersonRepository(db, auth.organization_id)
     p = await repo.get_by_id(person_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
     return (await _outputs(db, [p]))[0]
 
 
@@ -114,7 +114,7 @@ async def update_person(
     repo = PersonRepository(db, auth.organization_id)
     person = await repo.get_by_id(person_id)
     if person is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
 
     await require_person_prepare(db, auth.organization_id, person_id)
     for field in (

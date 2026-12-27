@@ -50,7 +50,7 @@ def _dec(value: str, field: str) -> Decimal:
     try:
         return Decimal(value)
     except (InvalidOperation, TypeError):
-        raise HTTPException(status_code=422, detail=f"{field} is not a valid decimal: {value!r}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 # ---------------------------------------------------------------------------
@@ -480,7 +480,7 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
         if not await db.scalar(text(
             "SELECT financial_scope_access(:org,'payment',:id,'export')"),
             {'org': auth.organization_id, 'id': item.id}):
-            raise HTTPException(404, 'Financial row not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie mindestens einen Eintrag nicht exportieren dürfen.')
         async with scopes.using(item, capability=ScopeCapability.EXPORT) as scope_id:
             if scope_id is None:
                 await scopes.require_export(item)

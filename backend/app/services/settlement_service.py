@@ -414,7 +414,7 @@ class SettlementService:
     async def _advance_proposal_at(self, run: SettlementRun, accept_from: date):
         lease = await LeaseAgreementRepository(self._session, self._org_id).get_by_id(run.lease_agreement_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         current = await LeaseRentChangeService(self._session, self._org_id, self._user_id).rate_on(lease, accept_from)
         return self._advance_proposal(run, current.advance_mode) | {
             "accept_from": accept_from.isoformat(),
@@ -438,7 +438,7 @@ class SettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Settlement run not found")
+            raise HTTPException(404, "Abrechnung nicht gefunden.")
         await scope.enter(run, capability=capability)
         if run.status != "finalized" or run.superseded_by_id is not None or run.run_type != "BK_MIETER":
             raise HTTPException(409, "Advance proposal requires an active finalized BK settlement")
@@ -565,7 +565,7 @@ class SettlementService:
         lease_repo = LeaseAgreementRepository(self._session, self._org_id)
         lease = await lease_repo.get_by_id(lease_agreement_id)
         if lease is None:
-            raise HTTPException(status_code=404, detail="Lease agreement not found")
+            raise HTTPException(status_code=404, detail="Mietvertrag nicht gefunden.")
         if lease.unit_id is None:
             raise HTTPException(status_code=422, detail="Lease has no unit")
 
@@ -648,7 +648,7 @@ class SettlementService:
         if not await self._session.scalar(text(
             "SELECT property_financial_source_access(:org,:property)"
         ), {"org": self._org_id, "property": property_id}):
-            raise HTTPException(404, "Complete property sources not accessible")
+            raise HTTPException(404, "Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.")
         scope_id = sphere.id if sphere is not None else None
         leases = await self._runs.leases_for_period(property_id, period_start, period_end)
         existing = await self._runs.active_bk_for_period(
@@ -772,7 +772,7 @@ class SettlementService:
         if code is None:
             return None
         if code not in DISCARD_REFUSALS:  # NOT_FOUND: the draft is not this session's to see
-            raise HTTPException(404, "Settlement run not found")
+            raise HTTPException(404, "Abrechnung nicht gefunden.")
         return {"code": code, "message": DISCARD_REFUSALS[code]}
 
     async def discard_draft(self, run_id: uuid.UUID) -> None:
@@ -786,7 +786,7 @@ class SettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None or run.run_type != "BK_MIETER":
-            raise HTTPException(404, "Settlement run not found")
+            raise HTTPException(404, "Abrechnung nicht gefunden.")
         await scope.enter(run, capability=ScopeCapability.PREPARE)
         refusal = await self.discard_restriction(run)
         if refusal is not None:
@@ -822,7 +822,7 @@ class SettlementService:
     async def _get_tenant_advance_draft(self, run_id: uuid.UUID) -> SettlementRun:
         run = await self._get_draft_or_404(run_id)
         if run.run_type != "BK_MIETER":
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         return run
 
     async def _invalidate_advance_calculation(self, run: SettlementRun) -> None:
@@ -1023,7 +1023,7 @@ class SettlementService:
         # Resolve every requested ID before exposing any membership or state error.
         for member in members:
             if await self._runs.get_by_id(member.run_id) is None:
-                raise HTTPException(404, "Financial draft not found")
+                raise HTTPException(404, "Entwurf nicht gefunden.")
 
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         locked = {}
@@ -1143,12 +1143,12 @@ class SettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         original = await self._runs.get_by_id(run_id)
         if original is None:
-            raise HTTPException(404, "Financial original not found")
+            raise HTTPException(404, "Zu korrigierender Datensatz nicht gefunden.")
         await scope.enter(original, capability=ScopeCapability.APPROVE)
         await scope.lock_inputs()
         original = await self._runs.get_by_id_for_update(run_id)
         if original is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if original.status != "finalized":
             raise HTTPException(
                 status_code=409,
@@ -1272,16 +1272,16 @@ class SettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(run)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Run is '{run.status}'; only draft runs can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return run
 
@@ -1290,7 +1290,7 @@ class SettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id(run_id)
         if run is None or run.run_type != "BK_MIETER":
-            raise HTTPException(404, "Settlement run not found")
+            raise HTTPException(404, "Abrechnung nicht gefunden.")
         await scope.enter(run, capability=ScopeCapability.READ, computation=True)
         if run.status != "draft":
             raise HTTPException(409, "Zähler-Vorbelegung ist nur für Entwürfe verfügbar; finalisierte Eingaben bleiben eingefroren.")
@@ -1326,7 +1326,7 @@ class SettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id(run_id)
         if run is None or run.run_type != 'BK_MIETER':
-            raise HTTPException(404,'Settlement run not found')
+            raise HTTPException(404,'Abrechnung nicht gefunden.')
         await scope.enter(run,capability=ScopeCapability.READ,computation=True)
         if run.status != 'draft':
             raise HTTPException(409,'Heizkosten-Vorbelegung nur für Entwürfe')
@@ -1640,7 +1640,7 @@ class SettlementService:
         if lease is None:
             lease = await LeaseAgreementRepository(self._session, self._org_id).get_by_id(run.lease_agreement_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         history = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
         start = max(run.period_start, lease.valid_from)
         end = min(run.period_end, db_exclusive_to_engine_inclusive(lease.valid_to) or run.period_end)
@@ -1659,7 +1659,7 @@ class SettlementService:
         prop_repo = PropertyRepository(self._session, self._org_id)
         prop: Property | None = await prop_repo.get_by_id(run.property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         windows = property_period_windows(run.period_start, run.period_end, prop.fiscal_year_start_month)
         if len(windows) > 1:

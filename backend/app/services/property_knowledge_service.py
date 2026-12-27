@@ -725,7 +725,7 @@ async def _knowledge_actor(session: AsyncSession, organization_id: uuid.UUID, ac
     await require_live_principal(session, AuthContext(actor_user_id, organization_id, "", session_version=session_version), writer=False)
     if not await session.scalar(text("SELECT knowledge_query_source_access(:org,:property)"),
         {"org":organization_id,"property":property_id}):
-        raise HTTPException(status_code=404,detail="Property not found")
+        raise HTTPException(status_code=404,detail="Objekt nicht gefunden.")
 
 
 async def query_property_knowledge(
@@ -867,7 +867,7 @@ async def query_property_knowledge(
                 await session.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor":str(actor_user_id)})
                 persisted_actor = await session.scalar(text("SELECT knowledge_query_actor(:org,:run)"), {"org": organization_id, "run": reservation.run_id})
                 if persisted_actor != actor_user_id:
-                    raise HTTPException(status_code=401, detail="Not authenticated")
+                    raise HTTPException(status_code=401, detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
                 await _knowledge_actor(session, organization_id, persisted_actor, property_id, session_version)
                 if provider_result is not None and mismatch is None:
                     answer = await PropertyKnowledgeService(session, organization_id).finalize_provider_result(

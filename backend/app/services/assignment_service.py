@@ -11,7 +11,7 @@ class AssignmentService(IntakeService):
     async def history(self,logical,before,limit):
         ref=await self.db.scalar(text('SELECT document_ref_id FROM logical_document WHERE organization_id=:org AND id=:logical'),
             {'org':self.auth.organization_id,'logical':logical})
-        if ref is None:raise HTTPException(404,'Logical document inaccessible')
+        if ref is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
         rows=(await self.db.execute(text(f'''SELECT {FIELDS} FROM {SOURCE} WHERE p.organization_id=:org AND p.logical_document_id=:logical
           AND (CAST(:before AS integer) IS NULL OR p.revision_number<:before) ORDER BY p.revision_number DESC LIMIT :take'''),
           {'org':self.auth.organization_id,'logical':logical,'before':before,'take':limit+1})).mappings().all()

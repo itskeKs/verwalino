@@ -117,7 +117,7 @@ async def user_admin_db(
     # Acquire exclusive first: never upgrade a shared ACL lock after row locks.
     await require_live_principal(db, auth, writer=False, exclusive=True, administrator=True)
     if await validate_session_principal(db, auth.user_id, auth.organization_id, auth.session_version) is None:
-        raise HTTPException(401, "Not authenticated")
+        raise HTTPException(401, "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
     return db
 
 

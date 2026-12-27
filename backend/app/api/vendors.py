@@ -98,7 +98,7 @@ async def update_vendor(
     repo = VendorRepository(db, auth.organization_id)
     vendor = await repo.get_by_id_for_update(vendor_id)
     if vendor is None:
-        raise HTTPException(404, "Vendor not found")
+        raise HTTPException(404, "Dienstleister nicht gefunden.")
     await require_person_prepare(db, auth.organization_id, vendor.person_id)
     person = await PersonRepository(db, auth.organization_id).get_by_id(vendor.person_id)
     if person is None:

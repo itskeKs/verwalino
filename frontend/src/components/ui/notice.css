@@ -18,3 +18,5 @@
 .ui-notice[data-closable] > div { padding-block: 11px; }
 .notice-close { display: grid; place-items: center; width: 44px; height: 44px; color: inherit; }
 .notice-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+/* A notice that takes the focus (the message of a public form) shows it, also after a pointer submission. */
+.ui-notice[tabindex]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }

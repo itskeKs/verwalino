@@ -22,6 +22,13 @@ it("preserves the address and reports a failed request", async () => {
   render(<MemoryRouter><PasswordResetRequestPage /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("E-Mail"), { target: { value: "erika@example.test" } });
   await userEvent.click(screen.getByRole("button", { name: "Link anfordern" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("nicht verfügbar");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(screen.getByLabelText("E-Mail")).toHaveValue("erika@example.test");
+});
+it("keeps the fallback wording for a failure that is not a lost connection", async () => {
+  vi.mocked(fetch).mockResolvedValue(new Response("<html>", { status: 200 }));
+  render(<MemoryRouter><PasswordResetRequestPage /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("E-Mail"), { target: { value: "erika@example.test" } });
+  await userEvent.click(screen.getByRole("button", { name: "Link anfordern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Anfrage derzeit nicht verfügbar. Bitte versuchen Sie es erneut.");
 });

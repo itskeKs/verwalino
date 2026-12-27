@@ -23,11 +23,11 @@ class PropertyDataDomainService(AuthorizationService):
             PropertyDataDomain.created_by == self.auth.user_id, PropertyDataDomain.request_key == key))
         if previous:
             if any(getattr(previous, field) != getattr(command, field) for field in DomainCreate.model_fields):
-                raise HTTPException(409,'Idempotency-Key already used with a different request')
+                raise HTTPException(409,'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if not new_property and not await self.session.scalar(text('SELECT property_data_setup_target_exists(:org,:property)'),
                 {'org':self.auth.organization_id,'property':command.property_id}):
-            raise HTTPException(404,'Property not accessible')
+            raise HTTPException(404,'Objekt nicht gefunden oder nicht zugänglich.')
         if await self.session.scalar(select(PropertyDataDomain.id).where(
                 PropertyDataDomain.organization_id == self.auth.organization_id, PropertyDataDomain.property_id == command.property_id)):
             raise HTTPException(409,'Property already has an immutable data domain')
@@ -48,7 +48,7 @@ class PropertyDataDomainService(AuthorizationService):
             raise HTTPException(422, 'Explicit creator read and prepare grant required')
         for grant in audience.grants:
             if grant.expires_at is not None and grant.expires_at <= datetime.now(timezone.utc):
-                raise HTTPException(422, 'Grant expiry must be in the future')
+                raise HTTPException(422, 'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
             if not await self.session.scalar(text('SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.organization_id=m.organization_id AND u.id=m.user_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'),
                 {'org': self.auth.organization_id, 'user': grant.user_id}):
                 raise HTTPException(404, 'Active team member not found')
@@ -76,10 +76,10 @@ class PropertyDataDomainService(AuthorizationService):
             if (previous.domain_id != domain_id or previous.user_id != command.user_id
                     or set(previous.capabilities) != command.capabilities or previous.reason != command.reason
                     or previous.expires_at != command.expires_at):
-                raise HTTPException(409,'Idempotency-Key already used with a different request')
+                raise HTTPException(409,'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if command.expires_at is not None and command.expires_at <= datetime.now(timezone.utc):
-            raise HTTPException(422,'Grant expiry must be in the future')
+            raise HTTPException(422,'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
         if not await self.session.scalar(text('SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.organization_id=m.organization_id AND u.id=m.user_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'),
             {'org':self.auth.organization_id,'user':command.user_id}):
             raise HTTPException(404,'Active team member not found')

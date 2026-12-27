@@ -91,7 +91,7 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
     elif key == "VERBRAUCH":
         val = unit.consumption
     else:
-        raise DistributionError(f"Unknown weighted key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
 
     if val is None:
         raise DistributionError(
@@ -101,7 +101,7 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
         )
     if val < 0:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) has negative base for key {key}: {val}"
+            f"Die Einheit {unit.number} hat für den Verteilerschlüssel einen negativen Wert. Bitte korrigieren Sie die Angabe."
         )
     return val
 
@@ -693,7 +693,7 @@ def distribute_position(
                 # The weight sum divides out inside distribute_amount: w * f alone is the cell's exact weight.
                 cell_specs.append((unit.id, cover, weight, base_share, weight_sum, Fraction(w) * exact_f))
     else:
-        raise DistributionError(f"Unsupported distribution key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
 
     if not cell_specs:
         return []
