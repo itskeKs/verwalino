@@ -255,7 +255,7 @@ it("keeps the year menu bounded even when the displayed year is outside its wind
 });
 
 /** A window of 768 px with the content area below a 64 px header and a tall calendar over a low field. */
-function lowField(labelTop?: number) {
+function lowField(labelTop?: number, inDialog = false) {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".app-main")) return new DOMRect(0, 64, 1024, 704);
     if (this.matches(".ui-date-calendar")) return new DOMRect(0, 0, 298, 560);
@@ -263,7 +263,9 @@ function lowField(labelTop?: number) {
     if (this.matches("label") && labelTop !== undefined) return new DOMRect(100, labelTop, 150, 74);
     return new DOMRect(0, 0, 0, 0);
   });
-  render(<div className="app-main"><label>Datum<DateField defaultValue="2027-03-05" /></label></div>);
+  const field = <label>Datum<DateField defaultValue="2027-03-05" /></label>;
+  // A dialog lies above the shell, so the header of the content area behind it is no edge for its calendar.
+  render(<><div className="app-main">{!inDialog && field}</div>{inDialog && <div role="dialog" aria-label="Zahlung">{field}</div>}</>);
   open();
   const style = calendar().style;
   return { top: parseFloat(style.top), height: parseFloat(style.maxHeight) };
@@ -271,6 +273,19 @@ function lowField(labelTop?: number) {
 
 it("keeps a calendar that opens upwards below the app header, scrolling inside the room that is left", () => {
   expect(lowField()).toEqual({ top: 72, height: 420 });
+});
+
+it("gives a calendar inside a dialog the whole window above its field", () => {
+  expect(lowField(undefined, true)).toEqual({ top: 8, height: 484 });
+});
+
+// „September“ and a four-digit year stand whole in the header selects only from this width on (test_date_field.py measures it).
+it.each([[false, "320px"], [true, "344px"]])("is wide enough for its header selects (touch: %s)", (coarse, width) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: coarse && query === "(pointer: coarse)" }));
+  render(<DateField aria-label="Datum" defaultValue="2027-09-05" />);
+  open();
+  expect(calendar().style.width).toBe(width);
+  vi.unstubAllGlobals();
 });
 
 it("keeps the caption of the field free above which the calendar opens", () => {
