@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { api, ApiError, getLastErrorRequestId } from '../api/client';
-import { createUser } from '../api/endpoints';
+import { createUser, listUserInvitations, resetUserPassword, updateUser } from '../api/endpoints';
 import type { User } from '../api/types';
 import { UsersPage } from './UsersPage';
 
@@ -15,13 +15,15 @@ const users = vi.hoisted(() => ({ items: [] as User[] }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: {
   user_id: 'actor', organization_id: 'organization', role: auth.role,
 } }) }));
-vi.mock('../api/endpoints', () => ({ createUser: vi.fn() }));
+vi.mock('../api/endpoints', () => ({ createUser: vi.fn(), listUserInvitations: vi.fn(), resetUserPassword: vi.fn(), updateUser: vi.fn() }));
+const deployment = vi.hoisted(() => ({ mailAvailable: false }));
+vi.mock('../auth/useDeploymentMode', () => ({ useDeploymentMode: () => ({ mode: 'self_hosted', mailAvailable: deployment.mailAvailable }) }));
 vi.mock('../hooks/usePagedList', () => ({ usePagedList: () => ({
   items: users.items, loading: false, error: null, nextCursor: null,
   setQuery: vi.fn(), loadMore: vi.fn(), reload: vi.fn(),
 }) }));
 
-beforeEach(() => { vi.clearAllMocks(); auth.role = 'OWNER_ADMIN'; users.items = []; vi.mocked(getLastErrorRequestId).mockReturnValue(null); });
+beforeEach(() => { vi.clearAllMocks(); auth.role = 'OWNER_ADMIN'; users.items = []; deployment.mailAvailable = false; vi.mocked(getLastErrorRequestId).mockReturnValue(null); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('UsersPage error boundaries', () => {
@@ -203,4 +205,76 @@ it('returns focus to the second user edit action after dismissal', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(opener).toHaveFocus());
+});
+
+describe('the result of a change is said', () => {
+  const eva: User = { id: 'eva', display_name: 'Eva', email: 'eva@example.invalid', role: 'CLERK', is_active: true };
+
+  it('confirms a created user with the address, until the next edit', async () => {
+    vi.mocked(createUser).mockResolvedValueOnce(undefined as never);
+    const user = userEvent.setup();
+    render(<MemoryRouter><UsersPage /></MemoryRouter>);
+    await user.type(screen.getByLabelText('E-Mail *'), 'team-audit@example.invalid');
+    await user.type(screen.getByLabelText('Startpasswort *'), 'SyntheticPassword123!');
+    await user.click(screen.getByRole('button', { name: 'Benutzer anlegen' }));
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveTextContent('Benutzer team-audit@example.invalid angelegt.');
+    expect(within(notice).getByRole('button', { name: 'Schließen' })).toBeVisible();
+    await user.type(screen.getByLabelText('Name'), 'x');
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['Benutzer bearbeiten', 'Änderungen speichern', 'Benutzer eva@example.invalid gespeichert.'],
+    ['Passwort zurücksetzen', 'Passwort zurücksetzen', 'Passwort von eva@example.invalid zurückgesetzt.'],
+  ])('confirms „%s“ with the address', async (opener, submit, message) => {
+    users.items = [eva];
+    vi.mocked(updateUser).mockResolvedValue(undefined as never);
+    vi.mocked(resetUserPassword).mockResolvedValue(undefined as never);
+    const user = userEvent.setup();
+    render(<MemoryRouter><UsersPage /></MemoryRouter>);
+    await user.click(screen.getByRole('button', { name: opener }));
+    const dialog = screen.getByRole('dialog');
+    if (opener === 'Benutzer bearbeiten') chooseOption(within(dialog).getByRole('combobox', { name: 'Rolle' }), 'READ_ONLY');
+    else await user.type(within(dialog).getByLabelText('Neues Passwort'), 'SyntheticPassword123!');
+    await user.click(within(dialog).getByRole('button', { name: submit }));
+    expect(await screen.findByRole('status')).toHaveTextContent(message);
+  });
+
+  it('names an unknown role in words, never by its code', () => {
+    users.items = [{ ...eva, role: 'AUDITOR' }];
+    render(<MemoryRouter><UsersPage /></MemoryRouter>);
+    expect(screen.getByRole('cell', { name: 'Unbekannt' })).toBeVisible();
+    expect(screen.queryByText('AUDITOR')).not.toBeInTheDocument();
+  });
+});
+
+it('keeps the problem report to the one scroll area of the dialog', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ support_url: 'https://support.example.org/issues' });
+  render(<MemoryRouter><UsersPage /></MemoryRouter>);
+  await userEvent.click(screen.getByRole('button', { name: 'Problem melden' }));
+  expect(screen.getByRole('dialog').className).not.toMatch(/overflow|max-h/);
+});
+
+it('shows a failed load of the invitations with a retry instead of an empty list', async () => {
+  deployment.mailAvailable = true;
+  vi.mocked(listUserInvitations)
+    .mockRejectedValueOnce(new ApiError(503, 'Abruf fehlgeschlagen.'))
+    .mockResolvedValue([]);
+  render(<MemoryRouter><UsersPage /></MemoryRouter>);
+  const card = (await screen.findByRole('heading', { name: 'Offene Einladungen' })).parentElement!;
+  expect(await within(card).findByRole('alert')).toHaveTextContent('Abruf fehlgeschlagen.');
+  expect(screen.queryByText('Keine offenen Einladungen.')).not.toBeInTheDocument();
+  await userEvent.click(within(card).getByRole('button', { name: 'Erneut laden' }));
+  expect(await within(card).findByText('Keine offenen Einladungen.')).toBeVisible();
+  expect(within(card).queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('says that the invitations are loading before it says that there are none', async () => {
+  deployment.mailAvailable = true;
+  vi.mocked(listUserInvitations).mockReturnValue(new Promise(() => {}));
+  render(<MemoryRouter><UsersPage /></MemoryRouter>);
+  const card = (await screen.findByRole('heading', { name: 'Offene Einladungen' })).parentElement!;
+  expect(within(card).getByText('Wird geladen …')).toBeVisible();
+  expect(screen.queryByText('Keine offenen Einladungen.')).not.toBeInTheDocument();
 });
