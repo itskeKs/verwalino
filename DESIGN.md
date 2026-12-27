@@ -683,7 +683,8 @@ The desktop bar and drawer take their labels from `GROUPS`.
 `PRIMARY_PATHS` in order, starting with Heute, Posteingang and Bestand, followed by
 Zahlungen, Abrechnungen, Versammlungen and Briefe. “Weitere Bereiche” opens a panel
 below its trigger with the remaining links grouped by area. The panel takes at most the height below the header, ends
-8 px above the lower edge of the window and scrolls inside when its entries need more, so the header never moves. Empty groups stay hidden.
+8 px above the lower edge of the window and scrolls inside when its entries need more, so the header never moves.
+Empty groups stay hidden.
 Only `OWNER_ADMIN` sees the admin groups.
 
 ### Work overview
