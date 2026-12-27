@@ -24,6 +24,30 @@ def long_word(stem, length=76, letter="x"):
     return (stem + letter * length)[:length]
 
 
+# A label with a checkbox or radio: its text starts 8 px right of the box, and every further line starts under the first one.
+CHOICE_LABELS = """() => [...document.querySelectorAll('label:not(.choice-cell)')].flatMap(label => {
+  const input = label.querySelector(':scope > input[type="checkbox"], :scope > input[type="radio"]');
+  if (!input || !input.getBoundingClientRect().height) return [];
+  const range = document.createRange(), texts = document.createTreeWalker(label, NodeFilter.SHOW_TEXT), lines = [];
+  for (let node; (node = texts.nextNode());) {
+    if (!node.textContent.trim() || node.parentElement.closest('.sr-only')) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      const middle = (rect.top + rect.bottom) / 2, line = lines.find(item => Math.abs(item.middle - middle) < 8);
+      if (line) line.left = Math.min(line.left, rect.left);
+      else lines.push({ middle, left: rect.left });
+    }
+  }
+  const start = input.getBoundingClientRect().right + 8;
+  if (lines.every(line => Math.abs(line.left - start) <= 1)) return [];
+  return [`„${label.textContent.trim().slice(0, 40)}“: lines start at ${lines.map(line => Math.round(line.left))} px, not at ${Math.round(start)} px`];
+})"""
+
+
+async def choice_labels(page, state):
+    return [f"{state}: {item}" for item in await page.evaluate(CHOICE_LABELS)]
+
+
 def install_fake_mail(monkeypatch):
     """The mail server is a fake transport that the scenario installs itself: an invitation is accepted whether or not a Mailpit
     runs beside the suite (the browser job of CI starts none)."""
@@ -194,11 +218,13 @@ async def dialogs(browser_world, names):
         await page.unroute("**/api/users/*/reset-second-factor")
     await close()
 
-    # The edit dialog of the colleague asks for the confirmation of a deactivation before it saves.
-    await button(page, "Benutzer bearbeiten").last.click()
+    # The edit dialog of the colleague asks for the confirmation of a deactivation before it saves; the long address wraps in it.
+    colleague = page.get_by_role("row").filter(has_text=browser_world.world.data["colleague"]["email"])
+    await colleague.get_by_role("button", name="Benutzer bearbeiten").click()
     await page.get_by_role("checkbox", name="Aktiv", exact=True).uncheck()
     await expect(page.get_by_role("checkbox", name=re.compile("^Deaktivierung bestätigen"))).to_be_visible()
     await check("Benutzer bearbeiten, deactivation", names)
+    failures.extend(await choice_labels(page, "Benutzer bearbeiten, deactivation"))
     await close()
 
     # The dialog of the shell: two passwords that differ are refused before anything is sent.
@@ -206,8 +232,14 @@ async def dialogs(browser_world, names):
     await page.get_by_label("Aktuelles Passwort", exact=True).fill("synthetic-design-walk-pass")
     await page.get_by_label("Neues Passwort", exact=True).fill("synthetic-design-new-pass")
     await page.get_by_label("Neues Passwort bestätigen", exact=True).fill("synthetic-design-other-pass")
+    current = page.get_by_label("Aktuelles Passwort", exact=True)
+    # Within the body of the dialog: the refusal may scroll to itself on a low screen, which is no push.
+    place = "field => Math.round(field.getBoundingClientRect().top + field.closest('.dialog-body').scrollTop)"
+    before = await current.evaluate(place)
     await page.get_by_role("dialog").get_by_role("button", name="Passwort ändern", exact=True).click()
     await expect(page.get_by_role("dialog").get_by_role("alert")).to_be_visible()
+    if (after := await current.evaluate(place)) != before:
+        failures.append(f"Passwort ändern, refused: „Aktuelles Passwort“ moved from {before} to {after} px")
     await check("Passwort ändern, refused", names)
     await close()
 
@@ -340,6 +372,14 @@ async def settings_details(browser_world):
     clipped = await options.evaluate_all("rows => rows.filter(row => row.scrollWidth > row.clientWidth + 1).map(row => row.textContent)")
     assert not clipped, f"the list of models clips {clipped}"
     await page.keyboard.press("Escape")
+    misplaced = await choice_labels(page, "/einstellungen")
+    for path, ready in (("/seitenauszuege", page.get_by_role("radio", name="Meine ausgehenden Freigaben")),
+                        ("/berechtigungen/bestand", button(page, "Budgetregel erneut laden"))):
+        await browser_world.visit(path)
+        await expect(ready).to_be_visible()
+        await page.wait_for_load_state("networkidle")
+        misplaced += await choice_labels(page, path)
+    assert not misplaced, "\n".join(misplaced)
 
     # The tabs of the permission area are 44 px targets.
     await browser_world.visit("/berechtigungen")
@@ -377,6 +417,8 @@ async def clerk_refusals(browser_world, names):
             await expect(refusal).to_have_count(1)
             main = page.locator("main")
             assert not await main.locator("table, input, select, textarea, button").count(), f"{path}: the clerk is offered a control"
+            if (headings := await main.locator("h1:visible").count()) != 1:
+                failures.append(f"{path}: {headings} page headings")
             await page.wait_for_load_state("networkidle")
             failures.extend(f"{path}: {item}" for item in await audit(page, names))
     finally:
