@@ -2,8 +2,8 @@ import { Notice } from "./ui/notice";
 import { MonthSelect } from "./ui/month-select";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { errorMessage } from "../api/client";
+import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
 import { getDashboardKpis, type DashboardKpiResult } from "../api/dashboardKpis";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
@@ -11,6 +11,8 @@ import { BreakableText } from "./ui/BreakableText";
 
 interface Props {
   properties: { id: string; name: string }[] | null;
+  /** The property list could not be read; while it is still on its way the card only says that it loads. */
+  propertiesFailed: boolean;
   requiresScope: boolean | null;
   sessionKey: string;
 }
@@ -19,7 +21,7 @@ export function DashboardKpis(props: Props) {
   return <KpiSelection key={`${props.sessionKey}:${props.requiresScope}`} {...props} />;
 }
 
-function KpiSelection({ properties, requiresScope }: Props) {
+function KpiSelection({ properties, propertiesFailed, requiresScope }: Props) {
   const now = new Date();
   const [propertyId, setPropertyId] = useState("");
   const [month, setMonth] = useState(String(now.getMonth() + 1));
@@ -70,7 +72,7 @@ function KpiSelection({ properties, requiresScope }: Props) {
       setResult(data);
     } catch (reason) {
       if (request === generation.current && !abort.signal.aborted) {
-        setError(reason instanceof ApiError ? `HTTP ${reason.status}: ${reason.message}` : reason instanceof Error ? reason.message : String(reason));
+        setError(errorMessage(reason, "Bitte erneut versuchen."));
       }
     } finally {
       if (request === generation.current && !abort.signal.aborted) { locked.current = false; setLoading(false); }
@@ -96,7 +98,9 @@ function KpiSelection({ properties, requiresScope }: Props) {
         {propertyAvailable && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="read" value={scopeId}
           onChange={id => { invalidate(); setScopeId(id); setScopeValid(true); }} onValidityChange={checkScope} />}
       </div>
-      {!properties && <p>Objektliste nicht verfügbar. Bitte die Stammdaten erneut laden.</p>}
+      {!properties && (propertiesFailed
+        ? <Notice tone="error">Objektliste nicht verfügbar. Bitte die Stammdaten erneut laden.</Notice>
+        : <p role="status">Objekte werden geladen…</p>)}
       {properties?.length === 0 && <p>Keine zugänglichen Objekte für Mietkennzahlen.</p>}
       {!!properties?.length && !propertyId && <p>Bitte ein Objekt für die Mietkennzahlen auswählen.</p>}
       {!validYear && <p>Mietjahr muss eine ganze Zahl von 1 bis 9998 sein.</p>}
@@ -119,7 +123,7 @@ function KpiSelection({ properties, requiresScope }: Props) {
         <p>Einheiten: {result.unit_count} · Belegt: {result.occupied_units} · Leer: {result.vacant_units} · Belegungsstichtag: {formatDate(result.occupancy_date)}</p>
         <p>Leerstand: aktueller Einheitenbestand, geprüft zum ausgewählten Monatsende.</p>
         <p>{result.footnote}</p>
-        {result.unassigned_rent_count > 0 && <Notice tone="error">{result.unassigned_rent_count} Mietzahlungen über {formatMoney(centsFromDecimal(result.unassigned_rent_amount))} sind keinem Mietmonat zugeordnet und nicht in der Ist-Miete enthalten. Bitte die Zuordnung prüfen.</Notice>}
+        {result.unassigned_rent_count > 0 && <Notice tone="error">{countOf(result.unassigned_rent_count, "Mietzahlung", "Mietzahlungen")} über {formatMoney(centsFromDecimal(result.unassigned_rent_amount))} {result.unassigned_rent_count === 1 ? "ist" : "sind"} keinem Mietmonat zugeordnet und nicht in der Ist-Miete enthalten. Bitte die Zuordnung prüfen.</Notice>}
       </>}
     </CardContent>
   </Card>;

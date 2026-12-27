@@ -58,6 +58,16 @@ function overdueItemsCount(row: DeadlineItem | undefined, zeroIsReported: boolea
   return digits ? Number(digits[0]) : null;
 }
 
+/**
+ * The failures of several requests of one outage: each sentence once, compared without its request ID, and one ID for support.
+ */
+function distinctMessages(messages: string[]): string {
+  const requestId = / \(Request-ID: ([^)]*)\)$/;
+  const texts = new Set(messages.map(message => message.replace(requestId, "")));
+  const last = messages.flatMap(message => message.match(requestId)?.[1] ?? []).pop();
+  return [...texts].join(" · ") + (last ? ` (Request-ID: ${last})` : "");
+}
+
 function calendarIso(date: Date): string {
   const [day, month, year] = formatDate(date.toISOString()).split(".");
   return `${year}-${month}-${day}`;
@@ -96,7 +106,7 @@ function DashboardContent() {
         setProperties(props.status === "fulfilled" ? props.value : null);
         setPersonCount(persons.status === "fulfilled" ? persons.value.length : null);
         const failures = [o, props, persons].filter(result => result.status === "rejected");
-        setMasterError(failures.length ? failures.map(result => errorMessage(result.reason, "Bitte erneut versuchen.")).join(" · ") : null);
+        setMasterError(failures.length ? distinctMessages(failures.map(result => errorMessage(result.reason, "Bitte erneut versuchen."))) : null);
         setMasterLoading(false);
       });
     return () => { cancelled = true; };
@@ -176,12 +186,12 @@ function DashboardContent() {
       propertiesFailed={!masterLoading && properties === null}
       summary={
         <dl className="today-totals" aria-label="Kennzahlen">
-          <SummaryMetric label="Fristen überfällig" value={loading ? "…" : financeAvailable ? overdue : "—"}
+          <SummaryMetric one="Frist überfällig" many="Fristen überfällig" value={loading ? "…" : financeAvailable ? overdue : "—"}
             to="/fristen" urgent={overdue > 0}
             hint={loading ? undefined : !financeAvailable ? "Nicht verfügbar" : due > 0 ? `${due} fällig` : undefined} />
-          <SummaryMetric label="Objekte" value={masterLoading ? "…" : properties?.length ?? "—"} to="/objekte" />
-          <SummaryMetric label="Personen" value={masterLoading ? "…" : personCount ?? "—"} to="/personen" />
-          <SummaryMetric label="Überfällige Posten" value={loading ? "…" : openItemsCount ?? "—"} to="/offene-posten"
+          <SummaryMetric one="Objekt" many="Objekte" value={masterLoading ? "…" : properties?.length ?? "—"} to="/objekte" />
+          <SummaryMetric one="Person" many="Personen" value={masterLoading ? "…" : personCount ?? "—"} to="/personen" />
+          <SummaryMetric one="Überfälliger Posten" many="Überfällige Posten" value={loading ? "…" : openItemsCount ?? "—"} to="/offene-posten"
             hint={loading ? undefined : !financeAvailable ? "Nicht verfügbar" : !openItemsAvailable ? "Für diesen Bereich nicht ausgewiesen" : openItemsCount > 0 ? "Mahnwesen prüfen" : "keine offenen Posten"} />
         </dl>
       }
@@ -213,7 +223,7 @@ function DashboardContent() {
     >
       <div className="today-supplement">
         <OrganizationQuotaCard />
-        <DashboardKpis properties={properties} requiresScope={scopeRequired} sessionKey={`${session?.organization_id}:${session?.user_id}:${session?.role}`} />
+        <DashboardKpis properties={properties} propertiesFailed={!masterLoading && properties === null} requiresScope={scopeRequired} sessionKey={`${session?.organization_id}:${session?.user_id}:${session?.role}`} />
         <Card className="grid gap-4 [&>*]:!my-0">
           <CardHeader className="pb-0 [&>*]:!my-0"><CardTitle>Schnellzugriff</CardTitle></CardHeader>
           <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -231,13 +241,16 @@ function DashboardContent() {
   );
 }
 
-function SummaryMetric({ label, value, to, hint, urgent }: {
-  label: string;
+function SummaryMetric({ one, many, value, to, hint, urgent }: {
+  /** The label of a count of one, and of every other value. */
+  one: string;
+  many: string;
   value: string | number;
   to: string;
   hint?: string;
   urgent?: boolean;
 }) {
+  const label = value === 1 ? one : many;
   return (
     <div>
       <dt className="sr-only">{label}</dt>

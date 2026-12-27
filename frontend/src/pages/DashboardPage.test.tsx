@@ -264,6 +264,41 @@ it("shows master data and task read errors without the error class prefix", asyn
   expect(await screen.findByText("Stammdaten konnten nicht vollständig geladen werden. Objekte nicht verfügbar")).toBeVisible();
   expect(await screen.findByText("Aufgaben konnten nicht geladen werden. Aufgaben nicht verfügbar")).toBeVisible();
 });
+it("says one sentence once when several master data requests fail the same way, with one request ID", async () => {
+  let request = 0;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Interner Serverfehler" }),
+    { status: 500, headers: { "Content-Type": "application/json", "X-Request-ID": `anfrage-${++request}` } })));
+  vi.mocked(endpoints.getMyOrganization).mockImplementation(() => api.get("/api/organizations/me"));
+  vi.mocked(endpoints.listProperties).mockImplementation(() => api.get("/api/properties"));
+  vi.mocked(endpoints.listPersons).mockImplementation(() => api.get("/api/persons"));
+  show();
+  const notice = await screen.findByText(/^Stammdaten konnten nicht vollständig geladen werden\./);
+  expect(notice).toHaveTextContent("Stammdaten konnten nicht vollständig geladen werden. Interner Serverfehler (Request-ID: anfrage-3)", { normalizeWhitespace: true });
+  expect(notice.textContent!.match(/Interner Serverfehler/g)).toHaveLength(1);
+});
+
+it("names one deadline, property, person and open item in the singular", async () => {
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p1", name: "Haus" }] as never);
+  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person" }] as never);
+  vi.mocked(endpoints.listFristen).mockResolvedValue([
+    { kind: "OFFENE_POSTEN", detail: "1 überfälliger Posten", due_date: null, status: "OVERDUE", property_id: null, reference: "Überfällige offene Posten", is_statutory: false, is_provisional: false },
+  ]);
+  show();
+  const totals = within(await screen.findByLabelText("Kennzahlen"));
+  await totals.findByRole("link", { name: /^Objekt 1$/ });
+  expect(totals.getByRole("link", { name: /^Person 1$/ })).toBeVisible();
+  expect(totals.getByRole("link", { name: "Frist überfällig 1" })).toBeVisible();
+  expect(totals.getByRole("link", { name: "Überfälliger Posten 1 Mahnwesen prüfen" })).toBeVisible();
+});
+
+it("marks the fields of a work row that hold no value, so a stacked row can leave them out", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, id: "bare", due_date: iso(new Date()), assigned_user_name: null }], next_offset: null });
+  show();
+  const row = (await screen.findByRole("button", { name: /Akte öffnen: Morgen erledigen/ })).nextElementSibling!;
+  const empty = Array.from(row.querySelectorAll(".today-empty"));
+  expect(empty.map(field => field.textContent)).toEqual(["—", "—"]);
+});
+
 it("ignores an old unscoped legacy response after scope selection", async () => {
   let resolve!: (rows: Awaited<ReturnType<typeof endpoints.listFristen>>) => void;
   vi.mocked(endpoints.listFristen).mockReturnValueOnce(new Promise(r => { resolve = r; }));
@@ -919,7 +954,7 @@ it("keeps organization-wide open items in the overdue group and metric under a p
   const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
   expect(queue.getByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ })).toBeVisible();
   expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig · 1$/);
-  expect(screen.getByRole("link", { name: "Fristen überfällig 1" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Frist überfällig 1" })).toBeVisible();
   expect(screen.getByRole("link", { name: /Überfällige Posten 3/ })).toBeVisible();
 });
 
@@ -953,6 +988,6 @@ it("classifies the overdue-open-items row as overdue, just as the monitor and me
   fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
   const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
   expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig · 1$/);
-  expect(screen.getByRole("link", { name: "Fristen überfällig 1" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Frist überfällig 1" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Überfällige Posten 3 Mahnwesen prüfen" })).toBeVisible();
 });
