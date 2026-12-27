@@ -5,9 +5,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { api } from "../api/client";
 import { DunningNoticesPage } from "./DunningNoticesPage";
 import { DunningNoticeDetailPage } from "./DunningNoticeDetailPage";
+import { OpenItemsPage } from "./OpenItemsPage";
 
 const auth = vi.hoisted(() => ({ role: "CLERK", organization_id: "org" }));
-vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: auth }) }));
+vi.mock("../auth/useAuth", async importOriginal => ({ ...await importOriginal<typeof import("../auth/useAuth")>(), useAuth: () => ({ session: auth }) }));
 vi.mock("../components/AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { onChange: (id: string) => void; onValidityChange: (valid: boolean) => void }) => <button type="button" onClick={() => { p.onChange("scope"); p.onValidityChange(true); }}>Kreis wählen</button> }));
 const notice = { id: "notice", status: "issued", level: 1, issue_date: "2026-03-02", due_date: "2026-03-16", principal_amount: "700.00", fee_amount: "0.00", interest_amount: "8.63", total_amount: "708.63", included_items: [], interest_snapshot: { base_interest_rate: "2.50", annual_rate: "7.50", reference_date: "2026-03-02", items: [{ payment_type: "KALTMIETE", period_year: 2026, period_month: 1, due_date: "2026-01-01", days: 60, principal: "700.00", interest: "8.63" }] } };
 const defaults = { fee_level_1: "0.00", fee_level_2: "2.50", fee_level_3: "2.50", default_interest_enabled: false, base_rate_covered_until: "2026-12-31" };
@@ -69,7 +70,7 @@ it("shows frozen interest, rates, reference date and item days without recalcula
   expect(await screen.findByText("Verzugszinsen")).toBeVisible();
   expect(screen.getAllByText("8,63 €").length).toBeGreaterThan(0);
   expect(screen.getByText("708,63 €")).toBeVisible();
-  expect(screen.getByText(/2.50 %/)).toBeVisible(); expect(screen.getByText(/7.50 %/)).toBeVisible();
+  expect(screen.getByText("Basiszinssatz: 2,5 %")).toBeVisible(); expect(screen.getByText(/Jahreszinssatz: 7,5 %/)).toBeVisible();
   expect(screen.getAllByText("02.03.2026").length).toBeGreaterThan(0);
   const row = screen.getByRole("row", { name: /Kaltmiete/ });
   expect(within(row).getByText("60")).toBeVisible(); expect(within(row).getByText("01.01.2026")).toBeVisible();
@@ -278,4 +279,27 @@ it("allows a reader to inspect a draft's amounts without issuance or deletion co
   expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Mahnung ausgeben" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Entwurf (verwerfen|löschen)/ })).toBeNull();
+});
+
+const UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+const routed = (path: string) => render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /><Route path="/offene-posten" element={<OpenItemsPage />} /></Routes></MemoryRouter>);
+
+it("keeps the way back and the title when the notice cannot be loaded", async () => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  routed("/mahnungen/notice");
+  expect(await screen.findByRole("alert")).toHaveTextContent(UNREACHABLE);
+  expect(screen.getByRole("heading", { level: 1, name: "Mahnung" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Mahnungen" })).toHaveAttribute("href", "/mahnungen");
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+  vi.unstubAllGlobals();
+});
+
+it.each(["/mahnungen", "/offene-posten"])("names an unreachable server in German on %s", async path => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  routed(path);
+  expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent(UNREACHABLE);
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
 });

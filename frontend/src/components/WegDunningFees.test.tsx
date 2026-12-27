@@ -1,6 +1,6 @@
 import { dateValue } from "../test/date";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { WegDunningFees } from "./WegDunningFees";
@@ -102,4 +102,33 @@ it("offers to reload when the fees cannot be read", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await amount2();
   expect(endpoints.getWegDunningFees).toHaveBeenCalledTimes(2);
+});
+
+it.each(["Schließen", "the next edit"])("closes the save confirmation by %s", async way => {
+  vi.mocked(endpoints.saveWegDunningFees).mockResolvedValue([{ level: 2, amount: "5.00", resolved_on: "2026-03-12" }]);
+  render(<WegDunningFees propertyId="property" canEdit />);
+  fireEvent.change(await amount2(), { target: { value: "5,00" } });
+  fireEvent.change(date2(), { target: { value: "2026-03-12" } });
+  submit();
+  expect(await screen.findByText("Mahngebühren gespeichert.")).toBeVisible();
+  if (way === "Schließen") fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  else fireEvent.input(await amount2(), { target: { value: "6,00" } });
+  await waitFor(() => expect(screen.queryByText("Mahngebühren gespeichert.")).toBeNull());
+});
+
+it("names an unreachable server in German, when reading and when saving", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  const unreachable = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(endpoints.getWegDunningFees).mockImplementationOnce(() => api.get("/api/properties/property/dunning-fees"));
+  vi.mocked(endpoints.saveWegDunningFees).mockImplementation(() => api.put("/api/properties/property/dunning-fees", []));
+  render(<WegDunningFees propertyId="property" canEdit />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  fireEvent.change(await amount2(), { target: { value: "5,00" } });
+  fireEvent.change(date2(), { target: { value: "2026-03-12" } });
+  submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
 });

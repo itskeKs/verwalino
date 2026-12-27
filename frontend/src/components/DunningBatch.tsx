@@ -7,7 +7,7 @@ import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 import { createDunningBatch, previewDunningBatch, sumBatchAmounts } from "../api/dunningBatch";
 import type { DunningBatchCreate, DunningBatchInput, DunningBatchPreview } from "../api/dunningBatch";
 import type { DunningNotice } from "../api/types";
@@ -77,7 +77,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       if (!current) return;
       if (typeof result.requires_accounting_scope !== "boolean") throw new Error("Berechtigungskontext ungültig.");
       setPolicy({ session: sessionKey, requiresScope: result.requires_accounting_scope });
-    }).catch(reason => { if (current) setPolicyError(reason instanceof Error ? reason.message : String(reason)); });
+    }).catch(reason => { if (current) setPolicyError(errorMessage(reason)); });
     return () => { current = false; };
   }, [open, canWrite, sessionKey, policyRevision]);
 
@@ -122,7 +122,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       if (new Set(data.candidates.map(row => row.lease_agreement_id)).size !== data.candidates.length) throw new Error("Doppelte Mietverträge in der Vorschau. Bitte erneut prüfen.");
       setPreview({ key: submittedContext, input, data });
     } catch (err) {
-      if (live.current && generation.current === revision && activeContext.current === submittedContext) setError(err instanceof ApiError ? `HTTP ${err.status}: ${err.message}` : err instanceof Error ? err.message : String(err));
+      if (live.current && generation.current === revision && activeContext.current === submittedContext) setError(errorMessage(err));
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);
@@ -150,7 +150,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       if (!live.current || activeSession.current !== submittedSession) return;
       const definitive = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
       if (definitive) { setPending(null); setPreview(null); setSelected([]); }
-      setError(`${err instanceof ApiError ? `HTTP ${err.status}: ${err.message}` : err instanceof Error ? err.message : String(err)}${definitive ? " Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden." : " Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten."}`);
+      setError(`${errorMessage(err)}${definitive ? " Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden." : " Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten."}`);
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);
@@ -183,7 +183,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       <button type="button" className="btn btn--primary" disabled={!inputValid || busy || !!pending} onClick={() => void loadPreview()}>Mahnlauf prüfen</button>
       {error && <Notice tone="error">{error}</Notice>}
       {pending && <div className="grid gap-4 [&>*]:!my-0">
-        <p>Gespeicherter Auftrag: {pending.body.lease_agreement_ids.length} Mahnentwürfe; Zeitraum {formatDate(pending.body.period_start)} bis {formatDate(pending.body.period_end)}, Stichtag {formatDate(pending.body.reference_date)}. Eingaben bleiben bis zur Klärung gesperrt.</p>
+        <p>Gespeicherter Auftrag: {countOf(pending.body.lease_agreement_ids.length, "Mahnentwurf", "Mahnentwürfe")}; Zeitraum {formatDate(pending.body.period_start)} bis {formatDate(pending.body.period_end)}, Stichtag {formatDate(pending.body.reference_date)}. Eingaben bleiben bis zur Klärung gesperrt.</p>
         <button type="button" className="btn" disabled={busy || pending.session !== sessionKey} onClick={() => void createDrafts(true)}>Identischen Auftrag erneut versuchen</button>
         {pending.session !== sessionKey && <p role="alert">Der ungewisse Auftrag gehört zu einer anderen Sitzung. Bitte zuerst mit der ursprünglichen Sitzung klären.</p>}
       </div>}
@@ -206,7 +206,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
         {confirming && chosen.length > 0 && <Dialog open onOpenChange={setConfirming}>
           <DialogContent>
           <DialogTitle>Mahnentwürfe anlegen</DialogTitle>
-          <DialogDescription>{chosen.length} Mahnentwürfe: Hauptforderung {formatMoney(centsFromDecimal(principal))}; Gesamtsumme {formatMoney(centsFromDecimal(total))}.</DialogDescription>
+          <DialogDescription>{countOf(chosen.length, "Mahnentwurf", "Mahnentwürfe")}: Hauptforderung {formatMoney(centsFromDecimal(principal))}; Gesamtsumme {formatMoney(centsFromDecimal(total))}.</DialogDescription>
           <p>Nur Entwürfe, keine Ausstellung und kein Versand.</p>
           <DialogFooter>
             <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void createDrafts()}>Mahnentwürfe anlegen</button>
@@ -215,7 +215,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           </DialogContent>
         </Dialog>}
       </div>}
-      {created?.session === sessionKey && <Notice tone="success" sticky onClose={() => setCreated(null)}><p>{created.notices.length} Mahnentwürfe angelegt.</p>{created.notices.map((notice, index) => <p key={notice.id}><Link className="underline" to={`/mahnungen/${encodeURIComponent(notice.id)}`}>Entwurf {index + 1} öffnen</Link></p>)}</Notice>}
+      {created?.session === sessionKey && <Notice tone="success" sticky onClose={() => setCreated(null)}><p>{countOf(created.notices.length, "Mahnentwurf", "Mahnentwürfe")} angelegt.</p>{created.notices.map((notice, index) => <p key={notice.id}><Link to={`/mahnungen/${encodeURIComponent(notice.id)}`}>Entwurf {index + 1} öffnen</Link></p>)}</Notice>}
     </div>}
   </section>;
 }

@@ -3,6 +3,7 @@ import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { DateField } from "../components/ui/date-field";
 /**
  * Open items page -- overview of offene Posten across all leases.
@@ -30,7 +31,7 @@ import type {
   OpenItem,
 } from "../api/types";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 import { AuthCtx } from "../auth/useAuth";
 import { DunningBatch } from "../components/DunningBatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -108,7 +109,7 @@ export function OpenItemsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(err instanceof ApiError ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -160,11 +161,7 @@ export function OpenItemsPage() {
       setResults(allResults);
       return true;
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setError(errorMessage(err));
     } finally {
       setQuerying(false);
     }
@@ -260,10 +257,10 @@ export function OpenItemsPage() {
         >
           <div className={headerRow}>
             <h2 className="grid gap-2 [&>*]:!my-0">
-              {getTenantName(r.lease.tenant_profile_id)}
+              <span><BreakableText>{getTenantName(r.lease.tenant_profile_id)}</BreakableText></span>
               <span className="text-sm font-normal text-muted-foreground">
-                {getPropertyName(r.lease.unit_id)} / Einheit{" "}
-                {getUnitLabel(r.lease.unit_id)} · Vertrag ab {formatDate(r.lease.valid_from)}{r.lease.valid_to ? ` bis ${formatDate(r.lease.valid_to)}` : ""}
+                <BreakableText>{getPropertyName(r.lease.unit_id)}</BreakableText> / Einheit{" "}
+                <BreakableText>{getUnitLabel(r.lease.unit_id)}</BreakableText> · Vertrag ab {formatDate(r.lease.valid_from)}{r.lease.valid_to ? ` bis ${formatDate(r.lease.valid_to)}` : ""}
               </span>
             </h2>
             <span className="amount font-semibold">

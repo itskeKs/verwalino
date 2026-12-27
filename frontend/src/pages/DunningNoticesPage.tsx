@@ -46,7 +46,7 @@ import { parseGermanAmount } from "../lib/germanAmount";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { DunningSettingsForm } from "../components/DunningSettingsForm";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { getOpenItemsContext, openItemsSessionKey } from "../lib/openItemsNavigation";
 import "./DunningJourney.css";
@@ -218,7 +218,7 @@ export function DunningNoticesPage() {
         if (err instanceof ApiError && err.status === 401) {
           setListError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setListError(String(err));
+          setListError(errorMessage(err));
         }
       })
       .finally(() => { if (current === requestId.current) setLoading(false); });
@@ -359,16 +359,7 @@ export function DunningNoticesPage() {
       navigate(`/mahnungen/${created.id}`, { replace: !!source, state: { openItems: sourceMatches ? source : undefined, draftSelection } });
     } catch (err) {
       if (!mounted.current || activeSession.current !== submittedSession) return;
-      if (err instanceof ApiError) {
-        // Handle "no overdue items" or other business errors gracefully
-        if (err.status === 409 || err.status === 422 || err.status === 400) {
-          setError(err.message);
-        } else {
-          setError(err.message);
-        }
-      } else {
-        setError(String(err));
-      }
+      setError(errorMessage(err));
     } finally {
       savingRef.current = false;
       if (mounted.current) setSaving(false);
@@ -424,7 +415,7 @@ export function DunningNoticesPage() {
           <h2 ref={creationHeading} tabIndex={-1}>Neue Mahnung anlegen</h2>
           {sourceMatches && <section className="card dunning-context grid gap-4 [&>*]:!my-0" aria-label="Auswahl aus den offenen Posten">
             <h3>Auswahl aus den offenen Posten</h3>
-            {selectedTenant && selectedLease && <p><strong>{getPersonName(selectedTenant.person_id)}</strong> · {leaseContexts.get(selectedLease.id)}</p>}
+            {selectedTenant && selectedLease && <p><strong><BreakableText>{getPersonName(selectedTenant.person_id)}</BreakableText></strong> · <BreakableText>{leaseContexts.get(selectedLease.id) ?? ""}</BreakableText></p>}
             <p>Zeitraum: {formatDate(source.periodStart)} – {formatDate(source.periodEnd)}</p>
             <p><strong>Zeitraumsaldo: {source.periodBalance}</strong></p>
             <p>Der Zeitraumsaldo enthält auch noch nicht fällige Beträge. Die Hauptforderung und mögliche Verzugszinsen werden beim Anlegen zum gewählten Stichtag ermittelt.</p>
@@ -480,7 +471,7 @@ export function DunningNoticesPage() {
                       ))}
                     </Select>
                   </label>
-                  {selectedTenant && <p className="muted">{tenantOption(selectedTenant)}</p>}
+                  {selectedTenant && <p className="muted"><BreakableText>{tenantOption(selectedTenant)}</BreakableText></p>}
                 </div>
                 <label>
                   Mietvertrag *
@@ -506,7 +497,7 @@ export function DunningNoticesPage() {
                     })}
                   </Select>
                 </label>
-                {selectedTenant && selectedLease && <p className="muted col-span-full">{getPersonName(selectedTenant.person_id)} · {leaseContexts.get(selectedLease.id)}</p>}
+                {selectedTenant && selectedLease && <p className="muted col-span-full"><BreakableText>{`${getPersonName(selectedTenant.person_id)} · ${leaseContexts.get(selectedLease.id) ?? ""}`}</BreakableText></p>}
                 <label>
                   Zeitraum von *
                   <DateField

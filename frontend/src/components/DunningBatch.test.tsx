@@ -225,3 +225,31 @@ it("rejects malformed monetary rows visibly instead of showing a partial selecta
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
   await screen.findByRole("checkbox", { name: /Person 1/ });
 });
+
+it("counts one reminder draft as „Mahnentwurf“", async () => {
+  vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? preview : [{ ...candidates[0], id: "notice0", status: "draft" }]);
+  show(); await prepare();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Person 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Auswahl bestätigen" }));
+  const dialog = screen.getByRole("dialog", { name: "Mahnentwürfe anlegen" });
+  expect(dialog).toHaveTextContent("1 Mahnentwurf: Hauptforderung");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Mahnentwürfe anlegen" }));
+  expect(await screen.findByText(/1 Mahnentwurf angelegt\./)).toBeVisible();
+});
+
+it("names an unreachable server in German when the run is checked", async () => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/preview")) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify({ requires_accounting_scope: false }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
+  fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
+  fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: "0.01" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
+});

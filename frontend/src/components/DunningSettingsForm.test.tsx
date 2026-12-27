@@ -108,3 +108,18 @@ it.each(["1.200", "abc", "-1,00", "2,5x"])("refuses the fee %s, names the field,
   expect(field).toHaveValue(typed);
   expect(vi.mocked(saveDunningSettings)).not.toHaveBeenCalled();
 });
+
+it("names an unreachable server in German, when reading and when saving", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  const unreachable = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(getDunningSettings).mockImplementationOnce(() => api.get("/api/dunning/settings")).mockResolvedValue(settings(null));
+  vi.mocked(saveDunningSettings).mockImplementation(body => api.put("/api/dunning/settings", body));
+  render(<DunningSettingsForm editable />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  fireEvent.submit((await screen.findByLabelText("Mahngebühr Stufe 1 (EUR)")).closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
+});
