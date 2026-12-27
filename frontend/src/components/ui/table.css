@@ -1,3 +1,40 @@
+/* The base look of every table (the rules that the screen groups of #1401 kept in index.css until the last group had converted). */
+.table-wrap td, .ui-date-calendar td { font-variant-numeric: tabular-nums; }
+:where(th) { overflow-wrap: normal !important; word-break: normal !important; hyphens: manual !important; }
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 1rem;
+}
+.data-table :is(th, td) {
+  height: 44px;
+  padding: 6px 12px;
+  border-bottom: 1px solid hsl(var(--ui-border));
+  font-size: 1rem;
+}
+:where(.data-table th) {
+  text-align: left;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
+  text-transform: none;
+  letter-spacing: normal;
+}
+:where(.data-table tbody tr:is(:hover, [aria-selected="true"], [data-selected="true"])) { background: hsl(var(--accent)); }
+:where(.data-table td a) { color: hsl(var(--primary)); font-weight: 600; }
+/* The row height comes from the tallest cell, including wrapped content. */
+:where(td:has(> .choice-cell)) {
+  position: relative;
+  min-width: 44px;
+}
+@media (max-width: 899.98px) {
+  :where(.data-table td a) { display: inline-flex; align-items: center; min-height: 44px; }
+  /* Reserve two 16px card insets, two borders and two 12px cell insets. */
+  :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
+  .data-table :is(td[data-label]) { height: auto; min-height: 44px; }
+  .data-table { font-size: 14px; }
+}
+
 .table-wrap { min-width: 0; max-width: 100%; }
 .table-wrap > .data-table { width: 100%; overflow-wrap: anywhere; }
 .table-wrap .numeric { text-align: right; }
@@ -35,10 +72,10 @@
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */
 @media (max-width: 899.98px) {
-  .table-wrap > table, .info-table,
-  :is(.table-wrap > table, .info-table) > tbody,
-  :is(.table-wrap > table, .info-table) > tbody > tr,
-  :is(.table-wrap > table, .info-table) > tbody > tr > :is(td, th) {
+  .table-wrap > table,
+  .table-wrap > table > tbody,
+  .table-wrap > table > tbody > tr,
+  .table-wrap > table > tbody > tr > :is(td, th) {
     display: block;
     width: 100%;
     height: auto;
@@ -53,18 +90,17 @@
   }
   /* A caption inside a stacked table is no table box any more: it takes the full width instead of shrinking to its widest word. */
   .table-wrap > table > caption { display: block; width: 100%; text-align: start; }
-  :is(.table-wrap > table, .info-table) > tbody > tr {
+  .table-wrap > table > tbody > tr {
     padding-block: 12px;
     border-bottom: 1px solid hsl(var(--ui-border));
   }
-  :is(.table-wrap > table, .info-table) > tbody > tr:last-child { border-bottom: 0; }
-  :is(.table-wrap > table, .info-table) > tbody > tr > :is(td, th) {
+  .table-wrap > table > tbody > tr:last-child { border-bottom: 0; }
+  .table-wrap > table > tbody > tr > :is(td, th) {
     padding-block: 6px;
     border: 0;
     text-align: start;
   }
   .table-wrap > table > tbody > tr > .numeric { text-align: start; }
-  .info-table > tbody > tr > td:first-child { padding-bottom: 0; }
   .table-wrap td:is([data-header], [data-label]:not([data-label=""]))::before {
     content: attr(data-header);
     display: block;

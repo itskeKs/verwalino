@@ -69,7 +69,7 @@ async def _require_property(
     db: AsyncSession, auth: AuthContext, property_id: uuid.UUID
 ) -> None:
     if await PropertyRepository(db, auth.organization_id).get_by_id(property_id) is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
 
 def _document_out(document: PropertyDocument) -> PropertyDocumentOut:

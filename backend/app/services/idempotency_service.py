@@ -20,7 +20,7 @@ class IdempotencyService:
             raise HTTPException(422, "Idempotency-Key must contain 1–128 characters")
         receipt = await self.repo.lock_and_get(self.actor_id, operation, key)
         if receipt and receipt.request_digest != digest:
-            raise HTTPException(409, "Idempotency-Key already used with a different request")
+            raise HTTPException(409, "Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.")
         return receipt.result_id if receipt else None
 
     async def record(self, operation, key, digest, result_id):

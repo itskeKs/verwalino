@@ -8,7 +8,7 @@
  * probe can say the session ended instead of showing a plain sign-in (issue #779).
  */
 
-import { useCallback, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
@@ -42,6 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session: null,
   });
 
+  // The router applies a navigation as a React transition. A session that ends sets its state in the
+  // same transition: set outside, it is shown first, while the ended session's address is still current.
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const leaveEndedSession = useEffectEvent(() => {
@@ -64,8 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // 401 means not authenticated -- that is expected.
         if (!cancelled) {
           const sessionEnded = refusedSession(err);
-          if (sessionEnded) leaveEndedSession();
-          setState({ loading: false, session: null, sessionEnded });
+          startTransition(() => {
+            if (sessionEnded) leaveEndedSession();
+            setState({ loading: false, session: null, sessionEnded });
+          });
         }
         // Rethrow unexpected errors so they surface.
         if (err instanceof ApiError && err.status !== 401) {
@@ -100,8 +104,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutFn = useCallback(async () => {
     await endpoints.logout();
     noteSession(false);
-    navigate("/", { replace: true, state: null });
-    setState({ loading: false, session: null });
+    startTransition(() => {
+      navigate("/", { replace: true, state: null });
+      setState({ loading: false, session: null });
+    });
   }, [navigate]);
 
   const reloadSessionFn = useCallback(async () => {
@@ -110,8 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       noteSession(true);
       setState({ loading: false, session });
     } catch (err) {
-      navigate("/", { replace: true, state: null });
-      setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
+      const sessionEnded = refusedSession(err);
+      startTransition(() => {
+        navigate("/", { replace: true, state: null });
+        setState({ loading: false, session: null, sessionEnded });
+      });
     }
   }, [navigate]);
 

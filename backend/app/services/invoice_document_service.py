@@ -70,7 +70,7 @@ class InvoiceDocumentService:
     async def _lock_cost(self, cost_entry_id):
         entry = await CostEntryRepository(self._session, self._org_id).get_by_id_for_update(cost_entry_id)
         if entry is None:
-            raise HTTPException(404, "Cost entry not found")
+            raise HTTPException(404, "Kostenposition nicht gefunden.")
         return entry
 
     async def _correction_end(self, cost):

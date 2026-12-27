@@ -118,7 +118,7 @@ async def get_unit(
     repo = UnitRepository(db, auth.organization_id)
     u = await repo.get_by_id(unit_id)
     if u is None:
-        raise HTTPException(status_code=404, detail="Unit not found")
+        raise HTTPException(status_code=404, detail="Einheit nicht gefunden.")
     return _to_out(u)
 
 
@@ -141,7 +141,7 @@ async def update_unit(
     repo = UnitRepository(db, auth.organization_id)
     unit = await repo.get_by_id(unit_id)
     if unit is None:
-        raise HTTPException(status_code=404, detail="Unit not found")
+        raise HTTPException(status_code=404, detail="Einheit nicht gefunden.")
 
     await require_property_master(db, auth.organization_id, unit.property_id)
     # A foreign unit must still return 404, even for an overlong number.
@@ -157,7 +157,7 @@ async def update_unit(
             _require_confirmed_mea_scale(prop)
         unit = await repo.get_by_id_for_update(unit_id)
         if unit is None or unit.property_id != prop.id:
-            raise HTTPException(status_code=404, detail="Unit not found")
+            raise HTTPException(status_code=404, detail="Einheit nicht gefunden.")
         if mea is not None:
             units = await repo.list_by_property_for_update(prop.id)
             _validate_mea_total(mea, prop, units, replacing_unit=unit)

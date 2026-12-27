@@ -46,13 +46,13 @@ class AuthorizationService:
         ), {"org": self.auth.organization_id, "scope": scope_id, "capability": capability.value})
         if not allowed:
             # Do not reveal whether a foreign/inaccessible scope exists.
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         scope = await self.session.scalar(select(AccountingScope).where(
             AccountingScope.organization_id == self.auth.organization_id,
             AccountingScope.id == scope_id,
         ))
         if scope is None:
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         return scope
 
     async def _require_administration(self) -> None:
@@ -72,7 +72,7 @@ class AuthorizationService:
             AccountingScope.id == scope_id,
         ))
         if scope is None:
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         if not await self.session.scalar(text(
             'SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.id=m.user_id '
             'AND u.organization_id=m.organization_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'
@@ -103,7 +103,7 @@ class AuthorizationService:
             ScopeGrant.id == grant_id,
         ).with_for_update())
         if grant is None:
-            raise HTTPException(404, "Grant not found")
+            raise HTTPException(404, "Freigabe nicht gefunden.")
         if grant.revoked_at is not None:
             return
         await self.session.execute(text(

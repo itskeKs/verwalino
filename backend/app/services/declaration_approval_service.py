@@ -54,7 +54,7 @@ class DeclarationApprovalService:
         digest = IdempotencyService.digest(payload)
         item = await self._reviews.lock_import(import_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         capability = 'prepare' if item.mode == 'NEW_PROPERTY' and item.status != 'APPLIED' else 'approve'
         if not await self._session.scalar(text('SELECT property_import_runtime_access(:org,:job,:capability)'),
                 {'org': self._organization_id, 'job': item.id, 'capability': capability}):
