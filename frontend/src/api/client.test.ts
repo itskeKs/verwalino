@@ -53,6 +53,35 @@ describe("api client", () => {
     await expect(api.get("/api/properties")).rejects.toBe(abort);
   });
 
+  const call = (upload: boolean) => upload ? uploadFormData("/api/attachments", new FormData()) : api.get("/api/properties");
+  const failing = (reason: unknown) => new Response(new ReadableStream({ start: stream => stream.error(reason) }), { status: 200 });
+
+  it.each([false, true])("counts a reply that is lost while it is read as unreachable (upload=%s)", async upload => {
+    vi.mocked(fetch).mockResolvedValue(failing(new TypeError("network error")));
+    const error = await call(upload).catch(reason => reason);
+    expect(errorMessage(error)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it.each([false, true])("keeps a cancellation while the reply is read (upload=%s)", async upload => {
+    const abort = new DOMException("Cancelled", "AbortError");
+    vi.mocked(fetch).mockResolvedValue(failing(abort));
+    await expect(call(upload)).rejects.toBe(abort);
+  });
+
+  it.each([false, true])("words an accepted reply that is no JSON in German, not as parser text (upload=%s)", async upload => {
+    vi.mocked(fetch).mockResolvedValue(new Response("<html>Wartung</html>", { status: 200 }));
+    const error = await call(upload).catch(reason => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(errorMessage(error)).toBe("Bitte erneut versuchen.");
+  });
+
+  it("words a refusal without a body and without a status text in German", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("", { status: 502, statusText: "" }));
+    const error = await call(false).catch(reason => reason);
+    expect(errorMessage(error)).toBe("Bitte erneut versuchen.");
+    expect(refusalMessage(error, "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
+  });
+
   it.each(["json", "upload"])("keeps import diagnostics outside the German message for %s", async mode => {
     vi.mocked(fetch).mockResolvedValue(response({ detail: {
       code: "IMPORT_INTEGRITY_REFUSAL",
