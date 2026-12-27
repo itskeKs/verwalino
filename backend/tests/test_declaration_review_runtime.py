@@ -314,7 +314,8 @@ async def test_expired_review_context_rolls_back_entire_http_review(committed_sc
             response=await api.patch(f"/api/declaration-imports/{params['job']}/candidates/{params['candidate']}",
                 json={'draft_revision':1,'decision':'ACCEPTED'})
             assert response.status_code==409,response.text
-            assert response.json()['detail']=={'code':'REVIEW_AUTHORITY_CHANGED'}
+            assert response.json()['detail']=={'code':'REVIEW_AUTHORITY_CHANGED','message':(
+                'Ihre Berechtigung für diese Prüfung hat sich inzwischen geändert. Bitte laden Sie die Seite neu.')}
             async with get_tenant_session(params['org']) as db:
                 await actor_session(db,params['actor'])
                 assert await db.scalar(text('SELECT draft_revision FROM declaration_import WHERE id=:job'),params)==1

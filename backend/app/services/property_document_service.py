@@ -22,6 +22,9 @@ from app.repositories.property_document_repo import PropertyDocumentRepository
 PDF_MIME_TYPES = {"application/pdf", "application/x-pdf"}
 DOCUMENT_ROLES = {"DECLARATION", "AMENDMENT", "ANNEX", "OTHER"}
 MAX_DOCUMENT_TEXT_LENGTH = 255
+_INTEGRITY_FAILED = {"code": "DOCUMENT_INTEGRITY_FAILED", "message": (
+    "Die gespeicherte Originaldatei fehlt oder stimmt nicht mit dem erfassten Original überein und wird nicht angezeigt. "
+    "Bitte informieren Sie den Betreiber der Installation.")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,12 +105,12 @@ class PropertyDocumentService:
         try:
             data = (store or get_store()).get(document.storage_uri)
         except FileNotFoundError:
-            raise HTTPException(status_code=409, detail="DOCUMENT_INTEGRITY_FAILED") from None
+            raise HTTPException(status_code=409, detail=_INTEGRITY_FAILED) from None
         if (
             len(data) != document.content_byte_size
             or compute_sha256(data) != document.content_sha256
         ):
-            raise HTTPException(status_code=409, detail="DOCUMENT_INTEGRITY_FAILED")
+            raise HTTPException(status_code=409, detail=_INTEGRITY_FAILED)
         return VerifiedPropertyDocumentContent(document=document, data=data)
 
     async def upload(

@@ -42,6 +42,10 @@ from app.services.master_import_service import (
 
 router = APIRouter(prefix="/api/properties", tags=["properties"])
 
+_MEA_ABOVE_DENOMINATOR = {"code": "LEGACY_MEA_EXCEEDS_DENOMINATOR", "message": (
+    "Mindestens ein vorhandener MEA-Anteil oder die Summe der vorhandenen MEA-Anteile ist größer als der "
+    "eingegebene Nenner. Bitte prüfen Sie den Nenner.")}
+
 
 @router.get('/import/template.csv')
 async def master_import_template(
@@ -235,7 +239,8 @@ async def confirm_mea_scale(
         prop.mea_scale_status != "LEGACY_UNCONFIRMED"
         or body.expected_scale_status != prop.mea_scale_status
     ):
-        raise HTTPException(status_code=409, detail="MEA_SCALE_STATUS_CHANGED")
+        raise HTTPException(status_code=409, detail={"code": "MEA_SCALE_STATUS_CHANGED", "message": (
+            "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.")})
 
     units = await UnitRepository(db, auth.organization_id).list_by_property_for_update(
         property_id
@@ -247,15 +252,15 @@ async def confirm_mea_scale(
             continue
         mea = unit.mea
         if not mea.is_finite() or mea < 0 or mea != mea.to_integral_value():
-            raise HTTPException(status_code=409, detail="LEGACY_MEA_NOT_INTEGER")
+            raise HTTPException(status_code=409, detail={"code": "LEGACY_MEA_NOT_INTEGER", "message": (
+                "Bei mindestens einer Einheit ist der MEA-Anteil keine ganze Zahl ab 0. "
+                "Die MEA-Skala kann deshalb nicht bestätigt werden.")})
         if mea > denominator:
-            raise HTTPException(
-                status_code=409, detail="LEGACY_MEA_EXCEEDS_DENOMINATOR"
-            )
+            raise HTTPException(status_code=409, detail=_MEA_ABOVE_DENOMINATOR)
         numerator_sum += mea
 
     if numerator_sum > denominator:
-        raise HTTPException(status_code=409, detail="LEGACY_MEA_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=409, detail=_MEA_ABOVE_DENOMINATOR)
 
     old_scale = {
         "mea_scale_status": prop.mea_scale_status,
