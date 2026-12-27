@@ -1151,10 +1151,10 @@ class SettlementService:
         if original.status != "finalized":
             raise HTTPException(
                 status_code=409,
-                detail="Nur finalisierte Abrechnungen können durch eine neue Abrechnung korrigiert werden. Einen Entwurf können Sie direkt bearbeiten.",
+                detail="Eine Korrektur gibt es nur zu einem finalisierten Vorgang. Einen Entwurf können Sie direkt bearbeiten.",
             )
         if original.superseded_by_id is not None:
-            raise HTTPException(status_code=409, detail="Zu dieser Abrechnung gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.")
+            raise HTTPException(status_code=409, detail="Zu diesem Vorgang gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.")
 
         new_run = SettlementRun(
             organization_id=self._org_id,

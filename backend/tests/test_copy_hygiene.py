@@ -17,6 +17,7 @@ import json
 import re
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pdfplumber
 import pytest
@@ -131,6 +132,28 @@ def test_a_label_that_is_not_one_of_the_nine_shows_as_stored():
     assert category_display_label("Kaltwasser") == "Kaltwasser"
     assert category_display_label("Bankgebühren eines anderen Kontos") == "Bankgebühren eines anderen Kontos"
     assert [category_display_label(stored) for stored in ("Muellbeseitigung", "Strassenreinigung")] == ["Müllbeseitigung", "Straßenreinigung"]
+
+
+@pytest.mark.no_db
+@pytest.mark.engine_m4_20
+async def test_a_refused_weg_statement_names_the_category_with_umlauts(monkeypatch):
+    from dataclasses import replace
+
+    from fastapi import HTTPException
+
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden2Abrechnungsspitze
+
+    # The engine refuses the position by its stored label, because it has no key for the owners.
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    inp = replace(inp, cost_positions=(
+        replace(inp.cost_positions[0], label="Muellbeseitigung", owner_distribution_key=None),))
+    monkeypatch.setattr(WegSettlementService, "_load_weg_input", AsyncMock(return_value=inp))
+    with pytest.raises(HTTPException) as refused:
+        await WegSettlementService(None, None, None)._compute_weg_engine(None, None)
+    assert (refused.value.status_code, refused.value.detail) == (422, (
+        "WEG-Berechnung nicht möglich: Für die Kostenposition „Müllbeseitigung“ fehlt ein gültiger Verteilerschlüssel "
+        "für die Eigentümer. Bitte ergänzen Sie ihn an der Kostenposition."))
 
 
 @pytest.mark.no_db
@@ -310,7 +333,7 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/visual_extract_service.py::create", "error.detail"): _PASSED_ON,
     ("services/weg_dunning_fee_service.py::_refused", "message"): ("services/weg_dunning_fee_service.py::_refused.message",),
     (_WEG + "_compute_report_engine", "exc"): _WEG_ENGINE,
-    (_WEG + "_compute_weg_engine", "exc"): _WEG_ENGINE,
+    (_WEG + "_compute_weg_engine", "_engine_refusal()"): (_WEG + "_engine_refusal", *_WEG_ENGINE),
     (_WEG + "_compute_weg_engine", "_cost_cap_refusal()"): (_WEG + "_cost_cap_refusal",),
     (_WEG + "_compute_weg_engine", "_levy_owner_refusal()"): (_WEG + "_levy_owner_refusal",),
     (_WEG + "_compute_weg_engine", "_owner_overlap_refusal()"): (_WEG + "_owner_overlap_refusal",),

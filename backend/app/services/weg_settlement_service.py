@@ -76,6 +76,7 @@ from app.engine.weg import (
     WegValidationError, compute_weg_jahresabrechnung,
 )
 from app.models.audit_event import AuditEvent
+from app.models.cost_category import category_display_label
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
 from app.services.financial_input_policy import FinancialInputPolicy, incomplete
@@ -208,6 +209,14 @@ def _levy_owner_refusal(exc: WegLevyOwnerError) -> dict:
 
 def _german_amount(amount: Decimal) -> str:
     return f'{amount:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
+
+
+def _engine_refusal(exc: ValueError, inp: WegSettlementInput) -> str:
+    """A refusal of the engine with the category labels as a user reads them; the engine input keeps the stored spelling."""
+    refusal = f"WEG-Berechnung nicht möglich: {exc}"
+    for label in {position.label for position in inp.cost_positions}:
+        refusal = refusal.replace(f'„{label}“', f'„{category_display_label(label)}“')
+    return refusal
 
 
 def _cost_cap_refusal(exc: WegCostCapError) -> dict:
@@ -780,7 +789,7 @@ class WegSettlementService:
                 status_code=422, detail=_owner_overlap_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
             ) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht möglich: {exc}")
+            raise HTTPException(status_code=422, detail=_engine_refusal(exc, inp))
         return inp, result
 
     async def _owner_name(self, run: SettlementRun, owner_id: uuid.UUID) -> str:

@@ -264,7 +264,7 @@ def build_unit_cover(
     for prev, nxt in zip(clipped, clipped[1:]):
         if nxt.start <= prev.end:
             raise PeriodOverlapError(
-                f"Für eine Einheit überschneiden sich zwei Mietverhältnisse (im berechneten Zeitraum "
+                f"Zwei Mietverhältnisse überschneiden sich (im berechneten Zeitraum "
                 f"{prev.start:%d.%m.%Y} bis {prev.end:%d.%m.%Y} und {nxt.start:%d.%m.%Y} bis {nxt.end:%d.%m.%Y}). "
                 "Bitte prüfen Sie Beginn und Ende der Mietverträge."
             )
@@ -372,6 +372,11 @@ class OwnerCoverPeriod:
         return day_count(self.start, self.end)
 
 
+def _days(start: date, end: date) -> str:
+    """The first words of a refusal about the days from start to end, both included."""
+    return f"Am {start:%d.%m.%Y}" if start == end else f"Vom {start:%d.%m.%Y} bis {end:%d.%m.%Y}"
+
+
 def build_owner_cover(
     unit_id: uuid.UUID,
     period_start: date,
@@ -410,7 +415,7 @@ def build_owner_cover(
 
     if not clipped:
         raise PeriodOverlapError(
-            f"Vom {period_start:%d.%m.%Y} bis {period_end:%d.%m.%Y} ist kein Eigentümer erfasst. "
+            f"{_days(period_start, period_end)} ist kein Eigentümer erfasst. "
             "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
         )
 
@@ -440,7 +445,7 @@ def _assert_owner_cover_no_gap(
         if lo > cursor:
             # There is a day with no owner between cursor and lo.
             raise PeriodOverlapError(
-                f"Vom {cursor:%d.%m.%Y} bis {_prev_day(lo):%d.%m.%Y} ist kein Eigentümer erfasst. "
+                f"{_days(cursor, _prev_day(lo))} ist kein Eigentümer erfasst. "
                 "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
             )
         if hi >= cursor:
@@ -449,7 +454,7 @@ def _assert_owner_cover_no_gap(
             break
     if cursor <= period_end:
         raise PeriodOverlapError(
-            f"Vom {cursor:%d.%m.%Y} bis {period_end:%d.%m.%Y} ist kein Eigentümer erfasst. "
+            f"{_days(cursor, period_end)} ist kein Eigentümer erfasst. "
             "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
         )
 
