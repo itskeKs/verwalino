@@ -45,6 +45,24 @@ it("submits signup once, shows the generic receipt and requests a resend", async
   expect(vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/signup/resend")?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ email: "erika@example.test", website: "" }) });
   expect(await screen.findByRole("status")).toHaveTextContent(message);
 });
+it("says that the server cannot be reached when the registration is lost, and keeps what was typed", async () => {
+  open(); await fill();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("Erika Mustermann");
+});
+it("says that the server cannot be reached when the confirmation is lost", async () => {
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/meta") return json({ deployment_mode: "hosted" });
+    throw new TypeError("Failed to fetch");
+  });
+  open("/signup/confirm?token=private-token");
+  fireEvent.change(await screen.findByLabelText("Passwort", { exact: true }), { target: { value: password } });
+  await userEvent.click(screen.getByRole("button", { name: "E-Mail bestätigen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(sessionStorage.getItem(tokenKey)).toBe("private-token");
+});
 it("names the actions the ten-minute wait applies to on the receipt", async () => {
   open(); await fill();
   await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));

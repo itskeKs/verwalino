@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { OrganizationDeletion } from "./OrganizationDeletion";
 
-vi.mock("../api/client", () => ({ api: { post: vi.fn() } }));
+vi.mock("../api/client", async original => ({ ...await original<typeof import("../api/client")>(), api: { post: vi.fn() } }));
 afterEach(() => vi.resetAllMocks());
 
 type Retained = Record<string, { count: number; until: string; basis: string }>;
