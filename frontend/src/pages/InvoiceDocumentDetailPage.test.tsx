@@ -482,7 +482,7 @@ function openReceipt(document: InvoiceDocument, cost: object | null, answer: (fo
       if (outage.chain === "pending") return unanswered();
       if (outage.chain === "failed") return json({ detail: "Internal error" }, 500);
       const item = [cost, ...corrections].find((candidate) => candidate && `/api/cost-entries/${(candidate as { id: string }).id}` === url);
-      return item ? json(item) : json({ detail: "Cost entry not found" }, 404);
+      return item ? json(item) : json({ detail: "Kostenposition nicht gefunden." }, 404);
     }
     throw new Error(`Unexpected request ${url}`);
   }));

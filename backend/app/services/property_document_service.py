@@ -128,9 +128,9 @@ class PropertyDocumentService:
         if not file_bytes.startswith(b"%PDF-"):
             raise HTTPException(status_code=422, detail="File content is not a PDF")
         if document_role not in DOCUMENT_ROLES:
-            raise HTTPException(status_code=422, detail="Invalid document_role")
+            raise HTTPException(status_code=422, detail="Der Dokumenttyp ist ungültig. Bitte wählen Sie einen der angebotenen Dokumenttypen.")
         if sequence_no < 1:
-            raise HTTPException(status_code=422, detail="sequence_no must be positive")
+            raise HTTPException(status_code=422, detail="Die Position des Dokuments muss mindestens 1 sein.")
         if len(original_filename) > MAX_DOCUMENT_TEXT_LENGTH:
             raise HTTPException(
                 status_code=422,
@@ -140,7 +140,7 @@ class PropertyDocumentService:
         await self._imports.lock_acl()
         if not await self._session.scalar(text("SELECT property_import_runtime_access(:org,:job,'prepare')"),
                 {'org': self._org_id, 'job': import_id}):
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         active_store = store or get_store()
         stored = await put_document(self._session, self._org_id, file_bytes,
                                     content_type=mime_type, store=active_store)

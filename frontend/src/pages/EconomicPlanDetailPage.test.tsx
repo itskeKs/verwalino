@@ -97,7 +97,7 @@ it.each(["7200.000", "7200.", "7.200", "12000,0x", ""])("keeps the typed cost %j
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Position – Jahresbetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
-  expect(alert).not.toHaveTextContent(/planned_amount|Invalid decimal/);
+  expect(alert).not.toHaveTextContent(/planned_amount|kein gültiger Betrag/);
   expect(field).toHaveValue(enteredAmount);
   expect(field).toHaveAttribute("aria-invalid", "true");
   expect(post).not.toHaveBeenCalled();

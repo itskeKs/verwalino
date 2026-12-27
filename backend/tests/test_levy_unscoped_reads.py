@@ -120,8 +120,8 @@ async def test_enforced_sources_keep_refusing_an_unscoped_read_with_the_plain_40
         # is hidden by the enforcement like any row of the property, so it is not found.
         for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan', 'dunning_owner'}:
             assert answers[name] == (404, {'detail': 'Complete report sources not accessible'}), name
-        assert answers['mietkonto_unit'] == (404, {'detail': 'Unit not found'})
-        assert answers['dunning_owner'] == (404, {'detail': 'Unit not found'})
+        assert answers['mietkonto_unit'] == (404, {'detail': 'Einheit nicht gefunden.'})
+        assert answers['dunning_owner'] == (404, {'detail': 'Einheit nicht gefunden.'})
 
 
 async def add_property_without_scope(db, ids):
@@ -418,9 +418,9 @@ async def test_foreign_organization_reads_neither_the_overview_nor_the_matching_
     async with client(ids) as api:
         await create(api, ids)
     overview = await client_b_admin.get('/api/reports/property-year', params={'property_id': str(ids['other_property']), 'year': 2025})
-    assert (overview.status_code, overview.json()) == (404, {'detail': 'Property not found'})
+    assert (overview.status_code, overview.json()) == (404, {'detail': 'Objekt nicht gefunden.'})
     matching = await client_b_admin.get('/api/bank-transactions', params={'bank_account_id': str(ids['b_bank'])})
-    assert (matching.status_code, matching.json()) == (404, {'detail': 'Bank account not found'})
+    assert (matching.status_code, matching.json()) == (404, {'detail': 'Bankkonto nicht gefunden.'})
     for answer in (overview, matching):
         assert '600.00' not in answer.text and '250.00' not in answer.text
 
@@ -864,7 +864,7 @@ async def test_caller_without_export_access_to_the_levy_scope_downloads_the_prop
         # Nothing of the levy's property, nor of its scope, is offered to the caller.
         assert await downloads(caller, ids, 'property') == dict.fromkeys(DOWNLOADS, (409, REFUSED_FOR_THE_LEVY_PROPERTY))
         scoped = await downloads(caller, ids, 'property', accounting_scope_id=str(ids['scope']))
-        assert scoped == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Accounting scope not accessible'}))
+        assert scoped == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Abrechnungskreis nicht gefunden oder nicht zugänglich.'}))
 
 
 async def test_foreign_organization_downloads_nothing_of_the_property_without_a_scope(levy_db, levy_fixture, client_b_admin):
@@ -874,9 +874,9 @@ async def test_foreign_organization_downloads_nothing_of_the_property_without_a_
     async with client(ids) as api:
         await create(api, ids)
     answers = await downloads(client_b_admin, ids)
-    assert answers == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Property not found'}))
+    assert answers == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Objekt nicht gefunden.'}))
     scoped = await downloads(client_b_admin, ids, 'property', accounting_scope_id=str(ids['scope']))
-    assert scoped == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Property not found'}))
+    assert scoped == dict.fromkeys(DOWNLOADS, (404, {'detail': 'Objekt nicht gefunden.'}))
 
 
 async def test_caller_who_may_read_but_not_export_is_answered_as_before_the_levy(levy_db, levy_fixture):

@@ -28,7 +28,7 @@ class AccountingScopeService(AuthorizationService):
     async def get(self, scope_id):
         scope = await self.repo.get_by_id(scope_id)
         if scope is None:
-            raise HTTPException(404, 'Accounting scope not accessible')
+            raise HTTPException(404, 'Abrechnungskreis nicht gefunden oder nicht zugänglich.')
         return scope
 
     async def _reference(self, model, entity_id):
@@ -46,7 +46,7 @@ class AccountingScopeService(AuthorizationService):
             saved = {field: getattr(previous, field) for field in ScopeCreate.model_fields if field != 'units'}
             saved['units'] = [ScopeUnitInput(unit_id=u.unit_id, owner_profile_id=u.owner_profile_id) for u in units]
             if ScopeCreate(**saved) != command:
-                raise HTTPException(409, 'Idempotency-Key already used with a different request')
+                raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         await self._reference(Property, command.property_id)
         if command.management_mandate_id:
@@ -86,10 +86,10 @@ class AccountingScopeService(AuthorizationService):
             if (previous.scope_id != scope_id or previous.user_id != command.user_id
                     or set(previous.capabilities) != command.capabilities or previous.reason != command.reason
                     or previous.expires_at != command.expires_at):
-                raise HTTPException(409, 'Idempotency-Key already used with a different request')
+                raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if command.expires_at is not None and command.expires_at <= datetime.now(timezone.utc):
-            raise HTTPException(422, 'Grant expiry must be in the future')
+            raise HTTPException(422, 'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
         return await self.grant(scope_id, command.user_id, command.capabilities,
                                 command.reason, command.expires_at, grant_id=grant_id)
 
@@ -99,7 +99,7 @@ class AccountingScopeService(AuthorizationService):
             ScopeGrant.organization_id == self.auth.organization_id,
             ScopeGrant.id == grant_id, ScopeGrant.scope_id == scope_id))
         if grant is None:
-            raise HTTPException(404, 'Grant not found')
+            raise HTTPException(404, 'Freigabe nicht gefunden.')
         await self.revoke(grant_id)
 
     async def bind_resource(self, scope_id, command: BindingCreate):

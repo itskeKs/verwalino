@@ -1270,8 +1270,8 @@ it("labels every owner row as owner-wide when switching among three units", asyn
 it.each([
   [403, "Forbidden", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
   [403, "Insufficient permissions", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
-  [403, "Writer required", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
-  [404, "Economic plan not found", "Wirtschaftsplan nicht gefunden."],
+  [403, "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.", "Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration."],
+  [404, "Wirtschaftsplan nicht gefunden.", "Wirtschaftsplan nicht gefunden."],
   [404, "WEG-Jahresabrechnung not found", "WEG-Abrechnung nicht gefunden."],
 ] as const)("retains the selected unit and localizes a refused prefill (%s %s)", async (status, detail, expected) => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);

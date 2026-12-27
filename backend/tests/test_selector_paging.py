@@ -78,7 +78,7 @@ async def test_person_page_rejects_a_cursor_signed_for_the_previous_order(client
     })
     response = await client_a_admin.get("/api/persons/page", params={"cursor": cursor})
     assert response.status_code == 422
-    assert response.json()["detail"] == "Invalid or expired page cursor"
+    assert response.json()["detail"] == "Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu."
 
 
 async def test_property_pages_preserve_equal_names_and_scope(client_a_admin, client_a_clerk, client_b_admin, migrator_session, seed_data):

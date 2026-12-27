@@ -18,5 +18,5 @@ class UserPreferencesService:
     @staticmethod
     def _output(user):
         if user is None:
-            raise HTTPException(401, 'Not authenticated')
+            raise HTTPException(401, 'Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.')
         return {'design_theme': user.design_theme}

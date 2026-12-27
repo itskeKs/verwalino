@@ -719,7 +719,7 @@ def _rule_needs_clarification_issue(candidate: DeclarationCandidate) -> IssueOut
 
 
 def _not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail="Declaration import not found")
+    return HTTPException(status_code=404, detail="Import nicht gefunden.")
 
 
 def _stale() -> HTTPException:

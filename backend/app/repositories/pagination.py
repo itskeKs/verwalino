@@ -53,7 +53,7 @@ async def page_rows(session, auth, model, sort_column, search_columns, query: Pa
                 raise ValueError("Cursor context mismatch")
             last_id = uuid.UUID(payload["id"])
         except (BadData, ValueError, TypeError, KeyError):
-            raise HTTPException(422, "Invalid or expired page cursor") from None
+            raise HTTPException(422, "Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.") from None
         statement = statement.where(tuple_(order, model.id) > tuple_(payload["order"], last_id))
     rows = (await session.execute(statement.order_by(order, model.id).limit(query.limit + 1))).all()
     visible = rows[:query.limit]

@@ -55,7 +55,7 @@ from app.engine.weg import (
 def _validate(inp: WirtschaftsplanInput) -> None:
     if inp.period_end < inp.period_start:
         raise WegValidationError(
-            f"period_end ({inp.period_end}) < period_start ({inp.period_start})"
+            f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
     if not inp.units:
         raise WegValidationError("Wirtschaftsplan has no units")

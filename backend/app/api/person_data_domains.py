@@ -45,7 +45,7 @@ async def page_grants(domain_id: uuid.UUID,query: PageQuery = Depends(page_query
         User.id.in_([row.user_id for row in rows])))).all() if rows else []
     names = {user.id:user.display_name or user.email for user in users}
     return Page(items=[DataGrantListOut(**DataGrantOut.model_validate(row).model_dump(),
-        user_display_name=names.get(row.user_id,'Unavailable team member')) for row in rows],next_cursor=cursor)
+        user_display_name=names.get(row.user_id,'Teammitglied nicht verfügbar')) for row in rows],next_cursor=cursor)
 
 
 @router.post('/{domain_id}/grants',response_model=DataGrantOut,status_code=201)

@@ -149,7 +149,7 @@ class EconomicPlanService:
     @staticmethod
     def _previous_scope(sphere, property_id, start, end) -> None:
         if sphere.property_id != property_id:
-            raise HTTPException(422, "Accounting scope belongs to another property")
+            raise HTTPException(422, "Der Abrechnungskreis gehört zu einem anderen Objekt.")
         if sphere.scope_type != "WEG" or not sphere.whole_property:
             raise HTTPException(422, "Previous actuals require a whole-property WEG scope")
         if start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to:
@@ -168,7 +168,7 @@ class EconomicPlanService:
             raise HTTPException(409, "Unexpected selected accounting scope")
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None:
-            raise HTTPException(404, "Property not found")
+            raise HTTPException(404, "Objekt nicht gefunden.")
         if prop.management_type not in {"WEG", "MISCH"}:
             raise HTTPException(422, "Previous actuals require a WEG or mixed property")
         start, end = period_starting_in(prop.fiscal_year_start_month, plan_year - 1)
@@ -489,12 +489,12 @@ class EconomicPlanService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         original = await self._plans.get_by_id(plan_id)
         if original is None:
-            raise HTTPException(404, "Financial original not found")
+            raise HTTPException(404, "Zu korrigierender Datensatz nicht gefunden.")
         await scope.enter(original, capability=ScopeCapability.APPROVE)
         await scope.lock_inputs()
         original = await self._plans.get_by_id_for_update(plan_id)
         if original is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if original.status != "finalized":
             raise HTTPException(
                 status_code=409,
@@ -585,12 +585,12 @@ class EconomicPlanService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         plan = await self._plans.get_by_id(plan_id)
         if plan is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(plan)
         await scope.lock_inputs()
         plan = await self._plans.get_by_id_for_update(plan_id)
         if plan is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if plan.status != "draft":
             raise HTTPException(
                 status_code=409,
@@ -650,7 +650,7 @@ class EconomicPlanService:
         prop_repo = PropertyRepository(self._session, self._org_id)
         prop = await prop_repo.get_by_id(plan.property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         units = await self._runs.units_for_property(plan.property_id)
         ownership = await self._runs.ownership_for_property(plan.property_id)

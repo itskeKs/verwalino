@@ -280,7 +280,7 @@ class DunningService:
         ref_date = reference_date or booking_date(datetime.now(timezone.utc))
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
-            raise HTTPException(status_code=404, detail="Unit not found")
+            raise HTTPException(status_code=404, detail="Einheit nicht gefunden.")
         context = DunningScopeService(self._session, self._org_id, self._user_id)
         sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, property_id=unit.property_id)
 
@@ -288,7 +288,7 @@ class DunningService:
         if economic_plan_id is not None:
             plan = await self._plans.get_by_id(economic_plan_id)
             if plan is None:
-                raise HTTPException(404, "Economic plan not found")
+                raise HTTPException(404, "Wirtschaftsplan nicht gefunden.")
             plan_scope = await context.financial.enter(plan, computation=True)
             sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, property_id=unit.property_id)
             if sphere is not None and plan_scope is None:
@@ -484,7 +484,7 @@ class DunningService:
             profile = await self._owners.get_by_id(uuid.UUID(str(owner_id)))
             person = await self._persons.get_by_id(profile.person_id) if profile is not None else None
             if person is None:
-                raise HTTPException(404, "Owner profile not found")
+                raise HTTPException(404, "Eigentümer nicht gefunden.")
             persons.append((person.last_name or "", person.first_name or "", str(owner_id), person))
         return [(owner_id, person) for _, _, owner_id, person in sorted(persons, key=lambda found: found[:3])]
 
@@ -583,7 +583,7 @@ class DunningService:
         if notice.unit_id is not None:
             owned = await UnitRepository(self._session, self._org_id).get_by_id(notice.unit_id)
             if owned is None:
-                raise HTTPException(404, "Unit not found")
+                raise HTTPException(404, "Einheit nicht gefunden.")
             owners = await self._draft_owner_ids(notice)
             if owners is None:
                 raise self._owners_unknown(owned, self._frozen_item(self._item_rows(notice)[0]), refuse=409)
@@ -1044,7 +1044,7 @@ class DunningService:
                 )
             )
             if exists is None:
-                raise HTTPException(status_code=404, detail="Bank account not found")
+                raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
             raise HTTPException(status_code=409, detail={
                 "code": "dunning_bank_account_ineligible",
                 "message": (

@@ -13,7 +13,7 @@ class MandateQuarantineService:
 
     async def page(self, query):
         if query.q:
-            raise HTTPException(422, 'Quarantine inventory supports paging without content search')
+            raise HTTPException(422, 'In der Quarantäne kann nicht nach Inhalten gesucht werden.')
         signer = URLSafeTimedSerializer(settings.session_secret, salt='hv-mandate-quarantine-v1')
         scope = [str(self.auth.organization_id), str(self.auth.user_id)]
         after = None
@@ -24,7 +24,7 @@ class MandateQuarantineService:
                     raise ValueError('Cursor mismatch')
                 after = uuid.UUID(payload['id'])
             except (BadData, ValueError, TypeError, KeyError):
-                raise HTTPException(422, 'Invalid or expired page cursor') from None
+                raise HTTPException(422, 'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows = await self.db.scalar(text('SELECT mandate_quarantine_page(:org,:after,:take)'),
             {'org': self.auth.organization_id, 'after': after, 'take': query.limit + 1})
         visible = rows[:query.limit]
@@ -39,9 +39,9 @@ class MandateQuarantineService:
         except DBAPIError as exc:
             code = getattr(exc.orig, 'sqlstate', None)
             if code == '42501':
-                raise HTTPException(404, 'Quarantine observation not accessible') from None
+                raise HTTPException(404, 'Quarantäne-Eintrag nicht gefunden oder nicht zugänglich.') from None
             if code in {'23505', '40001'}:
-                raise HTTPException(409, 'Quarantine decision conflicts with a prior request or snapshot; reload the inventory') from None
+                raise HTTPException(409, 'Der Eintrag wurde inzwischen geprüft oder geändert, oder dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Quarantäne neu.') from None
             if code == '22023':
-                raise HTTPException(422, 'Invalid quarantine decision') from None
+                raise HTTPException(422, 'Der Prüfvermerk ist ungültig. Bitte prüfen Sie Ihre Eingaben.') from None
             raise

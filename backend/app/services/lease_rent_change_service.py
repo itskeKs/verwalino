@@ -41,7 +41,7 @@ class LeaseRentChangeService:
         await FinancialScopeService(self.session, self.org_id, self.user_id).lock_inputs()
         lease = await LeaseAgreementRepository(self.session, self.org_id).get_by_id_for_update(lease_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         await require_history_prepare(self.session, self.org_id, "lease_agreement", lease)
         if valid_from < lease.valid_from or (lease.valid_to is not None and valid_from >= lease.valid_to):
             raise HTTPException(422, "Rent change must be within the lease period")
@@ -81,7 +81,7 @@ class LeaseRentChangeService:
         await FinancialScopeService(self.session, self.org_id, self.user_id).lock_inputs()
         lease = await LeaseAgreementRepository(self.session, self.org_id).get_by_id_for_update(lease_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         await require_history_prepare(self.session, self.org_id, "lease_agreement", lease)
         history = await LeaseRentChangeRepository(self.session, self.org_id).list_for_lease(lease_id)
         if any(row.valid_from >= start for row in history):
@@ -124,7 +124,7 @@ class LeaseRentChangeService:
         await FinancialScopeService(self.session, self.org_id, self.user_id).lock_inputs()
         lease = await LeaseAgreementRepository(self.session, self.org_id).get_by_id_for_update(lease_id)
         if lease is None:
-            raise HTTPException(404, "Lease agreement not found")
+            raise HTTPException(404, "Mietvertrag nicht gefunden.")
         await require_history_prepare(self.session, self.org_id, "lease_agreement", lease)
         try:
             effective = index_effective_date(declaration_received_on)

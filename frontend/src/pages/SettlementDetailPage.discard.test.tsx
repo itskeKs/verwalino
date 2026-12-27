@@ -162,7 +162,7 @@ it("shows a refusal of the server where the click was made and takes the button 
 
 it("says so on the list when another tab deleted the draft first", async () => {
 
-  vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(404, "Settlement run not found"));
+  vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(404, "Abrechnung nicht gefunden."));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
   await confirmInApp("Entwurf löschen");

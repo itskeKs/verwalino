@@ -30,7 +30,7 @@ class PropertySourceClassificationService(AuthorizationService):
                 if not isinstance(payload,dict) or payload.get('scope')!=scope: raise ValueError('Cursor mismatch')
                 after=uuid.UUID(payload['id'])
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422,'Invalid or expired page cursor') from None
+                raise HTTPException(422,'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows=(await self.session.execute(text('SELECT * FROM property_source_classification_candidates(:org,:after,:limit,:q)'),
             {'org':self.auth.organization_id,'after':after,'limit':query.limit+1,'q':query.q})).mappings().all()
         visible=rows[:query.limit]

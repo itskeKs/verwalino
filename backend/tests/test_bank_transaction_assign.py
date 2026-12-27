@@ -864,7 +864,7 @@ async def test_real_target_mismatches_and_foreign_target(bank_seed, bank_db, see
         response = await api.post(f'{BASE}/{tid}/assign', json={
             'lines': [{**owner_line, 'payment_type': 'KALTMIETE', 'owner_profile_id': str(owner_id)}],
         })
-        assert response.status_code == 404 and response.json()['detail'] == 'Owner profile not found'
+        assert response.status_code == 404 and response.json()['detail'] == 'Eigentümer nicht gefunden.'
     other_tid = await transaction(bank_db,ids,bank='other_bank')
     owner_line['owner_profile_id'] = str(ids['owner'])
     assert (await api.post(f'{BASE}/{other_tid}/assign',json={'lines':[owner_line]})).status_code == 422

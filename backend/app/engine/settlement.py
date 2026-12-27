@@ -88,7 +88,7 @@ def _validate(inp: SettlementInput) -> None:
     """Pre-computation validation (section 2.6). Escalate, never guess."""
     if inp.period_end < inp.period_start:
         raise EngineValidationError(
-            f"period_end ({inp.period_end}) < period_start ({inp.period_start})"
+            f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
 
     leases_by_id = {l.lease_agreement_id: l for l in inp.lease_periods}
@@ -119,9 +119,7 @@ def _validate(inp: SettlementInput) -> None:
             min(pos.service_period_to, end),
         ) == 0:
             raise EngineValidationError(
-                f"Cost position {pos.category_code} ({pos.cost_entry_id}) service "
-                f"period [{pos.service_period_from}..{pos.service_period_to}] does not "
-                f"overlap settlement period [{inp.period_start}..{inp.period_end}]"
+                f"Der Leistungszeitraum der Kostenposition „{pos.label}“ ({pos.service_period_from:%d.%m.%Y} bis {pos.service_period_to:%d.%m.%Y}) liegt außerhalb des Abrechnungszeitraums ({inp.period_start:%d.%m.%Y} bis {inp.period_end:%d.%m.%Y})."
             )
         if is_billable_to_tenant(pos):
             key = pos.tenant_distribution_key

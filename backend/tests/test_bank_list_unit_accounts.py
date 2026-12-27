@@ -338,11 +338,11 @@ async def test_the_batch_never_reads_the_account_of_another_organization(worker_
         async with service_of(world) as service:
             with pytest.raises(HTTPException) as refused:
                 await service.unit_accounts(foreign_units, world.plan[world.property], start, end)
-            assert (refused.value.status_code, refused.value.detail) == (404, 'Unit not found')
+            assert (refused.value.status_code, refused.value.detail) == (404, 'Einheit nicht gefunden.')
     async with service_of(world) as service:
         with pytest.raises(HTTPException) as refused:
             await service.unit_accounts(mine_units, other.plan[other.property], start, end)
-        assert (refused.value.status_code, refused.value.detail) == (404, 'Economic plan not found')
+        assert (refused.value.status_code, refused.value.detail) == (404, 'Wirtschaftsplan nicht gefunden.')
 
 
 async def test_an_owner_is_a_target_only_where_a_receipt_of_the_month_can_meet_him(worker_tenant, monkeypatch):
