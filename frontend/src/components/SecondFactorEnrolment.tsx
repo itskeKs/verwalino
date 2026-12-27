@@ -4,7 +4,7 @@
  * Shared by the settings section and the hosted enrolment wizard.
  */
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import QRCode from "qrcode";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
@@ -22,8 +22,9 @@ export type EnrolmentPhase = Phase["kind"];
 
 /** `onPhaseChange` lets the hosted wizard keep its heading and sign-out in step with the flow. */
 export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () => void; onPhaseChange?: (phase: EnrolmentPhase) => void }) {
-  const [phase, setPhase] = useState<Phase>({ kind: "intro" });
-  useEffect(() => { onPhaseChange?.(phase.kind); }, [phase.kind, onPhaseChange]);
+  const [phase, setShownPhase] = useState<Phase>({ kind: "intro" });
+  // Reported with the change itself, not from an effect: an effect showed the recovery codes one commit next to "Abmelden".
+  const setPhase = (next: Phase) => { setShownPhase(next); onPhaseChange?.(next.kind); };
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
