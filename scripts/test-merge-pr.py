@@ -54,6 +54,32 @@ PASSED = [
 RUNNING = [dict(PASSED[0], status="IN_PROGRESS", conclusion=None), PASSED[1]]
 FAILED = [PASSED[0], dict(PASSED[1], name="Frontend", conclusion="FAILURE")]
 
+# The file the PR of every test adds: plain product code.
+FEATURE = "backend/app/feature.py"
+
+# Changes of main that never ask for a second CI run: plain product, test and documentation files.
+PLAIN = ("backend/app/other.py", "backend/tests/test_new.py", "backend/tests/bdd/test_new.py",
+         "backend/.test_durations", "backend/.test_durations_browser", "features/new.feature",
+         "features/journeys/new.feature", "frontend/src/pages/New.tsx", "frontend/src/pages/New.test.tsx",
+         "frontend/public/new.svg", "website/src/new.astro", "docs/new.md", "NEWS.md")
+
+# Changes of main that do, with what the note calls them: one entry per kind of place.
+CONFIGURATION, CODE = "build or test configuration", "shared test code"
+SHARED = (
+    ("Makefile", CONFIGURATION), ("backend/pyproject.toml", CONFIGURATION), ("backend/uv.lock", CONFIGURATION),
+    ("frontend/vite.config.ts", CONFIGURATION), ("frontend/package.json", CONFIGURATION),
+    ("frontend/package-lock.json", CONFIGURATION),
+    ("backend/tests/conftest.py", CODE), ("backend/tests/engine/conftest.py", CODE),
+    ("backend/tests/bdd/conftest.py", CODE), ("backend/tests/bdd/browser.py", CODE),
+    ("backend/tests/bdd/world.py", CODE), ("backend/tests/bdd/steps/common.py", CODE),
+    ("backend/tests/route_isolation/probes.py", CODE), ("backend/tests/ai_settings_support.py", CODE),
+    ("frontend/src/test/setup.ts", CODE), ("frontend/src/lib/list.test-support.ts", CODE),
+    ("scripts/testdb-lock.sh", "a script"), ("infra/docker-compose.declaration-test.yml", "infrastructure"),
+    (".github/actions/setup/action.yml", "a GitHub file"), (".githooks/pre-commit", "a git hook"),
+    ("features/conftest.py", "a file outside the product, test and documentation trees"),
+    ("tools/new-tool.py", "a file outside the product, test and documentation trees"),
+)
+
 # Stands in for gh. The state of "GitHub" is one JSON file; the head of a PR is the live tip of its branch in the
 # local bare repository, so what the script pushes is what the next call sees. The file name selects nothing:
 # only the calls the script is meant to make are served, every other one fails loudly.
@@ -107,7 +133,9 @@ def clone():
 
 
 def event(kind):
-    if kind["do"] == "push":
+    if kind["do"] == "fail":
+        fail("fake gh: HTTP 502")
+    elif kind["do"] == "push":
         path = clone()
         git("checkout", "-q", "-B", kind["branch"], "origin/" + kind["branch"], cwd=path)
         (path / "late.txt").write_text("pushed during the wait\n")
@@ -255,6 +283,7 @@ def setUpModule():
     seed = base / "seed"
 
     def commit(name, text):
+        (seed / name).parent.mkdir(parents=True, exist_ok=True)
         (seed / name).write_text(text)
         git_in(seed, "add", name, home=base)
         git_in(seed, "commit", "-q", "-m", f"add {name}", home=base)
@@ -264,7 +293,7 @@ def setUpModule():
     commit("app.txt", "base\n")
     git_in(seed, "push", "-q", "origin", "main", home=base)
     git_in(seed, "checkout", "-q", "-b", "feat/thing", home=base)
-    TEMPLATE["reviewed"] = commit("feature.txt", "feature\n")
+    TEMPLATE["reviewed"] = commit(FEATURE, "feature\n")
     git_in(seed, "push", "-q", "origin", "feat/thing", home=base)
     git_in(seed, "checkout", "-q", "main", home=base)
     run(["git", "clone", "-q", "--template=", str(base / "origin.git"), str(base / "checkout")], check=True,
@@ -585,7 +614,8 @@ class SecondCiWaitTests(MergePrCase):
         self.assertEqual(self.origin("rev-list", "--parents", "-n1", merge_commit).split()[1:], [main_tip, head])
         note = self.github()["comments"][0]
         self.assertTrue(note.startswith(NOTE))
-        self.assertIn(f"Second CI wait: skipped, CI is green on {head}", note)
+        self.assertIn(f"Second CI wait: skipped, CI is green on {head} and main gained only plain product, test and "
+                      "documentation files that the PR does not touch.", note)
         self.assertEqual(self.scratch_dirs(), [])
 
     def assertWaited(self, result, reason):
@@ -596,8 +626,30 @@ class SecondCiWaitTests(MergePrCase):
         self.assertIn(f"Second CI wait: done, {reason}", self.github()["comments"][0])
         self.assertEqual(self.scratch_dirs(), [])
 
-    def test_skips_when_main_gained_nothing_that_matters_and_pushes_nothing(self):
-        main_tip = self.advance_main("backend/app/other.py")
+    def commit_to_pr(self, change):
+        """One more reviewed commit on the PR branch, on top of today's main; `change` commits it in the seed."""
+        self.git(self.seed, "checkout", "-q", "feat/thing")
+        self.git(self.seed, "merge", "-q", "--no-edit", "main")
+        change()
+        self.git(self.seed, "push", "-q", "origin", "feat/thing")
+        self.reviewed = self.origin_tip("feat/thing")
+
+    def rename(self, old, new):
+        self.git(self.seed, "mv", old, new)
+        self.git(self.seed, "commit", "-q", "-m", f"rename {old}")
+
+    def each(self, cases, check):
+        """`check(*case)` for every case, each as a subtest with a fresh sandbox."""
+        for index, case in enumerate(cases):
+            with self.subTest(case=case):
+                if index:
+                    self.doCleanups()
+                    self.setUp()
+                check(*case)
+
+    def test_skips_when_main_gained_only_plain_files_and_pushes_nothing(self):
+        for path in PLAIN:
+            main_tip = self.advance_main(path)
         refs_before = self.origin_refs()
         result = self.merge()
         self.assertSkipped(result, main_tip, self.reviewed)
@@ -614,10 +666,27 @@ class SecondCiWaitTests(MergePrCase):
         self.assertSkipped(self.merge(), main_tip, head)
 
     def test_waits_when_main_changed_a_file_the_pr_touches(self):
-        self.advance_main("feature.txt", "feature\n")
+        self.advance_main(FEATURE, "feature\n")
         result = self.merge()
-        self.assertWaited(result, "main changed a file the PR touches (feature.txt)")
+        self.assertWaited(result, f"main changed a file the PR touches ({FEATURE})")
         self.assertEqual(len(self.ci_reads()), 2)
+
+    def test_waits_when_a_rename_on_either_side_meets_a_change_on_the_other(self):
+        old, new, body = "backend/app/thing.py", "backend/app/moved.py", "one\ntwo\nthree\nfour\n"
+
+        def check(renaming):
+            self.advance_main(old, body)
+            if renaming == "main":
+                self.commit_to_pr(lambda: self.commit(self.seed, old, body + "mine\n"))
+                self.git(self.seed, "checkout", "-q", "main")
+                self.rename(old, new)
+                self.git(self.seed, "push", "-q", "origin", "main")
+            else:
+                self.commit_to_pr(lambda: self.rename(old, new))
+                self.advance_main(old, body + "theirs\n")
+            self.assertWaited(self.merge(), f"main changed a file the PR touches ({old})")
+
+        self.each((("main",), ("the PR",)), check)
 
     def test_waits_when_main_gained_a_migration(self):
         self.advance_main("backend/migrations/versions/0999_new.py")
@@ -628,15 +697,31 @@ class SecondCiWaitTests(MergePrCase):
         self.assertWaited(self.merge(), "main changed a workflow file (.github/workflows/tests-on-pr.yaml)")
 
     def test_waits_when_main_changed_shared_test_infrastructure(self):
-        for index, path in enumerate(("Makefile", "scripts/testdb-lock.sh", "backend/tests/conftest.py",
-                                      "backend/tests/bdd/conftest.py", "backend/tests/bdd/steps/common.py",
-                                      "backend/uv.lock", "frontend/package-lock.json")):
-            with self.subTest(path=path):
-                if index:
-                    self.doCleanups()
-                    self.setUp()
-                self.advance_main(path)
-                self.assertWaited(self.merge(), f"main changed shared test infrastructure ({path})")
+        def check(path, what):
+            self.advance_main(path)
+            self.assertWaited(self.merge(), f"main changed {what} ({path})")
+
+        self.each(SHARED, check)
+
+    def test_waits_when_the_pr_changes_shared_test_infrastructure_and_main_gained_tests_or_frontend(self):
+        def check(mine, what, theirs):
+            self.commit_to_pr(lambda: self.commit(self.seed, mine, "mine\n"))
+            self.advance_main(theirs)
+            self.assertWaited(self.merge(), f"main changed a test, scenario or frontend file ({theirs}) "
+                                            f"while the PR changes {what} ({mine})")
+
+        steps = "backend/tests/bdd/steps/common.py"
+        self.each(((steps, CODE, "backend/tests/bdd/test_new.py"),
+                   (steps, CODE, "features/new.feature"),
+                   (steps, CODE, "frontend/src/pages/New.test.tsx"),
+                   ("backend/migrations/versions/0999_mine.py", "a migration", "backend/tests/test_new.py"),
+                   ("frontend/vite.config.ts", CONFIGURATION, "frontend/src/pages/New.tsx")), check)
+
+    def test_skips_when_the_pr_changes_shared_test_infrastructure_and_main_gained_no_test_or_frontend(self):
+        self.commit_to_pr(lambda: self.commit(self.seed, "backend/tests/bdd/steps/common.py", "mine\n"))
+        self.advance_main("backend/app/other.py")
+        main_tip = self.advance_main("docs/new.md")
+        self.assertSkipped(self.merge(), main_tip, self.reviewed)
 
     def test_waits_when_one_of_several_new_commits_of_main_needs_it(self):
         self.advance_main("backend/app/other.py")
@@ -644,15 +729,21 @@ class SecondCiWaitTests(MergePrCase):
         self.advance_main("backend/app/third.py")
         self.assertWaited(self.merge(), "main changed a migration")
 
-    def test_waits_when_the_head_is_not_green(self):
-        for index, first in enumerate(([RUNNING], [FAILED], [PASSED, RUNNING], [[]])):
-            with self.subTest(first=first):
-                if index:
-                    self.doCleanups()
-                    self.setUp()
-                self.advance_main("backend/app/other.py")
-                self.change_github(rollups=first + [PASSED])
-                self.assertWaited(self.merge(), f"CI was not green on {self.reviewed}")
+    def test_waits_when_the_head_is_not_green_and_says_why(self):
+        red, unread = "CI was not green on {}.", "a read of the checks on {} failed or differed."
+
+        def check(changes, reason):
+            self.advance_main("backend/app/other.py")
+            self.change_github(**changes)
+            self.assertWaited(self.merge(), reason.format(self.reviewed))
+
+        self.each((({"rollups": [RUNNING, PASSED]}, red),
+                   ({"rollups": [FAILED, PASSED]}, red),
+                   ({"rollups": [[], PASSED]}, red),
+                   ({"rollups": [PASSED, RUNNING, PASSED]}, unread),
+                   ({"events": [{"on_rollup_call": 1, "do": "fail"}]}, unread),
+                   ({"events": [{"on_rollup_call": 2, "do": "fail"}]}, unread),
+                   ({"lag": {"calls": 1, "head": "0" * 40}}, unread)), check)
 
 
 class AfterTheMergeTests(MergePrCase):
@@ -864,10 +955,10 @@ class RefusalTests(MergePrCase):
         self.assertRefused(self.merge(), "#9", "feat/thing")
 
     def test_refuses_on_a_conflict_and_leaves_nothing_behind(self):
-        self.advance_main("feature.txt", "main's own feature.txt\n")
+        self.advance_main(FEATURE, "main's own version\n")
         refs_before = self.origin_refs()
         result = self.merge()
-        self.assertRefused(result, "conflict", "feature.txt")
+        self.assertRefused(result, "conflict", FEATURE)
         self.assertEqual(self.origin_refs(), refs_before)
 
     def test_refuses_when_a_check_is_not_green_and_names_it(self):
