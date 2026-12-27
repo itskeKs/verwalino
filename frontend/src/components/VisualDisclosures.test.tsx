@@ -156,6 +156,26 @@ it('shows only the error after a failed load and brings a failed reload into vie
   } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
 });
 
+it.each(['Weitere Freigaben', 'Widerruf bestätigen'])('brings the refusal after „%s“ into view', async press => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return json({}, 409);
+      return url.includes('cursor=') ? json({}, 503) : json({ items: [publication], next_cursor: 'next' });
+    }));
+    render(<VisualDisclosureList endpoint="/api/accounting-scopes/scope/visual-disclosures" />);
+    const withdraw = await screen.findByRole('button', { name: 'Freigabe widerrufen' });
+    if (press === 'Widerruf bestätigen') {
+      fireEvent.click(withdraw);
+      fireEvent.change(screen.getByLabelText('Grund des Widerrufs'), { target: { value: 'Withdraw this destination' } });
+      fireEvent.click(screen.getByLabelText('Weitere Abrufe dieser Freigabe ausdrücklich sperren.'));
+    }
+    fireEvent.click(screen.getByRole('button', { name: press }));
+    await screen.findByRole('alert');
+    expect(scroll).toHaveBeenCalledTimes(1);
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+});
+
 it('leaves the look of the link to the receipts to the shared rule of bare links', () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => reads(url)));
   render(<MemoryRouter><VisualDisclosuresPage /></MemoryRouter>);

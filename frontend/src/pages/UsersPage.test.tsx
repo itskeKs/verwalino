@@ -241,6 +241,31 @@ describe('the result of a change is said', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(message);
   });
 
+  it('brings each confirmation into view, also one that replaces a confirmation still standing', async () => {
+    users.items = [eva];
+    vi.mocked(updateUser).mockResolvedValue(undefined as never);
+    vi.mocked(createUser).mockResolvedValueOnce(undefined as never);
+    const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+    try {
+      const user = userEvent.setup();
+      render(<MemoryRouter><UsersPage /></MemoryRouter>);
+      // Filled before the other change: pressing „Benutzer anlegen“ afterwards edits no field, so nothing closes the notice.
+      await user.type(screen.getByLabelText('E-Mail *'), 'team-audit@example.invalid');
+      await user.type(screen.getByLabelText('Startpasswort *'), 'SyntheticPassword123!');
+      await user.click(screen.getByRole('button', { name: 'Benutzer bearbeiten' }));
+      const dialog = screen.getByRole('dialog');
+      chooseOption(within(dialog).getByRole('combobox', { name: 'Rolle' }), 'READ_ONLY');
+      await user.click(within(dialog).getByRole('button', { name: 'Änderungen speichern' }));
+      const saved = await screen.findByRole('status');
+      // The select of the dialog scrolls its own list, so the calls are told apart by their element.
+      await waitFor(() => expect(scroll.mock.contexts).toContain(saved));
+      const calls = scroll.mock.calls.length;
+      await user.click(screen.getByRole('button', { name: 'Benutzer anlegen' }));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Benutzer team-audit@example.invalid angelegt.'));
+      await waitFor(() => expect(scroll.mock.contexts.slice(calls)).toContain(screen.getByRole('status')));
+    } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+  });
+
   it('names an unknown role in words, never by its code', () => {
     users.items = [{ ...eva, role: 'AUDITOR' }];
     render(<MemoryRouter><UsersPage /></MemoryRouter>);
