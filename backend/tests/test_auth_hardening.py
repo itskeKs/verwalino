@@ -23,7 +23,7 @@ from app.core.security import (
 )
 
 
-INVALID_CREDENTIALS = (401, {"detail": "Invalid credentials"})
+INVALID_CREDENTIALS = (401, {"detail": "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."})
 
 
 def test_temporary_auth_rows_rolls_back_and_closes_after_partial_setup_error(monkeypatch):

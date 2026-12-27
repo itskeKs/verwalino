@@ -21,7 +21,7 @@ async def require_live_principal(db: AsyncSession, auth: AuthContext, *, writer:
     ) is None:
         raise HTTPException(status_code=401, detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
     if administrator and role != 'OWNER_ADMIN':
-        raise HTTPException(status_code=403, detail="Administrator required")
+        raise HTTPException(status_code=403, detail="Dafür sind Administratorrechte erforderlich.")
     if writer and role not in {"OWNER_ADMIN", "CLERK"}:
         raise HTTPException(status_code=403, detail="Sie dürfen keine Daten ändern. Bitte wenden Sie sich an Ihre Administration.")
 
@@ -45,7 +45,8 @@ async def get_live_review_db(auth: AuthContext = Depends(require_write_dep)):
             await require_live_principal(db, auth, writer=True)
             yield db
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail={'code': 'REVIEW_RUNTIME_UNAVAILABLE'}) from exc
+        raise HTTPException(status_code=503, detail={'code': 'REVIEW_RUNTIME_UNAVAILABLE',
+            'message': 'Die Prüfung ist derzeit nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.'}) from exc
 
 
 async def get_live_publication_db(

@@ -176,7 +176,7 @@ async def read_upload_limited(
         chunks.append(chunk)
 
     if total == 0:
-        raise HTTPException(status_code=422, detail="Empty file")
+        raise HTTPException(status_code=422, detail="Die Datei ist leer. Bitte wählen Sie eine andere Datei aus.")
     return b"".join(chunks)
 
 

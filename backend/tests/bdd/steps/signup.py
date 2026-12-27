@@ -52,7 +52,7 @@ def email_sent(world):
 @then('the unconfirmed administrator cannot sign in')
 def cannot_sign_in(world):
     answer = world.send(world.anonymous, 'POST', '/api/auth/login', json={'email': BODY['email'], 'password': BODY['password']})
-    assert (answer.status_code, answer.json()) == (401, {'detail': 'Invalid credentials'})
+    assert (answer.status_code, answer.json()) == (401, {'detail': 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.'})
 
 
 @when('the administrator confirms the emailed link with the chosen password')

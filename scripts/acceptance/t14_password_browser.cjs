@@ -22,7 +22,7 @@ let browser;
     await button('Anmelden').click();
     assert.equal((await response).status(), expected);
     if (expected === 200) await button('Abmelden').waitFor();
-    else await page.getByText('Invalid credentials', { exact: true }).waitFor();
+    else await page.getByText('Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.', { exact: true }).waitFor();
   }
   async function fillPasswords(oldPassword, newPassword, confirmation = newPassword) {
     await page.getByLabel('Aktuelles Passwort', { exact: true }).fill(oldPassword);

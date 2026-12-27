@@ -68,4 +68,5 @@ def test_the_csv_master_import_has_no_mea_column_so_no_row_can_carry_one():
     parsed = parse_csv(";".join((*FIELDS, "mea")) + "\r\n" + ";".join(["unit", "U1", "P1", "", "", "", "", "", "1", "", "", "WOHNUNG",
                                                                        "", "", "", "", "", "1.000"]) + "\r\n")
     assert parsed["rows"] == []
-    assert parsed["errors"] == [{"line": 1, "field": "header", "message": "Expected the exact, unique template header"}]
+    assert parsed["errors"] == [{"line": 1, "field": "header", "message":
+        "Die Kopfzeile stimmt nicht mit der Vorlage überein. Bitte übernehmen Sie die Kopfzeile der Vorlage unverändert."}]
