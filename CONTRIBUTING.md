@@ -105,8 +105,9 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
 - **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
-  full run, and the job wiring of the workflow ([modes](#pull-requests)); Python stdlib, fake GitHub,
-  real git on sandbox repositories, no database.
+  full run, and the triggers, job wiring, shard matrices and test commands of the workflow
+  ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
+  Python stdlib, fake GitHub, real git on sandbox repositories, no database.
 - **`make test-acceptance-handoff`** — the refusals and a capture → deliver round trip of the
   acceptance hand-off page script; Node's built-in test runner on a fake IndexedDB, URL, DOM and
   `DataTransfer`, no browser, dependency or database.

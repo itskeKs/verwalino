@@ -322,6 +322,12 @@ def steps(job):
     return re.split(r"(?m)^      - ", job.split("    steps:\n", 1)[1])[1:]
 
 
+def commands(job):
+    """Every line of the job that starts a suite or a check of this repository, as written."""
+    lines = [re.sub(r"^(?:- )?run: ", "", line.strip()) for line in job.splitlines()]
+    return [line for line in lines if not line.startswith("#") and re.search(r"\bmake |\bscripts/[\w-]+\.py\b", line)]
+
+
 class WorkflowWiringTests(unittest.TestCase):
     HEAVY = "needs.plan.outputs.mode != 'reuse'"
     # Every job: its name, needs and if. A new job fails here until somebody decides what a reused run does with it.
@@ -347,11 +353,65 @@ class WorkflowWiringTests(unittest.TestCase):
         # A job or step that may fail without turning its result red would make every proof worthless.
         self.assertNotIn("continue-on-error", WORKFLOW.read_text())
 
+    # A successful `Full run` replaces a run on main, so what the jobs before it execute is pinned: a job that leaves tests
+    # out and still succeeds would prove a tree it did not test.
+    SHARD = "-q -p no:randomly --splits {} --group ${{{{ matrix.shard }}}} --splitting-algorithm least_duration"
+    MEASURED = " --durations-path {}-${{{{ matrix.shard }}}}.json --store-durations --clean-durations"
+    SPLITS = {"backend-shards": 8, "backend-hosted": 4, "browser-shards": 8}
+    COMMANDS = {
+        "backend-shards": [f'make test-backend PYTEST_ARGS="{SHARD.format(8)}{MEASURED.format("test-durations")}"'],
+        "backend-hosted": [f'make test-bdd-hosted PYTEST_ARGS="{SHARD.format(4)}"'],
+        "backend-checks": [
+            "make lint-backend", "python3 -B scripts/test-backend-shards.py",
+            "uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8",
+            "uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8 --browser",
+            "make test-installer"],
+        "frontend": ["make frontend-deps", "make lint-frontend", "make typecheck", "make test-frontend"],
+        "browser-shards": [
+            "make frontend-deps",
+            f'make test-browser PYTEST_ARGS="{SHARD.format(8)}{MEASURED.format("test-durations-browser")}"'],
+        "docs": ["make docs-check", "make test-agent-rules", "make test-scenario-issues", "make test-record-finding",
+                 "make test-review-worktree", "make test-ci-plan", "make test-acceptance-handoff"],
+    }
+
+    def test_the_workflow_starts_on_every_pull_request_and_every_push_to_main(self):
+        head = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
+        self.assertEqual(re.search(r"(?ms)^on:\n(.*?)(?=^\S)", head)[1].rstrip(),
+                         "  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:")
+
+    def test_every_sharded_job_runs_all_groups_of_its_split(self):
+        jobs = workflow_jobs()
+        self.assertEqual({name for name, job in jobs.items() if "strategy:" in job}, set(self.SPLITS))
+        for name, count in self.SPLITS.items():
+            with self.subTest(name):
+                strategy = re.search(r"(?m)^    strategy:\n((?: {6}.*\n)+)", jobs[name])[1]
+                groups = ", ".join(map(str, range(1, count + 1)))
+                self.assertEqual(strategy, f"      fail-fast: false\n      matrix:\n        shard: [{groups}]\n")
+
+    def test_every_job_behind_the_marker_runs_its_whole_suite_on_the_checked_out_tree(self):
+        jobs = workflow_jobs()
+        # plan and full-run test nothing; the two result jobs have their own contract below.
+        self.assertEqual(set(self.COMMANDS), set(jobs) - {"plan", "full-run", "backend", "browser"})
+        for name, expected in self.COMMANDS.items():
+            with self.subTest(name):
+                self.assertEqual(commands(jobs[name]), expected)
+                for step in steps(jobs[name]):
+                    if not step.startswith("name: Upload shard duration measurements\n"):
+                        self.assertNotRegex(step, r"(?m)^(?: +)?if:")
+                # Nothing swallows a failure or narrows a selection from outside the command.
+                self.assertNotRegex(jobs[name], r"\|\||\bset \+|\bexit\b|\bshell:|PYTEST_ADDOPTS|GITHUB_ENV")
+        self.assertNotRegex(WORKFLOW.read_text().split("\njobs:\n", 1)[0], r"(?m)^env:")
+        for name, job in jobs.items():
+            for step in steps(job):
+                if "uses: actions/checkout@" in step and name != "plan":
+                    with self.subTest(name, step="checkout"):
+                        self.assertNotRegex(step, r"(?m)^ +with:")
+
     def test_the_plan_reads_two_commits_with_read_only_permissions(self):
         job = workflow_jobs()["plan"]
         self.assertIn("    permissions:\n      contents: read\n      actions: read\n    outputs:\n", job)
         self.assertEqual(job_key(job, "timeout-minutes"), "5")
-        self.assertIn("fetch-depth: 2\n", steps(job)[0])
+        self.assertRegex(steps(job)[0], r"(?m)^        with:\n          fetch-depth: 2\n\s*\Z")
         for name in ("mode", "proof", "tree"):
             self.assertIn(f"      {name}: ${{{{ steps.plan.outputs.{name} }}}}\n", job)
         plan = steps(job)[1]

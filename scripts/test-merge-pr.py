@@ -47,8 +47,8 @@ ISSUE_BODY_TICKED = ISSUE_BODY.replace("- [ ] the first box", "- [x] the first b
     "- [ ] the second box", "- [x] the second box")
 
 PASSED = [
-    {"__typename": "CheckRun", "name": "Backend shard 1/8", "status": "COMPLETED", "conclusion": "SUCCESS"},
-    {"__typename": "CheckRun", "name": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
+    {"__typename": "CheckRun", "name": "Backend shard 1/8", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"__typename": "CheckRun", "name": "Website", "workflowName": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
     {"__typename": "StatusContext", "context": "legacy/status", "state": "SUCCESS"},
     {"__typename": "CheckRun", "name": "Full run", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
 ]
