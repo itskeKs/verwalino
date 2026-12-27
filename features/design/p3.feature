@@ -139,8 +139,9 @@ Feature: Costs, receipts and inbox review at desktop and phone widths
     When the foundation is opened at <width> pixels
     Then the new declaration import page has one main landmark
     When the manager uploads the fictional Lindenallee declaration in the browser
-    And the offline worker finishes processing the slow scan on its first attempt
+    And the offline worker finishes processing the scan, which leaves one rule unclear
     Then the declaration review has one main landmark and a decision keeps the focus on its card
+    And the approval names the unclear rule once while it is open and no longer after its rejection
 
     Examples:
       | width |

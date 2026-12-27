@@ -45,14 +45,17 @@ function readableError(error: unknown): string {
   return error instanceof Error ? errorMessage(error) : "Die Review-Daten konnten nicht geladen werden.";
 }
 
-/** Why the approval is closed: the count of undecided proposals only when there are some, each blocking hint by its message. */
+/** Why the approval is closed: the count of undecided proposals only when there are some, each hint that closes it by its message. */
 function ApprovalBlockers({ pendingCount, hints }: { pendingCount: number; hints: CandidateIssue[] }) {
   const pending = pendingCount > 0 ? `Es ${pendingCount === 1 ? "ist noch 1 Vorschlag" : `sind noch ${pendingCount} Vorschläge`} ohne Entscheidung` : null;
-  const lead = pending && hints.length > 0 ? `${pending} und es gibt gesperrte Hinweise:`
+  // Only a blocker is a „gesperrter Hinweis“; a rule that needs clarification is a warning, and its line says what it is.
+  const blocked = hints.some((issue) => issue.severity === "BLOCKER");
+  const lead = pending && blocked ? `${pending} und es gibt gesperrte Hinweise:`
     : pending ? `${pending}.`
-    : hints.length > 0 ? "Es gibt gesperrte Hinweise:" : "Es gibt gesperrte Hinweise.";
+    : blocked ? "Es gibt gesperrte Hinweise:"
+    : hints.length > 0 ? "" : "Es gibt gesperrte Hinweise.";
   return <>
-    <p>Die Freigabe ist noch nicht möglich: {lead}</p>
+    <p>Die Freigabe ist noch nicht möglich:{lead && ` ${lead}`}</p>
     {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => <li key={issue.id}><BreakableText>{issue.message}</BreakableText></li>)}</ul>}
   </>;
 }
@@ -133,10 +136,12 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
     [preview],
   );
-  // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the open
-  // rules that need clarification (a warning, but the server refuses the approval for it), each by its message.
+  // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the rules
+  // that need clarification, each by its message. The preview names such a rule with a row of its own while the rule is not rejected
+  // or cleared; the warning the reading stored under the same code stays open after that and closes nothing.
   const approvalBlockers = useMemo(
-    () => (preview?.issues ?? []).filter((issue) => (issue.severity === "BLOCKER" || issue.code === "RULE_NEEDS_CLARIFICATION") && issue.resolution_status === "OPEN"),
+    () => (preview?.issues ?? []).filter((issue) => issue.resolution_status === "OPEN"
+      && (issue.severity === "BLOCKER" || issue.id.startsWith("preview-rule-needs-clarification:"))),
     [preview],
   );
   // An assignment names its unit by the key of the unit's proposal; show the number the proposal carries.

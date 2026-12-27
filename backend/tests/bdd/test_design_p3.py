@@ -8,7 +8,10 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from app.declarations.schemas import EvidencePayload, RuleEffect, RuleExtractionOutput, RulePayload, RuleScope
+from tests import offline_declaration_import
 from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose
+from tests.bdd.steps.browser_declaration import extract_declaration
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_inbox import _open_source
 from tests.bdd.steps.browser_receipt import _receipt_with_cost, confirmed_cost_with_receipt, rejected_cost_with_receipt
@@ -518,4 +521,38 @@ async def decision_focus(browser_world):
         state = await page.evaluate(focused)
         assert (state["tag"], state["card"]) == ("LEGEND", title), (how, title, state)
         assert state["ring"] == (how == "keyboard"), (how, state)
+
+
+@when("the offline worker finishes processing the scan, which leaves one rule unclear")
+def extract_unclear_rule(world, browser_storage, monkeypatch):
+    provider_of = offline_declaration_import.fictional_provider
+
+    def with_unclear_rule(document_id, *args):
+        provider = provider_of(document_id, *args)
+        rules = [RulePayload(subject_key="rule:pets", title="Tierhaltung", topic="Nutzung", summary="Die Tierhaltung ist unklar geregelt.",
+                             scope=RuleScope(all_units=True), effect=RuleEffect(), proposed_status="NEEDS_CLARIFICATION",
+                             evidence=[EvidencePayload(document_key=document_id, pdf_page=1, quote="WEG Lindenallee 12")],
+                             confidence=.9, clarification_needed=True)]
+        provider._rules_output = RuleExtractionOutput(rules=rules)
+        provider._reconciliation_output = provider._reconciliation_output.model_copy(update={"rules": rules})
+        return provider
+
+    monkeypatch.setattr(offline_declaration_import, "fictional_provider", with_unclear_rule)
+    extract_declaration(world, browser_storage)
+
+
+@then("the approval names the unclear rule once while it is open and no longer after its rejection")
+@browser_step
+async def unclear_rule(browser_world):
+    """The server sends two warnings for an unclear rule: the preview's own one, which closes the approval, and the one the reading
+    stored, which stays open for good. Only the first is a reason why the approval is closed."""
+    page = browser_world.page
+    reasons = page.get_by_role("region", name="Übernahme", exact=True).get_by_role("listitem")
+    closing = "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden."
+    await expect(reasons).to_have_text([closing])
+    card = page.locator("article.declaration-candidate", has=page.get_by_role("heading", name="Tierhaltung"))
+    await card.get_by_label("Kommentar", exact=True).fill("Nicht übernehmen.")
+    await card.get_by_role("button", name="Ablehnen", exact=True).click()
+    await expect(card.locator('[aria-label="Prüfstatus: Abgelehnt"]')).to_be_visible()
+    await expect(reasons).to_have_count(0)
 

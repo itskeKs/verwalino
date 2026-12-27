@@ -506,16 +506,50 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByText(/0 Vorschläge/)).toBeNull();
   });
 
-  it("lists a rule that needs clarification as what blocks the approval, not the bare sentence", async () => {
-    const message = "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.";
-    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [
-      { id: "i1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING", message, resolution_status: "OPEN", candidate_id: "candidate-1" },
-    ] });
+  // The preview of the server holds two rows for an unclear rule: its own one per rule, which closes the approval, and the
+  // warning the reading stored, which stays open after the rule is decided and closes nothing.
+  const ownRuleRow = { id: "preview-rule-needs-clarification:candidate-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
+    message: "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.", resolution_status: "OPEN", candidate_id: "candidate-1" };
+  const storedRuleRow = { ...ownRuleRow, id: "9f0c0d2e-0000-4000-8000-000000000001", message: "Die Regel benötigt eine fachliche Klärung." };
+  const approvalSection = async () => (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+  const hints = (section: HTMLElement) => within(section).queryAllByRole("listitem").map(item => item.textContent);
+
+  it("lists an unclear rule once as what closes the approval, without calling its warning a blocking hint", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [storedRuleRow, ownRuleRow] });
     renderReview();
 
-    const approval = (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich:")).toBeVisible();
+    expect(hints(approval)).toEqual([ownRuleRow.message]);
+  });
+
+  it("names the undecided proposals before the unclear rules and no blocking hint", async () => {
+    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual([ownRuleRow.message]);
+  });
+
+  it("does not list the stored warning of a rule that is already decided", async () => {
+    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual([]);
+  });
+
+  it("lists a blocking hint beside an unclear rule", async () => {
+    const blocker = { id: "i2", code: "CONFLICT", severity: "BLOCKER", message: "Die Miteigentumsanteile ergeben nicht 1000.",
+      resolution_status: "OPEN", candidate_id: null };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [blocker, storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
     expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
-    expect(within(approval).getAllByRole("listitem").map(item => item.textContent)).toEqual([message]);
+    expect(hints(approval)).toEqual([blocker.message, ownRuleRow.message]);
   });
 
   it("says in German that the server could not be reached", async () => {
