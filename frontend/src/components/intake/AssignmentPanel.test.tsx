@@ -77,7 +77,9 @@ it('clears destination details on fresh source denial', async () => {
   render(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={denied} />);
   await screen.findByText('Existing manual choice'); revoked = true;
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung aktualisieren' }));
-  await waitFor(() => expect(denied).toHaveBeenCalledOnce());
+  // The denial is reported before the panel has rendered it; its message shows that it has.
+  await screen.findByText('Zuordnung derzeit nicht verfügbar. Bitte erneut laden.');
+  expect(denied).toHaveBeenCalledOnce();
   expect(screen.queryByText('Existing manual choice')).not.toBeInTheDocument();
 });
 

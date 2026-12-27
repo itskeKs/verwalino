@@ -139,7 +139,8 @@ it('hides retry and field data after a failed fresh read', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => offline && url.endsWith('/processing') ? json({ detail: 'offline' }, 503) : response(url)));
   page(); await screen.findByText('Gesamtbetrag: 119,00 EUR'); offline = true;
   fireEvent.click(screen.getByRole('button', { name: 'Vorschläge aktualisieren' }));
-  await screen.findByRole('alert');
+  // The failed attempt already explains itself in an alert before the click: wait for the alert of the failed read.
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Der aktuelle Stand ist nicht verfügbar. Bitte erneut laden.'));
   expect(screen.queryByText('Gesamtbetrag: 119,00 EUR')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();
 });

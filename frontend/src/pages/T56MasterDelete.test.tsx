@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
@@ -141,7 +141,8 @@ it("targets only the selected historical lease and preserves the other contract"
   fetchMock.mockImplementation(async () => { leases = leases.filter(row => row.id !== "lease-other"); return new Response(null, { status: 204 }); });
   show(); const buttons = await screen.findAllByRole("button", { name: "Mietvertrag löschen" }); fireEvent.click(buttons[1]);
   expect(await screen.findByRole("dialog")).toHaveTextContent("lease-other"); confirm();
-  expect(await screen.findByText("31.12.2025")).toBeVisible(); expect(screen.queryByText("31.12.2024")).not.toBeInTheDocument();
+  // The kept lease is on screen from the start: only the other one leaving shows that the list was reloaded.
+  await waitFor(() => { expect(screen.queryByText("31.12.2024")).not.toBeInTheDocument(); expect(screen.getByText("31.12.2025")).toBeVisible(); });
   expect(fetchMock.mock.calls[0][0]).toBe("/api/leases/lease-other");
 });
 it("invalidates pending deletion when the same user receives a fresh session", async () => {
