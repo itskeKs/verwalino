@@ -26,6 +26,9 @@ function fallback(url: string) {
 const isTransactionList = (url: string) => url.includes("/bank-transactions?") || url.includes("/transactions?");
 const choose = (name = "umsatz.csv") => fireEvent.change(screen.getByLabelText("Kontoauszug"), { target: { files: [new File(["csv"], name, { type: "text/csv" })] } });
 afterEach(() => vi.unstubAllGlobals());
+// A sum stands in a span of its own, so a sentence that holds one is compared by the whole text of its element.
+const wholeText = (tag: string, expected: string | RegExp) => (_: string, element: Element | null) => element?.tagName === tag
+  && (typeof expected === "string" ? element.textContent === expected : expected.test(element.textContent ?? ""));
 
 it("lädt Konto und exakte deutsche Beträge, paginiert und setzt Filter auf Seite 0 zurück", async () => {
   const fetchMock = setup(async url => {
@@ -34,7 +37,7 @@ it("lädt Konto und exakte deutsche Beträge, paginiert und setzt Filter auf Sei
     return json({ items: [{ ...transaction, purpose: params.get("offset") === "50" ? "Seite zwei" : "Heizung" }], next_offset: params.get("offset") === "50" ? null : 50 });
   });
   expect(await screen.findByText("Heizung")).toBeInTheDocument();
-  expect(screen.getByText("-1.234.567.890.123.456,78 €")).toBeInTheDocument();
+  expect(within(screen.getByRole("table")).getByText("-1.234.567.890.123.456,78 €")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /Hauskonto/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   expect(await screen.findByText("Seite zwei")).toBeInTheDocument();
@@ -186,7 +189,7 @@ it("zeigt API- und Netzwerkfehler beim Import und bietet keine Übernahme ohne V
   await screen.findByText("CSV ungültig");
   expect(screen.queryByRole("button", { name: "Übernehmen" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
-  await screen.findByText("Netzwerk nicht erreichbar");
+  await screen.findByText("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
 });
 
 it("zeigt Lade-, Fehler- und Leerzustände der Liste", async () => {
@@ -220,6 +223,7 @@ it("übernimmt beim Kontowechsel weder alte Liste noch alte Importvorschau", asy
     if ((url.includes("/b/transactions") || isTransactionList(url) && url.includes("bank_account_id=b"))) return Promise.resolve(json({ items: [], next_offset: null }));
     return fallback(url);
   });
+  await screen.findByLabelText("Kontoauszug");
   choose();
   fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
   fireEvent.click(screen.getByRole("link", { name: "Anderes Konto" }));
@@ -435,7 +439,7 @@ it.each([
   ["850.00", "HIGH", "hohe Übereinstimmung"],
 ] as const)("shows German direction and confidence labels in the dossier and split dialog (%s, %s)", async (amount, confidence, label) => {
   assignmentSetup({ ...warm, amount, suggestions: [{ ...suggestion, confidence }] });
-  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  const dossier = await screen.findByRole("region", { name: "Umsatzakte" });
   const outgoing = amount.startsWith("-");
   const direction = outgoing ? "Ausgang" : "Eingang";
   expect(await within(dossier).findByText(`Anna Muster · ${label}`)).toBeVisible();
@@ -459,8 +463,8 @@ const twoUnits = { "/api/units": [{ id: "unit", property_id: "property", number:
 
 it("nennt die Einheit jedes vorgeschlagenen Postens und übernimmt den Vorschlag mit seinen Einheiten", async () => {
   const fetchMock = assignmentSetup({ ...warm, amount: "60.00", suggestions: [ownerSuggestion] }, "OWNER_ADMIN", undefined, twoUnits);
-  expect(await screen.findByText(/Hausgeld-Vorschuss · März 2026 · Einheit 2 · 40,00 € \(offen: 40,00 €\)/)).toBeInTheDocument();
-  expect(screen.getByText(/Hausgeld-Vorschuss · März 2026 · Einheit 3 · 20,00 € \(offen: 20,00 €\)/)).toBeInTheDocument();
+  expect(await screen.findByText(wholeText("LI", /Hausgeld-Vorschuss · März 2026 · Einheit 2 · 40,00 € \(offen: 40,00 €\)/))).toBeInTheDocument();
+  expect(screen.getByText(wholeText("LI", /Hausgeld-Vorschuss · März 2026 · Einheit 3 · 20,00 € \(offen: 20,00 €\)/))).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
   await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [
@@ -530,7 +534,7 @@ it("ermöglicht manuelle Miet- und Eigentümerziele ohne Vorschlag nur im Bankob
 
 it("zeigt negative Bankumsätze vorzeichenbehaftet, sendet aber positive Splitbeträge ohne direction", async () => {
   const fetchMock = assignmentSetup({ ...warm, amount: "-850.00" });
-  await screen.findByText("-850,00 €");
+  await within(await screen.findByRole("table")).findByText("-850,00 €");
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
   await screen.findByText("Keine Umsätze mit Status Neu.");
   const lines = JSON.parse(posts(fetchMock)[0][1]!.body as string).lines;
@@ -586,7 +590,7 @@ it.each([409, 422])("zeigt Buchungsfehler %s im Dialog ohne Eingabeverlust oder 
 it("meldet Netzwerkfehler beim Ignorieren sichtbar und erlaubt Wiederholung", async () => {
   assignmentSetup(warm, "OWNER_ADMIN", async () => { throw new TypeError("Netzwerk nicht erreichbar"); });
   fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Netzwerk nicht erreichbar");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(screen.getByRole("button", { name: "Ignorieren" })).toBeEnabled();
 });
 
@@ -628,7 +632,7 @@ it("retains an invalid deposit amount and then books the grouped amount to the s
   expect(posts(fetchMock)).toHaveLength(0);
 
   fireEvent.change(amount, { target: { value: "2.250,00" } });
-  expect(screen.getByText("Restbetrag: 0,00 €")).toBeVisible();
+  expect(screen.getByText(wholeText("P", "Restbetrag: 0,00 €"))).toBeVisible();
   fireEvent.click(book);
   await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string).lines).toEqual([
@@ -999,7 +1003,7 @@ it("shows Nicht aufgeteilt only for a suggestion that leaves an amount open", as
   expect(within(dossier).getByText(/Anna Muster/)).toBeVisible();
   expect(within(dossier).queryByText(/Nicht aufgeteilt/)).not.toBeInTheDocument();
   fireEvent.click(within(unresolved).getByRole("button", { name: /Umsatz prüfen/ }));
-  expect(within(dossier).getByText("Nicht aufgeteilt: 600,00 €")).toBeVisible();
+  expect(within(dossier).getByText(wholeText("P", "Nicht aufgeteilt: 600,00 €"))).toBeVisible();
 });
 
 it("leaves the server-side permission check out of the Aufteilen dialog text", async () => {
@@ -1187,7 +1191,7 @@ it("explains that competing suggestions may stay open even when unit names canno
     if (url.startsWith("/api/units")) return json({ detail: "Einheiten nicht erreichbar" }, 503);
     return json({ id: "a", property_id: "property", label: "Hauskonto" });
   }, "READ_ONLY", "/bankkonten/a/umsaetze");
-  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  const dossier = await screen.findByRole("region", { name: "Umsatzakte" });
   expect(await within(dossier).findByText("Einheiten konnten nicht geladen werden.")).toBeVisible();
   expect(within(dossier).getByText("Sie können den Umsatz ansehen.")).toBeVisible();
   expect(within(dossier).getByText("Der Umsatz kann offen bleiben.")).toBeVisible();
@@ -1326,4 +1330,61 @@ it.each(["Vorschlag übernehmen", "Ignorieren"])("announces a pending direct act
   expect(dossier.getByRole("status")).toHaveTextContent("Bitte warten…");
   await act(async () => finish(json({ detail: "Bereits verarbeitet" }, 409)));
   expect(dossier.queryByRole("status")).toBeNull();
+});
+
+it("shows only the way back, the heading and the loading line until the account is known", async () => {
+  let release!: (response: Response) => void;
+  setup(url => url === "/api/bank-accounts/a" ? new Promise<Response>(resolve => { release = resolve; }) : fallback(url), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+  await act(async () => {});
+  expect(screen.getByRole("heading", { level: 1, name: "Umsätze" })).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Wird geladen …");
+  expect(screen.getByRole("link", { name: "← Bankkonten" })).toHaveClass("link");
+  expect(screen.queryByRole("button", { name: "Kontoauszug importieren" })).toBeNull();
+  expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  await act(async () => release(json({ id: "a", label: "Hauskonto", iban: "DE123" })));
+  expect(screen.getByRole("heading", { level: 1, name: "Umsätze – Hauskonto" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Kontoauszug importieren" })).toBeEnabled();
+  expect(screen.getByRole("heading", { level: 2, name: "Umsätze" })).toBeVisible();
+});
+
+it("offers no import for an ended account and says why", async () => {
+  const fetchMock = setup(url => isTransactionList(url) ? fallback(url) : Promise.resolve(json({ id: "a", label: "Altkonto", is_active: false })));
+  expect(await screen.findByText("Dieses Bankkonto ist beendet. Neue Umsätze können nicht importiert werden.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Kontoauszug importieren" })).toBeNull();
+  expect(screen.queryByLabelText("Kontoauszug")).toBeNull();
+  expect(fetchMock.mock.calls.filter(([url]) => url.includes("/imports"))).toHaveLength(0);
+});
+
+it.each([
+  [{ count: 1, new_count: 1, duplicate_count: 0 }, "1 Umsatz: 1 neu, 0 Dubletten."],
+  [{ count: 2, new_count: 1, duplicate_count: 1 }, "2 Umsätze: 1 neu, 1 Dublette."],
+])("counts one statement line as „Umsatz“ (%j)", async (counts, sentence) => {
+  setup(async url => url.includes("/imports") ? json({ ...preview, ...counts, imported_count: url.endsWith("dry_run=true") ? 0 : 1 }) : fallback(url));
+  await screen.findByText("Heizung");
+  choose();
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
+  expect(await screen.findByText(sentence)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
+  expect(await screen.findByText("1 neuer Umsatz importiert.")).toBeVisible();
+});
+
+it("names an unreachable server in German, not in the words of the browser", async () => {
+  setup(url => url.includes("/imports") ? Promise.reject(new TypeError("Failed to fetch")) : fallback(url));
+  await screen.findByText("Heizung");
+  choose();
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});
+
+it("lets a long account label, counterparty and purpose break, and nothing else of the text", async () => {
+  const long = "Sonnenhofstrasse".repeat(4);
+  setup(async url => isTransactionList(url)
+    ? json({ items: [{ ...transaction, counterparty_name: `${long} Muster`, purpose: `Miete ${long}` }], next_offset: null })
+    : json({ id: "a", label: `Konto ${long}`, iban: "DE123" }), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+  const heading = await screen.findByRole("heading", { level: 1, name: `Umsätze – Konto ${long}` });
+  expect(heading.querySelector(".breakable-token")).toHaveTextContent(long);
+  const dossier = await screen.findByRole("region", { name: "Umsatzakte" });
+  await within(dossier).findByText(/Verwendungszweck:/);
+  expect([...dossier.querySelectorAll(".bank-transaction-context .breakable-token")].map(node => node.textContent)).toEqual([long, long, long]);
 });

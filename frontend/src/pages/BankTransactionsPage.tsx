@@ -1,4 +1,4 @@
-import { centsFromDecimal, formatDate, formatIban, formatMoney, formatMonthYear } from "../lib/format";
+import { centsFromDecimal, countOf, formatDate, formatIban, formatMoney, formatMonthYear } from "../lib/format";
 import { paymentStatusLabels } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { MonthSelect } from "../components/ui/month-select";
@@ -10,7 +10,7 @@ import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getBankAccount, importBankTransactions, listBankMatchingTransactions,
@@ -51,13 +51,14 @@ function money(amount: string): string {
   return formatMoney(centsFromDecimal(amount));
 }
 
+// Inside an <option> no element can hold a sum together: the space before the sign does not break instead.
+function optionMoney(amount: string): string {
+  return money(amount).replace(" ", "\u00a0");
+}
+
 function date(value: string | null): string {
   if (!value) return "—";
   return formatDate(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function BankTransactionsPage() {
@@ -102,7 +103,7 @@ function AccountTransactions({ id }: { id: string }) {
   const [success, setSuccess] = useState<{
     message: string;
     payments: PaymentMutationResult[];
-    transactionLabel?: string;
+    transaction?: BankTransactionWithSuggestions;
     costAssignment?: boolean;
   } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,7 +120,9 @@ function AccountTransactions({ id }: { id: string }) {
   const showNext = (!listError && nextOffset !== null) || (loading && pagingDirection === "next");
   const mounted = useRef(false);
   const accessVersion = useRef(0);
-  const showImport = canWrite && searchParams.get("import") === "1";
+  // The server refuses a statement for an ended account, so neither the button nor the form is offered for one.
+  const ended = account?.is_active === false;
+  const showImport = canWrite && !ended && searchParams.get("import") === "1";
   // The unit numbers of the suggestions that name a unit (#1125); nothing is fetched while no suggestion names one.
   const [unitNumbers, setUnitNumbers] = useState<Record<string, string> | null>(null);
   const [unitError, setUnitError] = useState(false);
@@ -219,7 +222,7 @@ function AccountTransactions({ id }: { id: string }) {
   }, [historyDossierId, dossierId, location, navigate]);
 
   useLayoutEffect(() => {
-    if (!showingDossier && success?.transactionLabel) receipt.current?.focus();
+    if (!showingDossier && success?.transaction) receipt.current?.focus();
   }, [showingDossier, success]);
 
   useLayoutEffect(() => {
@@ -295,7 +298,7 @@ function AccountTransactions({ id }: { id: string }) {
       } else {
         if (version === fileVersion.current) {
           setPreview(null);
-          setSuccess({ message: `${result.imported_count} neue Umsätze importiert.`, payments: [] });
+          setSuccess({ message: `${countOf(result.imported_count, "neuer Umsatz", "neue Umsätze")} importiert.`, payments: [] });
         }
         resetList();
         setOffsets([0]);
@@ -327,7 +330,7 @@ function AccountTransactions({ id }: { id: string }) {
           ? "Rücklagenentnahme als Entwurf übernommen. Bitte ergänzen Sie in der Zahlung den bestätigten Kostenbeleg und den Beschluss vor dem Buchen."
           : lines ? "Umsatz zugeordnet." : "Umsatz ignoriert.",
         payments,
-        transactionLabel: `${date(item.booking_date)} · ${item.counterparty_name ?? "Unbekannte Gegenpartei"} · ${money(item.amount)}`,
+        transaction: item,
         costAssignment: typeof lines === "string",
       });
       if (openDossier.current === item.id) {
@@ -365,16 +368,28 @@ function AccountTransactions({ id }: { id: string }) {
   const directLines = selected && directSuggestionLines(selected);
   const selectedSuggestions = selected?.status === "NEU" ? selected.suggestions ?? [] : [];
   const selectedUnitLabelsPending = selectedSuggestions.some(suggestion => suggestion.lines.some(line => line.unit_id)) && !!accountProperty && !unitNumbers;
+  const backLink = <ListBackLink to="/bankkonten" className="link">← Bankkonten</ListBackLink>;
+
+  // Until the account is known the page holds only its head: a list shown before would move down when the name and the IBAN arrive.
+  if (!account && !accountError && !accessDenied && !showingDossier) return (
+    <div className="today paged-list bank-review grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"}>
+      <div className="bank-review-head grid gap-4 [&>*]:!my-0">
+        {backLink}
+        <h1>Umsätze</h1>
+        <ListState loading error={null} empty={null} />
+      </div>
+    </div>
+  );
 
   return (
     <div className="today paged-list bank-review grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-receipt={!!success || undefined} style={{ overflowAnchor: "none" }}>
       <div hidden={showingDossier} className="bank-review-head grid gap-4 [&>*]:!my-0">
-      <ListBackLink to="/bankkonten">← Bankkonten</ListBackLink>
-      <h1>Umsätze{account ? ` – ${account.label}` : ""}</h1>
+      {backLink}
+      <h1>Umsätze{account && <> – <BreakableText>{account.label}</BreakableText></>}</h1>
       {account?.iban && <p>{formatIban(account.iban)}</p>}
-      {!account && !accountError && !accessDenied && <p>Bankkonto wird geladen…</p>}
       {accountError && <Notice tone="error">Bankkonto konnte nicht geladen werden. {accountError}</Notice>}
-      {canWrite && !showImport && <button className="btn btn--primary" onClick={() => {
+      {canWrite && ended && <Notice tone="info">Dieses Bankkonto ist beendet. Neue Umsätze können nicht importiert werden.</Notice>}
+      {canWrite && !ended && !showImport && <button className="btn btn--primary" onClick={() => {
         const params = new URLSearchParams(searchParams);
         params.set("import", "1");
         setSearchParams(params, { state: location.state });
@@ -388,14 +403,14 @@ function AccountTransactions({ id }: { id: string }) {
         {importError && <Notice tone="error">{importError}</Notice>}
         {preview && <div className="grid gap-4 [&>*]:!my-0">
           <h3>Importvorschau</h3>
-          <p>{preview.count} Umsätze: {preview.new_count} neu, {preview.duplicate_count} Dubletten.</p>
+          <p>{countOf(preview.count, "Umsatz", "Umsätze")}: {preview.new_count} neu, {countOf(preview.duplicate_count, "Dublette", "Dubletten")}.</p>
           <p>Zeitraum: {date(preview.date_from)} bis {date(preview.date_to)}</p>
-          <p>Gesamtbetrag: {money(preview.total_amount)} · Davon neu: {money(preview.new_total_amount)}</p>
+          <p>Gesamtbetrag: <span className="amount">{money(preview.total_amount)}</span> · Davon neu: <span className="amount">{money(preview.new_total_amount)}</span></p>
           {preview.preview_truncated && <p>Vorschau gekürzt. Die Übernahme umfasst alle oben gezählten Umsätze der Datei.</p>}
           <DataTable wide="xl">
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? <span className="xl:whitespace-nowrap">{formatIban(item.counterparty_iban)}</span> : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -405,18 +420,18 @@ function AccountTransactions({ id }: { id: string }) {
       </div>
       {!editing && failedItem && !errorInFile && (
         <Notice tone="error" sticky onClose={() => setMutationError(null)}>
-          {date(failedItem.booking_date)} · {money(failedItem.amount)} · {failedItem.purpose ?? "—"}: {mutationError.message}
+          {date(failedItem.booking_date)} · <span className="amount">{money(failedItem.amount)}</span> · <BreakableText>{failedItem.purpose ?? "—"}</BreakableText>: {mutationError.message}
         </Notice>
       )}
       {success && (
-        <Notice tone="success" sticky onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
+        <Notice tone="success" sticky onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transaction ? -1 : undefined} className="max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
           <p>{success.message}</p>
-          {success.transactionLabel && <p>{success.transactionLabel}</p>}
+          {success.transaction && <p>{date(success.transaction.booking_date)} · <BreakableText>{success.transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</BreakableText> · <span className="amount">{money(success.transaction.amount)}</span></p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}
           {success.payments.map(payment => payment.amount && (
             <div key={payment.id} className="grid gap-2 [&>*]:!my-0">
               <Link className="link underline" to={`/zahlungen/${payment.id}`}>
-                {BANK_PAYMENT_TYPE_LABELS[payment.payment_type] ?? "—"} · {money(payment.amount)}
+                {BANK_PAYMENT_TYPE_LABELS[payment.payment_type] ?? "—"} · <span className="amount">{money(payment.amount)}</span>
               </Link>
               <p>{paymentStatusLabels[payment.status] ?? "—"}</p>
               {payment.account_type_warning && <PaymentAccountWarning code={payment.account_type_warning} />}
@@ -572,25 +587,25 @@ function directSuggestionLines(item: BankTransactionWithSuggestions) {
 
 function TransactionContext({ transaction, account, accountError }: { transaction: BankTransactionWithSuggestions; account: BankAccount | null; accountError: string | null }) {
   return <div className="today-dossier-heading bank-transaction-context grid gap-2 [&>*]:!my-0">
-    <h3>Umsatz: {money(transaction.amount)}</h3>
+    <h3>Umsatz: <span className="amount">{money(transaction.amount)}</span></h3>
     <p>{(cents(transaction.amount) ?? 0n) < 0n ? "Ausgang" : "Eingang"} · {STATUS_LABELS[transaction.status]}</p>
-    <p>Bankkonto: {account?.label ?? (accountError ? "Bankkonto konnte nicht geladen werden." : "Bankkonto wird geladen…")}</p>
+    <p>Bankkonto: <BreakableText>{account?.label ?? (accountError ? "Bankkonto konnte nicht geladen werden." : "Bankkonto wird geladen…")}</BreakableText></p>
     <p>Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
-    <p>Gegenpartei: {transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</p>
+    <p>Gegenpartei: <BreakableText>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</BreakableText></p>
     {transaction.counterparty_iban && <p>IBAN: {formatIban(transaction.counterparty_iban)}</p>}
-    <p>Verwendungszweck: {transaction.purpose ?? "—"}</p>
+    <p>Verwendungszweck: <BreakableText>{transaction.purpose ?? "—"}</BreakableText></p>
   </div>;
 }
 
 function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchSuggestion; unitNumbers: Record<string, string> }) {
   return <div className="grid gap-2 [&>*]:!my-0">
-    <strong>{suggestion.target_name} · {CONFIDENCE_LABELS[suggestion.confidence]}</strong>
+    <strong><BreakableText>{suggestion.target_name}</BreakableText> · {CONFIDENCE_LABELS[suggestion.confidence]}</strong>
     <ul className="grid gap-2">{suggestion.lines.map((line, index) => <li key={index}>
-      {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? "—"} · {formatMonthYear(line.period_month, line.period_year)}{line.unit_id && unitNumbers[line.unit_id] ? <> · <BreakableText>{`Einheit ${unitNumbers[line.unit_id]}`}</BreakableText></> : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
+      {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? "—"} · {formatMonthYear(line.period_month, line.period_year)}{line.unit_id && unitNumbers[line.unit_id] ? <> · <BreakableText>{`Einheit ${unitNumbers[line.unit_id]}`}</BreakableText></> : ""} · {line.amount === null ? "Betrag festlegen" : <span className="amount">{money(line.amount)}</span>} (offen: <span className="amount">{money(line.open_amount)})</span>
     </li>)}</ul>
     <ul className="grid gap-2">{suggestion.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {(suggestion.requires_review || suggestion.confidence === "LOW") && <p>Prüfung erforderlich – Beträge und Ziele vor dem Buchen prüfen.</p>}
-    {cents(suggestion.unallocated_amount) !== 0n && <p>Nicht aufgeteilt: {money(suggestion.unallocated_amount)}</p>}
+    {cents(suggestion.unallocated_amount) !== 0n && <p>Nicht aufgeteilt: <span className="amount">{money(suggestion.unallocated_amount)}</span></p>}
   </div>;
 }
 
@@ -729,10 +744,10 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
   const exceedsCost = selectedCost && total !== null && -total > cents(selectedCost.bank_open_amount!)!;
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent style={{ width: 'calc(100% - 16px)', maxWidth: '48rem', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog max-h-[90vh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
+    <DialogContent style={{ width: 'calc(100% - 16px)', maxWidth: '48rem', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle>Umsatz aufteilen</DialogTitle>
-      <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
-      <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
+      <DialogDescription><BreakableText>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</BreakableText> · <span className="amount">{money(transaction.amount)}</span> · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
+      <p className="today-muted">Bankkonto: <BreakableText>{account?.label ?? "Bankkonto wird geladen…"}</BreakableText> · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
       {outgoing && <div className="select-caption-grid form-grid min-w-0 [&>*]:!my-0"><label className="form-full-width min-w-0">Zuordnen als<Select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>
       </Select></label></div>}
@@ -742,18 +757,18 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
       }}>
         <label className="form-full-width min-w-0">Kostenposition<Select aria-label="Kostenposition" value={costId} disabled={busy || !costs} onChange={event => setCostId(event.target.value)}>
           <option value="">Kostenposition wählen</option>
-          {costs?.map(cost => <option key={cost.id} value={cost.id}>{cost.document_number || `Rechnung vom ${date(cost.invoice_date)}`} · offen: {money(cost.bank_open_amount!)} · gesamt: {money(cost.gross_amount)}</option>)}
+          {costs?.map(cost => <option key={cost.id} value={cost.id}>{cost.document_number || `Rechnung vom ${date(cost.invoice_date)}`} · offen: {optionMoney(cost.bank_open_amount!)} · gesamt: {optionMoney(cost.gross_amount)}</option>)}
         </Select></label>
         {!costs && !costError && <p className="form-full-width">Lade Kostenpositionen…</p>}
         {costs?.length === 0 && <p className="form-full-width">Keine offenen bestätigten Kostenpositionen für dieses Objekt verfügbar.</p>}
-        {selectedCost && <p className="form-full-width">Nach Zuordnung noch offen: {money(decimal(cents(selectedCost.bank_open_amount!)! + total!))}</p>}
+        {selectedCost && <p className="form-full-width">Nach Zuordnung noch offen: <span className="amount">{money(decimal(cents(selectedCost.bank_open_amount!)! + total!))}</span></p>}
         {exceedsCost && <p role="alert" className="error-text form-full-width">Der Umsatz überschreitet den offenen Betrag der Kostenposition.</p>}
         {(error || costError) && <p role="alert" className="error-text form-full-width">{error || costError}</p>}
         <p className="form-full-width">Der Umsatz wird mit der bestehenden Kostenposition verknüpft.</p>
       </form> : <>
       {(transaction.suggestions ?? []).map((suggestion, index) => <div key={index} className="grid gap-2 [&>*]:!my-0">
         <SuggestionDetails suggestion={suggestion} unitNumbers={Object.fromEntries((targets?.units ?? []).map(unit => [unit.id, unit.number]))} />
-        {transaction.suggestions.length > 1 && <button type="button" className="btn" disabled={busy} onClick={() => { setRows(suggestion.lines.length ? suggestion.lines.slice(0, 100).map((line, index) => row(index, line)) : [row(0)]); setValidation(null); }}>Vorschlag {index + 1} laden: {suggestion.target_name}</button>}
+        {transaction.suggestions.length > 1 && <button type="button" className="btn" disabled={busy} onClick={() => { setRows(suggestion.lines.length ? suggestion.lines.slice(0, 100).map((line, index) => row(index, line)) : [row(0)]); setValidation(null); }}>Vorschlag {index + 1} laden: <BreakableText>{suggestion.target_name}</BreakableText></button>}
       </div>)}
       {targetError && <ListState loading={false} error={targetError} retry={() => setTargetRevision(value => value + 1)} empty={null} />}
       {!targets && !targetError && <p>Lade Ziele…</p>}
@@ -781,7 +796,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
               <option value="">Eigentümer wählen</option>
               {targets?.owners.map(owner => <option key={owner.id} value={owner.id}>{name(owner.person_id)} · Einheit {targets.ownership.filter(record => record.owner_profile_id === owner.id).map(record => targets.units.find(unit => unit.id === record.unit_id)?.number).join(", ")}</option>)}
             </Select></label>}
-            {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted bank-selected-target">{leaseLabel(lease)}</p>)}
+            {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted"><BreakableText>{leaseLabel(lease)}</BreakableText></p>)}
             {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "owner" && (() => {
               const held = unitsHeldBy(item.target, account?.property_id, targets?.units ?? [], targets?.ownership ?? []);
               return <PaymentUnitSelect className="form-full-width min-w-0" units={held} value={chosenUnit(item.unit, held)}
@@ -793,7 +808,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
           <div className="form-actions form-full-width !my-0 [&>*]:!my-0">
             <button type="button" className="btn" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
           </div>
-          <p className="form-full-width">Restbetrag: {remaining === null ? "Beträge eingeben" : money(decimal(remaining))}</p>
+          <p className="form-full-width">Restbetrag: {remaining === null ? "Beträge eingeben" : <span className="amount">{money(decimal(remaining))}</span>}</p>
         </fieldset>
         <p className="form-full-width">{createsDraft ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen; weitere Zahlungen werden gebucht." : "Die oben erfassten Zahlungen werden gebucht und der Umsatz wird zugeordnet."}</p>
       </form>
