@@ -268,10 +268,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     if (!open || !list.current || !button.current || !listPlaced.current) return;
     const popup = list.current;
     if (pressedOption.current !== null) return;
-    if (!positionList(button.current, popup)) { close(); return; }
-    // Pointer-driven activation follows scrolling; only keyboard navigation
-    // should scroll the active row into view.
+    // Pointer-driven activation neither moves nor closes the list under the
+    // pointer, even if late content pushed the trigger away; only keyboard
+    // navigation places it again and scrolls the active row into view.
     if (listPointer.current?.ownsHighlight) return;
+    if (!positionList(button.current, popup)) { close(); return; }
     const bounds = popup.getBoundingClientRect();
     scrollActiveRow(popup, bounds.top + popup.clientTop, bounds.bottom - popup.clientTop);
   }, [open, active, snapshot.options]);
