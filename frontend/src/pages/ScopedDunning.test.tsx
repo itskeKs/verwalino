@@ -256,7 +256,7 @@ it("does not present unavailable notices as an empty result and offers retry", a
 
 it("hides the loaded snapshot after a denied issue and presents the scoped cancellation action", async () => {
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue(notice as never);
-  vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(404, "Dunning notice not accessible"));
+  vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(404, "Mahnung nicht gefunden oder nicht zugänglich."));
   render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<ConfirmProvider><DunningNoticeDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter>);
   await screen.findByRole("button", { name: "Entwurf verwerfen" });
   fireEvent.click(screen.getByRole("button", { name: /ausgeben/i }));

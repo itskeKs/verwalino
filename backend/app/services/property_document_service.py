@@ -22,6 +22,9 @@ from app.repositories.property_document_repo import PropertyDocumentRepository
 PDF_MIME_TYPES = {"application/pdf", "application/x-pdf"}
 DOCUMENT_ROLES = {"DECLARATION", "AMENDMENT", "ANNEX", "OTHER"}
 MAX_DOCUMENT_TEXT_LENGTH = 255
+_INTEGRITY_FAILED = {"code": "DOCUMENT_INTEGRITY_FAILED", "message": (
+    "Die gespeicherte Originaldatei fehlt oder stimmt nicht mit dem erfassten Original überein und wird nicht angezeigt. "
+    "Bitte informieren Sie den Betreiber der Installation.")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +67,7 @@ class PropertyDocumentService:
         await self._require_export(document_id)
         document = await self._documents.get_active_for_property(property_id, document_id)
         if document is None:
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
         return self._read_verified_content(document, store=store)
 
     async def get_review_draft_content(
@@ -78,14 +81,14 @@ class PropertyDocumentService:
         await self._require_export(document_id)
         document = await self._imports.get_active_review_draft_document(import_id, document_id)
         if document is None:
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
         return self._read_verified_content(document, store=store)
 
     async def _require_export(self, document_id: uuid.UUID) -> None:
         # Holds the organization ACL through the single verified storage read.
         if not await self._session.scalar(text("SELECT property_source_export_access(:org,:document,'SOURCE')"),
             {'org': self._org_id, 'document': document_id}):
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
 
     @staticmethod
     def _read_verified_content(
@@ -102,12 +105,12 @@ class PropertyDocumentService:
         try:
             data = (store or get_store()).get(document.storage_uri)
         except FileNotFoundError:
-            raise HTTPException(status_code=409, detail="DOCUMENT_INTEGRITY_FAILED") from None
+            raise HTTPException(status_code=409, detail=_INTEGRITY_FAILED) from None
         if (
             len(data) != document.content_byte_size
             or compute_sha256(data) != document.content_sha256
         ):
-            raise HTTPException(status_code=409, detail="DOCUMENT_INTEGRITY_FAILED")
+            raise HTTPException(status_code=409, detail=_INTEGRITY_FAILED)
         return VerifiedPropertyDocumentContent(document=document, data=data)
 
     async def upload(
@@ -124,23 +127,23 @@ class PropertyDocumentService:
         from app.core.uploads import require_upload_size
         require_upload_size(len(file_bytes), max_bytes=settings.declaration_max_pdf_bytes)
         if mime_type not in PDF_MIME_TYPES:
-            raise HTTPException(status_code=422, detail="Only PDF documents are supported")
+            raise HTTPException(status_code=422, detail="Es können nur PDF-Dateien hochgeladen werden.")
         if not file_bytes.startswith(b"%PDF-"):
-            raise HTTPException(status_code=422, detail="File content is not a PDF")
+            raise HTTPException(status_code=422, detail="Die Datei ist keine PDF-Datei. Bitte wählen Sie eine gültige PDF-Datei aus.")
         if document_role not in DOCUMENT_ROLES:
-            raise HTTPException(status_code=422, detail="Invalid document_role")
+            raise HTTPException(status_code=422, detail="Der Dokumenttyp ist ungültig. Bitte wählen Sie einen der angebotenen Dokumenttypen.")
         if sequence_no < 1:
-            raise HTTPException(status_code=422, detail="sequence_no must be positive")
+            raise HTTPException(status_code=422, detail="Die Position des Dokuments muss mindestens 1 sein.")
         if len(original_filename) > MAX_DOCUMENT_TEXT_LENGTH:
             raise HTTPException(
                 status_code=422,
-                detail="original_filename must be at most 255 characters",
+                detail="Der Dateiname darf höchstens 255 Zeichen lang sein. Bitte benennen Sie die Datei um.",
             )
 
         await self._imports.lock_acl()
         if not await self._session.scalar(text("SELECT property_import_runtime_access(:org,:job,'prepare')"),
                 {'org': self._org_id, 'job': import_id}):
-            raise HTTPException(status_code=404, detail="Declaration import not found")
+            raise HTTPException(status_code=404, detail="Import nicht gefunden.")
         active_store = store or get_store()
         stored = await put_document(self._session, self._org_id, file_bytes,
                                     content_type=mime_type, store=active_store)

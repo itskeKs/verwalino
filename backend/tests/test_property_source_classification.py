@@ -169,7 +169,10 @@ async def test_known_uploader_mixed_links_cannot_preview_or_admit(client_a_admin
     assert 'source.pdf' not in response.text
     assert (await client_a_admin.get(f"/api/property-source-classifications/originals/{ids['document']}/content")).status_code==404
     body=await classification_body(client_a_admin,ids)
-    assert (await client_a_admin.post('/api/property-source-classifications',headers={'Idempotency-Key':str(uuid.uuid4())},json=body)).status_code==404
+    refused=await client_a_admin.post('/api/property-source-classifications',headers={'Idempotency-Key':str(uuid.uuid4())},json=body)
+    assert refused.status_code==404 and refused.json()['detail']==(
+        'Diese Quelle kann nicht freigegeben werden, weil sie archiviert ist, nicht von Ihnen hochgeladen wurde oder mit mehreren '
+        'Importen oder einem nicht in dieses Objekt übernommenen Import verknüpft ist.')
     result=await client_a_admin.post('/api/property-source-classifications',headers={'Idempotency-Key':str(uuid.uuid4())},json={**body,'decision':'QUARANTINED'})
     assert result.status_code==201,result.text
 

@@ -3439,10 +3439,10 @@ def test_an_owner_account_refuses_a_property_that_differs_from_its_scope_or_its_
     asked, other = uuid.uuid4(), uuid.uuid4()
     read = PaymentService.owner_payments_property
     for sphere, plan, detail in (
-        (SimpleNamespace(property_id=other), None, "Property differs from accounting scope"),
-        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Property differs from accounting scope"),
-        (None, SimpleNamespace(property_id=other), "Property differs from economic plan"),
-        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Property differs from economic plan"),
+        (SimpleNamespace(property_id=other), None, "Das Objekt passt nicht zum gewählten Abrechnungskreis."),
+        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Das Objekt passt nicht zum gewählten Abrechnungskreis."),
+        (None, SimpleNamespace(property_id=other), "Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört."),
+        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört."),
     ):
         with pytest.raises(HTTPException) as refused:
             read(sphere, plan, asked)

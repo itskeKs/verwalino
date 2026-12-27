@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, errorMessage, uploadFormData } from "./client";
+import { ApiError, api, errorMessage, refusalMessage, uploadFormData } from "./client";
 
 function response(body: unknown, status = 200): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -24,6 +24,27 @@ describe("api client", () => {
     expect(offline).not.toBeInstanceOf(ApiError);
     expect(offline).not.toHaveProperty("status");
     expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it("marks a lost upload as unreachable like any other lost request", async () => {
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await expect(uploadFormData("/api/organizations/import", new FormData())).rejects.toBe(offline);
+    expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it("keeps the text of a lost reply that no request produced as it is", () => {
+    expect(errorMessage(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
+  });
+
+  it("words a refused public form: the server's refusal, the unreachable hint, else the page's own fallback", async () => {
+    expect(refusalMessage(new ApiError(401, "Ungültige Zugangsdaten."), "Anmeldung fehlgeschlagen")).toBe("Ungültige Zugangsdaten.");
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await api.post("/api/auth/login", {}).catch(() => undefined);
+    expect(refusalMessage(offline, "Anmeldung fehlgeschlagen")).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(refusalMessage(new Error("render failed"), "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
+    expect(refusalMessage("boom", "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
   });
 
   it("preserves cancellation", async () => {
@@ -74,7 +95,7 @@ describe("api client", () => {
   });
 
   it("turns JSON errors into ApiError with status and detail", async () => {
-    vi.mocked(fetch).mockResolvedValue(response({ detail: "Invalid credentials" }, 401));
+    vi.mocked(fetch).mockResolvedValue(response({ detail: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut." }, 401));
 
     const error = await api.post("/api/auth/login", { email: "a@example.test" }).catch((reason) => reason);
 
@@ -82,7 +103,7 @@ describe("api client", () => {
     expect(error).toMatchObject({
       name: "ApiError",
       status: 401,
-      message: "Invalid credentials",
+      message: "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.",
     } satisfies Partial<ApiError>);
   });
 
@@ -113,11 +134,11 @@ describe("api client", () => {
   });
 
   it.each([false, true])("shows the server request ID in existing error messages (upload=%s)", async (upload) => {
-    const result = response({ detail: "Internal Server Error", request_id: "failure-1234" }, 500);
+    const result = response({ detail: "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.", request_id: "failure-1234" }, 500);
     result.headers.set("X-Request-ID", "failure-1234");
     vi.mocked(fetch).mockResolvedValue(result);
     const pending = upload ? uploadFormData("/api/example", new FormData()) : api.get("/api/example");
-    await expect(pending).rejects.toMatchObject({ message: "Internal Server Error (Request-ID: failure-1234)" });
+    await expect(pending).rejects.toMatchObject({ message: "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber. (Request-ID: failure-1234)" });
   });
 
   it("does not force a JSON content type for multipart requests", async () => {
@@ -138,9 +159,9 @@ describe("api client", () => {
   });
 
   it.each([false, true])("keeps errors useful when a 500 has no request ID header (upload=%s)", async (upload) => {
-    vi.mocked(fetch).mockResolvedValue(response({ detail: "Internal Server Error" }, 500));
+    vi.mocked(fetch).mockResolvedValue(response({ detail: "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber." }, 500));
     const pending = upload ? uploadFormData("/api/example", new FormData()) : api.get("/api/example");
-    await expect(pending).rejects.toMatchObject({ status: 500, message: "Internal Server Error" });
+    await expect(pending).rejects.toMatchObject({ status: 500, message: "Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber." });
   });
 
   it.each([false, true])("does not show the request ID on 4xx errors (upload=%s)", async (upload) => {
@@ -155,7 +176,7 @@ describe("api client", () => {
 it('remembers only a valid server error request ID until login or logout', async () => {
   vi.stubGlobal('fetch', vi.fn());
   const { getLastErrorRequestId } = await import('./client');
-  const error = response({ detail: 'Internal Server Error' }, 500);
+  const error = response({ detail: 'Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.' }, 500);
   error.headers.set('X-Request-ID', 'last-failure-123456');
   vi.mocked(fetch).mockResolvedValue(error);
   await api.get('/api/example').catch(() => {});

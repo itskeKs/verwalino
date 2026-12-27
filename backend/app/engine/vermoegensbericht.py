@@ -33,7 +33,7 @@ def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:
     """Assemble the Vermoegensbericht (m4 section 6, ADR-0008)."""
     if inp.period_end < inp.period_start:
         raise WegValidationError(
-            f"period_end ({inp.period_end}) < period_start ({inp.period_start})"
+            f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
 
     opening = _money(inp.reserve.opening_balance)

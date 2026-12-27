@@ -9,6 +9,7 @@ empty, 1 nor 100 is refused like on the key date of the statement (#747, #1219).
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -181,7 +182,9 @@ def test_a_unit_with_shares_that_do_not_add_up_is_refused():
 def test_a_day_without_an_owner_is_refused_not_invented():
     # Clara's start is not entered: nobody owns the unit on 20.04.2027.
     history = [owned(ANNA, date(2020, 1, 1), date(2026, 6, 30)), owned(BERND, date(2026, 7, 1), date(2027, 2, 28))]
-    with pytest.raises(WegValidationError, match="No ownership record covers unit"):
+    refusal = ("Bei Einheit 1: Am 20.04.2027 ist kein Eigentümer erfasst. "
+               "Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
+    with pytest.raises(WegValidationError, match=re.escape(refusal)):
         spitze_recipients_on(UNIT, history, Decimal("1500.00"), date(2027, 4, 20))
 
 

@@ -331,7 +331,7 @@ async def test_a_foreign_meeting_answers_404_like_an_unknown_one(client_a_admin,
     foreign = await client_b_admin.delete(f"/api/meetings/{meeting}")
     unknown = await client_b_admin.delete(f"/api/meetings/{uuid.uuid4()}")
     assert (foreign.status_code, foreign.json()) == (unknown.status_code, unknown.json()) == (
-        404, {"detail": "Meeting source access unavailable"})
+        404, {"detail": "Versammlungsdaten nicht gefunden oder nicht zugänglich."})
     assert (await client_a_admin.get(f"/api/meetings/{meeting}")).status_code == 200
 
 

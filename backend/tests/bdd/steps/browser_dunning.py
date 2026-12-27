@@ -214,7 +214,7 @@ async def correct_period(browser_world):
     await fill_date(field(page, "Zeitraum von *"), "2025-01-01")
     await fill_date(field(page, "Stichtag"), "2027-01-15")
     await button(page, "Entwurf anlegen").click()
-    await expect(page.get_by_text("Report period is outside accounting scope", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.", exact=True)).to_be_visible()
     await fill_date(field(page, "Zeitraum von *"), "2026-01-01")
 
 
@@ -408,7 +408,7 @@ def april_reminder(world, day, reset_dunning_settings):
 @then("no April reminder or interest is due")
 def april_on_time(world):
     assert world.response.status_code == 422, world.describe_response()
-    assert world.response.json()["detail"] == "No overdue items found for this tenant in the given period"
+    assert world.response.json()["detail"] == "Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind."
 
 
 @then("the April reminder claims 100 EUR due on 7 April and interest from 8 April")

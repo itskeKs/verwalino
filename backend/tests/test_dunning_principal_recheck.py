@@ -315,7 +315,7 @@ async def test_an_issuer_who_may_not_read_the_scope_gets_the_unknown_sentence(tw
 
         async def without_read(self, scope_id, capability):
             if capability == ScopeCapability.READ:
-                raise HTTPException(404, 'Accounting scope not accessible')
+                raise HTTPException(404, 'Abrechnungskreis nicht gefunden oder nicht zugänglich.')
             return await original(self, scope_id, capability)
 
         with monkeypatch.context() as patch:
@@ -690,7 +690,7 @@ async def test_a_rent_change_that_a_payment_met_leaves_the_draft_of_a_tenant_wit
 # are done.
 ACCOUNT_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_ACCOUNT, 'message': UNCLASSIFIED_ACCOUNT_SENTENCE})
 INPUTS_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_INPUTS, 'message': UNCLASSIFIED_INPUTS_SENTENCE})
-NO_ACCESS = HTTPException(404, 'Complete report sources not accessible')
+NO_ACCESS = HTTPException(404, 'Die dafür benötigten Daten sind nicht vollständig zugänglich. Bitte prüfen Sie Ihre Berechtigungen und wählen Sie, falls möglich, einen Abrechnungskreis.')
 PLAIN_WALL = HTTPException(409, SCOPE_REQUIRED_MESSAGE)
 UNSCOPED_READS = [
     pytest.param(NO_ACCESS, SCOPE_REQUIRED, UNSCOPED_DRAFT_UNREADABLE, id='no access'),
@@ -808,5 +808,5 @@ async def test_both_rental_scopes_notices_and_monitors_count_a_repaid_refund_as_
                 'tenant_profile_id': str(ids['profile']), 'lease_agreement_id': str(ids['lease']),
                 'accounting_scope_id': str(ids[scope]), 'period_start': '2026-01-01', 'period_end': reference,
                 'reference_date': reference})
-            assert (notice.status_code, notice.json().get('detail')) == (422, 'No overdue items found for this tenant in the given period')
+            assert (notice.status_code, notice.json().get('detail')) == (422, 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.')
         assert [await monitor(scope) for scope in scopes] == baseline

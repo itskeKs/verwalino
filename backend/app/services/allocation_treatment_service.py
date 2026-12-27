@@ -18,18 +18,18 @@ class AllocationTreatmentService(IntakeService):
           (source_partition_access(:org,a.document_ref_id,true) AND has_scope_capability(:org,a.scope_id,'prepare')) AS can_review
           FROM allocation_proposal a CROSS JOIN LATERAL (SELECT allocation_treatment_snapshot(:org,a.id) AS snapshot) s
           WHERE a.organization_id=:org AND a.id=:target'''),{'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None or row['snapshot'] is None:raise HTTPException(404,'Treatment basis inaccessible')
+        if row is None or row['snapshot'] is None:raise HTTPException(404,'Grundlage der Behandlungsprüfung nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def detail(self,target):
         row=(await self.db.execute(text(f'SELECT {FIELDS} FROM allocation_treatment_review a WHERE a.organization_id=:org AND a.id=:target'),
           {'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None:raise HTTPException(404,'Treatment review inaccessible')
+        if row is None:raise HTTPException(404,'Behandlungsprüfung nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def history(self,logical,before,limit):
         if await self.db.scalar(text('SELECT id FROM logical_document WHERE organization_id=:org AND id=:logical'),
-          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Logical document inaccessible')
+          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
         rows=(await self.db.execute(text(f'''SELECT {FIELDS} FROM allocation_treatment_review a WHERE a.organization_id=:org AND a.logical_document_id=:logical
           AND (CAST(:before AS integer) IS NULL OR a.revision_number<:before) ORDER BY a.revision_number DESC LIMIT :take'''),
           {'org':self.auth.organization_id,'logical':logical,'before':before,'take':limit+1})).mappings().all()

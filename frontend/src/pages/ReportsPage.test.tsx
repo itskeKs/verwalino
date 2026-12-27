@@ -49,6 +49,12 @@ async function choose() {
   return user;
 }
 async function load() { const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" }); return user; }
+// The region is there while its summary still loads; the reconciliation table only comes with the summary.
+async function anlageVPanel() {
+  const panel = await screen.findByRole("region", { name: "Anlage V" });
+  await within(panel).findByRole("table", { name: "Abgleich mit der Jahresübersicht" });
+  return panel;
+}
 
 describe("Objekt-Jahresübersicht", () => {
   it("lets the name of a property break in the heading of the overview", async () => {
@@ -95,13 +101,13 @@ describe("Objekt-Jahresübersicht", () => {
     expect(within(overview).getByText("Nachzahlung (Mieter)")).toBeVisible();
     expect(within(overview).getAllByText("2.250,00 €").length).toBeGreaterThan(0);
     expect(within(overview).getAllByText("875,00 €").length).toBeGreaterThan(0);
-    const panel = await screen.findByRole("region", { name: "Anlage V" });
+    const panel = await anlageVPanel();
     expect(within(panel).getByText("2.250,00 €")).toBeVisible();
     expect(within(panel).getByRole("table", { name: "Abgleich mit der Jahresübersicht" })).toHaveTextContent("875,00 €0,00 €875,00 €0,00 €");
   });
   it("shows Anlage V lines, unassigned amounts and server reconciliation with German euro formatting", async () => {
     render(<ReportsPage />); await load();
-    const panel = await screen.findByRole("region", { name: "Anlage V" });
+    const panel = await anlageVPanel();
     expect(within(panel).getByText("Mieteinnahmen für Wohnungen (ohne Umlagen)")).toBeVisible();
     expect(within(panel).getAllByText("1.234,56 €").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("-0,01 €").length).toBeGreaterThan(0);
@@ -262,10 +268,10 @@ describe("Objekt-Jahresübersicht", () => {
     expect(screen.queryByRole("button", { name: /speichern|buchen|anlegen/i })).toBeNull();
   });
   it("uses a property-bound READ scope and sends an explicit circle after 409", async () => {
-    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Select an exact accounting scope for this property"));
+    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Bitte wählen Sie einen Abrechnungskreis für dieses Objekt."));
     render(<ReportsPage />); const user = await choose();
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Select an exact accounting scope");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.");
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining("capability=read"), expect.anything());
     const scope = screen.getByRole("combobox", { name: "Abrechnungskreis" });
     chooseOption(scope, "scope1");

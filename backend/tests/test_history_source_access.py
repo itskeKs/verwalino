@@ -103,7 +103,11 @@ async def test_strict_relationship_create_read_audit_and_pause(client_a_admin,se
                 assert await db.scalar(text(f'SELECT count(*) FROM {table} WHERE id=:id'),{'id':history})==1
             await change_mode(seed_data,'PAUSED')
             assert (await client_a_admin.get(endpoint,params={'unit_id':body['unit_id']})).status_code==200
-            assert (await client_a_admin.post(endpoint,json={**body,'valid_from':'1980-01-01','valid_to':'1980-12-31'})).status_code==404
+            paused=await client_a_admin.post(endpoint,json={**body,'valid_from':'1980-01-01','valid_to':'1980-12-31'})
+            assert paused.status_code==404 and paused.json()['detail']==(
+                'Das Miet- oder Eigentumsverhältnis kann nicht angelegt, geändert oder gelöscht werden, weil Ihnen das Recht '
+                '„Bearbeiten“ für das Objekt fehlt, Objekt oder Kontakt für Sie nicht vollständig zugänglich ist, der Kontakt '
+                'anonymisiert ist oder Quellen- und Finanzaktionen pausiert sind.')
             assert (await client_a_admin.post(f'/api/property-data-domains/{domain}/grants/{receipt}/revoke')).status_code==204
             async with get_tenant_session(seed_data['org_a_id']) as db:
                 await actor_session(db,seed_data['user_a_admin_id'])

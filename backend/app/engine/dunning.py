@@ -88,7 +88,7 @@ class MissingBaseInterestRate(ValueError):
 
     def __init__(self, valid_from: date):
         self.valid_from = valid_from
-        super().__init__(f"No published base rate from {valid_from}")
+        super().__init__(f"Für das Halbjahr ab {valid_from} ist kein amtlicher Basiszinssatz hinterlegt.")
 
 
 class UnknownDueDate(ValueError):
@@ -104,19 +104,19 @@ class UnknownDueDate(ValueError):
     def __init__(self, undated: Iterable[OpenItem | OverdueItem], overdue: Iterable[OverdueItem] = ()):
         self.undated = tuple(undated)
         self.overdue = tuple(overdue)
-        super().__init__("A booking without a period and without a value date has no due date")
+        super().__init__("Eine Buchung ohne Zeitraum und ohne Wertstellungsdatum hat kein Fälligkeitsdatum.")
 
 
 def _money(value: Decimal) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
-        raise ValueError("Money must be a finite Decimal")
+        raise ValueError("Der Betrag muss eine gültige Zahl sein.")
     if value.copy_abs() >= Decimal("1000000000000"):
-        raise ValueError("Dunning amount exceeds Numeric(14,2)")
+        raise ValueError("Ein Betrag der Mahnung darf höchstens 999.999.999.999,99 € betragen.")
     with localcontext() as ctx:
         ctx.prec = max(50, len(value.as_tuple().digits) + 5)
         result = round_money(value)
     if result.copy_abs() > Decimal("999999999999.99"):
-        raise ValueError("Dunning amount exceeds Numeric(14,2)")
+        raise ValueError("Ein Betrag der Mahnung darf höchstens 999.999.999.999,99 € betragen.")
     return result
 
 

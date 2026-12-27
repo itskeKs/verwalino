@@ -49,6 +49,12 @@ from tests.declaration_fixtures import make_text_pdf
 from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 from tests.ai_settings_support import configure_ai as configured_ai
 
+NOT_SET_UP = {"code": "DECLARATION_IMPORT_DISABLED", "message": (
+    "Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet. Bitte wenden Sie sich an Ihre Administration.")}
+READING_MODEL_MISSING = {"code": "DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING", "message": (
+    "Für den Import fehlt das Modell zum Einlesen von Dokumenten. Bitte wenden Sie sich an Ihre Administration: "
+    "In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden.")}
+
 
 async def test_ai_settings_encrypt_key_and_hide_foreign_and_non_admin_access(
     client_a_admin, client_a_clerk, client_b_admin, seed_data, migrator_session, caplog,
@@ -1032,6 +1038,8 @@ async def test_upload_rejects_duplicate_sequence_and_non_draft_update(client_a_a
         data={"document_role": "AMENDMENT", "sequence_no": "1"},
     )
     assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == {"code": "DUPLICATE_DOCUMENT_SEQUENCE", "message": (
+        "Diese Position ist bereits mit einem anderen Dokument belegt. Bitte laden Sie die Seite neu.")}
 
     metadata = await client_a_admin.patch(
         f"/api/declaration-imports/{import_id}/documents/{first.json()['id']}",
@@ -1053,6 +1061,8 @@ async def test_upload_rejects_duplicate_sequence_and_non_draft_update(client_a_a
         json={"title": "Geänderte Überschrift"},
     )
     assert update.status_code == 409
+    assert update.json()["detail"] == {"code": "IMPORT_NOT_DRAFT", "message": (
+        "Die Dokumente können nicht mehr geändert werden, weil der Import bereits gestartet oder beendet ist.")}
     cancelled = await client_a_admin.post(f"/api/declaration-imports/{import_id}/cancel")
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "CANCELLED"
@@ -1072,7 +1082,8 @@ async def test_cancelled_import_returns_stable_start_error_and_hides_candidates_
 
     start = await client_a_admin.post(f"/api/declaration-imports/{import_id}/start", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})
     assert start.status_code == 409
-    assert start.json()["detail"] == "IMPORT_CANCELLED"
+    assert start.json()["detail"] == {"code": "IMPORT_CANCELLED", "message": (
+        "Der Import wurde abgebrochen und kann nicht gestartet werden. Bitte laden Sie die Seite neu.")}
     candidates = await client_a_readonly.get(
         f"/api/declaration-imports/{import_id}/candidates"
     )
@@ -1499,7 +1510,9 @@ async def test_upload_rejects_overlong_filename_before_creating_blob_or_document
     )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "original_filename must be at most 255 characters"
+    assert response.json()["detail"] == (
+        "Der Dateiname darf höchstens 255 Zeichen lang sein. Bitte benennen Sie die Datei um."
+    )
     assert list(tmp_path.rglob("*.bin")) == []
     await _set_organization(app_rw_session, seed_data["org_a_id"])
     document_count = await app_rw_session.scalar(text("SELECT count(*) FROM property_document"))
@@ -1582,7 +1595,7 @@ async def test_declaration_import_disabled_blocks_create_upload_and_start(
 
     for response in (blocked_create, blocked_upload, blocked_start):
         assert response.status_code == 503
-        assert response.json()["detail"] == "DECLARATION_IMPORT_DISABLED"
+        assert response.json()["detail"] == NOT_SET_UP
 
 
 @pytest.mark.asyncio
@@ -1617,7 +1630,7 @@ async def test_declaration_import_needs_the_document_reading_model_and_keeps_the
     ]
     for response in blocked:
         assert response.status_code == 503
-        assert response.json()["detail"] == "DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING"
+        assert response.json()["detail"] == READING_MODEL_MISSING
 
     # The uploaded original stays readable and listed while the configuration is incomplete.
     assert (await client_a_admin.get(f"/api/declaration-imports/{import_id}")).status_code == 200
@@ -1637,7 +1650,7 @@ async def test_declaration_import_without_key_model_or_switch_is_still_reported_
         configured_ai(seed_data["org_a_id"], **updates)
         response = await client_a_admin.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})
         assert response.status_code == 503
-        assert response.json()["detail"] == "DECLARATION_IMPORT_DISABLED"
+        assert response.json()["detail"] == NOT_SET_UP
 
 
 @pytest.mark.asyncio
@@ -1670,7 +1683,7 @@ async def test_declaration_import_disabled_does_not_requeue_retryable_import(
             f"/api/declaration-imports/{import_id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"}
         )
         assert response.status_code == 503
-        assert response.json()["detail"] == "DECLARATION_IMPORT_DISABLED"
+        assert response.json()["detail"] == NOT_SET_UP
 
         async with factory() as session:
             await _set_organization(session, seed_data["org_a_id"])
@@ -1696,7 +1709,8 @@ async def test_manual_retry_provider_outcomes_use_durable_queue_receipts(client_
         assert response.json()['status'] == 'QUEUED'
         assert response.json()['queue_request_id'] == response.json()['command_receipt_id']
     else:
-        assert response.json()['detail'] == 'IMPORT_NOT_RETRYABLE'
+        assert response.json()['detail'] == {'code': 'IMPORT_NOT_RETRYABLE', 'message': (
+            'Der Import kann in seinem aktuellen Status nicht erneut versucht werden. Bitte laden Sie die Seite neu.')}
 
 
 @pytest.mark.asyncio
@@ -1722,7 +1736,8 @@ async def test_document_limit_uses_runtime_setting(client_a_admin, monkeypatch) 
 
     assert first.status_code == 201
     assert second.status_code == 422
-    assert second.json()["detail"] == "DOCUMENT_LIMIT_REACHED"
+    assert second.json()["detail"] == {"code": "DOCUMENT_LIMIT_REACHED",
+                                      "message": "Die Höchstzahl an Dokumenten für diesen Import ist erreicht."}
 
 
 @pytest.mark.asyncio

@@ -56,7 +56,8 @@ sort by UUID. Digits compare one at a time.
 Continuation cursors are signed, expire after 24 hours and are bound to the
 organization, actor, endpoint, search and filter. Invalid/reused cursors return
 422. Cursors issued before the switch to German order return 422 with
-`Invalid or expired page cursor`. Start again from the first page.
+„Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die
+Liste neu.“ Start again from the first page.
 Each request reevaluates current database visibility; a cursor is not an
 access grant or a frozen database snapshot. Existing list endpoints keep their
 response shape while their consumers migrate incrementally.

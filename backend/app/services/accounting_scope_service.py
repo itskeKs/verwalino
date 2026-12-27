@@ -28,14 +28,14 @@ class AccountingScopeService(AuthorizationService):
     async def get(self, scope_id):
         scope = await self.repo.get_by_id(scope_id)
         if scope is None:
-            raise HTTPException(404, 'Accounting scope not accessible')
+            raise HTTPException(404, 'Abrechnungskreis nicht gefunden oder nicht zugänglich.')
         return scope
 
     async def _reference(self, model, entity_id):
         row = await self.session.scalar(select(model).where(
             model.organization_id == self.auth.organization_id, model.id == entity_id).with_for_update())
         if row is None:
-            raise HTTPException(404, 'Referenced record not accessible')
+            raise HTTPException(404, 'Ausgewählter Datensatz nicht gefunden oder nicht zugänglich.')
         return row
 
     async def create_scope(self, command: ScopeCreate, key: uuid.UUID):
@@ -46,14 +46,14 @@ class AccountingScopeService(AuthorizationService):
             saved = {field: getattr(previous, field) for field in ScopeCreate.model_fields if field != 'units'}
             saved['units'] = [ScopeUnitInput(unit_id=u.unit_id, owner_profile_id=u.owner_profile_id) for u in units]
             if ScopeCreate(**saved) != command:
-                raise HTTPException(409, 'Idempotency-Key already used with a different request')
+                raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         await self._reference(Property, command.property_id)
         if command.management_mandate_id:
             mandate = await self._reference(ManagementMandate, command.management_mandate_id)
             if (mandate.mandate_type != command.scope_type or mandate.start_date > command.valid_from
                     or (mandate.end_date is not None and (command.valid_to is None or command.valid_to > mandate.end_date))):
-                raise HTTPException(422, 'Scope must match the mandate type and effective dates')
+                raise HTTPException(422, 'Art und Zeitraum des Abrechnungskreises müssen zum Mandat passen.')
         # Acquire unit history locks before row locks; ownership inserts also
         # take this lock before FK checks, avoiding inverted lock order.
         for unit in command.units:
@@ -61,7 +61,7 @@ class AccountingScopeService(AuthorizationService):
                 {'key': f'scope-unit-owner:{self.auth.organization_id}:{unit.unit_id}'})
             existing = await self._reference(Unit, unit.unit_id)
             if existing.property_id != command.property_id:
-                raise HTTPException(422, 'Every selected unit must belong to the property')
+                raise HTTPException(422, 'Jede ausgewählte Einheit muss zum Objekt gehören.')
             if unit.owner_profile_id:
                 await self._reference(OwnerProfile, unit.owner_profile_id)
         sphere = await self.repo.create(AccountingScope(**command.model_dump(exclude={'units'}),
@@ -86,10 +86,10 @@ class AccountingScopeService(AuthorizationService):
             if (previous.scope_id != scope_id or previous.user_id != command.user_id
                     or set(previous.capabilities) != command.capabilities or previous.reason != command.reason
                     or previous.expires_at != command.expires_at):
-                raise HTTPException(409, 'Idempotency-Key already used with a different request')
+                raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if command.expires_at is not None and command.expires_at <= datetime.now(timezone.utc):
-            raise HTTPException(422, 'Grant expiry must be in the future')
+            raise HTTPException(422, 'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
         return await self.grant(scope_id, command.user_id, command.capabilities,
                                 command.reason, command.expires_at, grant_id=grant_id)
 
@@ -99,7 +99,7 @@ class AccountingScopeService(AuthorizationService):
             ScopeGrant.organization_id == self.auth.organization_id,
             ScopeGrant.id == grant_id, ScopeGrant.scope_id == scope_id))
         if grant is None:
-            raise HTTPException(404, 'Grant not found')
+            raise HTTPException(404, 'Freigabe nicht gefunden.')
         await self.revoke(grant_id)
 
     async def bind_resource(self, scope_id, command: BindingCreate):
@@ -108,13 +108,13 @@ class AccountingScopeService(AuthorizationService):
         existing = await self.repo.binding(command.resource_type, command.resource_id)
         if existing:
             if existing.scope_id != sphere.id or existing.reason != command.reason:
-                raise HTTPException(409, 'Resource already has a different immutable classification')
+                raise HTTPException(409, 'Dieser Datensatz ist bereits dauerhaft zugeordnet, und zwar einem anderen Abrechnungskreis oder mit einer anderen Begründung.')
             return existing
         resource = await self.repo.resource(command.resource_type, command.resource_id)
         if resource is None:
-            raise HTTPException(404, 'Resource not accessible')
+            raise HTTPException(404, 'Datensatz nicht gefunden oder nicht zugänglich.')
         if resource.property_id != sphere.property_id:
-            raise HTTPException(422, 'Resource and accounting scope must belong to the same property')
+            raise HTTPException(422, 'Datensatz und Abrechnungskreis müssen zum selben Objekt gehören.')
         binding = AccountingScopeBinding(organization_id=self.auth.organization_id,
             property_id=sphere.property_id, scope_id=sphere.id, origin='REVIEWED',
             reason=command.reason, reviewed_by=self.auth.user_id,
@@ -122,7 +122,7 @@ class AccountingScopeService(AuthorizationService):
         if command.resource_type == 'payment':
             account_binding = await self.repo.binding('bank_account', resource.bank_account_id)
             if account_binding is None or account_binding.scope_id != sphere.id:
-                raise HTTPException(422, 'Classify the payment account in the exact same scope first')
+                raise HTTPException(422, 'Eine Zahlung kann nur dem Abrechnungskreis zugeordnet werden, dem auch ihr Bankkonto zugeordnet ist. Ist das Bankkonto noch nicht zugeordnet, ordnen Sie es bitte zuerst zu.')
             binding.payment_bank_account_id = resource.bank_account_id
         try:
             async with self.session.begin_nested():
@@ -137,7 +137,7 @@ class AccountingScopeService(AuthorizationService):
             if refused_period_overlap(error):
                 raise SettlementPeriodConflict(HIDDEN_PERIOD_OVERLAP) from None
             if isinstance(error, IntegrityError):
-                raise HTTPException(422, 'Original type, mandate or period conflicts with the selected accounting scope') from None
+                raise HTTPException(422, 'Der Datensatz kann diesem Abrechnungskreis nicht zugeordnet werden. Bitte prüfen Sie Art, Mandat, Zeitraum und Einheit sowie die Zuordnung zugehöriger Wirtschaftspläne, Korrekturen, Bankkonten und Kostenpositionen. Für die Sondereigentumsverwaltung (SEV) ist die Zuordnung noch nicht verfügbar.') from None
             raise
         self.session.add(AuditEvent(organization_id=self.auth.organization_id, actor_user_id=self.auth.user_id,
             entity_type='accounting_scope_binding', entity_id=binding.id, action='scope.resource_classified',

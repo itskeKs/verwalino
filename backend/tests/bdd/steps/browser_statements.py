@@ -110,7 +110,7 @@ def statement_outside(browser_world):
         await expect(page.get_by_role("heading", name="Kontoauszug", exact=True)).to_have_count(0)
         await button(page, "Abrufen").click()
         # The refusal is a notice under the „Abrechnungskreis“ choice (#1515), no longer a plain error line.
-        await expect(page.get_by_role("alert").filter(has_text="outside accounting scope")).to_be_visible()
+        await expect(page.get_by_role("alert").filter(has_text="Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.")).to_be_visible()
     browser_world.run(run())
 
 
@@ -157,7 +157,7 @@ def revoke_first_scope(browser_world):
 @then("the open items are reported as not accessible")
 def open_items_blocked(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_role("alert").filter(has_text="not accessible")).to_be_visible()
+        await expect(browser_world.page.get_by_role("alert").filter(has_text="Abrechnungskreis nicht gefunden oder nicht zugänglich.")).to_be_visible()
     browser_world.run(run())
 
 
@@ -314,7 +314,7 @@ def revoke_weg_scope(browser_world):
 def monitor_revoked(browser_world):
     async def run():
         page = browser_world.page
-        await expect(page.get_by_role("alert").filter(has_text="not accessible")).to_be_visible()
+        await expect(page.get_by_role("alert").filter(has_text="Abrechnungskreis nicht gefunden oder nicht zugänglich.")).to_be_visible()
         await expect(page.get_by_text("WEG-Jahresabrechnung", exact=True)).to_have_count(0)
         # The summary sentence shares its paragraph with the legal note, so match a fragment.
         await expect(page.get_by_text(ALL_CLEAR)).to_have_count(0)

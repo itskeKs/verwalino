@@ -80,6 +80,19 @@ it.each([403, 409])('clears rejected confirmation and requires a fresh preview a
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument(); expect(screen.queryByText('Dieselbe Korrektur erneut senden')).not.toBeInTheDocument();
   await complete(); expect(screen.getByRole('button', { name: 'Gesamte Aufteilung verbindlich korrigieren' })).toBeEnabled();
 });
+it('loads a fresh preview that is asked for the moment a rejection is shown', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => options.method === 'POST' ? json({}, 409) : json(preview)));
+  render(<AllocationCorrectionPanel {...props} />); await complete();
+  // Clicks right after the commit that shows the alert, before React's next task, in every run and not only on a slow machine.
+  const observer = new MutationObserver(() => {
+    if (!screen.queryByRole('alert')) return;
+    observer.disconnect();
+    fireEvent.click(screen.getByRole('button', { name: 'Korrekturvorschau laden' }));
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Gesamte Aufteilung verbindlich korrigieren' }));
+  expect(await screen.findByLabelText('Begründung der Korrektur')).toBeInTheDocument();
+});
 it('hides retained receipt and cancels the confirmation when parent authority is being refreshed', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json(preview)));
   const view = render(<AllocationCorrectionPanel {...props} receipt={receipt} />); await complete();

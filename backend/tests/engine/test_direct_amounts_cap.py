@@ -14,6 +14,7 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -343,7 +344,8 @@ class TestTenantShareBeyondTheCost:
         on_direct, on_weighted = _refused(direct, flats), _refused(weighted, flats)
         assert type(on_direct) is type(on_weighted) is DistributionError
         assert str(on_direct) == str(on_weighted)
-        assert f"tenant_apportionable={apportionable} but no apportionable_tenant_amount" in str(on_direct)
+        assert str(on_direct) == ("Für die Kostenposition „Kosten“ fehlt der umlagefähige Betrag. "
+                                  "Bitte ergänzen Sie ihn an der Kostenposition.")
 
     def test_an_unknown_share_of_the_external_heating_statement_is_limited_by_the_gross_amount(self):
         # UMLAGEFAEHIG_EXTERN_PRUEFEN: its per-unit external amounts are the tenant share (m3 sections 5.2 and 6.2),
@@ -479,9 +481,10 @@ class TestInternalHeatingShareBeyondTheCost:
         # amount before: the share beyond the credit is refused first, a valid credit share by that existing rule.
         with pytest.raises(ApportionableAmountExceedsCostError):
             self.statement("-12000.00", key, "UMLAGEFAEHIG_EXTERN_PRUEFEN", gross="-10000.00")
-        with pytest.raises(DistributionError, match="nonnegative"):
+        refusal = re.escape("Heizkosten: Der Wert für „Gesamtkosten“ muss eine Zahl ab 0 sein.")
+        with pytest.raises(DistributionError, match=refusal):
             self.statement("-6000.00", key, "UMLAGEFAEHIG_EXTERN_PRUEFEN", gross="-10000.00")
-        with pytest.raises(DistributionError, match="nonnegative"):
+        with pytest.raises(DistributionError, match=refusal):
             self.statement(None, key, "UMLAGEFAEHIG", gross="-10000.00")
 
     @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])

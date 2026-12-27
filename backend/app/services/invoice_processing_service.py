@@ -25,9 +25,9 @@ class InvoiceProcessingService:
         if history and history[0].status in {"queued", "running"}:
             return history[0]
         if document.released_at or document.status != "active":
-            raise HTTPException(409, "Released or superseded originals cannot be reprocessed")
+            raise HTTPException(409, "Freigegebene oder durch eine neue Version ersetzte Belege können nicht erneut verarbeitet werden.")
         if await self.attempts.attempts_used(document.id) >= ATTEMPT_LIMIT:
-            raise HTTPException(409, "Extraction retry budget exhausted; review the original manually")
+            raise HTTPException(409, "Die Verarbeitung wurde bereits so oft wie möglich versucht. Bitte prüfen Sie das Original von Hand.")
         if not settings.invoice_extraction_enabled:
             document.processing_status = "unavailable"
             document.processing_error_code = "processing_disabled"

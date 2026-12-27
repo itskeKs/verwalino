@@ -1378,7 +1378,7 @@ async def test_new_property_approval_rejects_different_key_after_apply(
         json={"draft_revision": item.draft_revision, "idempotency_key": "new-property-approval-different"},
     )
     assert conflict.status_code == 409
-    assert conflict.json()["detail"] == {"code": "ALREADY_APPLIED"}
+    assert conflict.json()["detail"] == {"code": "ALREADY_APPLIED", "message": "Dieser Import wurde bereits übernommen."}
 
 
 @pytest.mark.asyncio
@@ -1408,7 +1408,8 @@ async def test_new_property_approval_rejects_archived_document_without_writes(
         json={"draft_revision": item.draft_revision, "idempotency_key": "archived-document"},
     )
     assert response.status_code == 409
-    assert response.json()["detail"] == {"code": "DOCUMENT_ARCHIVED"}
+    assert response.json()["detail"] == {"code": "DOCUMENT_ARCHIVED", "message": (
+        "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden.")}
 
     engine = create_async_engine(settings.database_url)
     try:
@@ -1436,7 +1437,8 @@ async def test_new_property_approval_rejects_stale_revision(
         json={"draft_revision": item.draft_revision - 1, "idempotency_key": "new-property-approval-stale"},
     )
     assert response.status_code == 409
-    assert response.json()["detail"] == {"code": "STALE_DRAFT_REVISION"}
+    assert response.json()["detail"] == {"code": "STALE_DRAFT_REVISION",
+                                         "message": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut."}
 
 
 @pytest.mark.asyncio

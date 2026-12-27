@@ -111,6 +111,14 @@ describe("SetupPage", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it("says that the server cannot be reached when the setup request is lost, and keeps the form", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({ required: true })).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    open(); await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Einrichtung abschließen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("Erika Mustermann");
+  });
+
   it("explains a password mismatch before submitting", async () => {
     open(); await fill("Another-password-123");
     await userEvent.click(screen.getByRole("button", { name: "Einrichtung abschließen" }));

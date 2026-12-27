@@ -45,15 +45,15 @@ class InvoiceDocumentService:
     async def require_source(self, document_id, capability):
         if not await self._session.scalar(text('SELECT invoice_source_access(:org,:document,:capability)'),
                 {'org':self._org_id, 'document':document_id, 'capability':capability}):
-            raise HTTPException(404, 'Invoice source not accessible')
+            raise HTTPException(404, 'Beleg nicht gefunden oder nicht zugänglich.')
 
     async def prepare_storage_write(self, cost_entry_id=None):
         from app.services.financial_scope_service import FinancialScopeService
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         if not await self._session.scalar(text("SELECT scope_actor_role(:org) IN ('OWNER_ADMIN','CLERK') AND property_source_security_mode(:org)<>'PAUSED'"), {'org':self._org_id}):
-            raise HTTPException(404, 'Invoice preparation not accessible')
+            raise HTTPException(404, 'Sie können derzeit keine Belege erfassen, weil Ihre Berechtigung nicht ausreicht oder Quellen- und Finanzaktionen pausiert sind.')
         if cost_entry_id is not None and not await self._session.scalar(text("SELECT financial_scope_access(:org,'cost_entry',:cost,'prepare')"), {'org':self._org_id,'cost':cost_entry_id}):
-            raise HTTPException(404, 'Invoice destination not accessible')
+            raise HTTPException(404, 'Kostenposition für diesen Beleg nicht gefunden oder nicht zugänglich.')
 
     async def admit_uploaded_document(self, document):
         from app.core.db import get_review_tenant_session
@@ -70,7 +70,7 @@ class InvoiceDocumentService:
     async def _lock_cost(self, cost_entry_id):
         entry = await CostEntryRepository(self._session, self._org_id).get_by_id_for_update(cost_entry_id)
         if entry is None:
-            raise HTTPException(404, "Cost entry not found")
+            raise HTTPException(404, "Kostenposition nicht gefunden.")
         return entry
 
     async def _correction_end(self, cost):
@@ -108,9 +108,9 @@ class InvoiceDocumentService:
         if cost_entry_id:
             entry = await self._lock_cost(cost_entry_id)
             if entry.status == "confirmed":
-                raise HTTPException(409, "Confirmed costs require a correction version")
+                raise HTTPException(409, "Die Kostenposition ist bestätigt und unveränderbar. Ein Beleg kann nur an eine noch nicht bestätigte Korrektur der Kostenposition angehängt werden.")
             if await self._repo.get_active_for_cost_entry(cost_entry_id):
-                raise HTTPException(409, "Cost entry already has an active source; create a document version")
+                raise HTTPException(409, "Diese Kostenposition hat bereits einen aktiven Beleg. Bitte laden Sie eine neue Version dieses Belegs hoch.")
         if store is None:
             store = get_store()
 
@@ -188,16 +188,16 @@ class InvoiceDocumentService:
         # Serialize the whole chain, including replacement of an unattached upload.
         root = await self._repo.get_by_id(chain_root_id)
         if root is None:
-            raise HTTPException(404, "Document chain not found")
+            raise HTTPException(404, "Beleg nicht gefunden.")
         # Lock cost before documents, consistently with confirmation/upload.
         active = await self._repo.get_active_by_chain(chain_root_id)
         if active is None:
-            raise HTTPException(409, "Document chain has no active version")
+            raise HTTPException(409, "Zu diesem Beleg wurde keine aktive Version gefunden. Bitte laden Sie die Seite neu.")
         await self.require_source(active.id, 'prepare')
         if active.released_at is not None:
             await self.require_source(active.id, 'confirm')
         if active.cost_entry_id is None and active.uploaded_by != self._user_id:
-            raise HTTPException(404, 'Known standalone invoice custody required')
+            raise HTTPException(404, 'Dieser Beleg hat keine Kostenposition. Eine neue Version kann nur die Person hochladen, die als Hochladende des Belegs erfasst ist.')
         expected_revision = (active.id, active.cost_entry_id)
         original_cost = await self._lock_cost(active.cost_entry_id) if active.cost_entry_id else None
         destination_id = cost_entry_id or active.cost_entry_id

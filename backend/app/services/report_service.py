@@ -63,7 +63,7 @@ class ReportService:
     async def property_year(self, property_id: UUID, year: int,
                             accounting_scope_id: UUID | None = None) -> PropertyYearReport:
         if not 1 <= year <= 9999:
-            raise HTTPException(422, 'Year must be between 1 and 9999')
+            raise HTTPException(422, 'Das Jahr muss zwischen 1 und 9999 liegen.')
         start, end = date(year, 1, 1), date(year, 12, 31)
         prop, sphere = await self.property_period(property_id, start, end, accounting_scope_id)
         return await self._year_totals(prop, sphere, year, start, end)
@@ -72,34 +72,34 @@ class ReportService:
                               accounting_scope_id: UUID | None = None):
         """Admit a complete property universe before any financial row enumeration."""
         if start > end:
-            raise HTTPException(422, 'Report period must not end before it starts')
+            raise HTTPException(422, 'Das Ende des Zeitraums darf nicht vor dem Beginn liegen.')
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         await context.lock_inputs()
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None:
-            raise HTTPException(404, 'Property not found')
+            raise HTTPException(404, 'Objekt nicht gefunden.')
         if accounting_scope_id is None and await self._session.scalar(text(
             'SELECT property_has_classified_finance(:org,:property)'
         ), {'org': self._org_id, 'property': property_id}):
-            raise HTTPException(409, 'Select an exact accounting scope for this property')
+            raise HTTPException(409, 'Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.')
         sphere = await context.select_read_scope(accounting_scope_id, property_id=property_id)
         if sphere is not None:
             if sphere.property_id != property_id:
-                raise HTTPException(422, 'Accounting scope belongs to another property')
+                raise HTTPException(422, 'Der Abrechnungskreis gehört zu einem anderen Objekt.')
             if not sphere.whole_property:
-                raise HTTPException(422, 'Object-year report requires a whole-property accounting scope')
+                raise HTTPException(422, 'Für diese Auswertung oder diesen Vorgang ist ein Abrechnungskreis für das gesamte Objekt erforderlich.')
             if sphere.scope_type not in {'MIET', 'WEG'} or (
                 prop.management_type in {'MIET', 'WEG'} and sphere.scope_type != prop.management_type
             ):
-                raise HTTPException(422, 'Accounting scope does not support this property report')
+                raise HTTPException(422, 'Die Art des gewählten Abrechnungskreises passt nicht zu diesem Objekt oder zu diesem Vorgang.')
             if start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to:
-                raise HTTPException(422, 'Report period is outside accounting scope')
+                raise HTTPException(422, 'Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.')
         if prop.management_type == 'SEV':
-            raise HTTPException(422, 'SEV financial adapters are not available yet')
+            raise HTTPException(422, 'Für die Sondereigentumsverwaltung (SEV) sind diese Finanzfunktionen noch nicht verfügbar.')
         if not await self._session.scalar(text(
             "SELECT property_financial_disclosure_access(:org,:property,'read')"
         ), {'org': self._org_id, 'property': property_id}):
-            raise HTTPException(404, 'Complete property sources not accessible')
+            raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
 
         return prop, sphere
 

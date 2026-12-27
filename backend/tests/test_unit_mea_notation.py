@@ -40,7 +40,8 @@ def test_a_thousands_notation_is_refused_with_the_sentence_that_names_the_whole_
     " ", "NaN", "Infinity", ".5", "5.",
 ])
 def test_a_text_that_is_not_plain_digits_is_refused(typed):
-    assert refusal(typed) == "MEA_MUST_BE_INTEGER"
+    assert refusal(typed) == {"code": "MEA_MUST_BE_INTEGER",
+                              "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250."}
 
 
 @pytest.mark.parametrize("typed,mea", [
@@ -67,4 +68,5 @@ def test_the_csv_master_import_has_no_mea_column_so_no_row_can_carry_one():
     parsed = parse_csv(";".join((*FIELDS, "mea")) + "\r\n" + ";".join(["unit", "U1", "P1", "", "", "", "", "", "1", "", "", "WOHNUNG",
                                                                        "", "", "", "", "", "1.000"]) + "\r\n")
     assert parsed["rows"] == []
-    assert parsed["errors"] == [{"line": 1, "field": "header", "message": "Expected the exact, unique template header"}]
+    assert parsed["errors"] == [{"line": 1, "field": "header", "message":
+        "Die Kopfzeile stimmt nicht mit der Vorlage überein. Bitte übernehmen Sie die Kopfzeile der Vorlage unverändert."}]

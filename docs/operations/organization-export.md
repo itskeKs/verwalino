@@ -258,8 +258,9 @@ property form always sends an `Idempotency-Key`, and the server keeps a receipt
 of it (organization, acting user, key, request digest, property); the CSV import
 keeps one batch per applied import (its result names every property, unit and
 person it created) and one receipt per property it created. A property, unit or
-person that a receipt or a batch names is refused for deletion with 409 "An
-immutable creation or import receipt retains this record.", in the source and,
+person that a receipt or a batch names is refused for deletion with 409 "Ein
+unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält
+diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.", in the source and,
 since the receipts are restored, in the restored organization too. The actor of a
 restored receipt or batch is the account the import maps the archived actor to:
 the importing administrator's own account when the archived actor carried that
@@ -580,8 +581,9 @@ export of this application carries a refused row for a Laufendes Konto saved bef
 „Bankkonto bearbeiten“ no longer arises, because `PATCH /api/bank-accounts/{id}` applies the same rule (#1311) and refuses
 it, but a Laufendes Konto emptied before that change is in the same case.
 The administrator can add the IBAN in the source and export again, unless a payment, a bank transaction or a SEPA creditor
-or mandate already uses the account: the database then refuses a changed IBAN („Used bank account details cannot be
-rewritten; create a new account instead“), and the organization's archive stays refused.
+or mandate already uses the account: the database then refuses a changed IBAN („IBAN und BIC eines bereits
+verwendeten Bankkontos können nicht geändert werden. Bitte legen Sie stattdessen ein neues Bankkonto an.“), and the
+organization's archive stays refused.
 
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an

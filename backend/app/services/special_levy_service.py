@@ -31,15 +31,15 @@ class SpecialLevyService:
 
     async def scope(self, scope_id, property_id=None, *, write=False):
         if scope_id is None:
-            raise HTTPException(422, "Select an explicit whole-property WEG accounting scope")
+            raise HTTPException(422, "Bitte wählen Sie einen WEG-Abrechnungskreis für das gesamte Objekt.")
         sphere = await AuthorizationService(self.db, AuthContext(self.user, self.org, "live role")).require(
             scope_id, ScopeCapability.PREPARE if write else ScopeCapability.READ)
         await self.context.lock_inputs()
         if sphere.scope_type != "WEG" or not sphere.whole_property:
-            raise HTTPException(422, "Special levies support only whole-property WEG scopes")
+            raise HTTPException(422, "Sonderumlagen sind nur in WEG-Abrechnungskreisen für das gesamte Objekt möglich.")
         if property_id is not None and property_id != sphere.property_id:
             exists = await self.db.scalar(select(Property.id).where(Property.organization_id == self.org, Property.id == property_id))
-            raise HTTPException(422 if exists else 404, "Property does not match accounting scope")
+            raise HTTPException(422 if exists else 404, "Das Objekt passt nicht zum gewählten Abrechnungskreis.")
         await self.db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {"scope": str(scope_id)})
         await self.context.select_read_scope(scope_id)
         return sphere
@@ -52,17 +52,19 @@ class SpecialLevyService:
             accounting_scope_id=accounting_scope_id, amount=amount, due_date=due_date, resolution_id=resolution_id)
         await self.context.prepare_new(levy, accounting_scope_id)
         if due_date < sphere.valid_from or sphere.valid_to is not None and due_date > sphere.valid_to:
-            raise HTTPException(422, "Due date is outside accounting scope")
+            raise HTTPException(422, "Das Fälligkeitsdatum liegt außerhalb des Zeitraums des Abrechnungskreises. "
+                                "Bitte prüfen Sie das Fälligkeitsdatum und den Abrechnungskreis.")
         if not await self.db.scalar(text("SELECT property_financial_source_access(:org,:property)"), {"org": self.org, "property": property_id}):
-            raise HTTPException(404, "Complete property sources not accessible")
+            raise HTTPException(404, "Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.")
         prop = await self.db.scalar(select(Property).where(Property.organization_id == self.org, Property.id == property_id).with_for_update())
         if prop is None:
-            raise HTTPException(404, "Property not accessible")
+            raise HTTPException(404, "Objekt nicht gefunden oder nicht zugänglich.")
         await self.require_resolution(resolution_id, property_id)
         units = list((await self.db.scalars(select(Unit).where(Unit.organization_id == self.org,
             Unit.property_id == property_id).order_by(Unit.id).with_for_update())).all())
         if not units:
-            raise HTTPException(422, "A complete positive MEA and ownership basis is required")
+            raise HTTPException(422, "Das Objekt hat keine Einheiten. Für die Sonderumlage sind Einheiten mit einem MEA-Anteil größer "
+                                "als 0 und mit Eigentümern erforderlich.")
         history = await self._due_date_owners([u.id for u in units], due_date, lock=True)
         by_unit = defaultdict(list)
         for row in history:
@@ -71,13 +73,17 @@ class SpecialLevyService:
         for unit in units:
             owners = by_unit[unit.id]
             if unit.mea is None or unit.mea <= 0 or not owners:
-                raise HTTPException(422, "Every unit needs positive MEA and due-date ownership")
+                raise HTTPException(422, "Für jede Einheit sind ein MEA-Anteil größer als 0 und ein Eigentümer am "
+                                         "Fälligkeitsdatum erforderlich. Bitte prüfen Sie den MEA der Einheiten auf der "
+                                         "Seite des Objekts und die Eigentümer-Historie der Einheiten.")
             if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
-                raise HTTPException(422, "Co-owners require positive ownership shares")
+                raise HTTPException(422, "Bei Miteigentum ist für jeden Eigentümer ein MEA-Anteil größer als 0 "
+                                         "erforderlich. Bitte korrigieren Sie die Anteile in der Eigentümer-Historie "
+                                         "der Einheit.")
             for owner, (weight, exact) in zip(owners, self._owner_weights(unit.mea, owners), strict=True):
                 if not await self.db.scalar(text("SELECT profile_source_access(:org,'owner_profile',:owner,'read')"),
                         {"org": self.org, "owner": owner.owner_profile_id}):
-                    raise HTTPException(404, "Complete owner sources not accessible")
+                    raise HTTPException(404, "Sie haben keinen Zugriff auf alle Eigentümerdaten dieser Sonderumlage.")
                 cells.append((unit, owner, weight, exact))
         allocations = [SpecialLevyAllocation(id=uuid.uuid4(), organization_id=self.org, property_id=property_id,
             special_levy_id=levy.id, unit_id=unit.id, owner_profile_id=owner.owner_profile_id,
@@ -240,7 +246,9 @@ class SpecialLevyService:
             scope_ids = await self.db.scalar(text("SELECT special_levy_list_scopes(:org,:property)"),
                 {"org": self.org, "property": property_id})
             if scope_ids is None:
-                raise HTTPException(404, "Complete WEG list scope and sources not accessible")
+                raise HTTPException(404, "Die Liste ist nur verfügbar, wenn mindestens ein WEG-Abrechnungskreis für das "
+                                         "gesamte Objekt besteht und Sie auf alle solchen Abrechnungskreise und ihre "
+                                         "Finanzquellen zugreifen können.")
         else:
             scope_ids = [accounting_scope_id]
         result = []

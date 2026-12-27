@@ -177,9 +177,9 @@ async def create_lease(
     tenant_profile_id = uuid.UUID(body.tenant_profile_id)
     unit = await UnitRepository(db, auth.organization_id).get_by_id(unit_id)
     if unit is None:
-        raise HTTPException(404, "Unit not found")
+        raise HTTPException(404, "Einheit nicht gefunden.")
     if await TenantProfileRepository(db, auth.organization_id).get_by_id(tenant_profile_id) is None:
-        raise HTTPException(404, "Tenant profile not found")
+        raise HTTPException(404, "Mieter nicht gefunden.")
     require_matching_advance_amounts(body.advance_mode, body.heating_advance_payment)
     try:
         validate_deposit(unit.usage_type, body.base_rent, body.deposit)
@@ -210,7 +210,7 @@ async def create_lease(
         if "excl_lease_no_overlap" in str(e):
             raise HTTPException(
                 status_code=409,
-                detail="Overlapping lease period for this unit",
+                detail="Für diese Einheit besteht in diesem Zeitraum bereits ein Mietvertrag.",
             )
         raise
     return _to_out(la)
@@ -241,7 +241,7 @@ async def update_lease(
     repo = LeaseAgreementRepository(db, auth.organization_id)
     existing = await repo.get_by_id(lease_id)
     if not existing:
-        raise HTTPException(status_code=404, detail="Lease agreement not found")
+        raise HTTPException(status_code=404, detail="Mietvertrag nicht gefunden.")
 
     await require_history_prepare(db, auth.organization_id, "lease_agreement", existing)
     rate_fields = {"base_rent", "advance_payment", "heating_advance_payment", "deposit", "advance_mode"}
@@ -256,14 +256,14 @@ async def update_lease(
     ):
         raise HTTPException(
             status_code=409,
-            detail="Cannot change amounts: has booked payments or finalized settlement",
+            detail="Die Beträge und die Vorauszahlungsart können nicht mehr geändert werden, weil bereits Zahlungen gebucht sind oder eine Abrechnung finalisiert ist.",
         )
     heating = body.heating_advance_payment if body.heating_advance_payment is not None else existing.heating_advance_payment
     require_matching_advance_amounts(body.advance_mode or existing.advance_mode, heating)
     if any(getattr(body, field) is not None for field in {"base_rent", "deposit"} & body.model_fields_set):
         unit = await UnitRepository(db, auth.organization_id).get_by_id(existing.unit_id)
         if unit is None:
-            raise HTTPException(404, "Unit not found")
+            raise HTTPException(404, "Einheit nicht gefunden.")
         base_rent = body.base_rent if body.base_rent is not None else existing.base_rent
         deposit = body.deposit if body.deposit is not None else existing.deposit
         try:
@@ -273,7 +273,7 @@ async def update_lease(
     if "valid_to" in body.model_fields_set:
         last_day = body.valid_to
         if last_day is not None and last_day < existing.valid_from:
-            raise HTTPException(422, "Lease end must not precede its start")
+            raise HTTPException(422, "Das Vertragsende darf nicht vor dem Vertragsbeginn liegen.")
         exclusive_end = inclusive_last_day_to_db_exclusive(last_day)
         if last_day is not None and exclusive_end != existing.valid_to:
             period = await PaymentService(db, auth.organization_id, auth.user_id).lease_end_conflict_period(existing, last_day)
@@ -297,9 +297,9 @@ async def update_lease(
         await db.flush()
     except IntegrityError as exc:
         if getattr(exc.orig.__cause__, "constraint_name", None) == "original_advance_mode_frozen":
-            raise HTTPException(409, "Cannot change amounts: has booked payments or finalized settlement") from exc
+            raise HTTPException(409, "Die Beträge und die Vorauszahlungsart können nicht mehr geändert werden, weil bereits Zahlungen gebucht sind oder eine Abrechnung finalisiert ist.") from exc
         if "excl_lease_no_overlap" in str(exc):
-            raise HTTPException(409, "Overlapping lease period for this unit") from exc
+            raise HTTPException(409, "Für diese Einheit besteht in diesem Zeitraum bereits ein Mietvertrag.") from exc
         raise
     return _to_out(existing)
 
@@ -367,7 +367,7 @@ async def list_rent_changes(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     if await LeaseAgreementRepository(db, auth.organization_id).get_by_id(lease_id) is None:
-        raise HTTPException(404, "Lease agreement not found")
+        raise HTTPException(404, "Mietvertrag nicht gefunden.")
     rows = await LeaseRentChangeRepository(db, auth.organization_id).list_for_lease(lease_id)
     return [_rent_change_out(row) for row in rows]
 

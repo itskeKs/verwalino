@@ -21,7 +21,7 @@ it("refuses to store a new key without the provider confirmation and stores it w
     .mockRejectedValueOnce(new ApiError(422,
       "Bitte bestätigen Sie vor dem Speichern, dass Ihre Organisation den Anbieter selbst beauftragt hat.",
       "ORGANIZATION_AI_CONFIRMATION_REQUIRED"))
-    .mockImplementation(async (_url, body) => ({ ...settings, ...(body as object), key_set: true }) as never);
+    .mockImplementation(async (_url, body) => ({ ...settings, ...(body as object), confirmation, key_set: true }) as never);
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
   const keyInput = await screen.findByLabelText("API-Schlüssel");
@@ -226,7 +226,7 @@ it("claims nothing about invoices or the inbox before the settings say what this
   vi.spyOn(api, "get").mockReturnValue(new Promise(() => {}) as never);
   const { container } = render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
-  expect(await screen.findByRole("status")).toHaveTextContent("KI-Einstellungen werden geladen");
+  expect(await screen.findByRole("status")).toHaveTextContent("Wird geladen");
   expect(container).toHaveTextContent("Bei aktivierten Funktionen werden die benötigten Dokumentinhalte");
   expect(container).not.toHaveTextContent(/Rechnung|Posteingang/);
 });

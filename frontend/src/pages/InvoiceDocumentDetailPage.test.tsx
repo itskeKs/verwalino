@@ -353,12 +353,12 @@ it("shows the usage of a failed attempt on the invoice", async () => {
   expect(screen.getAllByText("0,00165 USD").length).toBe(2);
 });
 
-it("explains in German when starting again is refused, not with the server's English message", async () => {
+it("explains with its own sentence when starting again is refused, not with the server's message", async () => {
   openInvoice(failedInvoice("failed", "model_result_invalid"));
-  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "Extraction retry budget exhausted; review the original manually"));
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "Die Verarbeitung wurde bereits so oft wie möglich versucht. Bitte prüfen Sie das Original von Hand."));
   fireEvent.click(await screen.findByRole("button", { name: "Verarbeitung erneut starten" }));
   expect(await screen.findByText(/schon dreimal versucht/)).toBeVisible();
-  expect(document.body).not.toHaveTextContent("retry budget");
+  expect(document.body).not.toHaveTextContent("so oft wie möglich");
 });
 
 it("shows no extracted fields for the empty stub of an upload, and the fields of a proposal an attempt made", async () => {
@@ -482,7 +482,7 @@ function openReceipt(document: InvoiceDocument, cost: object | null, answer: (fo
       if (outage.chain === "pending") return unanswered();
       if (outage.chain === "failed") return json({ detail: "Internal error" }, 500);
       const item = [cost, ...corrections].find((candidate) => candidate && `/api/cost-entries/${(candidate as { id: string }).id}` === url);
-      return item ? json(item) : json({ detail: "Cost entry not found" }, 404);
+      return item ? json(item) : json({ detail: "Kostenposition nicht gefunden." }, 404);
     }
     throw new Error(`Unexpected request ${url}`);
   }));

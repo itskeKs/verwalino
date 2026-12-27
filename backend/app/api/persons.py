@@ -90,7 +90,7 @@ async def get_person(
     repo = PersonRepository(db, auth.organization_id)
     p = await repo.get_by_id(person_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
     return (await _outputs(db, [p]))[0]
 
 
@@ -114,7 +114,7 @@ async def update_person(
     repo = PersonRepository(db, auth.organization_id)
     person = await repo.get_by_id(person_id)
     if person is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
 
     await require_person_prepare(db, auth.organization_id, person_id)
     for field in (
@@ -140,7 +140,7 @@ async def _outputs(db, people):
     ).where(Person.id.in_([p.id for p in people])))).all()
     rights = {row.id: (row.prepare,row.export) for row in rows}
     if any(person.id not in rights for person in people):
-        raise HTTPException(409, 'Contact access changed; reload the page')
+        raise HTTPException(409, 'Die Kontakte oder die Zugriffsrechte darauf haben sich inzwischen geändert. Bitte laden Sie die Seite neu.')
     return [PersonOut(**_to_out(p).model_dump(exclude={'can_prepare','can_export'}),
         can_prepare=rights.get(p.id,(False,False))[0],can_export=rights.get(p.id,(False,False))[1]) for p in people]
 

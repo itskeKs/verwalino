@@ -50,6 +50,15 @@ function show(role = "OWNER_ADMIN", entry = "/objekte/property/einheiten/unit") 
     </MemoryRouter>
   </AuthCtx.Provider>);
 }
+/** Holds back the rent history and waits for its own loading line: the page and the household panel show the same text. */
+async function showLoadingHistory() {
+  let finish!: (response: Response) => void;
+  fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  show();
+  const section = await screen.findByRole("region", { name: /^Mietänderungen:/ });
+  expect(within(section).getByText("Wird geladen …")).toBeVisible();
+  return finish;
+}
 async function openChange(index = 0) {
   const buttons = await screen.findAllByRole("button", { name: /^Miete ändern ab/ });
   await waitFor(() => expect(buttons[index]).toBeEnabled());
@@ -278,7 +287,7 @@ it.each([
   [503, 'Vertragsdokument konnte nicht gespeichert oder geladen werden. Bitte versuchen Sie es erneut.'],
 ])('localizes document failure %s and keeps the draft', async (status, message) => {
   fetchMock.mockImplementation(async (_url: string, options?: RequestInit) => new Response(
-    options?.method === 'POST' ? JSON.stringify({ detail: 'Property data not accessible' }) : '[]',
+    options?.method === 'POST' ? JSON.stringify({ detail: 'Objektdaten nicht gefunden oder nicht zugänglich.' }) : '[]',
     { status: options?.method === 'POST' ? Number(status) : 200 },
   ));
   show();
@@ -483,11 +492,8 @@ it("couples the selected contract and its history exactly", async () => {
 });
 
 it("shows history loading/error, disables changes and retries GET", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })); show();
-  // The page's own loading line goes first; wait for the lease table, whose history is still loading.
-  expect(await screen.findByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
-  expect(screen.getByText("Wird geladen …")).toBeVisible();
+  const finish = await showLoadingHistory();
+  expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
   finish(new Response(JSON.stringify({ detail: "Verlauf nicht erreichbar" }), { status: 500 }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Verlauf nicht erreichbar");
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
@@ -832,9 +838,7 @@ it("T43 switches back to EUR without sending the hidden percentage and accepts u
 });
 
 it("T43 disables staffel until history has loaded and cancels without a mutation", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Wird geladen …");
+  const finish = await showLoadingHistory();
   expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openStaffel(); fillStaffel(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
@@ -946,9 +950,8 @@ it("T44 locks preview and adoption against duplicate submits and closing", async
 });
 
 it("T44 disables index action until history loads, supports cancellation and resets reopening", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Wird geladen …"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
+  const finish = await showLoadingHistory();
+  expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openIndex(); fillIndex(); await previewIndex(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   expect(history).toEqual([]); await openIndex(); expect(screen.getByLabelText("VPI alt")).toHaveValue("");

@@ -229,7 +229,7 @@ def _dec(value: str, field: str) -> Decimal:
             raise InvalidOperation
         return result
     except (InvalidOperation, TypeError):
-        raise HTTPException(status_code=422, detail=f"{field} is not a valid decimal: {value!r}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +314,7 @@ async def get_dunning_notice(
     repo = DunningNoticeRepository(db, auth.organization_id)
     notice = await repo.get_by_id(dunning_id)
     if notice is None:
-        raise HTTPException(status_code=404, detail="Dunning notice not found")
+        raise HTTPException(status_code=404, detail="Mahnung nicht gefunden.")
     return await _out(notice, db, auth)
 
 
@@ -405,11 +405,11 @@ async def dunning_pdf(
     repo = DunningNoticeRepository(db, auth.organization_id)
     notice = await repo.get_by_id(dunning_id)
     if notice is None:
-        raise HTTPException(status_code=404, detail="Dunning notice not found")
+        raise HTTPException(status_code=404, detail="Mahnung nicht gefunden.")
     if notice.status != "issued":
         raise HTTPException(
             status_code=409,
-            detail="PDF is only available for issued dunning notices",
+            detail="Das PDF ist nur für ausgestellte Mahnungen verfügbar.",
         )
 
     await DunningScopeService(db, auth.organization_id, auth.user_id).enter(notice, ScopeCapability.EXPORT)

@@ -13,6 +13,16 @@ from tests.ai_settings_support import configure_ai
 from app.declarations.knowledge_schemas import KnowledgeHit, KnowledgeSource
 
 
+DISABLED = {"code": "QA_DISABLED", "message": "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet."}
+UNAVAILABLE = {"code": "QA_TEMPORARILY_UNAVAILABLE",
+               "message": "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut."}
+BUDGET = {"code": "QA_BUDGET_EXCEEDED", "message": (
+    "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. "
+    "Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.")}
+CONCURRENCY = {"code": "QA_CONCURRENCY_EXCEEDED", "message": (
+    "Derzeit werden zu viele Fragen gleichzeitig beantwortet. Bitte versuchen Sie es in Kürze erneut.")}
+
+
 def _hit(
     *,
     hit_id: str = "11111111-1111-4111-8111-111111111111",
@@ -839,7 +849,7 @@ async def test_query_endpoint_disabled_and_transport_outage_do_not_break_search(
     configure_ai(approved_knowledge_graph.organization_id, qa_enabled=False)
     disabled = await client_a_admin.post(route, json={"question": "Heizkosten"})
     assert disabled.status_code == 503
-    assert disabled.json()["detail"] == "QA_DISABLED"
+    assert disabled.json()["detail"] == DISABLED
     assert (await client_a_admin.get(search_route, params={"q": "Heizkosten"})).status_code == 200
 
     configure_ai(approved_knowledge_graph.organization_id, qa_enabled=True)
@@ -847,7 +857,7 @@ async def test_query_endpoint_disabled_and_transport_outage_do_not_break_search(
     try:
         unavailable = await client_a_admin.post(route, json={"question": "Heizkosten"})
         assert unavailable.status_code == 503
-        assert unavailable.json()["detail"] == "QA_TEMPORARILY_UNAVAILABLE"
+        assert unavailable.json()["detail"] == UNAVAILABLE
         assert unavailable.headers["retry-after"] == "30"
     finally:
         app.dependency_overrides.pop(get_knowledge_provider, None)
@@ -883,7 +893,7 @@ async def test_query_endpoint_finalizes_usage_overrun_before_rate_limiting(
             json={"question": "Heizkosten"},
         )
         assert response.status_code == 429
-        assert response.json()["detail"] == "QA_BUDGET_EXCEEDED"
+        assert response.json()["detail"] == BUDGET
         assert len(provider.calls) == 1
         async with get_tenant_session(approved_knowledge_graph.organization_id) as session:
             run = await session.scalar(select(PropertyKnowledgeQueryRun).where(
@@ -938,7 +948,7 @@ async def test_query_endpoint_concurrency_guard_rejects_second_provider_attempt(
         await asyncio.wait_for(provider.entered.wait(), timeout=3)
         second = await client_a_admin.post(route, json={"question": "Heizkosten"})
         assert second.status_code == 429
-        assert second.json()["detail"] == "QA_CONCURRENCY_EXCEEDED"
+        assert second.json()["detail"] == CONCURRENCY
         provider.release.set()
         assert (await first).status_code == 200
         assert len(provider.calls) == 1
@@ -989,7 +999,7 @@ async def test_query_endpoint_budget_reservation_allows_only_one_racing_call(
         await asyncio.wait_for(provider.entered.wait(), timeout=3)
         second = await client_a_admin.post(route, json={"question": "Heizkosten"})
         assert second.status_code == 429
-        assert second.json()["detail"] == "QA_BUDGET_EXCEEDED"
+        assert second.json()["detail"] == BUDGET
         provider.release.set()
         assert (await first).status_code == 200
         assert len(provider.calls) == 1
@@ -1089,7 +1099,7 @@ async def test_provider_construction_is_deferred_until_known_property_has_hits(
         assert foreign.status_code == 404
         assert no_hit.status_code == 200
         assert known.status_code == 503
-        assert known.json()["detail"] == "QA_TEMPORARILY_UNAVAILABLE"
+        assert known.json()["detail"] == UNAVAILABLE
     finally:
         await close_knowledge_provider()
 
@@ -1114,7 +1124,7 @@ async def test_estimator_failure_is_sanitized_after_property_resolution(
             json={"question": "Heizkosten"},
         )
         assert response.status_code == 503
-        assert response.json()["detail"] == "QA_TEMPORARILY_UNAVAILABLE"
+        assert response.json()["detail"] == UNAVAILABLE
         assert "sentinel" not in response.text
     finally:
         app.dependency_overrides.pop(get_knowledge_provider, None)

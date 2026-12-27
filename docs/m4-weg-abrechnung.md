@@ -1899,8 +1899,8 @@ ergeben aber zusammen 150,00 €. …“). The limit is the gross amount, not wh
 financing: 700,00 € and 300,00 € on a cost of 1.000,00 € with 400,00 € financed from the reserve charge the owners
 420,00 € and 180,00 €, whereas 700,00 € and 400,00 € are refused. A credit note may not be credited beyond its
 amount, and a sum below the cost is not refused. The WEG service does not yet supply per-unit amounts: a WEG cost on
-a direct key is refused today with "carries no per-unit amounts", so the check is an engine guard until an input
-path exists. The amounts of one cost across several statements are not added up for the owners: the tenant statements
+a direct key is refused today („… weil für ihren Verteilerschlüssel keine Beträge je Einheit vorliegen. …“), so
+the check is an engine guard until an input path exists. The amounts of one cost across several statements are not added up for the owners: the tenant statements
 do ([M3 §2.5](m3-abrechnungs-engine.md#25-externe_abrechnung-and-manueller_betrag-direct-per-unit-amounts), #1357), and a
 test fails the day the WEG service supplies per-unit amounts, so that this gap is closed first. The check only refuses an
 input that charged a wrong amount before, so the engine stays `m4.19.0` and no figure of an accepted statement changes.
@@ -3268,7 +3268,7 @@ The page fills „Kontostand · <Konto>“ from it with `amountInputValue` (`12.
 saved, and leaves an account that has no entry empty (placeholder „Unbekannt“): an empty field means nothing was entered, never 0,00.
 Because the API takes no unknown balance (`BankBalanceIn.balance` is a required decimal), „Berechnen“, „Finalisieren“ and
 „Datengrundlage speichern“ refuse an empty Kontostand in the page and name the account at its field instead of sending `""`, which
-the API answered with „Invalid decimal for balance:“ (the English text itself is #643). The other typed values of the form are not
+the API refused with a text that named no account (German since #643: „Der Wert „“ ist kein gültiger Betrag.“). The other typed values of the form are not
 returned and are entered again after a reload (#606).
 
 ## Special-levy resolution authority (#203)

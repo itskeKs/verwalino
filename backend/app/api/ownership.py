@@ -90,9 +90,9 @@ async def create_ownership(
     unit_id = uuid.UUID(body.unit_id)
     owner_profile_id = uuid.UUID(body.owner_profile_id)
     if await UnitRepository(db, auth.organization_id).get_by_id(unit_id) is None:
-        raise HTTPException(404, "Unit not found")
+        raise HTTPException(404, "Einheit nicht gefunden.")
     if await OwnerProfileRepository(db, auth.organization_id).get_by_id(owner_profile_id) is None:
-        raise HTTPException(404, "Owner profile not found")
+        raise HTTPException(404, "Eigentümer nicht gefunden.")
     # API write edge (ADR-0006): the user enters the INCLUSIVE last day of ownership;
     # storage is HALF-OPEN [valid_from, valid_to) so persist the EXCLUSIVE bound
     # (last day + 1). valid_from unchanged; NULL stays open-ended. Lets a seamless
@@ -142,14 +142,14 @@ async def end_ownership(
     repo = OwnershipHistoryRepository(db, auth.organization_id)
     existing = await repo.get_by_id_for_update(ownership_id)
     if existing is None:
-        raise HTTPException(404, "Ownership history not found")
+        raise HTTPException(404, "Eigentumseintrag nicht gefunden.")
     await require_history_prepare(db, auth.organization_id, "ownership_history", existing)
     if existing.corrected_at is not None:
         raise _correction_refusal(409, "ownership_corrected",
             "Dieser Eintrag wurde korrigiert und kann nicht mehr geändert werden. "
             "Bitte verwenden Sie den aktuellen Eintrag.")
     if body.valid_to < existing.valid_from:
-        raise HTTPException(422, "Ownership end must not precede its start")
+        raise HTTPException(422, "Das Ende des Eigentums darf nicht vor dem Beginn liegen.")
     exclusive_end = inclusive_last_day_to_db_exclusive(body.valid_to)
     if existing.valid_to != exclusive_end:
         existing.valid_to = exclusive_end
@@ -213,7 +213,7 @@ async def correct_ownership(
     repo = OwnershipHistoryRepository(db, auth.organization_id)
     existing = await repo.get_by_id_for_update(ownership_id)
     if existing is None:
-        raise HTTPException(404, "Ownership history not found")
+        raise HTTPException(404, "Eigentumseintrag nicht gefunden.")
     await require_history_prepare(db, auth.organization_id, "ownership_history", existing)
     if existing.corrected_at is not None:
         raise _correction_refusal(409, "ownership_already_corrected",

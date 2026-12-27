@@ -369,7 +369,7 @@ async def test_requested_dates_reach_scope_validation_unchanged(monkeypatch, mon
 
     async def prepare(plan, scope_id):
         if plan.period_start < date.fromisoformat(scope_start):
-            raise HTTPException(422, "Financial period is outside accounting scope")
+            raise HTTPException(422, "Der Zeitraum liegt nicht vollständig im Zeitraum des Abrechnungskreises.")
 
     scope = SimpleNamespace(lock_inputs=AsyncMock(), prepare_new=AsyncMock(side_effect=prepare))
     monkeypatch.setattr(module, "FinancialScopeService", lambda *args: scope)

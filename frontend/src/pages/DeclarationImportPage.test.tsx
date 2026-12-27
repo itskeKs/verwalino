@@ -241,8 +241,18 @@ function pendingImport(overrides: Partial<ReturnType<typeof declarationImport>> 
 const NOT_SET_UP = /Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet\. Bitte wenden Sie sich an Ihre Administration\./;
 const MISSING_READING_MODEL = /Für den Import fehlt das Modell zum Einlesen von Dokumenten\. Bitte wenden Sie sich an Ihre Administration: In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden\. Hochgeladene Dokumente bleiben erhalten\./;
 
+// What the API says next to each code.
+const SERVER_REFUSALS: Record<string, string> = {
+  DECLARATION_IMPORT_DISABLED: "Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet. Bitte wenden Sie sich an Ihre Administration.",
+  DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING: "Für den Import fehlt das Modell zum Einlesen von Dokumenten. Bitte wenden Sie sich an Ihre Administration: In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden.",
+  DOCUMENT_LIMIT_REACHED: "Die Höchstzahl an Dokumenten für diesen Import ist erreicht.",
+};
+
 describe("Teilungserklärung upload wizard", () => {
   it.each([
+    // no page text of its own: the server's sentence is shown
+    ["DOCUMENT_LIMIT_REACHED", "upload", "/api/declaration-imports/import-1/documents",
+      /Die Höchstzahl an Dokumenten für diesen Import ist erreicht\./],
     ["DECLARATION_IMPORT_DISABLED", "draft creation", "/api/declaration-imports",
       NOT_SET_UP],
     ["DECLARATION_IMPORT_DISABLED", "upload", "/api/declaration-imports/import-1/documents",
@@ -257,7 +267,7 @@ describe("Teilungserklärung upload wizard", () => {
       MISSING_READING_MODEL],
   ])("explains the %s refusal after %s (%s) without exposing the code or request ID", async (code, action, endpoint, message) => {
     const requestId = "disabled-import-1234";
-    const refusal = jsonResponse({ detail: code }, 503);
+    const refusal = jsonResponse({ detail: { code, message: SERVER_REFUSALS[code] } }, code === "DOCUMENT_LIMIT_REACHED" ? 422 : 503);
     refusal.headers.set("X-Request-ID", requestId);
     const fetchMock = vi.fn((url: string) =>
       Promise.resolve(url === endpoint ? refusal : jsonResponse({}, 404)),

@@ -36,7 +36,7 @@ async def test_signup_confirm_and_login_use_the_runtime_role(signup):
     assert BODY['password'] not in str(pending) and token not in str(pending)
     assert await connection.scalar(text('SELECT count(*) FROM organization')) == 0
     login = await client.post('/api/auth/login', json={'email': BODY['email'], 'password': BODY['password']})
-    assert (login.status_code, login.json()) == (401, {'detail': 'Invalid credentials'})
+    assert (login.status_code, login.json()) == (401, {'detail': 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.'})
     response = await client.post('/api/signup/confirm', json={'token': token, 'password': BODY['password']})
     assert response.status_code == 201, response.text
     assert response.json()['role'] == 'OWNER_ADMIN'

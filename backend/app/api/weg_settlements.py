@@ -367,7 +367,7 @@ def _dec(value: str | None, field: str) -> Decimal | None:
             raise ValueError('finite amount required')
         return result
     except (InvalidOperation, ValueError):
-        raise HTTPException(status_code=422, detail=f"Invalid decimal for {field}: {value}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 async def _weg_extras(body: WegComputeRequest | None, svc: WegSettlementService, run_id: uuid.UUID, *, capability=ScopeCapability.PREPARE) -> WegComputeExtras:
@@ -647,7 +647,7 @@ async def list_weg_runs(
     settlements list. Superseded (corrected) runs are excluded.
     """
     if run_type not in ("WEG_JAHRESABRECHNUNG", "VERMOEGENSBERICHT"):
-        raise HTTPException(status_code=422, detail="invalid run_type")
+        raise HTTPException(status_code=422, detail="Die Art der Abrechnung ist ungültig.")
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     runs = await (
         runs_repo.list_by_property(property_id) if property_id else runs_repo.list_active()
@@ -714,7 +714,7 @@ async def input_owners(
     if not await db.scalar(text(
         "SELECT property_financial_disclosure_access(:org,:property,'read')"),
         {'org': auth.organization_id, 'property': run.property_id}):
-        raise HTTPException(404, 'Complete property sources not accessible')
+        raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
     return sorted(await CoverageDeclarationRepository(db, auth.organization_id).owner_ids(run))
 
 
@@ -728,7 +728,7 @@ async def plan_successor_preview(run_id: uuid.UUID, auth: AuthContext = Depends(
 async def select_plan_successor(run_id: uuid.UUID, body: PlanSuccessorSelection,
                                 auth: AuthContext = Depends(require_write_dep), db: AsyncSession = Depends(get_db, scope="function")):
     if not body.confirmed or not body.reason.strip():
-        raise HTTPException(422, 'Explicit review and reason required')
+        raise HTTPException(422, 'Bitte bestätigen Sie die Prüfung und geben Sie eine Begründung an.')
     run = await WegSettlementService(db, auth.organization_id, auth.user_id).select_plan_successor(
         run_id, body.expected_plan_id, body.successor_id, body.reason.strip())
     lines = await SettlementLineRepository(db, auth.organization_id).list_for_run(run.id)
@@ -822,7 +822,7 @@ async def derive_paid_advances_route(
     svc = WegSettlementService(db, auth.organization_id, auth.user_id)
     run = await db.get(SettlementRun, run_id)
     if run is None or run.run_type != "WEG_JAHRESABRECHNUNG":
-        raise HTTPException(status_code=404, detail="WEG-Jahresabrechnung not found")
+        raise HTTPException(status_code=404, detail="WEG-Abrechnung nicht gefunden.")
     
     result = await svc.derive_paid_advances(
         run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, run_id=run.id)
@@ -900,9 +900,9 @@ async def get_weg_pdf(
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     run = await runs_repo.get_by_id(run_id)
     if run is None or run.run_type != "WEG_JAHRESABRECHNUNG":
-        raise HTTPException(status_code=404, detail="WEG-Jahresabrechnung not found")
+        raise HTTPException(status_code=404, detail="WEG-Abrechnung nicht gefunden.")
     if run.status != "finalized":
-        raise HTTPException(status_code=409, detail="PDF is only available for a finalized run")
+        raise HTTPException(status_code=409, detail="Das PDF ist erst nach dem Finalisieren verfügbar.")
     await FinancialScopeService(db, auth.organization_id, auth.user_id).require_export(run)
     if at_least(run.engine_version, BLOCKS_FROM):
         raise HTTPException(409, {'code': 'weg_statement_pdf_pending', 'message': BLOCK_PENDING})
@@ -938,9 +938,9 @@ async def get_asset_report_pdf(
     runs_repo = SettlementRunRepository(db, auth.organization_id)
     run = await runs_repo.get_by_id(run_id)
     if run is None or run.run_type != "VERMOEGENSBERICHT":
-        raise HTTPException(status_code=404, detail="Vermoegensbericht not found")
+        raise HTTPException(status_code=404, detail="Vermögensbericht nicht gefunden.")
     if run.status != "finalized":
-        raise HTTPException(status_code=409, detail="PDF is only available for a finalized run")
+        raise HTTPException(status_code=409, detail="Das PDF ist erst nach dem Finalisieren verfügbar.")
     await FinancialScopeService(db, auth.organization_id, auth.user_id).require_export(run)
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)

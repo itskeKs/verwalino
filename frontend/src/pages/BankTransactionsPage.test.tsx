@@ -311,13 +311,19 @@ function assignmentSetup(item: unknown = warm, role = "OWNER_ADMIN", mutation?: 
   }, role, "/bankkonten/a/umsaetze");
 }
 const posts = (fetchMock: ReturnType<typeof assignmentSetup>) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+// A field of the split form is there before the targets have arrived, and stays disabled until then.
+async function loadedField(label: string) {
+  const field = await screen.findByLabelText(label);
+  await waitFor(() => expect(field).toBeEnabled());
+  return field;
+}
 
 it("assigns a negative bank debit to one existing cost and shows the remaining coverage", async () => {
   const fetchMock = assignmentSetup({ ...warm, amount: "-60.00", suggestions: [] });
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
   const picker = await within(dialog).findByLabelText("Kostenposition");
-  expect(within(nativeSelect(picker)).getByRole("option", { hidden: true, name: /Strom Sonnenhof.*60,00.*120,00/ })).toBeInTheDocument();
+  expect(await within(nativeSelect(picker)).findByRole("option", { hidden: true, name: /Strom Sonnenhof.*60,00.*120,00/ })).toBeInTheDocument();
   for (const excluded of ["Bezahlt", "Entwurf", "Ersetzt", "Fremd"]) expect(within(nativeSelect(picker)).queryByRole("option", { hidden: true, name: new RegExp(excluded) })).not.toBeInTheDocument();
   chooseOption(picker, "cost");
   fireEvent.click(within(dialog).getByRole("button", { name: "Kostenposition zuordnen" }));
@@ -472,8 +478,8 @@ it("füllt im Aufteilen-Dialog die Einheit jeder Zeile aus dem Vorschlag", async
   assignmentSetup({ ...warm, amount: "60.00", suggestions: [{ ...ownerSuggestion, requires_review: true }] }, "OWNER_ADMIN", undefined, twoUnits);
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
   const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
-  await waitFor(() => expect(within(dialog).getAllByLabelText("Einheit")).toHaveLength(2));
-  expect(within(dialog).getAllByLabelText("Einheit").map(select => nativeSelect(select).value)).toEqual(["unit", "unit-3"]);
+  // Both unit fields are there, still empty, before the targets have arrived.
+  await waitFor(() => expect(within(dialog).getAllByLabelText("Einheit").map(select => nativeSelect(select).value)).toEqual(["unit", "unit-3"]));
 });
 
 it.each([
@@ -750,7 +756,7 @@ it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzei
   try {
     assignmentSetup({ ...warm, suggestions: [] });
     fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
-    chooseOption(await screen.findByLabelText("Zahlungstyp"), "HAUSGELD_VORSCHUSS");
+    chooseOption(await loadedField("Zahlungstyp"), "HAUSGELD_VORSCHUSS");
     const select = await screen.findByLabelText("Eigentümer");
     await within(nativeSelect(select)).findByRole("option", { hidden: true, name: /Anna Muster/ });
     expect(within(nativeSelect(select)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["Eigentümer wählen", "Anna Muster · Einheit 1"]);
@@ -761,7 +767,7 @@ it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzei
 
 async function splitIntoOwnerLine() {
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
-  chooseOption(await screen.findByLabelText("Zahlungstyp"), "HAUSGELD_VORSCHUSS");
+  chooseOption(await loadedField("Zahlungstyp"), "HAUSGELD_VORSCHUSS");
   const owner = await screen.findByLabelText("Eigentümer");
   await within(nativeSelect(owner)).findByRole("option", { hidden: true, name: /Anna Muster/ });
   chooseOption(owner, "owner");
@@ -834,7 +840,7 @@ it('keeps a reserve payout without evidence as a draft and explains the next ste
   await screen.findByText('Heizung');
   fireEvent.click(screen.getByRole('button', { name: /Aufteilen/ }));
   chooseOption(await screen.findByLabelText('Zuordnen als'), 'payment');
-  chooseOption(await screen.findByLabelText('Zahlungstyp'), 'RUECKLAGENENTNAHME');
+  chooseOption(await loadedField('Zahlungstyp'), 'RUECKLAGENENTNAHME');
   fireEvent.change(screen.getByLabelText('Betrag (EUR)'), { target: { value: '200,01' } });
   expect(screen.queryByLabelText('Mietvertrag')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Eigentümer')).not.toBeInTheDocument();

@@ -74,14 +74,7 @@ export function wegAccessDenied(error: unknown): boolean {
 
 // Display translations for legacy plain-text details. Access decisions use HTTP status only.
 const noAccess = "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.";
-const missingRun = "WEG-Abrechnung nicht gefunden.";
-const legacyDetails = new Map([
-  ["Forbidden", noAccess], ["Insufficient permissions", noAccess], ["Writer required", noAccess],
-  ["WEG-Jahresabrechnung not found", missingRun], ["WEG settlement not found", missingRun],
-  ["WEG settlement run not found", missingRun], ["Settlement run not found", missingRun],
-  ["Financial draft not found", "Entwurf nicht gefunden."], ["Economic plan not found", "Wirtschaftsplan nicht gefunden."],
-  ["Property not found", "Objekt nicht gefunden."], ["Bank account not found", "Bankkonto nicht gefunden."],
-]);
+const legacyDetails = new Map([["Forbidden", noAccess]]);
 
 export function wegReviewError(error: unknown, fallback: string, missing?: string): string {
   if (!(error instanceof ApiError) || error.status >= 500) return fallback;

@@ -25,7 +25,10 @@ vi.mock("../api/endpoints", async (importOriginal) => ({
   getProperty: vi.fn(), listUnits: vi.fn(), getPropertyKnowledge: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(endpoints.getProperty).mockResolvedValue({
@@ -53,7 +56,7 @@ function renderMeaProperty(managementType: ManagementType, mea: (string | null)[
 }
 
 it.each([
-  [new ApiError(404, "Property not found"), "Objekt nicht gefunden."],
+  [new ApiError(404, "Objekt nicht gefunden."), "Objekt nicht gefunden."],
   [new ApiError(404, "Synthetic missing record"), "Objekt nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
   [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
@@ -241,16 +244,35 @@ it.each([
   expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75.50" }));
 });
 
+// The API's refusal as it comes over the wire, read by the real client.
+function refuseWrites(status: number, code: string, message: string) {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(
+    JSON.stringify({ detail: { code, message } }), { status, headers: { "Content-Type": "application/json" } }))));
+}
+
 it("associates the integer refusal with the MEA field", async () => {
   renderMeaProperty("WEG", [], "CONFIRMED");
-  vi.spyOn(endpoints, "createUnit").mockRejectedValueOnce(new ApiError(422, "MEA_MUST_BE_INTEGER", "MEA_MUST_BE_INTEGER"));
+  const message = "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250.";
+  refuseWrites(422, "MEA_MUST_BE_INTEGER", message);
   fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Nummer *" }), { target: { value: "1" } });
   const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
   fireEvent.change(input, { target: { value: "1,5" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  await screen.findByText("MEA_MUST_BE_INTEGER");
-  expect(input).toHaveAccessibleDescription("MEA_MUST_BE_INTEGER");
+  await screen.findByText(message);
+  expect(input).toHaveAccessibleDescription(message);
+  expect(screen.queryByText(/MEA_MUST_BE_INTEGER/)).not.toBeInTheDocument();
+});
+
+it("shows the German sentence of a refused MEA scale confirmation", async () => {
+  renderMeaProperty("WEG", []);
+  const message = "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.";
+  refuseWrites(409, "MEA_SCALE_STATUS_CHANGED", message);
+  await screen.findByRole("heading", { name: "MEA-Skala bestätigen" });
+  fireEvent.change(screen.getByLabelText("Nenner *"), { target: { value: "1000" } });
+  fireEvent.click(screen.getByRole("button", { name: "MEA-Skala bestätigen" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/MEA_SCALE_STATUS_CHANGED/)).not.toBeInTheDocument();
 });
 
 // #1058: "1.000" typed for one thousand is refused by the API, which answers with the sentence; the form shows it at the field.

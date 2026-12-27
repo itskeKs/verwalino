@@ -150,7 +150,8 @@ async def test_partial_fiscal_year_requires_reviewed_coverage(migrator_session, 
     async with client(ids) as api:
         response = await api.get('/api/fristen', params={'reference_date': '2026-12-31', 'accounting_scope_id': str(ids['partial'])})
         assert response.status_code == 409
-        assert 'partial fiscal-year' in response.json()['detail']
+        assert response.json()['detail'] == (
+            'Der Abrechnungskreis deckt ein Abrechnungsjahr des Objekts nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
 
 
 async def test_malformed_lease_does_not_become_zero_overdue(migrator_session, scope_seed, monkeypatch):
@@ -161,7 +162,9 @@ async def test_malformed_lease_does_not_become_zero_overdue(migrator_session, sc
     async with client(ids) as api:
         response = await api.get('/api/fristen', params={'reference_date': '2025-12-31', 'accounting_scope_id': str(ids['scope'])})
         assert response.status_code == 409
-        assert 'cannot calculate all lease inputs' in response.json()['detail']
+        assert response.json()['detail'] == (
+            'Die Fristenübersicht kann nicht berechnet werden, weil mindestens ein Mietvertrag nicht ausgewertet werden konnte. '
+            'Bitte prüfen Sie die Mietverträge und Zahlungen. Besteht das Problem weiter, informieren Sie den Betreiber der Installation.')
 
 
 async def test_partial_next_plan_year_is_not_silently_omitted(migrator_session, scope_seed):
@@ -172,7 +175,8 @@ async def test_partial_next_plan_year_is_not_silently_omitted(migrator_session, 
     async with client(ids) as api:
         response = await api.get('/api/fristen', params={'reference_date': '2026-12-31', 'accounting_scope_id': str(ids['partial'])})
         assert response.status_code == 409
-        assert 'partial plan-year' in response.json()['detail']
+        assert response.json()['detail'] == (
+            'Der Abrechnungskreis deckt das Wirtschaftsjahr nach dem Jahr des Stichtags nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
 
 
 async def test_unlinked_document_retention_remains_unknown_in_scoped_monitor(migrator_session, scope_seed):
@@ -286,7 +290,7 @@ async def test_context_does_not_bypass_hidden_property_sources(migrator_session,
         context = await api.get('/api/fristen/context')
         monitor = await api.get('/api/fristen')
         assert context.status_code == monitor.status_code == 404
-        assert context.json() == monitor.json() == {'detail': 'Complete report sources not accessible'}
+        assert context.json() == monitor.json() == {'detail': 'Die dafür benötigten Daten sind nicht vollständig zugänglich. Bitte prüfen Sie Ihre Berechtigungen und wählen Sie, falls möglich, einen Abrechnungskreis.'}
 
 
 async def test_foreign_scope_and_revoked_grants_do_not_gain_overview_access(migrator_session, scope_seed, seed_data):
