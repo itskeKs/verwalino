@@ -1050,6 +1050,7 @@ class SyntheticFakeEvaluationAdapter:
     ) -> dict[str, Any]:
         from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
         from app.declarations.fake_provider import FakeDeclarationProvider
+        from app.declarations.knowledge_prompts import KNOWLEDGE_QA_PROMPT_VERSION
         from app.declarations.knowledge_provider import KnowledgeProviderRequest
         from app.declarations.knowledge_schemas import KnowledgeHit, KnowledgeSource
         from app.declarations.provider import DocumentInput, PageInput
@@ -1257,7 +1258,7 @@ class SyntheticFakeEvaluationAdapter:
             allowed_rule_ids=[item.id for item in hits if item.kind == "RULE"],
             allowed_source_ids=[source.id for item in hits for source in item.sources],
             schema_version="knowledge-answer-v1",
-            prompt_version="knowledge-qa-v2",
+            prompt_version=KNOWLEDGE_QA_PROMPT_VERSION,
         )
         knowledge_result = await FakeKnowledgeProvider(max_output_tokens=1_000).answer(
             knowledge_request,
