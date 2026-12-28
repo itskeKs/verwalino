@@ -212,7 +212,7 @@ def _german_amount(amount: Decimal) -> str:
 
 
 def _engine_refusal(exc: ValueError, inp: WegSettlementInput) -> str:
-    """A refusal of the engine with the category labels as a user reads them; the engine input keeps the stored spelling."""
+    """A refusal of the engine with the category labels as a user reads them, whichever spelling its input carries."""
     refusal = f"WEG-Berechnung nicht möglich: {exc}"
     for label in {position.label for position in inp.cost_positions}:
         refusal = refusal.replace(f'„{label}“', f'„{category_display_label(label)}“')
