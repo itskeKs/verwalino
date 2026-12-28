@@ -952,10 +952,16 @@ AUDIT = r"""names => {
       for (const e of elements) if (/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/.test(text(e)) ||
         (e.matches('td,th,.badge') && /^(MIET|MISCH|WOHNUNG|GEWERBE|STELLPLATZ|MANUAL|active)$/.test(e.innerText.trim())))
         fail(e,'code',e.innerText);
-      // No review marker for developers, and no id where a name belongs: in a heading, a link or a message.
+      // No review marker for developers, and no id where a name belongs: in a heading, a link or a message. A user's own text stands
+      // there too and may hold an id, so only what the software writes itself is judged: an id that opens the heading, link or
+      // message (nothing names the record), or one right after the software's word for a record („Contact <id>“, once the label of
+      // a contact's data domain). Not seen: an id behind any other word or outside these three places. A user's text of one of
+      // these two forms cannot be told from the software's and fails.
       for (const e of elements) if (/\[§|fachlich\]/.test(text(e))) fail(e,'review marker',text(e));
-      for (const e of elements) if (/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(text(e)) && e.closest('h1,h2,h3,h4,a,.ui-notice'))
-        fail(e,'id instead of a name',text(e));
+      const id = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i;
+      const unnamed = /(?:^|\b(?:Contact|Kontakt|Person|Objekt|Einheit|Mietvertrag|Beleg|Dokument|Abrechnung|Konto|Bankkonto|Zahlung|Datenbereich|Benutzer|Mieter|Eigentümer) )[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-/;
+      const places = new Set(elements.filter(e => id.test(text(e))).map(e => e.closest('h1,h2,h3,h4,a,.ui-notice')).filter(Boolean));
+      for (const e of places) if (unnamed.test(e.innerText.replace(/\s+/g,' ').trim())) fail(e,'id instead of a name',e.innerText);
     },
     decimals() {
       // A dot decimal before its unit (`0.05 USD`, `0.125 USD`). Dots are German grouping only between groups of three digits after

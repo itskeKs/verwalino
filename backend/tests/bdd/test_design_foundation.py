@@ -68,6 +68,9 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("codes", '<span class="badge">MIET</span>'),
     ("codes", '<p>[§/fachlich] Laufende Umlagen</p>'),
     ("codes", '<h2><span>Contact 606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d</span></h2>'),
+    # A real id where a name belongs: nothing but the id in a row link, or the software's word for the record and its id.
+    ("codes", '<main><ul><li><a href="/"><span class="breakable-token">606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d</span></a> · Vorbereitet</li></ul></main>'),
+    ("codes", '<div class="ui-notice"><p>Der Beleg 606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d wurde gespeichert.</p></div>'),
     ("decimals", '<p>5.00 €</p>'),
     ("rhythm", '<form style="display:grid"><input><input></form>'),
     ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),
@@ -230,6 +233,10 @@ async def probe(page, name, markup):
     ("keyvalue", '<main><table style="width:900px"><tbody><tr style="height:44px"><th scope="row" style="width:420px;text-align:left">'
                  'Nicht zugeordnete Originale mit unbekannter Herkunft</th><td>3</td></tr></tbody></table></main>'),
     ("direction", '<main><dl><dt>Nachzahlung</dt><dd>2.730,00 €</dd><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></dl></main>'),
+    # A user's own text may hold an id: it is no id where a name belongs, in a link, a heading or a message.
+    ("codes", '<main><ul><li><a href="/">Roof repair <span class="breakable-token">06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f</span></a> · Vorbereitet</li></ul>'
+              '<h2>Second WEG <span class="breakable-token">06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f</span></h2>'
+              '<div class="ui-notice">Datenbereich vorbereitet: <a href="/">Sonnenweg 06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f – Teamfreigaben vorbereiten</a></div></main>'),
 ])
 def test_data_checks_accept_the_layout(browser_world, name, markup):
     async def accepts():
