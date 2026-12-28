@@ -572,7 +572,7 @@ def imported_form_tasks(world):
         'Heizung warten lassen', '2027-01-15', True, None)
 
 
-@then("the imported owner contact shows its data domain labelled after the contact's imported identifier")
+@then("the imported owner contact shows its data domain under the contact's name")
 def imported_person_data_domain(world):
     mapping = world.data['import_result']['id_map']
     contact = mapping['person'][world.data['contact']]
@@ -582,7 +582,7 @@ def imported_person_data_domain(world):
     answer = world.run(domains())
     assert answer.status_code == 200, answer.text
     assert [(row['id'], row['label']) for row in answer.json()['items']] == [
-        (mapping['person_data_domain'][world.data['contact_domain']], f'Contact {contact}')]
+        (mapping['person_data_domain'][world.data['contact_domain']], 'Synthetic Owner contact')]
 
 
 @then("the imported contact shows its data domain and its grant with the archived reasons and rights")
@@ -592,7 +592,7 @@ def imported_contact_setup(world):
     contact = mapping['person'][world.data['contact']]
     domains, grants = world.run(listed(world.data['import_target'], contact))
     assert [(row['id'], row['reason_code'], row['label']) for row in domains] == [
-        (mapping['person_data_domain'][world.data['contact_domain']], 'TEAM_ACCESS', f'Contact {contact}')]
+        (mapping['person_data_domain'][world.data['contact_domain']], 'TEAM_ACCESS', 'Anna Berg')]
     assert [(row['id'], row['user_id'], row['capabilities'], row['reason_code'], row['expires_at'], row['revoked_at'])
             for row in grants] == [(mapping['person_data_grant'][world.data['contact_grant']],
                                     str(world.data['import_target']['admin']), ['export', 'read'], 'TEAM_ACCESS', None, None)]

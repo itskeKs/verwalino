@@ -2929,8 +2929,9 @@ The property year overview at `/berichte` appends an "Anlage V" section using
 `Card`, `CardHeader`, `CardTitle`, `CardDescription` and `CardContent`. Its two
 section tables show German mapping labels, judgement notes and money as
 `1.234,56 €` from decimal strings. Tables stack on narrow
-screens and notes wrap. "Nicht zugeordnet" lists source labels, amounts and
-reasons, including explicit exclusions. The reconciliation table shows assigned,
+screens and notes wrap. "Nicht zugeordnet" lists the German name, amount and reason of each
+unassigned type, including explicit exclusions: „Kaution (durchlaufend)“ as in the income table above it, never the stored
+code (`KAUTION`), and no note starts with a review marker such as „[§/fachlich]“ (`INCOME_LABELS` in `engine/anlage_v.py`). The reconciliation table shows assigned,
 unassigned, original overview totals and differences without client arithmetic.
 The panel always states "Zuordnungshilfe, keine Steuerberatung"; zero mapped rows
 do not assert tax completeness. A real CSV link uses the same displayed selection

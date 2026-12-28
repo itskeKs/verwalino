@@ -186,11 +186,51 @@ async def test_stale_admin_snapshot_cannot_prepare_grant(client_a_admin,seed_dat
 
 
 @pytest.mark.parametrize('extra',[{'label':'Private contact name'},{'reason':'Private bank account'},{'reason_code':'arbitrary private text'}])
-async def test_contact_metadata_cannot_carry_free_text(client_a_admin,extra):
+async def test_contact_metadata_cannot_carry_free_text(client_a_admin,seed_data,extra):
     body,_,domain=await domain_fixture(client_a_admin)
-    assert domain['label']=='Contact '+body['person_id']
+    # The answer names the contact; what is stored, and exported, is the generated label without a personal name.
+    assert domain['label']=='Synthetic Contact audience'
+    async with get_tenant_session(seed_data['org_a_id']) as db:
+        await actor_session(db,seed_data['user_a_admin_id'])
+        assert await db.scalar(text('SELECT label FROM person_data_domain WHERE id=:id'),{'id':uuid.UUID(domain['id'])})=='Contact '+body['person_id']
     result=await client_a_admin.post('/api/person-data-domains',json={**body,**extra},headers={'Idempotency-Key':str(uuid.uuid4())})
     assert result.status_code==422,result.text
+
+
+async def test_the_domain_shows_the_name_of_its_contact_to_who_may_read_it(client_a_admin,client_a_clerk,client_b_admin,seed_data):
+    """No id of a contact is a name for a person: the list, its search and the detail show the contact's name."""
+    from tests.test_property_source_enforcement import synthetic_enforcement
+    mark=uuid.uuid4().hex[:8]
+    async def prepare(**person):
+        contact=await client_a_admin.post('/api/persons',json=person)
+        assert contact.status_code==201,contact.text
+        response=await client_a_admin.post('/api/person-data-domains',headers={'Idempotency-Key':str(uuid.uuid4())},
+            json={'person_id':contact.json()['id'],'reason_code':'INITIAL_SETUP'})
+        assert response.status_code==201,response.text
+        return response.json()
+    person=await prepare(first_name='Mira',last_name=f'Zander {mark}')
+    company=await prepare(first_name='',last_name='Anders',company_name=f'Ärztehaus {mark} GmbH')
+    assert (person['label'],company['label'])==(f'Mira Zander {mark}',f'Ärztehaus {mark} GmbH')
+
+    async def listed(api,q=mark):
+        response=await api.get('/api/person-data-domains/page',params={'q':q})
+        assert response.status_code==200,response.text
+        return [row['label'] for row in response.json()['items']]
+    assert await listed(client_a_admin)==[company['label'],person['label']]
+    assert await listed(client_a_admin,f'mira zander {mark}')==[person['label']]
+    path=f"/api/person-data-domains/{person['id']}"
+    assert (await client_a_admin.get(path)).json()['label']==person['label']
+    # Another organization and a colleague without a grant learn neither the domain nor the name.
+    assert (await client_b_admin.get(path)).status_code==404 and await listed(client_b_admin)==[]
+    assert (await client_a_clerk.get(path)).status_code==404 and await listed(client_a_clerk)==[]
+    granted=await client_a_admin.post(path+'/grants',headers={'Idempotency-Key':str(uuid.uuid4())},
+        json={'user_id':str(seed_data['user_a_clerk_id']),'capabilities':['read'],'reason_code':'TEAM_ACCESS'})
+    assert granted.status_code==201,granted.text
+    async with synthetic_enforcement(seed_data):
+        # With active source protection the administrator keeps the domain without a right to the contact itself.
+        assert (await client_a_admin.get(path)).json()['label']=='Kontakt ohne Leserecht'
+        assert await listed(client_a_admin)==[]
+        assert (await client_a_clerk.get(path)).json()['label']==person['label']
 
 
 async def test_contact_configuration_audit_is_admin_only_in_strict_mode(client_a_admin,seed_data):

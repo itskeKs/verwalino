@@ -66,6 +66,8 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("textsize", '<p style="font-size:12px">Hint</p>'),
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
+    ("codes", '<p>[§/fachlich] Laufende Umlagen</p>'),
+    ("codes", '<h2><span>Contact 606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d</span></h2>'),
     ("decimals", '<p>5.00 €</p>'),
     ("rhythm", '<form style="display:grid"><input><input></form>'),
     ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),

@@ -21,9 +21,9 @@ const report: PropertyYearReport = {
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const anlageV: AnlageVSummary = {
   property_id: "p1", property_name: "Sonnenhof", year: 2026, accounting_scope_id: null,
-  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "[§/fachlich] Wohnraummiete und Zufluss prüfen." },
-    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "[§/fachlich] Abfluss prüfen." }],
-  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "[§/fachlich] Keine eindeutige Zuordnung." }],
+  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "Wohnraummiete und Zufluss prüfen." },
+    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "Abfluss prüfen." }],
+  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "Keine eindeutige Zuordnung." }],
   reconciliation: [{ section: "Einnahmen", mapped_total: "1234.56", unmapped_total: "0.00", report_total: "1234.56", difference: "0.00" },
     { section: "Werbungskosten", mapped_total: "100.03", unmapped_total: "-0.01", report_total: "100.02", difference: "0.00" }],
   footnote: "Zuordnungshilfe, keine Steuerberatung. Zeilennummern je Formularjahr prüfen.",

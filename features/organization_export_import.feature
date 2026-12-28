@@ -93,11 +93,11 @@ Feature: Organization export import
       | before   |
       | after    |
 
-  Scenario: An organization whose owner contact has a data domain is restored with its label
+  Scenario: An organization whose owner contact has a data domain is restored with it
     Given a separate organization has an owner contact with a data domain for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization after its source organization was deleted
-    Then the imported owner contact shows its data domain labelled after the contact's imported identifier
+    Then the imported owner contact shows its data domain under the contact's name
 
   Scenario: A contact data domain and its grant that a second administrator made are restored with that administrator as creator and grantor
     Given a separate organization has a contact data domain and a grant to its administrator that a second administrator made for export

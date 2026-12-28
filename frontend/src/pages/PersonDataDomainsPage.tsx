@@ -61,7 +61,7 @@ function DomainList() {
     {created ? <Notice tone="success" confirmation onClose={() => setCreated(null)}>Datenbereich vorbereitet: <Link to={`/kontaktdaten-rechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamfreigaben vorbereiten</Link></Notice> :
       <form className="card grid gap-4 [&>*]:!my-0" onSubmit={submit}>
         <div className="grid gap-2 [&>*]:!my-0"><h2>Datenbereich vorbereiten</h2>
-          <p>Jeder Kontakt erhält einen eigenen Datenbereich. Die Zuordnung wird dauerhaft festgehalten; die Kennung enthält keinen Kontaktnamen.</p></div>
+          <p>Jeder Kontakt erhält einen eigenen Datenbereich. Die Zuordnung wird dauerhaft festgehalten.</p></div>
         <fieldset disabled={busy} className="form-grid select-caption-grid m-0 min-w-0 border-0 p-0 [&>*]:!my-0">
           <SearchChoice endpoint="/api/persons/page" value={person} onChange={setPerson} label="Kontakt" display={item => `${item.first_name} ${item.last_name}`} required />
           <ReasonChoice value={reason} onChange={setReason} />

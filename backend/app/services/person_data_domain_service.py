@@ -1,13 +1,31 @@
 """Administrative preparation; no implicit source or financial entitlement."""
 from datetime import datetime, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
+from app.models.person import Person
 from app.models.person_data_domain import PersonDataDomain, PersonDataGrant
-from app.schemas.person_data_domain import DomainCreate, DataGrantCreate
+from app.schemas.person_data_domain import DomainCreate, DomainOut, DataGrantCreate
 from app.services.authorization_service import AuthorizationService
+
+# What a person sees of a domain is the name of its contact, read at the moment of the request with the reader's own right to
+# the contact (row-level security of `person`). The stored label carries the contact's id and no name; it stays as it is, in the
+# database and in the export. Who may see the domain but not the contact reads this instead:
+UNREADABLE_CONTACT = 'Kontakt ohne Leserecht'
+CONTACT_LABEL = func.coalesce(
+    select(func.coalesce(func.nullif(func.trim(Person.company_name), ''),
+                         func.nullif(func.trim(func.concat(Person.first_name, ' ', Person.last_name)), '')))
+    .where(Person.organization_id == PersonDataDomain.organization_id, Person.id == PersonDataDomain.person_id)
+    .correlate(PersonDataDomain).scalar_subquery(), UNREADABLE_CONTACT)
 
 
 class PersonDataDomainService(AuthorizationService):
+    async def shown(self, rows):
+        """The domains as answered: each under the name of its contact."""
+        names = dict((await self.session.execute(select(PersonDataDomain.id, CONTACT_LABEL).where(
+            PersonDataDomain.organization_id == self.auth.organization_id,
+            PersonDataDomain.id.in_([row.id for row in rows])))).all()) if rows else {}
+        return [DomainOut.model_validate(row).model_copy(update={'label': names.get(row.id, UNREADABLE_CONTACT)}) for row in rows]
+
     async def get(self, domain_id):
         row = await self.session.scalar(select(PersonDataDomain).where(
             PersonDataDomain.organization_id == self.auth.organization_id, PersonDataDomain.id == domain_id))

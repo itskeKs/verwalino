@@ -446,7 +446,11 @@ contact. Administrative setup gives no implicit contact permission. Property and
 financial grants remain independent. Only READ, PREPARE and EXPORT are available;
 READ is required and current READ_ONLY members cannot exercise PREPARE.
 
-Domain labels are generated from the contact UUID. Select a controlled reason
+The stored domain label is generated from the contact UUID and carries no name; it stays that way in the database and
+in the organization export. The page and the API show the current name of the contact instead (`CONTACT_LABEL` in
+`person_data_domain_service.py`: the company, else first and last name), read with the reader's own right to the contact.
+Who may see the domain but not the contact, such as an administrator without a contact grant while source protection is active,
+reads „Kontakt ohne Leserecht“; the search finds a domain by the name shown. Select a controlled reason
 code; do not put personal data in administration metadata. Contact selection uses
 ordinary person reads. Grant replacement requires revocation and a new request;
 retrying a committed request never restores revoked rights. Expiry uses DB time.

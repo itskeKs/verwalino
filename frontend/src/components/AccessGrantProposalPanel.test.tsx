@@ -27,6 +27,14 @@ it("rejects a partial expiry instead of proposing an unlimited grant", async () 
   expect(screen.getByText(/Gültig bis 05.03.2099/)).toBeVisible();
 });
 
+it("names the role of a team member in German", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(null);
+  render(panel());
+  const member = await screen.findByLabelText("Teammitglied");
+  chooseOption(member, "u");
+  expect(member).toHaveTextContent("u · Sachbearbeiter:in");
+});
+
 it("gates drafts on reviewed complete evidence and preserves the request after response loss",async()=>{
   vi.spyOn(api,"get").mockResolvedValue(null);
   const post=vi.spyOn(api,"post").mockRejectedValueOnce(new Error("lost")).mockResolvedValueOnce(proposal);
