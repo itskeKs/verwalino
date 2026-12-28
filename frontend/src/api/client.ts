@@ -25,10 +25,9 @@ export class ApiError extends Error {
   }
 }
 
-// Track explicit API details separately from HTTP status text without changing ApiError.
-const errorsWithDetail = new WeakSet<ApiError>();
-// An answer without a text of the server: its message is only the HTTP status text, English or (over HTTP/2) empty.
-const statusTextOnly = new WeakSet<ApiError>();
+// Whether an answer carried a text of the server, kept beside ApiError. Without one its message is SERVER_FALLBACK or the HTTP
+// status text (English). An error built by hand has no entry, and each reader keeps its own default for it.
+const withServerText = new WeakMap<ApiError, boolean>();
 
 // A lost reply is not an HTTP refusal. Preserve the rejection for retry decisions.
 const networkFailures = new WeakSet<object>();
@@ -41,14 +40,14 @@ const unworded = new WeakSet<object>();
 
 export function errorMessage(error: unknown, serverFallback?: string): string {
   if (error instanceof Error && networkFailures.has(error)) return SERVER_UNREACHABLE;
-  if (serverFallback && error instanceof ApiError && error.status >= 500 && !errorsWithDetail.has(error)) return serverFallback;
+  if (serverFallback && error instanceof ApiError && error.status >= 500 && !withServerText.get(error)) return serverFallback;
   return error instanceof Error ? error.message : String(error);
 }
 
 /** The text of a refused form on a public page: the server's own refusal, the hint when the server could not be reached, otherwise
  *  the page's own wording for a failure it cannot name. The browser's text of a lost request ("Failed to fetch") is never shown. */
 export function refusalMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError && !statusTextOnly.has(error)) return error.message;
+  if (error instanceof ApiError && withServerText.get(error) !== false) return error.message;
   return error instanceof Error && networkFailures.has(error) ? SERVER_UNREACHABLE : fallback;
 }
 
@@ -116,8 +115,7 @@ async function responseError(response: Response): Promise<ApiError> {
   const unnamed = detail === undefined && (response.status >= 500 || !response.statusText);
   const error = new ApiError(response.status, withRequestId(response, detail ?? (unnamed ? SERVER_FALLBACK : response.statusText)), code, technicalDetails, payload);
   if (unnamed) unworded.add(error);
-  if (detail && response.status >= 500) errorsWithDetail.add(error);
-  if (!detail) statusTextOnly.add(error);
+  withServerText.set(error, !!detail);
   return error;
 }
 
