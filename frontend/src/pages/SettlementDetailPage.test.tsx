@@ -1219,6 +1219,8 @@ it.each([
   expect(summary.getByRole("row", { name: `Geleistete Vorauszahlungen 1.800,00 €` })).toBeVisible();
   expect(summary.getByRole("row", { name: `Betriebskosten abzüglich Vorauszahlungen ${part}` })).toBeVisible();
   expect(summary.getByRole("row", { name: `${word} ${amount}` })).toBeVisible();
+  // A value of a key/value table starts beside its label; only a column of numbers is aligned to the end.
+  expect(summary.getByRole("row", { name: `${word} ${amount}` }).querySelector("td.numeric")).toBeNull();
 });
 
 it("clears preview and evidence when a different draft opens, including a refused lookup", async () => {
