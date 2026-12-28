@@ -37,6 +37,7 @@ function Form({ local }: { local?: Answer }) {
       {state.field && <span id="why" role="alert">{state.message}</span>}
       <label>Notiz<input /></label>
       <button>Anlegen</button>
+      <button type="button">Abbrechen</button>
       {state.saved && <Notice tone="success">Gespeichert.</Notice>}
     </form>
     <button type="button" onClick={() => save()}>Berechnen</button>
@@ -157,11 +158,23 @@ it("brings the refusal into view when the form is sent with Enter", async () => 
   expect(scroll.mock.contexts).toEqual([screen.getByRole("alert")]);
 });
 
-it("brings the refusal into view when the button was pressed a second time while the answer was on its way", async () => {
+it.each([
+  ["pressed", () => fireEvent.pointerDown(screen.getByRole("button", { name: "Anlegen" }))],
+  ["tapped", () => { const button = screen.getByRole("button", { name: "Anlegen" }); fireEvent.pointerDown(button); fireEvent.touchStart(button); }],
+])("brings the refusal into view when the button was %s a second time while the answer was on its way", async (_, again) => {
   render(<Form />);
   await press("Anlegen");
-  fireEvent.pointerDown(screen.getByRole("button", { name: "Anlegen" }));
+  again();
   await act(async () => { answer({ message: "Bitte einen Mieter wählen." }); });
   await settle();
   expect(scroll.mock.contexts).toEqual([screen.getByRole("alert")]);
+});
+
+it("leaves the page alone when another button of the same form is pressed while the answer is on its way", async () => {
+  render(<Form />);
+  await press("Anlegen");
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Abbrechen" }));
+  await act(async () => { answer({ message: "Bitte einen Mieter wählen." }); });
+  await settle();
+  expect(scroll).not.toHaveBeenCalled();
 });
