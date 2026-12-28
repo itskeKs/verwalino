@@ -2,50 +2,9 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { focusPageHeading } from "./page-focus";
+import { forgetRecentControl, recentControl } from "./focus-return";
 
 const dialogSelector = "dialog, [role=dialog], [role=alertdialog]";
-const interactiveSelector = "button, a[href], [role=button], input, select, textarea, [tabindex]";
-let lastFocused: HTMLElement | null = null;
-let lastPointer: HTMLElement | null = null;
-let lastWasPointer = false;
-
-function rememberFocus(event: FocusEvent | MouseEvent) {
-  // Re-activating a restored button by keyboard fires click without a new focusin.
-  if (event.type === "click" && event.target !== document.activeElement) return;
-  const target = event.target;
-  if (target instanceof HTMLElement && target !== document.body && !target.closest(dialogSelector)) {
-    lastFocused = target;
-    lastWasPointer = false;
-  }
-}
-
-function rememberPointer(event: PointerEvent) {
-  const target = event.target;
-  if (!(target instanceof Element) || target.closest(dialogSelector)) return;
-  const control = target.closest(interactiveSelector);
-  if (control instanceof HTMLElement) {
-    lastPointer = control;
-    lastWasPointer = true;
-  }
-}
-
-// Capture the interaction before a controlled dialog can disable or blur its opener.
-// Install once for the module's lifetime, including conditionally mounted dialogs.
-if (typeof document !== "undefined") {
-  document.addEventListener("focusin", rememberFocus, true);
-  document.addEventListener("click", rememberFocus, true);
-  document.addEventListener("pointerdown", rememberPointer, true);
-  import.meta.hot?.dispose(() => {
-    document.removeEventListener("focusin", rememberFocus, true);
-    document.removeEventListener("click", rememberFocus, true);
-    document.removeEventListener("pointerdown", rememberPointer, true);
-  });
-}
-
-function recentOpener() {
-  const candidates = lastWasPointer ? [lastPointer, lastFocused] : [lastFocused, lastPointer];
-  return candidates.find(target => target?.isConnected && !target.closest(dialogSelector)) ?? null;
-}
 
 function restoreFocus(target: HTMLElement | null) {
   // Restore only when focus fell back to the body after the dialog detached.
@@ -100,7 +59,7 @@ const DialogContent = React.forwardRef<
       }}
       onOpenAutoFocus={event => {
         const active = document.activeElement;
-        opener.current = active === document.body ? recentOpener()
+        opener.current = active === document.body ? recentControl()
           : active instanceof HTMLElement && !active.closest(dialogSelector) ? active : null;
         onOpenAutoFocus?.(event);
       }}
@@ -114,8 +73,7 @@ const DialogContent = React.forwardRef<
           restoreFocus(target);
         }
         // The restoration itself may have generated focusin. Forget that interaction too.
-        lastFocused = null;
-        lastPointer = null;
+        forgetRecentControl(target);
       }}
     >
       {header.length > 0 && <div className="dialog-heading">{header}</div>}

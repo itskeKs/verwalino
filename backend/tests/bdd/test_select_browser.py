@@ -136,10 +136,17 @@ async def stacked_captions(container, expected_fields):
     for name in expected_fields:
         await expect(container.get_by_label(name, exact=True)).to_be_visible()
     metrics = await container.evaluate("""root => {
-        return Array.from(root.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, .ui-select-trigger'))
-            .filter(field => field.getClientRects().length && field.labels?.length)
+        // A search with a choice has one caption, its legend: it stands above the first of its two fields.
+        const group = field => field.closest('.search-choice, .property-selector');
+        const fields = Array.from(root.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, .ui-select-trigger'))
+            .filter(field => field.getClientRects().length);
+        const captioned = field => field.labels?.length
+            || group(field)?.querySelector('input, .ui-select-trigger') === field;
+        const second = fields.filter(field => !captioned(field) && group(field)).length;
+        return { second, fields: fields
+            .filter(captioned)
             .map(field => {
-                const label = field.labels[0];
+                const label = field.labels?.[0] ?? group(field).querySelector(':scope > legend');
                 const wrapper = field.closest('.ui-select') || field;
                 const range = document.createRange();
                 const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
@@ -157,10 +164,10 @@ async def stacked_captions(container, expected_fields):
                     gap: box.top - Math.max(...rects.map(rect => rect.bottom)),
                     width: box.width, available: parent.width,
                 };
-            });
+            }) };
     }""")
-    assert len(metrics) >= len(expected_fields), (expected_fields, metrics)
-    for field in metrics:
+    assert len(metrics["fields"]) + metrics["second"] >= len(expected_fields), (expected_fields, metrics)
+    for field in metrics["fields"]:
         assert abs(field['gap'] - 6) <= 0.5, field
         assert abs(field['width'] - field['available']) <= 0.5, field
 

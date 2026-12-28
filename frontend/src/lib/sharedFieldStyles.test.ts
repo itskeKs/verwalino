@@ -71,11 +71,13 @@ it("gives grouped property searches the same inherited typography as form labels
   expect(declarations).toMatchObject({ "font-size": "1rem", "font-weight": "600" });
 });
 
-it("keeps search label spacing at 6px inside forms as well as standalone", () => {
-  const declarations: Record<string, string> = {};
+it("keeps the caption of a grouped property search 6px above its field inside forms as well as standalone", () => {
+  const captions: string[] = [];
   postcss.parse(styles["../index.css"]).walkRules(rule => {
-    if (!rule.selectors.includes(':where(.form-grid .property-selector > label)')) return;
-    rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+    for (const selector of rule.selectors) {
+      if (!/\.property-selector > /.test(selector)) continue;
+      rule.walkDecls(/^(?:margin-bottom|gap)$/, declaration => { captions.push(`${selector} | ${declaration.prop}: ${declaration.value}`); });
+    }
   });
-  expect(declarations.gap).toBe("6px");
+  expect(captions).toEqual([".property-selector > :is(legend) | margin-bottom: 6px"]);
 });

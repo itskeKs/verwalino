@@ -32,6 +32,16 @@ const errorsWithDetail = new WeakSet<ApiError>();
 const networkFailures = new WeakSet<object>();
 
 const SERVER_UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+// For an answer that says nothing readable about why it failed.
+const SERVER_FALLBACK = "Bitte erneut versuchen.";
+// The errors that carry only that text: a page with its own wording for an unnamed failure keeps it.
+const unworded = new WeakSet<ApiError>();
+
+function unwordedError(status: number) {
+  const error = new ApiError(status, SERVER_FALLBACK);
+  unworded.add(error);
+  return error;
+}
 
 export function errorMessage(error: unknown, serverFallback?: string): string {
   if (error instanceof Error && networkFailures.has(error)) return SERVER_UNREACHABLE;
@@ -42,7 +52,7 @@ export function errorMessage(error: unknown, serverFallback?: string): string {
 /** The text of a refused form on a public page: the server's own refusal, the hint when the server could not be reached, otherwise
  *  the page's own wording for a failure it cannot name. The browser's text of a lost request ("Failed to fetch") is never shown. */
 export function refusalMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.message;
+  if (error instanceof ApiError && !unworded.has(error)) return error.message;
   return error instanceof Error && networkFailures.has(error) ? SERVER_UNREACHABLE : fallback;
 }
 
@@ -99,9 +109,16 @@ async function responseError(response: Response): Promise<ApiError> {
   } catch {
     // Use the status text when the response body cannot be parsed.
   }
-  const error = new ApiError(response.status, withRequestId(response, detail ?? response.statusText), code, technicalDetails, payload);
+  // An HTTP/2 answer has no status text.
+  const error = new ApiError(response.status, withRequestId(response, detail ?? (response.statusText || SERVER_FALLBACK)), code, technicalDetails, payload);
+  if (detail === undefined && !response.statusText) unworded.add(error);
   if (detail && response.status >= 500) errorsWithDetail.add(error);
   return error;
+}
+
+// A rejection that is no cancellation means the connection was lost.
+function markLost(error: unknown, signal?: AbortSignal | null) {
+  if (error instanceof Error && error.name !== "AbortError" && !signal?.aborted) networkFailures.add(error);
 }
 
 // The one place a request leaves the browser: a lost connection is marked, whichever call lost it.
@@ -109,7 +126,19 @@ async function send(url: string, options: RequestInit): Promise<Response> {
   try {
     return await fetch(url, options);
   } catch (error) {
-    if (error instanceof Error && error.name !== "AbortError" && !options.signal?.aborted) networkFailures.add(error);
+    markLost(error, options.signal);
+    throw error;
+  }
+}
+
+// The body arrives after the reply: a connection lost meanwhile is a lost request, and an accepted answer that is no JSON (the
+// page of a proxy) is refused in German, never with the parser's text.
+async function read<T>(response: Response, body: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  try {
+    return await body();
+  } catch (error) {
+    if (error instanceof SyntaxError) throw unwordedError(response.status);
+    markLost(error, signal);
     throw error;
   }
 }
@@ -136,9 +165,9 @@ async function request<T>(
   if (res.status === 204 && responseType === "json") return undefined as T;
 
   // A download that also reads what the server says about it in the headers.
-  if (responseType === "download") return { blob: await res.blob(), headers: res.headers } as T;
+  if (responseType === "download") return { blob: await read(res, () => res.blob(), options.signal), headers: res.headers } as T;
 
-  return (responseType === "blob" ? res.blob() : res.json()) as Promise<T>;
+  return read(res, () => (responseType === "blob" ? res.blob() : res.json()) as Promise<T>, options.signal);
 }
 
 export const api = {
@@ -192,5 +221,5 @@ export async function uploadFormData<T>(
 
   if (!res.ok) throw await responseError(res);
 
-  return res.json() as Promise<T>;
+  return read(res, () => res.json() as Promise<T>);
 }

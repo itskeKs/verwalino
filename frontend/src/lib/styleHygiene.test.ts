@@ -1,4 +1,5 @@
 import postcss from "postcss";
+import parser, { type Selector } from "postcss-selector-parser";
 import tailwindcss from "tailwindcss";
 import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -404,6 +405,59 @@ it('checks layout rules against the actual form and dialog ancestry', () => {
   });
 });
 
+// Preflight resets these properties on these elements with an element selector (0,0,1). A rule of zero specificity loses to it
+// whatever its position, so such a declaration never reaches the page: it is dead, or the rule needs an element outside `:where()`.
+const resetByPreflight: Record<string, RegExp> = {
+  margin: /^(?:h[1-6]|p|dl|dd|figure|blockquote|pre|hr|fieldset|ol|ul|menu|button|input|select|textarea)$/,
+  padding: /^(?:fieldset|legend|ol|ul|menu|button|input|select|textarea|dialog)$/,
+  color: /^(?:a|button|input|select|textarea)$/,
+  "text-decoration": /^a$/,
+};
+// The theme preview of the settings page draws its own miniature; its rules are kept as they are.
+const preflightExceptions = [":where(.theme-option-caption input)", ":where(.theme-option-caption p)"];
+
+function subjectTags(selector: Selector): string[] {
+  const tags: string[] = [];
+  for (const node of [...selector.nodes].reverse()) {
+    if (node.type === "combinator") break;
+    if (node.type === "tag") tags.push(node.value);
+    if (node.type === "pseudo" && [":is", ":where"].includes(node.value)) tags.push(...node.nodes.flatMap(subjectTags));
+  }
+  return tags;
+}
+
+function lostToPreflight(css: string) {
+  const found: string[] = [];
+  postcss.parse(css).walkRules(rule => {
+    for (const selector of rule.selectors) {
+      const parsed = parser().astSync(selector).first;
+      const zero = parsed.nodes.every(node => node.type === "pseudo" && node.value === ":where");
+      if (!zero || preflightExceptions.includes(selector)) continue;
+      const tags = subjectTags(parsed);
+      rule.walkDecls(({ prop }) => {
+        const property = Object.keys(resetByPreflight).find(name => prop === name || prop.startsWith(name + "-"));
+        if (property && tags.some(tag => resetByPreflight[property].test(tag))) found.push(`${selector} | ${prop}`);
+      });
+    }
+  });
+  return found;
+}
+
+it.each([
+  [":where(a) { color: red }", [":where(a) | color"]],
+  [":where(.x p) { margin-top: 1px }", [":where(.x p) | margin-top"]],
+  [":where(.x > :is(p, label)) { margin-block: 1px }", [":where(.x > :is(p, label)) | margin-block"]],
+  ["a:where(.x) { color: red }", []],
+  [":where(.x span) { margin: 0 }", []],
+  [":where(.x summary)::after { margin: 0 }", []],
+])("finds the declarations of %s that preflight overrides", (css, expected) => {
+  expect(lostToPreflight(css)).toEqual(expected);
+});
+
+it("keeps no rule of zero specificity that loses to the preflight reset", () => {
+  expect(authoredStyles.flatMap(({ path, css }) => lostToPreflight(css).map(found => `${path.slice(3)} | ${found}`))).toEqual([]);
+});
+
 it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'])('rejects local caption wrapper utility %s', utility => {
   expect(wrapperLayoutUtility.test(utility)).toBe(true);
 });
@@ -420,7 +474,7 @@ const sharedWrapperRules = new Set([
   '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
   '.form-grid .select-caption-stack', '.search-choice.select-caption-stack', '.form-grid.select-caption-grid .search-choice.select-caption-stack',
   '.select-caption-row', '.select-caption-row.actions', '.select-caption-column', '.search-choice', '.property-selector',
-  '.form-grid .property-selector', ':where(.property-selector > label)', ':where(.form-grid .property-selector > label)',
+  '.form-grid .property-selector',
 ]);
 
 it('prevents form-container wrapper rules and utilities from overriding the shared caption layouts', () => {

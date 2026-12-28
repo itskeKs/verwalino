@@ -11,4 +11,7 @@ it("exposes exactly one accessible search and choice name without repeating the 
   expect(screen.getAllByRole("searchbox", { name: "Objekt suchen" })).toHaveLength(1);
   expect(screen.getAllByRole("combobox", { name: "Objekt" })).toHaveLength(1);
   expect(screen.queryByRole("group", { name: "Objekt suchen" })).toBeNull();
+  // One visible caption for the search and the choice.
+  expect(screen.getAllByText("Objekt")).toHaveLength(1);
+  expect(screen.queryByText("Objekt suchen")).toBeNull();
 });
