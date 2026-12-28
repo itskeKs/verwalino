@@ -129,8 +129,8 @@ One function gives the name and the key together: `person_name()` in `backend/ap
 name with `personName()` in `frontend/src/lib/personName.ts`. A picker that adds a unit or a date starts with the name.
 `backend/tests/person_names.json` holds people of every kind with their names, in order, and the tests of both sides read
 it: `backend/tests/test_person_names.py` walks every route that lists people and compares the names it shows with that
-order, and fails for a function that orders or names people, or an answer that refers to them, and is in no list of the
-test; `frontend/src/lib/personName.test.ts` fails for a page that joins the parts of a name itself.
+order, and fails for a function that orders or names people, or a typed answer that refers to them, and is in no list of
+the test; `frontend/src/lib/personName.test.ts` fails for a page that joins the parts of a name itself.
 
 A letter, a contract, an invitation and an e-mail's PDF are addressed to the company without its contact
 (`person_addressee()`). Refusals and other documents that name one person at a time still have their own wording (#1222).
@@ -163,7 +163,9 @@ It cannot see these, so a review has to:
 - whether the stated order is the right one for the reader, for example a date or a yes/no value where a name is
   expected;
 - the letters of a unit number: `unit_number_order()` compares digit runs by value and letters by the
-  database's default order, capitals first.
+  database's default order, capitals first;
+- an answer without a response model that refers to people by an id, for example plain dicts with `person_id` in the
+  order of their creation: `test_person_names.py` looks for references to people in typed answers only.
 
 ## Deleting unused erroneous entries
 
