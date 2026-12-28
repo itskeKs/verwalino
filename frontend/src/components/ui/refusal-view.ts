@@ -4,11 +4,16 @@
  * once or when the server has answered, and scrolls the nearest amount that shows it. After a submit the focus goes to the
  * refused field where one is marked, unless the user has gone on to another control.
  *
- * A message that answers no press (a list that failed to load, a field checked while the user types) never moves the page.
+ * A message counts as the answer of a press while it comes within ten seconds, before the user does anything else (a key, a pointer
+ * press, a wheel or touch scroll, an edit) and before a success is confirmed. What comes later (a list that failed to load, a poll,
+ * a field checked while the user types) does not move the page. A message that no press asked for and that appears within that
+ * time cannot be told from an answer and does.
  */
 const MESSAGE = '[role="alert"]:not(.sr-only)';
-/** The longest wait for an answer. Whoever still looks at the page after that has gone on to something else. */
-const LONGEST_WAIT = 60_000;
+/** The longest wait for an answer: a press that changes nothing on the page looks like one whose answer is still on its way. */
+const LONGEST_WAIT = 10_000;
+/** What shows that the user has gone on: the page must not move away from what they are doing now. */
+const GONE_ON = ["keydown", "pointerdown", "wheel", "touchstart", "input"];
 
 type Wait = {
   action: Element; form: HTMLFormElement | null; focused: Element | null;
@@ -79,12 +84,12 @@ export function installRefusalView() {
   }
   document.addEventListener("submit", submitted, true);
   document.addEventListener("click", clicked, true);
-  // The user has gone on: the page must not move away from the field that is being edited.
-  document.addEventListener("input", stop, true);
+  // The key or the pointer press that makes the next press comes before its click and submit, so it ends only the earlier wait.
+  for (const type of GONE_ON) document.addEventListener(type, stop, true);
   return () => {
     document.removeEventListener("submit", submitted, true);
     document.removeEventListener("click", clicked, true);
-    document.removeEventListener("input", stop, true);
+    for (const type of GONE_ON) document.removeEventListener(type, stop, true);
     stop();
   };
 }

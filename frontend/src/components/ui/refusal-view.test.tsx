@@ -30,6 +30,7 @@ function Form({ local }: { local?: Answer }) {
   return <main>
     {other && <p role="alert">{other}</p>}
     <button type="button" onClick={() => setOther("Liste nicht geladen.")}>Neu laden</button>
+    <button type="button">Details</button>
     <form onSubmit={save}>
       {state.message && !state.field && <Notice tone="error">{state.message}</Notice>}
       <label>Betrag<input aria-invalid={state.field || undefined} aria-describedby={state.field ? "why" : undefined} /></label>
@@ -116,4 +117,42 @@ it("does not mistake an older message elsewhere for the answer", async () => {
   await act(async () => answer({ message: "Der Zeitraum ist gesperrt." }));
   await settle();
   expect(scroll.mock.contexts).toEqual([screen.getByText("Der Zeitraum ist gesperrt.").closest("[role=alert]")]);
+});
+
+/** A message of its own, such as a load or a poll that fails: nothing the user pressed asked for it. */
+async function unrelated() {
+  const message = document.createElement("p");
+  message.setAttribute("role", "alert"); message.textContent = "Stand nicht geladen.";
+  document.body.append(message);
+  await settle();
+  message.remove();
+}
+
+it.each([
+  ["a key", () => fireEvent.keyDown(document.body, { key: "Tab" })],
+  ["a pointer press", () => fireEvent.pointerDown(document.body)],
+  ["the wheel", () => fireEvent.wheel(document.body)],
+  ["a touch", () => fireEvent.touchStart(document.body)],
+])("leaves the page alone for a message after %s that followed a press without an answer", async (_, goOn) => {
+  render(<Form />);
+  await press("Details"); await settle();
+  goOn();
+  await unrelated();
+  expect(scroll).not.toHaveBeenCalled();
+});
+
+it("leaves the page alone for a message that comes long after a press without an answer", async () => {
+  render(<Form />);
+  await press("Details"); await settle();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_001);
+  await unrelated();
+  clock.mockRestore();
+  expect(scroll).not.toHaveBeenCalled();
+});
+
+it("brings the refusal into view when the form is sent with Enter", async () => {
+  render(<Form local={{ message: "Bitte einen Mieter wählen." }} />);
+  await userEvent.type(screen.getByLabelText("Notiz"), "x{Enter}");
+  await settle();
+  expect(scroll.mock.contexts).toEqual([screen.getByRole("alert")]);
 });
