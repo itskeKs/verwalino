@@ -6,6 +6,7 @@ import { DateField } from "../components/ui/date-field";
 import { DataTable } from "../components/ui/table";
 import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Dunning notices list page -- Mahnungen with filters, creation form,
  * and navigation to detail view.
@@ -240,10 +241,7 @@ export function DunningNoticesPage() {
   }
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return personName(persons.find((p) => p.id === personId), "-");
   }
 
   function getRecipientName(notice: DunningNotice): string {
@@ -494,13 +492,9 @@ export function DunningNoticesPage() {
                     <option value="">Mietvertrag wählen</option>
                     {filteredLeases.map((l) => {
                       const tp = tenantProfiles.find((t) => t.id === l.tenant_profile_id);
-                      const person = tp ? persons.find((p) => p.id === tp.person_id) : null;
-                      const tenantName = person
-                        ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                        : "";
                       return (
                         <option key={l.id} value={l.id}>
-                          {tenantName} · {leaseContexts.get(l.id)}
+                          {tp ? getPersonName(tp.person_id) : "-"} · {leaseContexts.get(l.id)}
                         </option>
                       );
                     })}

@@ -30,7 +30,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.models.property import Property
 from app.models.audit_event import AuditEvent
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 from app.services.master_creation_service import (
     PropertyCreate, PropertyFacts, clean_zip_code, create_property as create_property_record, _validate_management_type,
@@ -119,7 +119,7 @@ async def list_properties(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = PropertyRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(german_order(Property.name))
     return [_to_out(p) for p in items]
 
 

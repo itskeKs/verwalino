@@ -25,6 +25,7 @@ from sqlalchemy.exc import DBAPIError
 from app.schemas.document_addressee import DocumentAddressee
 from app.core.rbac import ScopeCapability
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.core.tenant import AuthContext, get_current_user, get_db, require_write_dep
 from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.models.settlement_line import SettlementLine
@@ -715,7 +716,8 @@ async def input_owners(
         "SELECT property_financial_disclosure_access(:org,:property,'read')"),
         {'org': auth.organization_id, 'property': run.property_id}):
         raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Finanzquellen des Objekts.')
-    return sorted(await CoverageDeclarationRepository(db, auth.organization_id).owner_ids(run))
+    owners = await CoverageDeclarationRepository(db, auth.organization_id).owner_ids(run)
+    return await OwnerProfileRepository(db, auth.organization_id).ids_in_name_order(owners)
 
 
 @router.get('/{run_id}/economic-plan-successor')

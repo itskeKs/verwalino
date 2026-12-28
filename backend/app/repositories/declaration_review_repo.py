@@ -6,7 +6,7 @@ import uuid
 import json
 from collections.abc import Sequence
 
-from sqlalchemy import select, text
+from sqlalchemy import String, case, cast, collate, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.declaration_candidate import (
@@ -15,7 +15,47 @@ from app.models.declaration_candidate import (
     DeclarationCandidateIssue,
 )
 from app.models.declaration_import import DeclarationImport
+from app.models.property_document import PropertyDocument
 from app.repositories.declaration_import_repo import DeclarationImportRepository
+from app.repositories.pagination import GERMAN_COLLATION
+from app.repositories.unit_repo import natural_order
+
+
+def _reading(field):
+    """What a proposal reads for `field`; where the readings conflict, the first of them."""
+    value = DeclarationCandidate.proposed_value_json
+    return func.coalesce(value[(field, "value")].astext, value[(field, "alternatives", "0", "value")].astext)
+
+
+def _title_of(key):
+    """Title of the document that a proposal names by `key`. The review role may not read the documents."""
+    return select(PropertyDocument.title).where(
+        PropertyDocument.organization_id == DeclarationCandidate.organization_id,
+        cast(PropertyDocument.id, String) == key,
+    ).scalar_subquery()
+
+
+def _heading_order():
+    """ORDER BY keys of the review list: the heading a proposal is shown under, then the target a document relation names;
+    digit runs by value, in German order.
+
+    Follows `candidateView` of the frontend for the headings that name something of the source: a unit by its number (so
+    „Einheit 2“ stands before „Einheit 10“), a rule by its title, an assignment by its designation, a document relation by the
+    title of its document. The other headings are words of a fixed list („Rechtlicher Bezug: Grundbuch“, „Straße“,
+    „Neue MEA-Skala“): those proposals have no key here and follow by stable key.
+    """
+    kind, value = DeclarationCandidate.candidate_type, DeclarationCandidate.proposed_value_json
+    title = func.coalesce(value["title"].astext, value[("alternatives", "0", "title")].astext)
+    relation = kind == "DOCUMENT_RELATION"
+    heading = case(
+        (kind == "UNIT_CREATE", literal("Einheit ") + _reading("number")),
+        (kind == "UNIT_FIELD", literal("Einheit ") + func.regexp_replace(DeclarationCandidate.subject_key, "^[^:]*:", "")),
+        (kind == "RULE", literal("Regel ") + title),
+        (kind == "ASSIGNMENT", literal("Zuordnung ") + _reading("designation")),
+        (relation, literal("Dokumentbeziehung ") + _title_of(DeclarationCandidate.subject_key)),
+    )
+    target = case((relation, _title_of(value["target_document_key"].astext)))
+    return (collate(natural_order(heading), GERMAN_COLLATION), collate(natural_order(target), GERMAN_COLLATION))
 
 
 class DeclarationReviewRepository:
@@ -99,6 +139,18 @@ class DeclarationReviewRepository:
         return rows if len(rows) == len(ids) else []
 
     async def list_candidates(self, import_id: uuid.UUID) -> list[DeclarationCandidate]:
+        """The proposals in the order of the review list (`_heading_order`), which reads the documents."""
+        result = await self._session.execute(
+            select(DeclarationCandidate)
+            .where(DeclarationCandidate.organization_id == self._organization_id)
+            .where(DeclarationCandidate.import_id == import_id)
+            .order_by(*_heading_order(), DeclarationCandidate.stable_key, DeclarationCandidate.id)
+        )
+        return result.scalars().all()
+
+    async def graph_candidates(self, import_id: uuid.UUID) -> list[DeclarationCandidate]:
+        """The same proposals for the revalidation after a decision, which shows no order. It runs as the review role, which
+        may not read the documents and so cannot run `list_candidates`."""
         result = await self._session.execute(
             select(DeclarationCandidate)
             .where(DeclarationCandidate.organization_id == self._organization_id)

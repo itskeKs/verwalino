@@ -33,6 +33,7 @@ import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
 import { useAuth } from "../auth/useAuth";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
+import { personName } from "../lib/personName";
 
 const STATUS_LABELS: Record<BankTransactionStatus, string> = {
   NEU: "Neu",
@@ -682,8 +683,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
   }, [account, targetRevision, mode]);
 
   function name(personId?: string) {
-    const person = targets?.persons.find(person => person.id === personId);
-    return person ? person.company_name || [person.first_name, person.last_name].filter(Boolean).join(" ") : "Name nicht verfügbar";
+    return personName(targets?.persons.find(person => person.id === personId), "Name nicht verfügbar");
   }
   function leaseLabel(lease: LeaseRecord) {
     return `${name(targets?.tenants.find(tenant => tenant.id === lease.tenant_profile_id)?.person_id)} · Einheit ${targets?.units.find(unit => unit.id === lease.unit_id)?.number} · ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;

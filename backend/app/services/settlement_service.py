@@ -97,6 +97,7 @@ from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.commercial_preallocation_repo import CommercialPreallocationRepository
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.unit_repo import UnitRepository
 from app.repositories.settlement_repo import (
     SettlementLineRepository,
     SettlementRunRepository,
@@ -1293,7 +1294,7 @@ class SettlementService:
         await scope.enter(run, capability=ScopeCapability.READ, computation=True)
         if run.status != "draft":
             raise HTTPException(409, "Zähler-Vorbelegung ist nur für Entwürfe verfügbar; finalisierte Eingaben bleiben eingefroren.")
-        units = await self._runs.units_for_property(run.property_id)
+        units = await UnitRepository(self._session, self._org_id).list_by_property(run.property_id)
         allocation_run = await property_period_run(self._session, self._org_id, run)
         entries = await self._runs.active_cost_entries_for_period(run.property_id, allocation_run.period_start, allocation_run.period_end)
         return await self._consumption_candidates(run, units, entries)
@@ -1334,7 +1335,7 @@ class SettlementService:
         found = next(((entry,category) for entry,category in entries if entry.id==cost_entry_id),None)
         if found is None or found[1] is None or found[1].code not in {'HEIZUNG_ZENTRAL','WARMWASSER_ZENTRAL'}:
             raise HTTPException(404,'Kostenposition für Heizung oder Warmwasser nicht gefunden.')
-        units = await self._runs.units_for_property(run.property_id)
+        units = await UnitRepository(self._session,self._org_id).list_by_property(run.property_id)
         kind = 'HEATING' if found[1].code == 'HEIZUNG_ZENTRAL' else 'HOT_WATER'
         return await HeatingInputService(self._session,self._org_id,self._runs).candidates(
             run,found[0],units,meter_type,base_key,kind=kind)

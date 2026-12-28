@@ -19,8 +19,10 @@ from app.engine.bank_matching import (
 from app.engine.unit_account import UnitAccount
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
+from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
+from app.repositories.person_repo import PersonRepository, person_name
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
@@ -187,7 +189,8 @@ class BankImportService:
                 leases_key = (scope_id, account.property_id, start, end)
                 if leases_key not in reads.leases:
                     reads.leases[leases_key] = await LeaseAgreementRepository(
-                        self._session, self._org_id).matching_targets(account.property_id, start, end)
+                        self._session, self._org_id).matching_targets(
+                            account.property_id, start, end, LeaseAgreement.id)
                 for lease, person in reads.leases[leases_key]:
                     if lease.valid_from > month_end or lease.valid_to is not None and lease.valid_to <= month_start:
                         continue
@@ -201,9 +204,9 @@ class BankImportService:
                         # checked again before the page is released.
                         statement = await payments.tenant_statement_in_current_scope(lease, start, end)
                         reads.open_items[statement_key] = statement.open_items
-                    targets.append(MatchTarget(
-                        name=name, iban=person.iban, open_items=reads.open_items[statement_key],
-                        lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id))
+                    targets.append((person, MatchTarget(
+                        name=name, label=person_name(person).label, iban=person.iban, open_items=reads.open_items[statement_key],
+                        lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id)))
             if sphere is None or sphere.scope_type == "WEG":
                 plans = [plan for plan in await EconomicPlanRepository(
                     self._session, self._org_id).list_by_property(account.property_id)
@@ -246,12 +249,17 @@ class BankImportService:
                                     item = replace(first, soll=first.soll + item.soll, ist=first.ist + item.ist,
                                                    open_amount=first.open_amount + item.open_amount)
                                 merged[item_key] = UnitOpenItem(unit_id, item)
-                        targets.append(MatchTarget(
-                            name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id))
+                        targets.append((person, MatchTarget(
+                            name=name, label=person_name(person).label, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id)))
+            if len(targets) > 1:
+                # Several targets of one receipt are a pick list: by name; the engine keeps this order within a confidence.
+                people = await PersonRepository(self._session, self._org_id).in_name_order([person for person, _ in targets])
+                rank = {person.id: index for index, person in enumerate(people)}
+                targets.sort(key=lambda found: rank[found[0].id])
         # This request holds the source locks while it uses these targets.
         # Match each receipt separately, including its amount and purpose.
-        reads.targets[key] = targets
-        return suggest_matches(row, targets)
+        reads.targets[key] = [target for _, target in targets]
+        return suggest_matches(row, reads.targets[key])
 
     async def _transaction_for_update(self, transaction_id):
         # Tenant filter + populate_existing in the shared repository are

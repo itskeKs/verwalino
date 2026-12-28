@@ -27,13 +27,14 @@ from app.engine.booking_day import booking_date
 from app.models.agenda_item import AgendaItem
 from app.models.audit_event import AuditEvent
 from app.models.owners_meeting import OwnersMeeting
+from app.models.person import Person
 from app.models.resolution import Resolution
 from app.models.resolution_register_entry import ResolutionRegisterEntry
 
 from app.repositories.agenda_item_repo import AgendaItemRepository
 from app.repositories.audit_repo import AuditRepository
 from app.repositories.owners_meeting_repo import OwnersMeetingRepository
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_addressee, person_name
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from app.repositories.unit_repo import UnitRepository
@@ -506,8 +507,8 @@ class MeetingService:
     # ------------------------------------------------------------------
     # Name resolution for PDF
     # ------------------------------------------------------------------
-    async def _invitation_owners(self, meeting: OwnersMeeting) -> list[tuple[object, str]]:
-        """One (person, display name) per owner profile at meeting date, using existing [from, to) history.
+    async def _invitation_owners(self, meeting: OwnersMeeting) -> list[Person]:
+        """One person per owner profile at meeting date, by name, using existing [from, to) history.
 
         Check the complete source graph before enumeration. Resolve contacts
         individually so RLS-hidden profiles cannot produce a partial mailing.
@@ -529,21 +530,21 @@ class MeetingService:
             person = await self._persons.get_by_id(profile.person_id) if profile else None
             if person is None:
                 raise HTTPException(status_code=404, detail="Kontaktdaten mindestens eines Eigentümers nicht gefunden oder nicht zum Export freigegeben.")
-            owners.append((person, person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))))
-        return owners
+            owners.append(person)
+        return await self._persons.in_name_order(owners)
 
     @staticmethod
-    def _has_invitation_address(person, name: str) -> bool:
-        return all(value and value.strip() for value in (name, person.street, person.zip_code, person.city))
+    def _has_invitation_address(person) -> bool:
+        return all(value and value.strip() for value in (person_addressee(person), person.street, person.zip_code, person.city))
 
     async def invitation_recipients(self, meeting: OwnersMeeting) -> list[tuple[str, str, str]]:
         """The letters of an invitation; refuses (422) while an owner is incomplete or none is entered."""
         owners = await self._invitation_owners(meeting)
-        if not all(self._has_invitation_address(person, name) for person, name in owners):
+        if not all(self._has_invitation_address(person) for person in owners):
             raise HTTPException(status_code=422, detail="Einladung benötigt vollständigen Namen und Postanschrift aller Eigentümer")
         if not owners:
             raise HTTPException(status_code=422, detail="Keine Eigentümer am Versammlungstermin vorhanden")
-        return [(name, person.street, f"{person.zip_code} {person.city}") for person, name in owners]
+        return [(person_addressee(person), person.street, f"{person.zip_code} {person.city}") for person in owners]
 
     async def invitation_blocker(self, meeting: OwnersMeeting) -> dict | None:
         """Why `invitation_recipients` refuses, as a code the caller classifies on; None when it does not.
@@ -553,12 +554,11 @@ class MeetingService:
         owners = await self._invitation_owners(meeting)
         if not owners:
             return {"code": "no_owner_at_meeting_date", "property_id": str(meeting.property_id)}
-        incomplete = {str(person.id): name for person, name in owners if not self._has_invitation_address(person, name)}
+        incomplete = {str(person.id): person_name(person).label for person in owners if not self._has_invitation_address(person)}
         if not incomplete:
             return None
         return {"code": "owner_address_missing", "owners": [
-            {"person_id": person_id, "name": name}
-            for person_id, name in sorted(incomplete.items(), key=lambda item: (item[1].casefold(), item[0]))]}
+            {"person_id": person_id, "name": name} for person_id, name in incomplete.items()]}
 
     async def resolve_property_display(self, property_id: uuid.UUID) -> tuple[str, str]:
         """Return (name, address) for a property."""

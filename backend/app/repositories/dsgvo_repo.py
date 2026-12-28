@@ -81,7 +81,7 @@ class DsgvoRepository:
             # transaction, even when admission passed immediately beforehand.
             async with self._session.begin_nested():
                 rows = (await self._session.execute(text(
-                    'SELECT * FROM person_retention_view(:org,:person,:capability)'),
+                    'SELECT * FROM person_retention_view(:org,:person,:capability) ORDER BY until_date,entity_type,entity,kind'),
                     {'org': self._org_id, 'person': person_id, 'capability': capability})).mappings().all()
         except DBAPIError as error:
             if getattr(error.orig, 'sqlstate', None) == '42501':

@@ -15,6 +15,7 @@ import {
   type MasterImportResult, type MasterImportCounts,
 } from "../api/masterImport";
 import { BreakableText } from "./ui/BreakableText";
+import { personName } from "../lib/personName";
 
 // The file format of backend/app/services/master_import_service.py (FIELDS, KIND_FIELDS, the required fields and LIMITS). The names are the
 // header of the file and stay as they are; the text says in German which kind of row fills the column and which values it takes.
@@ -50,7 +51,7 @@ function rowName(kind: string, values: Record<string, string> | undefined) {
   if (!values) return null;
   if (kind === "property") return values.name || null;
   if (kind === "unit") return values.number ? `${masterImportLabel("number")} ${values.number}` : null;
-  return [values.first_name, values.last_name].filter(Boolean).join(" ") || values.company_name || null;
+  return personName(values, "") || null;
 }
 
 function countsText(counts: MasterImportCounts) {

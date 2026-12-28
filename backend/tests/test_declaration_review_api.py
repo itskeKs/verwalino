@@ -279,6 +279,105 @@ def _allocation_rule_payload(kind: str) -> dict:
     }
 
 
+def _headed_candidate(
+    item: DeclarationImport, candidate_type: str, stable_key: str, subject_key: str, proposed: dict
+) -> DeclarationCandidate:
+    return DeclarationCandidate(
+        organization_id=item.organization_id, import_id=item.id, stable_key=stable_key, candidate_type=candidate_type,
+        subject_key=subject_key, field_key="area" if candidate_type == "UNIT_FIELD" else None, operation="CREATE",
+        proposed_value_json=proposed, confidence=Decimal("0.99"), risk_class="LOW", requires_individual_review=False,
+        review_status="PENDING",
+    )
+
+
+def _text(value: str) -> dict:
+    return {"kind": "TEXT", "value": value}
+
+
+async def _candidate_keys(client, review_import) -> list[str]:
+    response = await client.get(f"/api/declaration-imports/{review_import.item.id}/candidates")
+    assert response.status_code == 200, response.text
+    return [row["stable_key"] for row in response.json()]
+
+
+@pytest.mark.asyncio
+async def test_unit_proposals_come_in_the_natural_order_of_the_number_their_heading_shows(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Einheit 2“ comes before „Einheit 10“, for new units and for the fields of existing ones (#1538)."""
+    item = review_import.item
+    review_session.add_all([
+        *(_unit_create_candidate(item, f"unit-create:unit:{number}", f"unit:{number}", number, 100)
+          for number in ("10", "3", "1", "12", "2", "11")),
+        # An existing unit's field is headed by the unit of its subject, a conflicting number by its first reading.
+        _headed_candidate(item, "UNIT_FIELD", "fact:unit:4:area", "unit:4", _text("70")),
+        _headed_candidate(item, "UNIT_CREATE", "unit-create:unit:00", "unit:00",
+                          {"number": {"alternatives": [_text("5"), _text("6")]}}),
+    ])
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if "unit:" in key and ":location" not in key] == [
+        "unit-create:unit:1", "unit-create:unit:2", "unit-create:unit:3", "fact:unit:4:area", "unit-create:unit:00",
+        "unit-create:unit:10", "unit-create:unit:11", "unit-create:unit:12"]
+
+
+@pytest.mark.asyncio
+async def test_document_relations_come_by_the_title_of_their_document_and_then_of_the_target(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Dokumentbeziehung: Nachtrag 2“ stands before „… Nachtrag 10“, whatever ids the documents have (#1538)."""
+    item = review_import.item
+    # The ids run against the order of the titles; the stable key of a relation holds them. They are random because a
+    # committed document is a registered original, which stays until the guarded session reset.
+    titles = ("Nachtrag 10", "Nachtrag 2", "Nachtrag 1", "Änderung", "Anlage 10", "Anlage 2")
+    ids = dict(zip(titles, sorted(uuid.uuid4() for _ in titles)))
+    review_session.add_all([
+        PropertyDocument(id=document_id, organization_id=item.organization_id, doc_type="DECLARATION", title=title,
+                         mime_type="application/pdf", content_byte_size=10, content_sha256=f"{document_id.int:064x}",
+                         storage_uri=f"test/{document_id.int}.pdf", storage_backend="local", page_count=1,
+                         original_filename="relation.pdf")
+        for title, document_id in ids.items()
+    ])
+    await review_session.flush()
+    expected = [f"relation:{ids[source]}:AMENDS:{ids[target]}" for source, target in (
+        ("Änderung", "Nachtrag 1"), ("Nachtrag 1", "Anlage 2"), ("Nachtrag 1", "Anlage 10"),
+        ("Nachtrag 2", "Nachtrag 1"), ("Nachtrag 10", "Nachtrag 1"))]
+    for stable_key in expected:
+        _, source, _, target = stable_key.split(":")
+        review_session.add(_headed_candidate(item, "DOCUMENT_RELATION", stable_key, source,
+                                             {"relation_type": "AMENDS", "target_document_key": target}))
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if key.startswith("relation:")] == expected
+
+
+@pytest.mark.asyncio
+async def test_rules_and_assignments_come_by_their_headings_and_the_other_proposals_by_key(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """Titles in German order, designations with their numbers by value; what no name heads keeps the key order, last."""
+    item = review_import.item  # already holds the rule „Zutritt“, a property field and two unit fields
+    review_session.add_all([
+        _headed_candidate(item, "ASSIGNMENT", "assignment:a", "assignment:a", {"designation": _text("Stellplatz 10")}),
+        _headed_candidate(item, "ASSIGNMENT", "assignment:b", "assignment:b", {"designation": _text("Stellplatz 2")}),
+        _headed_candidate(item, "RULE", "rule:a", "rule:a",
+                          {"alternatives": [{"title": "Aufzug"}, {"title": "Aufzug neu"}]}),
+        _headed_candidate(item, "RULE", "rule:z", "rule:z", {"title": "Änderung"}),
+        _headed_candidate(item, "LEGAL_REFERENCE", "legal-reference:a", "legal_reference:a",
+                          {"reference_type": _text("GRUNDBUCH")}),
+    ])
+    await review_session.commit()
+
+    assert await _candidate_keys(client_a_clerk, review_import) == [
+        "fact:unit:2:location", "fact:unit:1:location",  # „Einheit blocker“, „Einheit safe“
+        "rule:z", "rule:a", "rule:maintenance", "assignment:b", "assignment:a",
+        "fact:property:new:street", "legal-reference:a"]
+
+
 @pytest.mark.asyncio
 async def test_rule_candidate_requires_individual_review(client_a_clerk, review_import) -> None:
     response = await client_a_clerk.post(

@@ -318,7 +318,7 @@ class DeclarationReviewService:
         ``CORRECTED``.  This makes reopening deterministic when a correction is
         replaced or reverted.
         """
-        candidates = await self._reviews.list_candidates(import_id)
+        candidates = await self._reviews.graph_candidates(import_id)
         issues = await self._reviews.issues_for_import(import_id, for_update=True)
         effective = _EffectiveGraph.from_candidates(candidates)
         now = datetime.now(timezone.utc)

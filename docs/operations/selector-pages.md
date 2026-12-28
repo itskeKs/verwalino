@@ -82,13 +82,16 @@ source classification finds an ID, which has no umlauts.
 Pages sort by the display key in German alphabetical order (DIN 5007-1).
 For example, Adler, Ärmel, Oswald, Özdemir and Zimmermann appear in that order.
 Case breaks ties after letters and accents, with lowercase first. Equal keys
-sort by UUID. Digits compare one at a time.
+sort by UUID. Digits compare one at a time. The key of `/api/persons/page` and
+`/api/owner-profiles/page` is the person's name (below); both search the first name,
+the last name and the company name.
 
 Continuation cursors are signed, expire after 24 hours and are bound to the
 organization, actor, endpoint, search and filter. Invalid/reused cursors return
-422. Cursors issued before the switch to German order return 422 with
-„Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die
-Liste neu.“ Start again from the first page.
+422. Cursors issued before the switch to German order, and cursors of the two
+pages of people issued before companies stood under their names, return 422
+with „Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie
+die Liste neu.“ Start again from the first page.
 Each request reevaluates current database visibility; a cursor is not an
 access grant or a frozen database snapshot. Existing list endpoints keep their
 response shape while their consumers migrate incrementally.
@@ -120,6 +123,80 @@ The other scenarios create 55 equal-name properties through the API World and
 check paging, the bounded bank-account filter with its retained selection and
 the empty contact search. `features/user_creation.feature` covers the user list.
 No installation, deployment or external account is required.
+
+## Order of unpaged lists and pickers
+
+Lists and pickers without paging come in a stated order from the server, names in the same German
+order as the pages:
+
+- persons, tenants, owners and service providers by the person's name (below);
+- leases, deposits, open items and reminder candidates by the tenant's name; the SEPA tenant picker and
+  preview, the e-mail recipients of a document, the owners and pages of an invitation and the owner inputs
+  of a WEG statement by name;
+- the suggestions for one bank receipt by confidence, then by name;
+- properties, management mandates, bank accounts, meters and users by name, unit numbers in natural
+  order (2 before 10);
+- letters newest first, the letters of one run by recipient; settlements, receipts and ownership rows
+  oldest first;
+- the sources of a rule or fact of the building knowledge and the links between its documents by document title;
+- the proposals of a declaration import by their heading: units by number in natural order, rules by title,
+  assignments by designation, document relations by the title of their document and then of the target;
+  legal references, property fields and a new MEA scale, headed by words of a fixed list, follow;
+- the co-owners of one unit in a special levy and as landlords in a lease contract or letter by name, the
+  meters of a handover protocol by meter number.
+
+A person is ordered by last name, then first name. Last names with the same base letters count as equal, and the
+first name decides: „adler“ and „Adler“, „Schäfer“ and „Schafer“, „Straße“ and „Strasse“. „Schaefer“ is another
+spelling and comes before „Schäfer“. Case, umlauts and ß decide only between people whose first names are equal too;
+the id ends every order.
+
+A company is a person with a company name („Firma“); a company name of spaces only is none. Every list and picker
+calls it by that name with its contact after it, „Müller Hausbau GmbH (Zacharias Zimmer)“, or by the company name alone
+when it has no contact. It stands under the company name, and companies of one name follow each other by the contact's
+last name, then first name. Everybody else is called „Vorname Nachname“. So a list always shows what it is ordered by.
+
+One function gives the name and the key together: `person_name()` in `backend/app/repositories/person_repo.py`.
+`person_name_key()` and `person_name_order()` are its key as SQL, for the lists that answer ids; the pages build the same
+name with `personName()` in `frontend/src/lib/personName.ts`. A picker that adds a unit or a date starts with the name.
+`backend/tests/person_names.json` holds people of every kind with their names, in order, and the tests of both sides read
+it: `backend/tests/test_person_names.py` walks every route that lists people and compares the names it shows with that
+order, and fails for a function that orders or names people, or a typed answer that refers to them, and is in no list of
+the test; `frontend/src/lib/personName.test.ts` fails for a page that joins the parts of a name itself.
+
+A letter, a contract, an invitation and an e-mail's PDF are addressed to the company without its contact
+(`person_addressee()`). Refusals and other documents that name one person at a time still have their own wording (#1222).
+
+The SEPA file keeps the order of the tenant ids and names the contact as debtor, and an issued unit reminder keeps the
+order of owners it was issued with. The list of issued letters shows the recipient as the letter names it and is ordered by
+the person's present name.
+
+`backend/tests/test_list_order_guard.py` reads the source of `backend/app/`. It follows a sort key through the
+variables, labels and functions of its file and through every function that orders by a parameter, such as
+`list_all()`, to its calls. A key that it cannot follow fails like a wrong one, for example a function or constant
+of another file, however it is used. The guard fails, unless the place is listed there with its reason, for
+
+- a statement, or a list built inside one value (`array_agg`), that is read as more than one row and has no
+  `ORDER BY` of its own; a statement it cannot follow counts as one without an order;
+- `order_by()`, an SQL `ORDER BY` or a call of such a function that sorts a name by the database's default order. Every
+  text column of the models is a name unless `CODES` in the guard lists it as a code or key;
+- one of these whose first key is or can be an id, foreign keys included, or a stable or subject key, whose text
+  holds such things as `unit:10`; also in a statement that locks its rows;
+- a `sorted()` or `.sort()` whose key, or whose elements where it has no key, reach a name or fold a text;
+- a route that calls a repository function listed as an exemption.
+
+It cannot see these, so a review has to:
+
+- a name in a variable, a field or an SQL alias that is called like something else;
+- the elements of a list that is sorted as they are or by position, unless the function that sorts it builds them as a
+  literal or a comprehension or with `append`, `add`, `insert`, `extend` or `update`;
+- a Python sort by an id, and an order made in another way, for example with `heapq` or inside a database function;
+- a service between a route and an exempted repository function;
+- whether the stated order is the right one for the reader, for example a date or a yes/no value where a name is
+  expected;
+- the letters of a unit number: `unit_number_order()` compares digit runs by value and letters by the
+  database's default order, capitals first;
+- an answer without a response model that refers to people by an id, for example plain dicts with `person_id` in the
+  order of their creation: `test_person_names.py` looks for references to people in typed answers only.
 
 ## Deleting unused erroneous entries
 

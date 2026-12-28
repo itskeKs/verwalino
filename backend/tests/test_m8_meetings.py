@@ -959,6 +959,18 @@ async def test_invitation_missing_postal_data_fails_clearly(client_a_admin, invi
 
 
 @pytest.mark.asyncio
+async def test_invitation_pages_follow_the_names_of_the_owners(client_a_admin, invitation_data):
+    # Whichever id is smaller, one of the two rounds has the ids against the names.
+    path = f"/api/meetings/{invitation_data['meeting']['id']}/invitation.pdf"
+    for last_names in (('Zimmermann', 'Ärmel'), ('Ärmel', 'Zimmermann')):
+        for person, last_name in zip(invitation_data['people'][:2], last_names, strict=True):
+            changed = await client_a_admin.put(f"/api/persons/{person['id']}", json={'last_name': last_name})
+            assert changed.status_code == 200, changed.text
+        first, second = invitation_pages(await client_a_admin.get(path))
+        assert 'Ärmel' in first and 'Zimmermann' in second
+
+
+@pytest.mark.asyncio
 async def test_invitation_overflow_fails_without_truncation(client_a_admin, invitation_data):
     mid = invitation_data['meeting']['id']
     assert (await client_a_admin.put(f'/api/meetings/{mid}', json={'invitation_text': 'Vollständiger Inhalt\n' * 200})).status_code == 200

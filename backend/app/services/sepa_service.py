@@ -18,6 +18,7 @@ from app.models.sepa import SepaCreditor, SepaMandate
 from app.models.tenant_profile import TenantProfile
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.person_repo import person_name, person_name_order
 from app.services.datev_export import DatevExportService
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.report_service import ReportService
@@ -29,6 +30,7 @@ def _hash(value):
 
 
 def _name(person):
+    """The debtor of the file and of a mandate's fingerprint; the pages show `person_name`."""
     return f'{person.first_name} {person.last_name}'.strip()
 
 
@@ -115,12 +117,13 @@ class SepaService:
 
     async def account(self, bank_id):
         bank=await self._bank(bank_id)
-        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(bank.property_id,date.min,date.max)
+        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
+            bank.property_id,date.min,date.max,person_name_order())
         tenants={}
         for lease,person in targets:
             allowed=_processing(person)
             tenants[str(lease.tenant_profile_id)]={'tenant_profile_id':lease.tenant_profile_id,'person_id':person.id,
-                'name':_name(person),'iban':person.iban if allowed else None,'city':person.city}
+                'name':person_name(person).label,'iban':person.iban if allowed else None,'city':person.city}
         mandates=[]
         for m in await self._mandates(bank_id):
             person=await self._person(m.tenant_profile_id,processing=False)
@@ -219,7 +222,8 @@ class SepaService:
                 raise ValueError('Die Bankdaten des Gläubigerkontos wurden inzwischen geändert. Bitte erneuern Sie die Gläubigerangaben und die Mandate.')
         except ValueError as error:
             raise HTTPException(422,str(error)) from error
-        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(bank.property_id,body.period_start,body.period_end)
+        targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
+            bank.property_id,body.period_start,body.period_end,person_name_order())
         totals={}
         with localcontext() as context:
             context.prec=40
@@ -233,7 +237,7 @@ class SepaService:
                 entry['amount']+=sum((v.amount for v in values),Decimal('0.00'))
                 entry['lease_ids'].append(str(lease.id))
         active={m.tenant_profile_id:m for m in await self._mandates(bank.id) if m.revoked_at is None}
-        rows=[]
+        rows,labels=[],{}
         for tenant_id,entry in sorted(totals.items()):
             if entry['amount']==0:
                 continue
@@ -253,6 +257,7 @@ class SepaService:
                 iban=validate_iban(person.iban)
             except ValueError as error:
                 raise HTTPException(422,str(error)) from error
+            labels[str(tenant_id)]=person_name(person).label
             rows.append({'tenant_profile_id':str(tenant_id),'person_id':str(person.id),'name':_name(person),
                 'mandate_id':str(m.id),'reference':m.reference,'signed_on':m.signed_on.isoformat(),
                 'sequence_type':m.sequence_type,'last_used_on':str(m.last_used_on) if m.last_used_on else None,
@@ -271,6 +276,10 @@ class SepaService:
             context.prec=40
             total=format(sum((Decimal(r['amount']) for r in rows),Decimal('0.00')),'.2f')
         await self.require_export(bank,scope_id)
-        preview={'rows':[{k:r[k] for k in ('tenant_profile_id','name','mandate_id','reference','amount','sequence_type','lease_ids')} for r in rows],
+        # The preview lists the tenants by name; the file and its digest keep their own order and the contact's name.
+        rank={str(tenant_id):index for index,tenant_id in enumerate(totals)}
+        preview={'rows':[{k:r[k] for k in ('tenant_profile_id','mandate_id','reference','amount','sequence_type','lease_ids')}
+                    | {'name':labels[r['tenant_profile_id']]}
+                for r in sorted(rows,key=lambda r:rank[r['tenant_profile_id']])],
             'total':total,'source_digest':digest}
         return preview,creditor_values,bank_values,rows,bank,scope_id

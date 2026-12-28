@@ -7,6 +7,7 @@ import { MonthSelect } from "../components/ui/month-select";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 import { BreakableText } from "../components/ui/BreakableText";
+import { personName } from "../lib/personName";
 /**
  * Payment detail page -- view, book (draft->booked), reverse (Storno),
  * delete draft. GoBD-compliant: booked payments are immutable.
@@ -153,10 +154,7 @@ export function PaymentDetailPage() {
   }
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
+    return personName(persons.find((p) => p.id === personId));
   }
 
   function getCounterpartyLabel(): string {
@@ -177,11 +175,7 @@ export function PaymentDetailPage() {
     const lease = leases.find((l) => l.id === payment.lease_agreement_id);
     if (!lease) return "—";
     const tp = tenantProfiles.find((t) => t.id === lease.tenant_profile_id);
-    const person = tp ? persons.find((p) => p.id === tp.person_id) : null;
-    const name = person
-      ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-      : "";
-    return `${name} ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
+    return `${tp ? getPersonName(tp.person_id) : "—"} ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
   }
 
   const isDraft = payment?.status === "draft";

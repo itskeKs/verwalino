@@ -379,6 +379,17 @@ class TestBuildMonitor:
             (KIND_BELEG_AUFBEWAHRUNG, STATUS_INFO),
         ]
 
+    def test_properties_that_tie_keep_the_order_the_caller_passes(self):
+        # The service passes properties in German order; code points would put "Zoo" before "Ärger".
+        monitor = build_fristenmonitor(
+            fiscal_obligations=[_bk_ob(property_id=uuid.uuid4(), property_name=name) for name in ("Ärger", "Zoo")],
+            wirtschaftsplan_obligations=[],
+            overdue=OverdueItemsInput(overdue_item_count=0),
+            retention_anchors=[],
+            reference_date=date(2026, 6, 2),
+        )
+        assert [it.reference.split(" -- ")[0] for it in monitor[:2]] == ["Ärger", "Zoo"]
+
     def test_deterministic(self):
         ob = _bk_ob()
         args = dict(

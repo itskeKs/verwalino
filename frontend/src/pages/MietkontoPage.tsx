@@ -5,6 +5,7 @@ import { keyTerm } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Mietkonto page -- Soll/Ist/Saldo + offene Posten per lease or unit.
  *
@@ -126,10 +127,7 @@ export function MietkontoPage() {
   useEffect(() => { if (!loading && source) headingRef.current?.focus(); }, [loading, source]);
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
+    return personName(persons.find((p) => p.id === personId));
   }
 
   function getLeaseLabel(lease: LeaseRecord): string {
@@ -139,7 +137,7 @@ export function MietkontoPage() {
     const unitLabel = unit ? `${unit.number}` : "";
     const prop = unit ? properties.find((p) => p.id === unit.property_id) : null;
     const propName = prop ? `${prop.name} / ` : "";
-    return `${propName}${unitLabel} - ${name} (ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : ""})`;
+    return `${name} · ${propName}${unitLabel} (ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : ""})`;
   }
 
   function getOwnerName(ownerProfileId: string): string {
@@ -157,8 +155,10 @@ export function MietkontoPage() {
   function ownersLine(owners: UnitMietkontoResult["owners"]): string {
     const [start, end] = resultPeriod;
     if (owners.length === 0) return "Eigentümer im Zeitraum: keiner eingetragen";
+    // `ownerProfiles` comes in the order of the names.
+    const rank = new Map(ownerProfiles.map((profile, index) => [profile.id, index]));
     const byDateThenName = [...owners].sort((a, b) => a.valid_from.localeCompare(b.valid_from)
-      || getOwnerName(a.owner_profile_id).localeCompare(getOwnerName(b.owner_profile_id), "de"));
+      || (rank.get(a.owner_profile_id) ?? rank.size) - (rank.get(b.owner_profile_id) ?? rank.size));
     return "Eigentümer im Zeitraum: " + byDateThenName.map((owner) => {
       const dates = [
         owner.valid_from > start ? `ab ${formatDate(owner.valid_from)}` : null,

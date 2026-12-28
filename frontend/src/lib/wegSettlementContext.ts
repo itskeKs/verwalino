@@ -1,6 +1,7 @@
 import type { LoginResponse, OwnerProfile, Person, Property, WegRun } from "../api/types";
 import { ApiError } from "../api/client";
 import { formatDate } from "./format";
+import { personName } from "./personName";
 
 export interface WegSelection {
   ownerId: string;
@@ -16,8 +17,7 @@ export function wegStatus(run: Pick<WegRun, "status" | "resolution_date">): stri
 export function wegOwnerName(id: string | null, owners: OwnerProfile[], persons: Person[]): string {
   if (id === null) return "Rücklage des Objekts";
   const owner = owners.find(item => item.id === id);
-  const person = persons.find(item => item.id === owner?.person_id);
-  return person ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "—" : "—";
+  return personName(persons.find(item => item.id === owner?.person_id));
 }
 
 export function wegSettlementContext(

@@ -169,9 +169,7 @@ export function SettlementsPage() {
   function leaseLabel(context: ReturnType<typeof settlementContext>): string {
     return `${context.unit} — ${context.tenant} (${context.occupancy})`;
   }
-  function getLeaseLabel(id: string): string {
-    return leaseLabel(settlementContext({ property_id: "", lease_agreement_id: id, period_start: "", period_end: "" }, records));
-  }
+  const leaseContext = (id: string) => settlementContext({ property_id: "", lease_agreement_id: id, period_start: "", period_end: "" }, records);
 
   const propertyUnits = new Set(units.filter(unit => unit.property_id === form.property_id).map(unit => unit.id));
   const propertyLeases = form.property_id ? leases.filter(lease => propertyUnits.has(lease.unit_id)) : [];
@@ -353,7 +351,7 @@ export function SettlementsPage() {
           {batchError && <Notice tone="error">{batchError}</Notice>}
           {batchResult && <Notice tone="success" sticky onClose={() => setBatchResult(null)}>{batchResult.created.length} Entwürfe angelegt · {batchResult.skipped.length} bereits vorhanden</Notice>}
           {batchResult?.errors?.map(item => <Notice tone="error" key={item.lease_agreement_id}>
-            {getLeaseLabel(item.lease_agreement_id)}: {item.error}
+            {leaseLabel(leaseContext(item.lease_agreement_id))}: {item.error}
           </Notice>)}
         </section>
       )}
@@ -392,11 +390,11 @@ export function SettlementsPage() {
                 }
               >
                 <option value="">Mietvertrag wählen</option>
-                {propertyLeases.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {getLeaseLabel(l.id)}
-                  </option>
-                ))}
+                {propertyLeases.map((l) => {
+                  const { tenant, unit, occupancy } = leaseContext(l.id);
+                  // The tenant's name first: the leases come in its order.
+                  return <option key={l.id} value={l.id}>{`${tenant} — ${unit} (${occupancy})`}</option>;
+                })}
               </Select>
             </label>
             {form.property_id && !propertyLeases.length && <Notice tone="info">Keine Mietverträge vorhanden. Legen Sie in der Einheit einen Mietvertrag an.</Notice>}

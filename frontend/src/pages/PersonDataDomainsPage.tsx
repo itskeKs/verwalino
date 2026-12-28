@@ -17,12 +17,13 @@ import { BreakableText } from "../components/ui/BreakableText";
 import { DataTable } from "../components/ui/table";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
+import { personName, type NamedPerson } from "../lib/personName";
 
 interface Domain { id: string; person_id: string; label: string; reason_code: ReasonCode; enforcement_status: "PREPARATION" }
 interface Grant { id: string; user_display_name: string; capabilities: string[]; reason_code: ReasonCode; revoked_at: string | null; expires_at: string | null }
 type ReasonCode = "INITIAL_SETUP" | "TEAM_ACCESS" | "TEMPORARY_ACCESS" | "REPLACEMENT";
 const reasons: Record<ReasonCode, string> = { INITIAL_SETUP: "Ersteinrichtung", TEAM_ACCESS: "Teamzugriff", TEMPORARY_ACCESS: "Befristeter Zugriff", REPLACEMENT: "Ersatz einer Freigabe" };
-interface Contact { id: string; first_name: string; last_name: string }
+interface Contact extends NamedPerson { id: string }
 function ReasonChoice({ value, onChange }: { value: ReasonCode; onChange: (value: ReasonCode) => void }) {
   return <label className="select-caption-stack">Begründung<Select value={value} onChange={e => onChange(e.target.value as ReasonCode)}>{Object.entries(reasons).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select></label>;
 }
@@ -63,7 +64,7 @@ function DomainList() {
         <div className="grid gap-2 [&>*]:!my-0"><h2>Datenbereich vorbereiten</h2>
           <p>Jeder Kontakt erhält einen eigenen Datenbereich. Die Zuordnung wird dauerhaft festgehalten; die Kennung enthält keinen Kontaktnamen.</p></div>
         <fieldset disabled={busy} className="form-grid select-caption-grid m-0 min-w-0 border-0 p-0 [&>*]:!my-0">
-          <SearchChoice endpoint="/api/persons/page" value={person} onChange={setPerson} label="Kontakt" display={item => `${item.first_name} ${item.last_name}`} required />
+          <SearchChoice endpoint="/api/persons/page" value={person} onChange={setPerson} label="Kontakt" display={item => personName(item)} required />
           <ReasonChoice value={reason} onChange={setReason} />
           <div className="actions form-full-width"><button className="btn btn--primary" disabled={!person || busy} type="submit">Datenbereich vorbereiten</button></div>
         </fieldset>

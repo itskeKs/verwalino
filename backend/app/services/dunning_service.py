@@ -64,6 +64,7 @@ from app.repositories.economic_plan_repo import (
 )
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.payment_repo import PaymentRepository
+from app.repositories.pagination import german_order
 from app.repositories.person_repo import PersonRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.organization_repo import OrganizationRepository
@@ -1016,7 +1017,7 @@ class DunningService:
                 BankAccount.iban.isnot(None),
                 func.length(func.trim(BankAccount.iban)) > 0,
             )
-            .order_by(BankAccount.label, BankAccount.id)
+            .order_by(german_order(BankAccount.label), BankAccount.id)
         )
         if notice.accounting_scope_id is not None:
             query = query.where(

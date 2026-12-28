@@ -14,7 +14,7 @@ import { Select } from "./ui/select";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { bookHausgeld, getHausgeldBooking, listBankAccounts } from "../api/endpoints";
-import type { BankAccount, EconomicPlan, HausgeldBookingRow, Payment } from "../api/types";
+import type { BankAccount, EconomicPlan, HausgeldBookingRow, OwnerProfile, Payment } from "../api/types";
 import { normalizePlanAmount } from "../api/previousPlan";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatIban, formatMoney } from "../lib/format";
@@ -62,11 +62,13 @@ function message(err: unknown): string {
 
 interface Props {
   plan: EconomicPlan;
+  /** The owners in the order of their names, as the server lists them. */
+  owners: Pick<OwnerProfile, "id">[];
   ownerLabel: (ownerProfileId: string) => string;
   unitLabel: (unitId: string) => string;
 }
 
-export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
+export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) {
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<HausgeldBookingRow[] | null>(null);
@@ -112,13 +114,14 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
   // The unit's owners in the plan period: everybody who owes one of its months, in the order of the months and, within a
   // month, by name.
   const payers = useMemo(() => {
+    const rank = new Map(owners.map((owner, index) => [owner.id, index]));
     const seen: string[] = [];
     for (const row of unitRows) {
-      const debtors = [...(row.debtor_ids ?? [])].sort((a, b) => ownerLabel(a).localeCompare(ownerLabel(b), "de"));
+      const debtors = [...(row.debtor_ids ?? [])].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
       for (const id of debtors) if (!seen.includes(id)) seen.push(id);
     }
     return seen;
-  }, [unitRows, ownerLabel]);
+  }, [unitRows, owners]);
   const payerId = payerPick || (payers.length === 1 ? payers[0] : "");
   // Only the months the chosen payer owes, and the months of unknown debtors, which nobody can pay.
   const payerRows = useMemo(
