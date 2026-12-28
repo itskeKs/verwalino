@@ -129,6 +129,14 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("columns", '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
                 '<div class="r"><span>Frist</span><span>Vorgang</span></div><div class="r"><span>Schwarzenberger</span><span>Zählerstand</span></div>'
                 '<div class="r"><span>Kurz</span><span>Prüfen</span></div></main>'),
+    # A date or a group of an IBAN that a narrow column takes apart.
+    ("dates", '<main><table style="width:60px;table-layout:fixed"><tr><td style="overflow-wrap:anywhere">01.01.2024</td></tr></table></main>'),
+    ("dates", '<main><table style="width:30px;table-layout:fixed"><tr><td style="padding:0;overflow-wrap:anywhere">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
+    # The hidden heading row of a stacked table far down the page is positioned against the body: the document grows past the app shell.
+    ("pagebox", '<div class="app-layout" style="height:100vh;overflow:hidden"><main class="app-main" style="height:100%;overflow:auto"><p style="height:3000px">A</p>'
+                '<table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></main></div>'),
+    # A text that runs out of its paragraph: the paragraph keeps its place, the page scrolls sideways.
+    ("pagebox", '<div class="app-layout"><main class="app-main" style="width:200px;overflow:auto"><p>' + "W" * 95 + '</p></main></div>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -169,9 +177,9 @@ async def probe(page, name, markup):
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
     ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
-    # A string of more than 30 characters may break inside (one `<wbr>` after every character, as `BreakableText` writes it); a word of
+    # A string of more than 30 characters may break inside, also between the parts of a hyphenated name (`BreakableText` marks it as `.breakable-token`); a word of
     # 30 characters and a line of ordinary words wrap between the words.
-    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>' + "<wbr>".join("W" * 40) + '</td></tr></table></main>'),
+    ("words", '<main style="width:400px"><table style="width:60px;table-layout:fixed"><tr><td><span class="breakable-token" style="overflow-wrap:anywhere">Hohenlohe-Schillingsfürst-Wartenberg</span></td></tr></table></main>'),
     ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
     ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
 ])
@@ -244,7 +252,8 @@ async def accepts_columns(page, markup):
 @pytest.mark.browser
 @pytest.mark.parametrize(("path", "failing"), [
     ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/zahlungen/3", True), ("/mahnungen", True),
-    ("/kosten", False), ("/objekte/7", False),
+    ("/kosten", True), ("/objekte/7", True), ("/belege", True), ("/personen/3", True),
+    ("/versammlungen", False),
 ])
 def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
     browser_world.run(check_cell_name_words(browser_world.page, path, failing))
@@ -262,7 +271,7 @@ def test_words_flag_a_capped_cell_name_on_the_p2_pages(browser_world, path):
 
 
 async def check_cell_name_words(page, path, failing, markup=None):
-    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2 and a skipped legacy cap elsewhere."""
+    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2, of the master data, costs, receipts and inbox, and a skipped legacy cap elsewhere."""
     markup = markup or ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
                         '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
     await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
@@ -287,6 +296,11 @@ async def check_cell_name_words(page, path, failing, markup=None):
     ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
     ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    # Two dates wrap between them, an IBAN between its groups; a hidden heading row inside a positioned box leaves the document as tall as the shell.
+    ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">01.01.2024 bis 31.12.2026</td></tr></table></main>'),
+    ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
+    ("pagebox", '<div class="app-layout" style="height:100vh;overflow:hidden"><main class="app-main" style="height:100%;overflow:auto"><p style="height:3000px">A</p>'
+                '<div style="position:relative"><table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></div></main></div>'),
     # The buttons of a padded child all fill it; a part of a field is no button of the card.
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div style="padding:20px"><button style="width:100%">Alle</button><button style="width:100%">Beide</button></div></div></main>'),
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><div class="actions"><button style="width:100%">Alle</button></div><button class="ui-date-nav">Zurück</button></div></main>'),

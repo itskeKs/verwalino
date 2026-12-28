@@ -104,6 +104,10 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-record-finding`** — record-finding line format, duplicate skip, one comment per issue and refusals; Python stdlib, fake GitHub, no network or database.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
+- **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
+  full run, and the triggers, job wiring, shard matrices and test commands of the workflow
+  ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
+  Python stdlib, fake GitHub, real git on sandbox repositories, no database.
 - **`make test-acceptance-handoff`** — the refusals and a capture → deliver round trip of the
   acceptance hand-off page script; Node's built-in test runner on a fake IndexedDB, URL, DOM and
   `DataTransfer`, no browser, dependency or database.
@@ -248,7 +252,9 @@ neither takes nor releases it. In order, the script
 3. merges `origin/main` into the branch in a temporary detached worktree under `/tmp`, stops on a
    conflict, and pushes the branch when that produced a commit (the only push, never to `main`);
 4. waits for CI on exactly that commit, in one bounded wait of 45 minutes: every check concluded
-   success or skipped; a failed or neutral check, a moved head or the end of the wait stops it;
+   success or skipped, and the job `Full run` of `Tests on PR` concluded success; a failed or neutral
+   check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
+   the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
 6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
    --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
@@ -280,14 +286,26 @@ green:
 
 | Job | What it proves |
 |---|---|
+| `plan` (`Plan (full run or reuse)`) | picks the mode (below) with `scripts/ci_plan.py` and writes it with its reason to the job summary; when it fails, the result jobs are red |
 | `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
-| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs |
+| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
 | `frontend` | eslint, TypeScript, vitest |
 | `browser-shards` | eight disjoint selections of the `@browser` scenarios (`make test-browser`), each with locked Chromium and its own Postgres, API and Vite stack |
-| `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded |
-| `docs` | no broken relative links; paired rule parity and Codex hook contracts |
+| `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded, with the same exception for a reused run |
+| `docs` | no broken relative links; paired rule parity and Codex hook contracts; CI plan contracts (`make test-ci-plan`) |
+| `full-run` (`Full run`) | the proof of a full run: succeeds only when every job of a PR run succeeded and the run tested exactly the tree of the PR's head, so it is skipped while the head does not contain `main`; `scripts/merge-pr.sh` does not merge without it |
+
+A run has one of two modes:
+
+- **`full`**: every job runs. Every pull request does this, whatever it changes, and so does
+  everything the plan cannot decide. No rule reads the changed paths.
+- **`reuse`**: only a push to `main`. When the merge commit has exactly the tree of the merged head and
+  the newest PR run of that head succeeded with its `Full run` job, the backend and browser jobs are
+  skipped and their result jobs are green on that proof; `frontend` and `docs` run again. The job
+  summary links the proving run. With another tree, no proof or no answer from GitHub, `main` runs
+  everything.
 
 Backend CI uses `pytest-split --splits 8 --group N --splitting-algorithm least_duration`
 (the hosted scenario jobs `--splits 4`) with committed timings in `backend/.test_durations`. Each matrix job runs on a separate
@@ -310,13 +328,13 @@ cd backend
 uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8
 ```
 
-Every successful CI run, including pushes to `main`, records setup/call/teardown timings
+Every successful full run records setup/call/teardown timings
 per shard and uploads the merged `backend-test-durations` artifact. Hosted BDD reruns use
 the original timings and do not overwrite those measurements. New tests use the mean
 stored duration until refreshed, so refresh the baseline after pull requests have added test
-files and whenever a shard job of a green main run takes more than 20 minutes (two thirds of
-its limit). Download the artifact from a successful main run and commit it as the refreshed
-baseline:
+files and whenever a shard job of a green full run takes more than 20 minutes (two thirds of
+its limit). Download the artifact from a successful full run, such as the last one of the pull
+request merged last (a reused run on `main` uploads none), and commit it as the refreshed baseline:
 
 ```sh
 gh run download RUN_ID -R itskeKs/verwalino -n backend-test-durations -D backend
@@ -346,8 +364,8 @@ To reproduce a shard, run it with the same committed timings:
 make test-browser PYTEST_ARGS="-q -p no:randomly --splits 8 --group 3 --splitting-algorithm least_duration --durations-path .test_durations_browser"
 ```
 
-Every successful run uploads the merged `browser-test-durations` artifact. Refresh the baseline as
-above, when a browser shard of a green main run takes more than 15 minutes:
+Every successful full run uploads the merged `browser-test-durations` artifact. Refresh the baseline as
+above, when a browser shard of a green full run takes more than 15 minutes:
 
 ```sh
 gh run download RUN_ID -R itskeKs/verwalino -n browser-test-durations -D backend
@@ -371,6 +389,7 @@ git diff -- backend/.test_durations_browser
 | `.github/workflows/release-image.yaml` | stable tags only: publishes/signs release platforms and installer assets |
 | `infra/docker-compose.staging.yml`, `infra/Caddyfile.staging` | hosted staging project and crawler-blocking shared Caddy site; [operator runbook](docs/operations/staging-and-canary.md) |
 | `infra/docker-compose.hosted-proxy.yml`, `infra/Caddyfile.hosted` | opt-in shared wrapper; apply with the site overlay to preserve production, staging and website routing |
+| `scripts/ci_plan.py`, `scripts/test-ci-plan.py` | the mode of a CI run and the check of its result jobs ([above](#pull-requests)); fake `gh`, real git on sandbox repositories, no network |
 | `scripts/merge-pr.sh`, `scripts/test-merge-pr.py` | the merge of a reviewed PR under the merge lock ([above](#making-a-change)); fake `gh` and `lsof`, real git on local repositories, no network |
 | `scripts/deploy-server.sh`, `scripts/test-server-deploy.py` | strict production/staging/site forced-command targets and fake server contracts |
 | `.github/workflows/install-matrix.yaml` | nightly, manual and tag-triggered native install checks; reports retained for 90 days |

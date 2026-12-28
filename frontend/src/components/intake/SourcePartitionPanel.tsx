@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client';
 import { intakeApi, partitionApi, type LogicalDocument, type PartitionReview, type PartitionState } from '../../api/intake';
 import type { PartitionDraft } from '../../lib/intakeNavigation';
 import { VisualExtractPanel } from './VisualExtractPanel';
+import { BreakableText } from "../ui/BreakableText";
 
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 const denied = (failure: unknown) => failure instanceof ApiError && [401, 403, 404].includes(failure.status);
@@ -133,7 +134,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       <ListState flush loading={false} error={null} retry={refresh} empty={state.current ? null : "Keine geprüfte Aufteilung vorhanden."} />
       {state.current ? <div className="grid gap-2"><h3>Geprüfte Aufteilung · Version {state.current.revision_number}</h3>
         <p>{state.current.logical_document_ids.map(id => documents.find(item => item.id === id)).filter((item): item is LogicalDocument => !!item).map(range).join(' · ')}</p>
-        <p className="break-words">{state.current.reason}</p></div> : null}
+        <p><BreakableText>{state.current.reason}</BreakableText></p></div> : null}
       {!state.can_review && <p>Die Aufteilung ist derzeit nur lesbar.</p>}
       {state.can_review && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Für eine neue Prüfung übernehmen Sie zuerst den aktuellen Stand. Dabei werden die Eingaben in diesem Formular zurückgesetzt.</p>

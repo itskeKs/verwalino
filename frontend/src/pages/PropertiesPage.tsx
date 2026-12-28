@@ -22,6 +22,7 @@ import { useAuth } from "../auth/useAuth";
 import { MasterImport } from "../components/MasterImport";
 import { useOrganizationLifecycle } from "../hooks/useOrganizationLifecycle";
 import { COOLING_OFF_READ_ONLY_REASON } from "../api/organizationLifecycle";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const MANAGEMENT_TYPES = Object.entries(managementLabels).map(([value, label]) => ({ value, label }));
 
@@ -299,18 +300,16 @@ export function PropertiesPage() {
               {properties.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <span className="cell-name">
-                      <Link to={`/objekte/${p.id}`} state={listReturnState} className="link">
-                        {p.name}
-                      </Link>
-                    </span>
+                    <Link to={`/objekte/${p.id}`} state={listReturnState} className="link">
+                      <BreakableText>{p.name}</BreakableText>
+                    </Link>
                   </td>
                   <td>
                     <span className={`badge badge--${p.management_type.toLowerCase()}`}>
                       {managementLabel(p.management_type)}
                     </span>
                   </td>
-                  <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</td>
+                  <td><BreakableText>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</BreakableText></td>
                   <td>{settlementPeriodPattern(p.fiscal_year_start_month)}</td>
                   <td>{isWrite && <button className="btn btn--small" onClick={() => openEdit(p)} {...lock}>Bearbeiten</button>}</td>
                 </tr>

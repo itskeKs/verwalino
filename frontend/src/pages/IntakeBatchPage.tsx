@@ -76,7 +76,7 @@ function ItemActions({ item, batchId, refresh, disabled, review }: { item: Intak
   const download = !disabled && item.can_export ? item.original_id : null;
   if (!review && !download && !item.can_upload && !item.can_retry && !busy && !error) return null;
   return <fieldset disabled={disabled} className="min-w-0 grid gap-4">
-    {item.can_upload && <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>}
+    {item.can_upload && <label className="intake-filename">Fehlende Datei erneut auswählen: <FileName name={item.filename} /><FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>}
     {item.can_retry && <div className="select-caption-stack"><label className="block" htmlFor={`retry-${item.id}`}>Grund für die Wiederholung</label>
       <input id={`retry-${item.id}`} className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000} value={reason} disabled={busy || submitted} onChange={event => setReason(event.target.value)} /></div>}
     {(review || download || item.can_upload || item.can_retry) && <div className="actions">

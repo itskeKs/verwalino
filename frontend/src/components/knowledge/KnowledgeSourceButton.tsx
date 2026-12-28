@@ -1,4 +1,5 @@
 import type { KnowledgeSource } from "../../api/types";
+import { BreakableText } from "../ui/BreakableText";
 
 function sourceLabel(source: KnowledgeSource): string {
   return [
@@ -24,7 +25,7 @@ export function KnowledgeSourceButton({
       onClick={() => onSource(source)}
       aria-label={`Quelle auf Seite ${source.pdf_page}: ${label}`}
     >
-      {label}
+      <BreakableText>{label}</BreakableText>
     </button>
   );
 }

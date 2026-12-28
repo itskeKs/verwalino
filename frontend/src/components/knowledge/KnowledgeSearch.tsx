@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { KnowledgeHit, KnowledgeSource } from "../../api/types";
 import { searchPropertyKnowledge } from "../../api/endpoints";
 import { KnowledgeSourceButton } from "./KnowledgeSourceButton";
+import { BreakableText } from "../ui/BreakableText";
 
 export function KnowledgeSearch({ propertyId, onSource }: { propertyId: string; onSource: (source: KnowledgeSource) => void }) {
   const [query, setQuery] = useState("");
@@ -59,8 +60,8 @@ export function KnowledgeSearch({ propertyId, onSource }: { propertyId: string; 
       empty={hits.length ? null : "Keine Treffer für diese Suche gefunden."} />}
     {!loading && !error && hits.length > 0 && <ul className="knowledge-hit-list" aria-label="Suchergebnisse">
       {hits.map((hit) => <li key={hit.id}>
-        <strong>{hit.title}</strong> <span className="knowledge-status">{hit.kind === "RULE" ? "Regel" : "Fakt"} · {knowledgeStatusLabels[hit.status]}</span>
-        <p>{hit.summary}</p>
+        <strong><BreakableText>{hit.title}</BreakableText></strong> <span className="knowledge-status">{hit.kind === "RULE" ? "Regel" : "Fakt"} · {knowledgeStatusLabels[hit.status]}</span>
+        <p><BreakableText>{hit.summary}</BreakableText></p>
         <span>{hit.sources.length} Quellen</span>
         {hit.sources.map((source) => <KnowledgeSourceButton key={source.id} source={source} onSource={onSource} />)}
       </li>)}

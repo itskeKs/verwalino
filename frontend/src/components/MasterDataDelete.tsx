@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { BreakableText } from "./ui/BreakableText";
 
 interface DeleteProps {
   entityId: string;
@@ -65,7 +66,7 @@ function DeleteConfirmation({ entityId, title, entityName, remove, onDeleted }: 
     <Dialog open={open} onOpenChange={value => { if (!lock.current) setOpen(value); }}>
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>„{entityName}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern. Verknüpfte Daten werden nicht mitgelöscht.</DialogDescription>
+        <DialogDescription>„<BreakableText>{entityName}</BreakableText>“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern. Verknüpfte Daten werden nicht mitgelöscht.</DialogDescription>
         {error && <Notice tone="error">{error}</Notice>}
         {busy && <p role="status">Löschung läuft…</p>}
         <div className="actions">
