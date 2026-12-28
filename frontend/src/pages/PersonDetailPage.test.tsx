@@ -59,6 +59,24 @@ it("confirms a designation in the card of its button, not at the top of the page
   expect(screen.getByRole("heading", { name: "Rollen / Profile" }).closest(".card")).toContainElement(confirmation);
 });
 
+it.each([
+  ["a designation", "createOwnerProfile", ["Als Eigentümer kennzeichnen"]],
+  ["a new service provider", "createVendor", ["Als Dienstleister kennzeichnen", "Dienstleister anlegen"]],
+] as const)("refuses %s in the card of its button, not at the top of the page, and brings it into view", async (_, call, buttons) => {
+  profiles();
+  vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  vi.spyOn(endpoints, call).mockRejectedValue(new ApiError(409, "Speichern abgelehnt"));
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+  show();
+  for (const name of buttons) fireEvent.click(await screen.findByRole("button", { name }));
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent("Speichern abgelehnt");
+  expect(screen.getByRole("heading", { name: "Rollen / Profile" }).closest(".card")).toContainElement(refusal);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(refusal));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
 it("retains useful contact data after a failed refresh and reports the failure", async () => {
   profiles();
   const get = vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });

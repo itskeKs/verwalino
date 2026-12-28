@@ -1288,7 +1288,8 @@ New screens follow these page structures and use a German noun as their `h1`.
   the button that opened it keeps the typed values, shows the form from its start and focuses the first field; save and cancel
   return the focus to that button (`components/openForm.ts`). A saved person shows the confirmation above the „Kontaktdaten“ card,
   and the focus returns to „Bearbeiten“ without scrolling back to it. A role designation is confirmed in the card „Rollen /
-  Profile“, a change of the service provider in „Dienstleister-Details“, and the saved AI settings above their button, where a
+  Profile“, where a refused designation or service provider stands too and comes into view, a change of the service provider
+  in „Dienstleister-Details“, and the saved AI settings above their button, where a
   refusal of the save stands too. „Einheit gespeichert.“ stands in the units section, under
   its heading row, and „MEA-Skala gespeichert.“ where the card „MEA-Skala bestätigen“ stood. The new lease starts with no
   tenant chosen: „Mieter *“ reads „Mieter wählen“, as „Eigentümer *“ reads „Eigentümer wählen“.

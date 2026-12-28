@@ -56,7 +56,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   // The confirmation of a save stands where its action is: at the top (the person), in „Rollen / Profile“ or with the service
-  // provider details.
+  // provider details. A refused role action (`actionError`) stands in „Rollen / Profile“ too.
   const [success, setSuccess] = useState<{ text: string; at: "page" | "roles" | "vendor" } | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
@@ -210,7 +210,6 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {actionError && <Notice tone="error">{actionError}</Notice>}
       {confirmation("page")}
 
       {isWrite && person.can_prepare && editOpening > 0 && (
@@ -275,6 +274,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
             </button>
           )}
         </div>
+        {/* A refused designation or service provider stands where its confirmation would. */}
+        {actionError && <Notice tone="error" inView>{actionError}</Notice>}
         {confirmation("roles")}
 
         {isWrite && person.can_prepare && showVendorForm && (
