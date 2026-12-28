@@ -6,6 +6,9 @@ import { PropertyDetailPage } from "./PropertyDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { ManagementType, MeaScaleStatus, PropertyKnowledgeOverview, Unit } from "../api/types";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>

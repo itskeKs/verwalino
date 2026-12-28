@@ -36,6 +36,26 @@ afterEach(() => {
 const SONNENHOF = [{ id: "prop-1", name: "Sonnenhof", management_type: "WEG" }] as never;
 const UNIT_2 = [{ id: "unit-2", property_id: "prop-1", number: "2" }] as never;
 
+it("refuses a missing lease, unit or date at its field and loads nothing", async () => {
+  const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
+  const lease = await screen.findByRole("combobox", { name: "Mietvertrag *" });
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte wählen Sie einen Eintrag aus.");
+  expect(lease).toHaveFocus();
+  expect(lease).toHaveAttribute("aria-invalid", "true");
+  chooseOption(lease, "lease-t12");
+  const due = screen.getByLabelText("Fällig am *");
+  fireEvent.change(due, { target: { value: "" } });
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte geben Sie ein Datum ein.");
+  expect(due).toHaveFocus();
+  chooseOption(screen.getByRole("combobox", { name: "Ansicht" }), "unit");
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(screen.getByRole("combobox", { name: "Einheit *" })).toHaveFocus();
+  expect(api.leaseStatement).not.toHaveBeenCalled();
+  expect(api.unitStatement).not.toHaveBeenCalled();
+});
+
 it("classifies unit balances at the selected cutoff and displays the resolved due date", async () => {
   vi.mocked(api.listUnits).mockResolvedValueOnce(UNIT_2);
   vi.mocked(api.listProperties).mockResolvedValueOnce(SONNENHOF);

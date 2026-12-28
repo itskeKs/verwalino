@@ -11,6 +11,9 @@ import { AuthCtx } from "../auth/useAuth";
 import type { LeaseRecord, OwnershipRecord } from "../api/types";
 import { api, ApiError } from "../api/client";
 import tableCss from "../components/ui/table.css?raw";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>

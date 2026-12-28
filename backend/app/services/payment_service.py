@@ -141,9 +141,12 @@ REVERSAL_COPIED_COLUMNS = (
 )
 
 
-def payment_counterparty_error(payment_type: str) -> HTTPException:
-    if payment_type in TENANT_TYPES:
+def payment_counterparty_error(payment_type: str, *, owner_given: bool) -> HTTPException:
+    """The refusal names what is wrong: a missing tenant, or an owner where a tenant belongs."""
+    if payment_type in TENANT_TYPES and owner_given:
         message = "Dieser Zahlungstyp gehört zu einem Mietverhältnis, nicht zu einem Eigentümer."
+    elif payment_type in TENANT_TYPES:
+        message = "Bitte wählen Sie einen Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis."
     elif payment_type in OWNER_TYPES:
         message = "Dieser Zahlungstyp erfordert einen Eigentümer als Gegenpartei."
     else:
@@ -158,7 +161,7 @@ def validate_payment_counterparty(
         payment_type in TENANT_TYPES and (tenant_profile_id is None or owner_profile_id is not None)
         or payment_type in OWNER_TYPES and (owner_profile_id is None or tenant_profile_id is not None)
     ):
-        raise payment_counterparty_error(payment_type)
+        raise payment_counterparty_error(payment_type, owner_given=owner_profile_id is not None)
 
 
 def payment_unit_error(code: str, message: str) -> HTTPException:

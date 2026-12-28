@@ -290,7 +290,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                   </DataTable>
               )}
               {invalidKeys.size > 0 && (
-                <p className="error-text">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
+                <p className="error-text" role="alert">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
               )}
               {error && <Notice tone="error">{error}</Notice>}
               {result && (

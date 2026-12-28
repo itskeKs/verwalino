@@ -445,9 +445,12 @@ describe('commercial preallocation inputs', () => {
     chooseOption(mode, 'percent');
     fireEvent.change(screen.getByLabelText('Gewerbeanteil (%)', { exact: true }), { target: { value: '50,00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Begründung');
+    const field = screen.getByLabelText('Begründung', { exact: true });
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/Begründung/));
+    // The message at the field is announced itself, so the press brings the field into view and not only the summary.
+    expect(screen.getAllByRole('alert').map(alert => alert.id)).toContain(field.getAttribute('aria-describedby'));
     expect(api.computeSettlement).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('Begründung', { exact: true }), { target: { value: reason } });
+    fireEvent.change(field, { target: { value: reason } });
     vi.mocked(api.computeSettlement).mockRejectedValueOnce(new ApiError(409, 'Regel bereits finalisiert'));
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     await screen.findByText('Regel bereits finalisiert');

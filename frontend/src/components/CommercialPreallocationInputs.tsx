@@ -36,7 +36,7 @@ export function CommercialPreallocationInputs({ options, rules, onChange, disabl
         {mode !== 'none' && rule && <div className="form-grid"><label className="col-span-full">Begründung<textarea value={rule.commercial_reason ?? ''} maxLength={2000} rows={3}
           aria-invalid={error?.field === 'reason'} aria-describedby={error?.field === 'reason' ? errorId : undefined}
           onChange={event => update(option.id, { commercial_reason: event.target.value })} /></label></div>}
-        {error && <p id={errorId} className="error-text">{error.message}</p>}
+        {error && <p id={errorId} className="error-text" role="alert">{error.message}</p>}
       </fieldset>;
     })}
   </section>;

@@ -4,6 +4,9 @@ import { MeterPanel } from "./MeterPanel";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { Meter, MeterReading } from "../api/types";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../api/endpoints", () => ({ listMeters: vi.fn(), createMeter: vi.fn(), updateMeter: vi.fn(), listMeterReadings: vi.fn(), createMeterReading: vi.fn() }));
 const meter: Meter = { id: "meter", organization_id: "org", property_id: "property", unit_id: null, meter_number: "W-1", meter_type: "KALTWASSER", location: "Keller" };

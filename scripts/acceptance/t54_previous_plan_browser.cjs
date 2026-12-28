@@ -220,7 +220,7 @@ let browser;
     for (const [cat, amount] of [[garden, '4000.00'], [manager, '3000.00'], [reserve, '6000.00']]) {
       const filename = `${prefix.replace(/ /g, '-')}-${cat.code}.pdf`, bytes = receiptPdf(cat.code, amount);
       await page.goto(`${base}/belege`);
-      await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: bytes });
+      await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: bytes });
       const document = await uiWrite('POST', '/api/invoice-documents/upload', () => button(page, 'Hochladen').click(), 201, request => {
         assert.match(request.headers()['content-type'], /^multipart\/form-data; boundary=/);
         const body = request.postDataBuffer(); assert.ok(body.includes(bytes)); assert.ok(body.includes(Buffer.from(filename)));

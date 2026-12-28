@@ -290,7 +290,7 @@ let browser;
     await selectId(page, 'Bankkonto *', bank.id); await selectLabel(page, 'Zahlungstyp *', label);
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount); await field(page, 'Wertstellungsdatum *').fill(date);
-    await selectId(page, 'Mieter', tenant.id); await selectId(page, 'Mietvertrag', lease.id);
+    await selectId(page, 'Mieter *', tenant.id); await selectId(page, 'Mietvertrag', lease.id);
     await field(page, 'Periode Jahr').fill('2026'); await selectLabel(page, 'Periode Monat', 'Oktober');
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {

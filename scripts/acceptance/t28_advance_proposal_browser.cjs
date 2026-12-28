@@ -380,7 +380,7 @@ async function selectLabel(scope, label, optionLabel) {
   // This fixture is a valid, xref-backed PDF buffer uploaded through the real
   // human file control. No file is written and no PDF download is requested.
   await page.goto(base + '/belege');
-  await field(page, 'Belegdatei').setInputFiles({ name: filename,
+  await field(page, 'Belegdatei *').setInputFiles({ name: filename,
     mimeType: 'application/pdf', buffer: receiptPdf() });
   const { json: document } = await observe('POST', '/api/invoice-documents/upload',
     () => button(page, 'Hochladen').click(), 201);

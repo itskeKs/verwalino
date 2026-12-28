@@ -1375,11 +1375,23 @@ first invalid field. A German message at the field is announced through one
 alert region present only during a refusal. Editing the field removes it, and so does the field
 leaving the page (a closed form, a replaced view or a changed route). Select and calendar carriers
 keep their own feedback, as do forms with `noValidate`. Missing values show
-„Bitte füllen Sie dieses Feld aus.“, malformed email addresses show „Bitte geben
+„Bitte füllen Sie dieses Feld aus.“, a missing file „Bitte wählen Sie eine Datei aus.“, malformed email addresses show „Bitte geben
 Sie eine gültige E-Mail-Adresse ein.“ and nonnumeric input shows „Bitte eine Zahl
 eingeben.“ Length and range messages include the relevant limit. Numeric bounds and
 explicit steps use decimal commas, e.g. „Bitte einen gültigen Wert in Schritten von 0,01 eingeben.“
 Patterns use „Bitte das verlangte Format einhalten.“ Other invalid values use „Bitte einen gültigen Wert eingeben.“
+
+A button that needs a choice or an entry never does nothing. Either it is disabled while the entry is missing, or its fields are `required`
+in a `<form>` and it is a submit button: the press is then refused at the first missing field, in the words above („Abrufen“ on
+`/mietkonto`, „Offene Posten laden“, „Hochladen“ on `/belege`). A handler does not return silently for an empty required field.
+`lib/requiredFields.test.ts` fails for a `required` control outside a form and for such a silent return.
+
+A refusal is in view after the press, on every page: `ui/refusal-view.ts` listens to every submit and every button, waits for the message
+of that action and scrolls the nearest amount that shows it; after a submit the focus goes to the refused field. The message stands at the
+field it names, or directly above the buttons of the form when it names none (the payment form), never only at the top of a long form.
+It is found by `role="alert"`, which every `Notice tone="error"` has and every other red text (`.error-text`) carries itself
+(`lib/refusals.test.ts`). A missing choice is named and marked at its field: „Mieter *“ or „Eigentümer *“ of a new payment, by its type,
+and „Mietvertrag *“ of a deposit, read „Bitte wählen Sie einen Eintrag aus.“.
 
 | Synthetic control state | 1280 px | 360 px |
 |---|---|---|
@@ -2031,7 +2043,8 @@ confirmation too, so no field moves), inside the open withdrawal of a visual dis
 above „Weitere laden“ when a further page does not arrive (`MoreResults` with `error`; the top of a list keeps the failed
 first page). The refusal of an unconfirmed AI key stands at its confirmation box and takes the focus, which brings it into
 view. Every such notice carries `inView` (`ui/notice.tsx`): it scrolls the nearest amount that shows it, so a button at the lower
-edge of the screen does not keep its message outside. A list or card that failed to load stands in place of its content and does
+edge of the screen does not keep its message outside. Everywhere else the shared handler does it („Choices, disclosures and field
+feedback“). A list or card that failed to load stands in place of its content and does
 not move the page; pressing its „Erneut laden“ and failing again brings the message into view. A repeated refusal of a public form is
 a new message that takes the focus. The users page confirms with „Benutzer <E-Mail> angelegt.“, „Benutzer <E-Mail> gespeichert.“ and
 „Passwort von <E-Mail> zurückgesetzt.“. The refusal scenario of `features/design/p6.feature` checks this at 1280 and 360 px on a lost connection with the button at

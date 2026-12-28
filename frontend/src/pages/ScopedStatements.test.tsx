@@ -65,6 +65,16 @@ it("passes unit scope and plan and freezes query controls until the response arr
   expect(screen.queryByText("100,00 €")).toBeNull();
 });
 
+it("refuses open items without a period at the empty date", async () => {
+  render(<MemoryRouter><OpenItemsPage /></MemoryRouter>);
+  const end = await screen.findByLabelText("Zeitraum bis *");
+  fireEvent.change(end, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte geben Sie ein Datum ein.");
+  expect(end).toHaveFocus();
+  expect(endpoints.allLeaseOpenItems).not.toHaveBeenCalled();
+});
+
 it("never turns a blocked open-items query into an empty success and can retry the same scope", async () => {
   vi.mocked(endpoints.allLeaseOpenItems).mockRejectedValueOnce(new Error("Scope incomplete")).mockResolvedValueOnce([]);
   render(<MemoryRouter><OpenItemsPage /></MemoryRouter>);

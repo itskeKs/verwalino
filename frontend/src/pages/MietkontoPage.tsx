@@ -13,7 +13,7 @@ import { Select } from "../components/ui/select";
  * then view the account statement. Only the due balance is labelled as arrears.
  */
 
-import { useEffect, useState, useCallback, useContext, useRef } from "react";
+import { useEffect, useState, useCallback, useContext, useRef, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   listLeases,
@@ -176,12 +176,9 @@ export function MietkontoPage() {
     return !result.owners.some((owner) => owner.valid_from <= due && (owner.valid_to === null || due <= owner.valid_to));
   }
 
-  async function handleQuery() {
-    if (viewMode === "lease" && !selectedLeaseId) return;
-    if (viewMode === "unit" && !selectedUnitId) return;
-    if (!periodStart || !periodEnd) return;
-    if (!asOf) return;
-
+  // The form asks its required fields first, so a missing choice is refused at its field.
+  async function handleQuery(event: FormEvent) {
+    event.preventDefault();
     setQuerying(true);
     setQueryError(null);
     setResult(null);
@@ -238,7 +235,7 @@ export function MietkontoPage() {
       {error && <ListState loading={false} error={error} retry={loadLookups} empty={null} />}
 
       {/* Selection form */}
-      <div className="card grid gap-4 [&>*]:!my-0">
+      <form className="card grid gap-4 [&>*]:!my-0" onSubmit={event => void handleQuery(event)}>
         <h2>Kontoauszug abrufen</h2>
         <fieldset disabled={querying} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0 [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0"  onChangeCapture={event => {
           if ((event.target as Element).closest(".ui-date-calendar")) return;
@@ -356,16 +353,12 @@ export function MietkontoPage() {
           </label>
 
           <div className="actions self-end [&>*]:!my-0">
-            <button
-              className="btn btn--primary"
-              onClick={handleQuery}
-              disabled={querying}
-            >
+            <button type="submit" className="btn btn--primary" disabled={querying}>
               {querying ? "Laden…" : "Abrufen"}
             </button>
           </div>
         </fieldset>
-      </div>
+      </form>
 
       {/* Result */}
       {result && (

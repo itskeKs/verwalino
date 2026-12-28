@@ -136,7 +136,10 @@ Direct payment creation and bank assignment use the same counterparty rule.
 Tenant types require a tenant and reject an owner. Owner types require an owner
 and reject a tenant. A mismatch returns HTTP 422 with the code
 `PAYMENT_COUNTERPARTY_TYPE_MISMATCH`. The rent message is “Dieser Zahlungstyp
-gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” The owner message is
+gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” when an owner was given, and “Bitte wählen Sie einen
+Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis.” when nobody was. The payment form asks for the
+counterparty before it sends: „Mieter *“ or „Eigentümer *“ by the payment type, and „Mietvertrag *“ for a
+deposit, are required and refused at the field. The owner message is
 “Dieser Zahlungstyp erfordert einen Eigentümer als Gegenpartei.” An invalid split
 leaves the bank receipt pending and creates no payments; correct the target and
 submit again.

@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { InvoiceDocumentsPage } from "./InvoiceDocumentsPage";
 import { listInvoiceDocuments, uploadInvoiceDocument } from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { installValidation } from "../components/ui/form-control";
 
 vi.mock("../api/endpoints", () => ({
   listInvoiceDocuments: vi.fn().mockResolvedValue([]),
@@ -15,18 +16,40 @@ beforeEach(() => {
   vi.mocked(listInvoiceDocuments).mockResolvedValue([]);
 });
 
+/** jsdom keeps no picked file for its own check of a required file field, so the form is sent without that check. */
+function upload(file: File) {
+  const input = screen.getByLabelText<HTMLInputElement>("Belegdatei *", { exact: true });
+  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.submit(input.form!);
+}
+
 it("provides a named receipt file input and uploads the selected PDF", async () => {
   render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
   await screen.findByText("Keine Belege vorhanden.");
-  const input = screen.getByLabelText("Belegdatei", { exact: true });
+  const input = screen.getByLabelText("Belegdatei *", { exact: true });
   expect(input).toHaveAttribute("type", "file");
-  expect(input).toHaveAccessibleName("Belegdatei");
+  expect(input).toHaveAccessibleName("Belegdatei *");
   expect(input).toHaveAttribute("accept", "application/pdf,application/xml,text/xml");
   const file = new File(["%PDF-1.4\n"], "synthetic-receipt.pdf", { type: "application/pdf" });
-  fireEvent.change(input, { target: { files: [file] } });
-  fireEvent.click(screen.getByRole("button", { name: /^Hochladen$/ }));
+  upload(file);
   await waitFor(() => expect(uploadInvoiceDocument).toHaveBeenCalledWith(file));
   await waitFor(() => expect(listInvoiceDocuments).toHaveBeenCalledTimes(2));
+});
+
+it("refuses an upload without a file at the field", async () => {
+  const uninstall = installValidation();
+  try {
+    render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
+    await screen.findByText("Keine Belege vorhanden.");
+    const input = screen.getByLabelText("Belegdatei *", { exact: true });
+    fireEvent.click(screen.getByRole("button", { name: /^Hochladen$/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte wählen Sie eine Datei aus.");
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(uploadInvoiceDocument).not.toHaveBeenCalled();
+  } finally {
+    uninstall();
+  }
 });
 
 it("preserves an upload error instead of reporting success", async () => {
@@ -34,9 +57,8 @@ it("preserves an upload error instead of reporting success", async () => {
   render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
   await screen.findByText("Keine Belege vorhanden.");
   const file = new File(["%PDF-1.4\n"], "synthetic-receipt.pdf", { type: "application/pdf" });
-  fireEvent.change(screen.getByLabelText("Belegdatei", { exact: true }), { target: { files: [file] } });
-  fireEvent.click(screen.getByRole("button", { name: /^Hochladen$/ }));
-  expect(await screen.findByText("Datei zu groß")).toBeVisible();
+  upload(file);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Datei zu groß");
   expect(listInvoiceDocuments).toHaveBeenCalledTimes(1);
 });
 
@@ -73,8 +95,7 @@ it.each(["listInvoiceDocuments", "uploadInvoiceDocument"] as const)("says in Ger
     render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
     if (name === "uploadInvoiceDocument") {
       await screen.findByText("Keine Belege vorhanden.");
-      fireEvent.change(screen.getByLabelText("Belegdatei", { exact: true }), { target: { files: [new File(["%PDF-1.4\n"], "r.pdf", { type: "application/pdf" })] } });
-      fireEvent.click(screen.getByRole("button", { name: /^Hochladen$/ }));
+      upload(new File(["%PDF-1.4\n"], "r.pdf", { type: "application/pdf" }));
     }
     expect(await screen.findByText(/Der Server ist nicht erreichbar\./)).toBeVisible();
     expect(screen.queryByText(/Failed to fetch/)).toBeNull();

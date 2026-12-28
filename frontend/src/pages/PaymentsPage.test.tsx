@@ -7,6 +7,9 @@ import userEvent from "@testing-library/user-event";
 import type { Mock, MockInstance } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import { PaymentsPage } from "./PaymentsPage";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
 
@@ -45,7 +48,7 @@ function expectExplicitSelect(labelText: string) {
   return select!;
 }
 
-it.each(["Bankkonto *", "Zahlungstyp *", "Richtung *", "Mieter", "Mietvertrag"])("explicitly names %s for exact browser label lookup", async label => {
+it.each(["Bankkonto *", "Zahlungstyp *", "Richtung *", "Mieter *", "Mietvertrag"])("explicitly names %s for exact browser label lookup", async label => {
   await openCreate();
   expectExplicitSelect(label);
 });
@@ -58,7 +61,7 @@ it("explicitly names Eigentümer after switching to an owner payment type", asyn
   await openCreate();
   const type = Array.from(document.querySelectorAll("label")).find(item => item.firstChild?.textContent?.trim() === "Zahlungstyp *")!.querySelector<HTMLButtonElement>('[role="combobox"]')!;
   chooseOption(type, "HAUSGELD_VORSCHUSS");
-  expectExplicitSelect("Eigentümer");
+  expectExplicitSelect("Eigentümer *");
 });
 it('offers a reserve withdrawal without an owner or tenant counterparty', async () => {
   await openCreate();
@@ -66,8 +69,8 @@ it('offers a reserve withdrawal without an owner or tenant counterparty', async 
   expect(nativeSelect(screen.getByLabelText('Zahlungstyp *', { exact: true }))).toHaveValue('RUECKLAGENENTNAHME');
   expect(await screen.findByLabelText('Bestätigter Kostenbeleg *')).toBeInTheDocument();
   expect(screen.getByLabelText('Beschluss-Sammlung *')).toBeInTheDocument();
-  expect(screen.queryByLabelText('Eigentümer', { exact: true })).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('Mieter', { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Eigentümer *', { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Mieter *', { exact: true })).not.toBeInTheDocument();
 });
 it('shows the German app refusal when a manual reserve payout has no evidence', async () => {
   const fetchMock = vi.mocked(fetch);
@@ -90,17 +93,53 @@ it.each(["IN", "OUT"])("supports KAUTION %s through the existing payment fields"
   chooseOption(expectExplicitSelect("Bankkonto *"), "deposit-account");
   chooseOption(expectExplicitSelect("Zahlungstyp *"), "KAUTION");
   chooseOption(expectExplicitSelect("Richtung *"), direction);
-  chooseOption(expectExplicitSelect("Mieter"), "tenant");
-  chooseOption(expectExplicitSelect("Mietvertrag"), "lease");
+  chooseOption(expectExplicitSelect("Mieter *"), "tenant");
+  chooseOption(expectExplicitSelect("Mietvertrag *"), "lease");
   expect(nativeSelect(screen.getByLabelText("Bankkonto *", { exact: true }))).toHaveValue("deposit-account");
   expect(nativeSelect(screen.getByLabelText("Zahlungstyp *", { exact: true }))).toHaveValue("KAUTION");
   expect(nativeSelect(screen.getByLabelText("Richtung *", { exact: true }))).toHaveValue(direction);
-  expect(nativeSelect(screen.getByLabelText("Mieter", { exact: true }))).toHaveValue("tenant");
-  expect(nativeSelect(screen.getByLabelText("Mietvertrag", { exact: true }))).toHaveValue("lease");
+  expect(nativeSelect(screen.getByLabelText("Mieter *", { exact: true }))).toHaveValue("tenant");
+  expect(nativeSelect(screen.getByLabelText("Mietvertrag *", { exact: true }))).toHaveValue("lease");
   expect(screen.getByLabelText("Betrag *", { exact: true })).toBeRequired();
   expect(screen.getByLabelText("Wertstellungsdatum *", { exact: true })).toBeRequired();
 });
 
+// The form is long: „Anlegen“ stands far below the fields and the top of the form.
+it.each([
+  ["KALTMIETE", "Mieter *", {}], ["HAUSGELD_VORSCHUSS", "Eigentümer *", {}], ["KAUTION", "Mietvertrag *", { "Mieter *": "tenant" }],
+] as const)("marks the missing counterparty of %s at „%s“ and sends nothing", async (type, missing, chosen) => {
+  const post = vi.spyOn(api, "post").mockResolvedValue({ id: "payment-1" });
+  await openCreate();
+  chooseOption(expectExplicitSelect("Bankkonto *"), "deposit-account");
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), type);
+  for (const [label, value] of Object.entries(chosen)) chooseOption(expectExplicitSelect(label), value);
+  fireEvent.change(screen.getByLabelText("Betrag *"), { target: { value: "700,00" } });
+  fireEvent.change(screen.getByLabelText("Wertstellungsdatum *"), { target: { value: "2026-02-01" } });
+  await userEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  const field = expectExplicitSelect(missing);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte wählen Sie einen Eintrag aus.");
+  expect(field.closest("label")).toContainElement(screen.getByRole("alert"));
+  expect(field).toHaveFocus();
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("puts the focus on a refused amount and states a refusal of the server directly above the buttons", async () => {
+  const post = vi.spyOn(api, "post").mockRejectedValue(new ApiError(422, "Der Zeitraum ist gesperrt."));
+  await openCreate();
+  chooseOption(expectExplicitSelect("Bankkonto *"), "deposit-account");
+  chooseOption(expectExplicitSelect("Mieter *"), "tenant");
+  const amount = screen.getByLabelText("Betrag *");
+  fireEvent.change(amount, { target: { value: "abc" } });
+  fireEvent.change(screen.getByLabelText("Wertstellungsdatum *"), { target: { value: "2026-02-01" } });
+  await userEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  await waitFor(() => expect(amount).toHaveFocus());
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.change(amount, { target: { value: "700,00" } });
+  await userEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  const refusal = (await screen.findByText("Der Zeitraum ist gesperrt.")).closest<HTMLElement>("[role=alert]")!;
+  expect(refusal.closest("form > *")!.nextElementSibling).toBe(screen.getByRole("button", { name: "Anlegen" }).closest(".form-actions"));
+});
 
 describe("typed payment amount", () => {
   const submit = () => fireEvent.submit(screen.getByLabelText("Betrag *", { exact: true }).closest("form")!);
@@ -530,7 +569,7 @@ async function chooseOwnerPayment(owner: string) {
   await openCreate();
   chooseOption(expectExplicitSelect("Bankkonto *"), "giro");
   chooseOption(expectExplicitSelect("Zahlungstyp *"), "HAUSGELD_VORSCHUSS");
-  chooseOption(expectExplicitSelect("Eigentümer"), owner);
+  chooseOption(expectExplicitSelect("Eigentümer *"), owner);
   return expectExplicitSelect("Einheit");
 }
 
@@ -577,7 +616,7 @@ it("offers no unit for a rent payment or a reserve withdrawal, and forgets the u
   stubUnitPayments();
   const unit = await chooseOwnerPayment("bernd");
   chooseOption(unit, "u2");
-  chooseOption(expectExplicitSelect("Eigentümer"), "anna");
+  chooseOption(expectExplicitSelect("Eigentümer *"), "anna");
   expect(nativeSelect(expectExplicitSelect("Einheit"))).toHaveValue("u1");
   for (const type of ["KALTMIETE", "RUECKLAGENENTNAHME"]) {
     chooseOption(expectExplicitSelect("Zahlungstyp *"), type);

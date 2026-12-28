@@ -335,7 +335,7 @@ async function selectCode(scope, label, code) {
     receiptKind = kind; receiptAmount = amount; receiptNumber = `${prefix} ${kind}`;
     const filename = `${prefix.replace(/ /g, '-')}-${kind}.pdf`;
     await page.goto(base + '/belege');
-    await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf() });
+    await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf() });
     const { json: document } = await observe('POST', '/api/invoice-documents/upload', () => button(page, 'Hochladen').click(), 201);
     assert.equal(document.original_filename, filename);
     await page.getByRole('row').filter({ has: page.getByRole('cell', { name: filename, exact: true }) })

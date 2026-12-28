@@ -18,7 +18,7 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 function refusal(field: Field) {
   const state = field.validity;
   if (state.badInput) return "Bitte eine Zahl eingeben.";
-  if (state.valueMissing) return "Bitte füllen Sie dieses Feld aus.";
+  if (state.valueMissing) return field.type === "file" ? "Bitte wählen Sie eine Datei aus." : "Bitte füllen Sie dieses Feld aus.";
   if (state.typeMismatch && field.type === "email") return "Bitte geben Sie eine gültige E-Mail-Adresse ein.";
   if (state.tooShort) return `Bitte mindestens ${field.minLength} Zeichen eingeben.`;
   if (state.tooLong) return `Bitte höchstens ${field.maxLength} Zeichen eingeben.`;

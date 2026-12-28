@@ -12,7 +12,7 @@ import { DateField } from "../components/ui/date-field";
  * An amount with a direction reads as its word and the unsigned amount: „Rückstand 100,00 €“, „Guthaben 144,60 €“.
  */
 
-import { useEffect, useState, useCallback, useContext, useRef, type MouseEvent } from "react";
+import { useEffect, useState, useCallback, useContext, useRef, type FormEvent, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   listLeases,
@@ -167,7 +167,8 @@ export function OpenItemsPage() {
     }
   }, [leases, periodStart, periodEnd, scopeId]);
 
-  async function loadAndRemember() {
+  async function loadAndRemember(event: FormEvent) {
+    event.preventDefault();
     if (await handleLoadAll()) {
       // A manual load replaces the previous row selection only after it succeeds.
       navigate(location.pathname, { replace: true, state: { openItems: { sessionKey, periodStart, periodEnd, scopeId } } });
@@ -208,7 +209,7 @@ export function OpenItemsPage() {
       {error && <Notice tone="error">{error}</Notice>}
 
       {/* Period selection */}
-      <div className="card grid gap-4 [&>*]:!my-0">
+      <form className="card grid gap-4 [&>*]:!my-0" onSubmit={event => void loadAndRemember(event)}>
         <h2>Zeitraum wählen</h2>
         <fieldset disabled={querying} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0"  onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
           <div className="form-full-width">
@@ -231,16 +232,12 @@ export function OpenItemsPage() {
             />
           </label>
           <div className="form-actions [&>*]:!my-0">
-            <button
-              className="btn btn--primary"
-              onClick={loadAndRemember}
-              disabled={querying}
-            >
+            <button type="submit" className="btn btn--primary" disabled={querying}>
               {querying ? "Laden…" : "Offene Posten laden"}
             </button>
           </div>
         </fieldset>
-      </div>
+      </form>
 
       {auth && <DunningBatch periodStart={periodStart} periodEnd={periodEnd} properties={properties} />}
 

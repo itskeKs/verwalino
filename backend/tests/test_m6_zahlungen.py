@@ -2057,6 +2057,13 @@ class TestPaymentAPI:
             "code": "PAYMENT_COUNTERPARTY_TYPE_MISMATCH",
             "message": "Dieser Zahlungstyp gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.",
         }
+        # Nobody chose an owner: the refusal names what is missing.
+        response = await client_a_clerk.post("/api/payments", json=body)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == {
+            "code": "PAYMENT_COUNTERPARTY_TYPE_MISMATCH",
+            "message": "Bitte wählen Sie einen Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis.",
+        }
         response = await client_a_clerk.post("/api/payments", json={
             **body, "tenant_profile_id": str(m6_seed["tenant"]), "lease_agreement_id": str(m6_seed["lease"]),
         })

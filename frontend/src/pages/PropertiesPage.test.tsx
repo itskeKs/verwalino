@@ -4,6 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { PropertiesPage } from "./PropertiesPage";
 import { ApiError, api } from "../api/client";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 const auth = vi.hoisted(() => ({ role: "OWNER_ADMIN", user_id: "publisher" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: auth }) }));

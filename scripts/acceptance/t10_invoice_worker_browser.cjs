@@ -68,7 +68,7 @@ function syntheticInvoice() {
     await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
     assert.equal((await login).status(), 200);
     await page.getByRole('heading', { name: 'Belege', exact: true }).waitFor();
-    await page.getByLabel('Belegdatei', { exact: true }).setInputFiles({ name: filename, mimeType: 'application/xml', buffer: syntheticInvoice() });
+    await page.getByLabel('Belegdatei *', { exact: true }).setInputFiles({ name: filename, mimeType: 'application/xml', buffer: syntheticInvoice() });
     const upload = page.waitForResponse(response => response.request().method() === 'POST' &&
       new URL(response.url()).pathname === '/api/invoice-documents/upload');
     await page.getByRole('button', { name: 'Hochladen', exact: true }).click();
