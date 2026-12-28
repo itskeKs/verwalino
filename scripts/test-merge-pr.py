@@ -47,10 +47,12 @@ ISSUE_BODY_TICKED = ISSUE_BODY.replace("- [ ] the first box", "- [x] the first b
     "- [ ] the second box", "- [x] the second box")
 
 PASSED = [
-    {"__typename": "CheckRun", "name": "Backend shard 1/8", "status": "COMPLETED", "conclusion": "SUCCESS"},
-    {"__typename": "CheckRun", "name": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
+    {"__typename": "CheckRun", "name": "Backend shard 1/8", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"__typename": "CheckRun", "name": "Website", "workflowName": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
     {"__typename": "StatusContext", "context": "legacy/status", "state": "SUCCESS"},
+    {"__typename": "CheckRun", "name": "Full run", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
 ]
+UNMARKED, MARKER = PASSED[:-1], PASSED[-1]
 RUNNING = [dict(PASSED[0], status="IN_PROGRESS", conclusion=None), PASSED[1]]
 FAILED = [PASSED[0], dict(PASSED[1], name="Frontend", conclusion="FAILURE")]
 
@@ -811,6 +813,39 @@ class RefusalTests(MergePrCase):
         self.install_script(CI_WAIT_SECONDS="1")
         self.change_github(rollups=[[]])
         self.assertRefused(self.merge(), "within 1s", "no checks")
+
+    def test_green_checks_whose_full_run_marker_was_skipped_are_refused_at_once(self):
+        self.change_github(rollups=[UNMARKED + [dict(MARKER, conclusion="SKIPPED")]])
+        self.assertRefused(self.merge(), "Full run: SKIPPED", "close and reopen")
+        self.assertEqual(self.github()["rollup_calls"], 1)
+
+    def test_green_checks_without_a_full_run_marker_are_never_enough(self):
+        self.install_script(CI_WAIT_SECONDS="1")
+        self.change_github(rollups=[UNMARKED])
+        self.assertRefused(self.merge(), "within 1s", "Full run")
+
+    def test_a_full_run_marker_of_another_workflow_does_not_count(self):
+        self.install_script(CI_WAIT_SECONDS="1")
+        for other in (dict(MARKER, workflowName="Website"), {k: v for k, v in MARKER.items() if k != "workflowName"},
+                      {"__typename": "StatusContext", "context": "Full run", "state": "SUCCESS"}):
+            with self.subTest(other=other):
+                self.change_github(rollups=[UNMARKED + [other]], rollup_calls=0)
+                self.assertRefused(self.merge(), "within 1s", "Full run")
+
+    def test_a_full_run_marker_does_not_outweigh_a_check_that_failed(self):
+        self.change_github(rollups=[PASSED + [FAILED[1]]])
+        self.assertRefused(self.merge(), "Frontend", "FAILURE")
+
+    def test_a_fresh_full_run_replaces_the_marker_an_earlier_run_skipped(self):
+        self.change_github(rollups=[[dict(MARKER, conclusion="SKIPPED"), *PASSED]])
+        self.assertMerged(self.merge())
+
+    def test_the_marker_constants_are_the_names_in_the_workflow(self):
+        workflow = (ROOT / ".github/workflows/tests-on-pr.yaml").read_text()
+        constants = dict(re.findall(r'(?m)^(FULL_RUN|CI_WORKFLOW)="(.*)"$', SCRIPT.read_text()))
+        self.assertEqual(set(constants), {"FULL_RUN", "CI_WORKFLOW"})
+        self.assertRegex(workflow, rf"(?m)^name: {re.escape(constants['CI_WORKFLOW'])}$")
+        self.assertRegex(workflow, rf"(?m)^  full-run:\n    name: {re.escape(constants['FULL_RUN'])}$")
 
     def test_refuses_when_the_head_moves_while_the_checks_run(self):
         self.change_github(rollups=[RUNNING, PASSED], events=[{"on_rollup_call": 2, "do": "push", "branch": "feat/thing"}])
