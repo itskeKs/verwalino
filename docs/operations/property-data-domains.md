@@ -451,7 +451,10 @@ in the organization export. The page and the API show the current name of the co
 `person_data_domain_service.py`: the name every list gives the contact, a company with its contact after it), read with
 the reader's own right to the contact.
 Who may see the domain but not the contact, such as an administrator without a contact grant while source protection is active,
-reads „Kontakt ohne Leserecht“; the search finds a domain by the name shown. Select a controlled reason
+reads „Kontakt ohne Leserecht“; the search finds a domain by the name shown. The list has the order of every
+list of people ([selector pages](selector-pages.md#order-of-unpaged-lists-and-pickers)). A domain whose contact the reader
+may not read comes before all others, by the domain's own id, so its place says nothing about the hidden name. A
+continuation cursor issued before this order returns 422. Select a controlled reason
 code; do not put personal data in administration metadata. Contact selection uses
 ordinary person reads. Grant replacement requires revocation and a new request;
 retrying a committed request never restores revoked rights. Expiry uses DB time.

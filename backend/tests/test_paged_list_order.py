@@ -28,7 +28,7 @@ PAGES = {
     ("api/property_data_domains.py", "page_grants"): (
         "/api/property-data-domains/{domain_id}/grants/page", "PropertyDataGrant.reason"
     ),
-    ("api/person_data_domains.py", "page_domains"): ("/api/person-data-domains/page", "CONTACT_LABEL"),
+    ("api/person_data_domains.py", "page_domains"): ("/api/person-data-domains/page", "person_name_key(PersonDataDomain.person_id)"),
     ("api/person_data_domains.py", "page_grants"): (
         "/api/person-data-domains/{domain_id}/grants/page", "PersonDataGrant.reason_code"
     ),

@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import text
 from app.core.db import get_tenant_session
 from tests.test_derived_source_access import actor_session
+from tests.test_selector_paging import _pages
 
 pytestmark=pytest.mark.asyncio
 
@@ -231,6 +232,54 @@ async def test_the_domain_shows_the_name_of_its_contact_to_who_may_read_it(clien
         assert (await client_a_admin.get(path)).json()['label']=='Kontakt ohne Leserecht'
         assert await listed(client_a_admin)==[]
         assert (await client_a_clerk.get(path)).json()['label']==person['label']
+
+
+async def contact_domain(api,first,last,company=None):
+    contact=await api.post('/api/persons',json={'first_name':first,'last_name':last,'company_name':company})
+    assert contact.status_code==201,contact.text
+    response=await api.post('/api/person-data-domains',headers={'Idempotency-Key':str(uuid.uuid4())},
+        json={'person_id':contact.json()['id'],'reason_code':'INITIAL_SETUP'})
+    assert response.status_code==201,response.text
+    return response.json()
+
+
+@pytest.mark.parametrize('limit',[1,2,3])
+async def test_the_domains_stand_in_the_order_of_the_list_of_people(client_a_admin,limit):
+    """A domain is called by its contact, so its list has the order of the list of people, page by page."""
+    mark=uuid.uuid4().hex[:8]
+    company=f'Bau {mark} GmbH'
+    labels={}
+    for first,last,firm in [('Anna',f'Zimmer {mark}',None),('Zoe',f'Adler {mark}',None),('Anton','Wolf',company),
+                            ('J\u00fcrgen',f'\u00c4rmel {mark}',None),('Berta','Busch',company),('Zora','Amsel',company)]:
+        domain=await contact_domain(client_a_admin,first,last,firm)
+        labels[domain['person_id']]=domain['label']
+
+    async def listed(path,key,q):
+        return [row[key] for row in await _pages(client_a_admin,path,q,limit) if row[key] in labels]
+    for q in ('',mark,'er',f'bau {mark}'):
+        assert (await listed('/api/person-data-domains/page','person_id',q)
+                ==await listed('/api/persons/page','id',q)),q
+    assert [labels[person] for person in await listed('/api/person-data-domains/page','person_id',mark)]==[
+        f'Zoe Adler {mark}',f'J\u00fcrgen \u00c4rmel {mark}',f'{company} (Zora Amsel)',f'{company} (Berta Busch)',
+        f'{company} (Anton Wolf)',f'Anna Zimmer {mark}']
+
+
+async def test_a_domain_of_an_unreadable_contact_is_ordered_without_its_name(client_a_admin,seed_data):
+    """The place of a hidden contact must say nothing about its name: such a domain comes first, by its own id."""
+    from tests.test_property_source_enforcement import synthetic_enforcement
+    hidden=[(await contact_domain(client_a_admin,'Hidden',last))['id'] for last in ('Zander','Abel','Moser','Kern')]
+    shown=[]
+    for first,last in [('Anna','Zimmer'),('Zoe','Adler')]:
+        domain=await contact_domain(client_a_admin,first,last)
+        shown.append(domain['id'])
+        granted=await client_a_admin.post(f"/api/person-data-domains/{domain['id']}/grants",
+            headers={'Idempotency-Key':str(uuid.uuid4())},
+            json={'user_id':str(seed_data['user_a_admin_id']),'capabilities':['read'],'reason_code':'TEAM_ACCESS'})
+        assert granted.status_code==201,granted.text
+    async with synthetic_enforcement(seed_data):
+        rows=[row for row in await _pages(client_a_admin,'/api/person-data-domains/page','',1) if row['id'] in hidden+shown]
+    assert [row['label'] for row in rows]==['Kontakt ohne Leserecht']*4+['Zoe Adler','Anna Zimmer']
+    assert [row['id'] for row in rows[:4]]==sorted(hidden)
 
 
 async def test_contact_configuration_audit_is_admin_only_in_strict_mode(client_a_admin,seed_data):
