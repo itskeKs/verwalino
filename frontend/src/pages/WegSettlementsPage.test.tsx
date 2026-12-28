@@ -63,6 +63,27 @@ it("keeps the hint above the fields of the creation form and shows no context be
   expect(within(screen.getByRole("region", { name: "Abrechnungskontext" })).getByText("Haus Aue")).toBeVisible();
 });
 
+it("shows only the values that are chosen in the context of the creation form, never a „—“", async () => {
+  const name = `Wohnanlage ${"Langername".repeat(5)}`;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/properties") return [{ id: "p", name, management_type: "WEG" }] as never;
+    if (path === "/api/economic-plans") return [{ id: "plan", property_id: "p", plan_year: 2025, period_start: "2025-01-01", period_end: "2025-12-31", status: "finalized" }] as never;
+    return [] as never;
+  });
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "p");
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).not.toHaveTextContent("—");
+  expect(within(context).getAllByRole("term").map(term => term.textContent)).toEqual(["WEG-Objekt", "Status"]);
+  // A name of one long word breaks inside itself, not inside the words around it.
+  expect(context.querySelector(".breakable-token")).toHaveTextContent("Langername".repeat(5));
+  chooseOption(screen.getByLabelText("Wirtschaftsplan (Soll) *"), "plan");
+  expect(within(context).getAllByRole("term").map(term => term.textContent)).toEqual(["WEG-Objekt", "Abrechnungszeitraum", "Status"]);
+  expect(context).toHaveTextContent("01.01.2025 bis 31.12.2025");
+});
+
 it("adopts the selected plan's April period", async () => {
   vi.spyOn(api, "get").mockImplementation(async path => {
     if (path === "/api/properties") return [{ id: "april", name: "Aprilhaus", management_type: "WEG" }] as never;
@@ -168,4 +189,13 @@ it.each([
   chooseOption(screen.getByLabelText("Wirtschaftsplan (Soll) *"), "plan");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   expect((await screen.findByRole("alert")).textContent).toBe(message);
+});
+
+it("asks for property and economic plan without dashes", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => (path === "/api/properties" ? [{ id: "p", name: "Haus Aue", management_type: "WEG" }] : []) as never);
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
+  for (const [name, placeholder] of [["WEG-Objekt *", "Objekt wählen"], ["Wirtschaftsplan (Soll) *", "Wirtschaftsplan wählen"]])
+    expect(nativeSelect(screen.getByRole("combobox", { name })).options[0].text).toBe(placeholder);
 });

@@ -403,7 +403,7 @@ let browser;
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount);
     await field(page, 'Wertstellungsdatum *').fill(date);
-    await selectId(page, 'Mieter', tenant.id);
+    await selectId(page, 'Mieter *', tenant.id);
     await selectId(page, 'Mietvertrag', lease.id);
     await field(page, 'Notiz').fill(formulaNote);
     await field(page, 'Periode Jahr').fill('2026');
@@ -477,7 +477,7 @@ let browser;
     const number = `=${prefix} Beleg ${amount}`;
     const filename = `${prefix.replace(/ /g, '-')}-${amount}.pdf`;
     await page.goto(`${base}/belege`);
-    await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
+    await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
     const { json: document } = await uiWrite('POST', '/api/invoice-documents/upload',
       () => button(page, 'Hochladen').click());
     assert.equal(document.original_filename, filename);

@@ -3271,8 +3271,8 @@ process, and schedule the command using their existing operations mechanism.
 ## Organization AI settings (0178–0180)
 
 Hosted and self-hosted organizations bring their own provider key. An `OWNER_ADMIN`
-opens **Einstellungen → KI für Ihre Organisation**, selects the provider and optional
-compatible base URL (0179), enters the key, loads that provider's model list,
+opens **Einstellungen → KI für Ihre Organisation**, selects the provider and, for a
+compatible API, its „Adresse des Anbieters“ (0179), enters the key, loads that provider's model list,
 chooses the models and enables import and/or property questions. Existing 0178
 settings retain their OpenAI destination when upgraded. The
 extraction model handles extraction, escalation and Q&A; since 0196 a second model
@@ -3327,7 +3327,7 @@ public-HTTPS restriction described below.
 ### Provider selection and request timeout (0179–0180)
 
 The organization AI card supports OpenAI, an OpenAI-compatible API with an explicit
-base URL (including `/v1` where required), and the implemented Anthropic Messages
+„Adresse des Anbieters“ (including `/v1` where required), and the implemented Anthropic Messages
 adapter. Each organization supplies its own key and selects a provider-listed model.
 A local service without authentication still needs a placeholder key value in the
 form. No environment key or alternative provider is used when the selected provider

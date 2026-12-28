@@ -77,7 +77,7 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
     try { setCreated(await api.post<Scope>("/api/accounting-scopes", body, { headers: key.headers(body) })); onCreated(); }
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
-  if (created) return <Notice tone="success" sticky onClose={() => setCreated(null)}>Bereich angelegt: <Link to={`/berechtigungen/teamrechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamrechte verwalten</Link></Notice>;
+  if (created) return <Notice tone="success" confirmation onClose={() => setCreated(null)}>Bereich angelegt: <Link to={`/berechtigungen/teamrechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamrechte verwalten</Link></Notice>;
   return <form onSubmit={submit} className="card grid gap-4 [&>*]:!my-0">
     <div className="grid gap-2 [&>*]:!my-0">
       <h2>Bereich anlegen</h2>

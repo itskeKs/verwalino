@@ -1,13 +1,16 @@
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { PropertiesPage } from "./PropertiesPage";
 import { ApiError, api } from "../api/client";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 const auth = vi.hoisted(() => ({ role: "OWNER_ADMIN", user_id: "publisher" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: auth }) }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); auth.role = "OWNER_ADMIN"; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); auth.role = "OWNER_ADMIN"; });
 
 it("requires explicit audience choice and retains creation payload/key after a lost response", async () => {
   vi.spyOn(api, "get").mockResolvedValue({ items: [], next_cursor: null });
@@ -18,9 +21,9 @@ it("requires explicit audience choice and retains creation payload/key after a l
   expect(audience).not.toBeChecked();
   fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Reviewed house" } });
   fireEvent.click(audience);
-  fireEvent.change(screen.getByLabelText("Begründung der Freigabe"), { target: { value: "Responsible for this building" } });
+  fireEvent.change(screen.getByLabelText("Begründung der Freigabe *"), { target: { value: "Responsible for this building" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  await screen.findByText("Error: Reply lost");
+  await screen.findByText("Reply lost");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Speichern" })).not.toBeInTheDocument());
   expect(post.mock.calls).toHaveLength(2);
@@ -177,5 +180,107 @@ it("lets a name and an address without a space break after any character inside 
   const link = await screen.findByRole("link", { name });
   expect(link.parentElement?.localName).toBe("td");
   expect(link.querySelector(".breakable-token")).toHaveTextContent(name);
-  expect(screen.getByRole("cell", { name: /^S+, 10115, Berlin$/ }).querySelector(".breakable-token")).toHaveTextContent("S".repeat(60));
+  expect(screen.getByRole("cell", { name: /^S+, 10115 Berlin$/ }).querySelector(".breakable-token")).toHaveTextContent("S".repeat(60));
+});
+
+const house = { id: "house", name: "Musterhaus", street: "Ringstraße 4", zip_code: "10115", city: "Berlin", management_type: "MIET", fiscal_year_start_month: 1 };
+function showList(items: unknown[] = [house]) {
+  vi.spyOn(api, "get").mockResolvedValue({ items, next_cursor: null });
+  return render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+}
+
+it("writes the address with no comma between the postal code and the city", async () => {
+  showList([house, { ...house, id: "bare", name: "Ohne Straße", street: "", zip_code: "20095", city: "Hamburg" }]);
+  expect(await screen.findByRole("cell", { name: "Ringstraße 4, 10115 Berlin" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "20095 Hamburg" })).toBeVisible();
+  expect(document.querySelector(".paged-table")).toBeNull();
+});
+
+it("marks the reason of the data release as required and hangs its checkbox into the card", async () => {
+  showList([]);
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
+  const audience = screen.getByRole("checkbox", { name: /Datenbereich anlegen/ });
+  expect(audience.closest("label")).toHaveClass("choice-hang");
+  fireEvent.click(audience);
+  expect(screen.getByLabelText("Begründung der Freigabe *")).toBeRequired();
+});
+
+it("keeps what was typed when the button of the open form is pressed again, and returns the focus to it", async () => {
+  showList();
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  const add = screen.getByRole("button", { name: "+ Neues Objekt" });
+  for (const opener of [edit, add]) {
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Neue Gasse 1" } });
+    fireEvent.click(opener);
+    expect(screen.getByLabelText("Straße")).toHaveValue("Neue Gasse 1");
+    expect(screen.getByLabelText("Name *")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(opener).toHaveFocus();
+  }
+});
+
+it("returns the focus to the row's button after the property is saved", async () => {
+  // The refresh is answered by hand, so that the page is rendered while it is on its way, and it renames the property.
+  let saved = false;
+  let answer: (() => void) | undefined;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    const refresh = saved && path.startsWith("/api/properties/page");
+    if (refresh) await new Promise<void>(resolve => { answer = resolve; });
+    return { items: [refresh ? { ...house, name: "Neues Haus" } : house], next_cursor: null } as never;
+  });
+  vi.spyOn(api, "put").mockImplementation(async () => { saved = true; return house as never; });
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  await act(async () => answer!());
+  await screen.findByRole("link", { name: "Neues Haus" });
+  expect(edit).toBeInTheDocument();
+  expect(edit).toHaveFocus();
+});
+
+it("says that the server cannot be reached when a property cannot be saved", async () => {
+  showList([]);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
+  fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Haus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+it("states a refused property save in the form above its buttons and brings it into view", async () => {
+  const scroll = watchScrolls();
+  showList();
+  vi.spyOn(api, "put").mockRejectedValue(new ApiError(409, "Ein Objekt mit diesem Namen besteht bereits."));
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(save.closest("form")).toContainElement(alert);
+  expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("brings a refusal back into view when the same save is refused again with the same words", async () => {
+  const scroll = watchScrolls();
+  showList();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fireEvent.change(screen.getByLabelText("Gesamtfläche (m²)"), { target: { value: "abc" } });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  scroll.mockClear();
+  fireEvent.click(save);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
 });

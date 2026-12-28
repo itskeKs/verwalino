@@ -5,7 +5,8 @@ import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { createSpecialLevy, listSpecialLevies, listProperties, listUnits, listOwnerProfiles, listPersons, listMeetings, listAgendaItems, listResolutions, listRegisterEntries, linkSpecialLevyResolution } from "../api/endpoints";
 import type { SpecialLevy, Property, Unit, OwnerProfile, Person } from "../api/types";
 import { useAuth } from "../auth/useAuth";
@@ -23,7 +24,7 @@ function validDate(value: string): boolean {
 interface ResolutionChoice {
   id: string; label: string; date: string; top: number | null; href: string; adopted: boolean;
 }
-const errorText = (error: unknown) => error instanceof Error ? error.message : "Anfrage fehlgeschlagen. Bitte erneut versuchen.";
+const errorText = (error: unknown) => error instanceof Error ? errorMessage(error) : "Anfrage fehlgeschlagen. Bitte erneut versuchen.";
 /** A refusal keeps its structured code: the list and the creation of one scope may be refused for the same cause. */
 interface Failure { message: string; code?: string }
 const failure = (error: unknown): Failure => ({ message: errorText(error), code: error instanceof ApiError ? error.code : undefined });
@@ -191,7 +192,7 @@ export default function SpecialLeviesPage() {
     }
   }
   function resolutionOptions() {
-    return <><option value="">-- Angenommenen Beschluss wählen --</option>
+    return <><option value="">Angenommenen Beschluss wählen</option>
       {resolutions.filter(item => item.adopted).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</>;
   }
   function resolutionLink(row: SpecialLevy) {
@@ -202,7 +203,7 @@ export default function SpecialLeviesPage() {
         <label className="select-caption-stack">Beschluss einmalig zuordnen<Select className="w-full min-w-0" value={linkChoices[row.id] ?? ""} disabled={pending || !!resolutionError}
           onChange={event => setLinkChoices(items => ({ ...items, [row.id]: event.target.value }))}>{resolutionOptions()}</Select></label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Betrag, Fälligkeit und Anteile bleiben unverändert.</p>
-        <button className="btn" disabled={pending || !linkChoices[row.id]} onClick={() => linkResolution(row)}>Beschluss zuordnen</button>
+        <div className="actions"><button className="btn" disabled={pending || !linkChoices[row.id]} onClick={() => linkResolution(row)}>Beschluss zuordnen</button></div>
       </div>}
     </>;
   }
@@ -218,12 +219,11 @@ export default function SpecialLeviesPage() {
     <h1>Sonderumlagen</h1>
     <p><Link to="/mietkonto">Eigentümerkonto</Link> · <Link to="/mahnungen">Mahnungen</Link></p>
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
-    {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Sonderumlage gespeichert.</Notice>}
     {contextError && <Notice tone="error">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></Notice>}
     {!context && !contextError && <ListState loading error={null} empty={null} />}
     <div className="card form-grid select-caption-grid [&>*]:!my-0">
       <label className="select-caption-stack">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
-        <option value="">-- WEG-Objekt wählen --</option>
+        <option value="">WEG-Objekt wählen</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
       {propertyId && <AccountingScopeSelector key={`read-${propertyId}`} propertyId={propertyId} kind="WEG" capability="read" value={readScope} onChange={changeReadScope} onValidityChange={setReadValid} />}
@@ -245,6 +245,7 @@ export default function SpecialLeviesPage() {
         <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       </div>
       {pending && <p role="status" className="form-full-width">Sonderumlage wird angelegt…</p>}
+      {saved && <div className="form-full-width"><Notice tone="success" confirmation onClose={() => setSaved(false)}>Sonderumlage gespeichert.</Notice></div>}
     </form>}
     {error && <Notice tone="error">{error.message}</Notice>}
     <ListState flush loading={loading} error={listError?.message ?? null}
@@ -257,7 +258,7 @@ export default function SpecialLeviesPage() {
       <h2>Sonderumlage · {formatMoney(centsFromDecimal(row.amount))}</h2><p>Fällig am {formatDate(row.due_date)}</p>
       {resolutionLink(row)}
       <DataTable><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th className="numeric">Anteil</th></tr></thead>
-        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{formatMeaNumber(item.mea)}</td><td className="numeric">{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
+        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td><BreakableText>{ownerLabel(item.owner_profile_id)}</BreakableText></td><td><BreakableText>{unitLabel(item.unit_id)}</BreakableText></td><td>{formatMeaNumber(item.mea)}</td><td className="numeric">{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
       </DataTable>
     </section>)}
   </div>;

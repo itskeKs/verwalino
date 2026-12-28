@@ -1,4 +1,4 @@
-.settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: anywhere; }
+.settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: break-word; }
 .settlement-journey .card { min-width: 0; }
 .settlement-journey .settlement-context { background: hsl(var(--muted)); }
 .settlement-journey:not(.weg-settlement-journey, .correction-group),
@@ -25,7 +25,6 @@
 .settlement-journey legend { max-width: 100%; }
 .settlement-journey a { max-width: 100%; min-height: 44px; }
 .settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
-.settlement-journey .settlement-receipt-number { overflow-wrap: anywhere; }
 .settlement-journey code { overflow-wrap: anywhere; white-space: normal; }
 @media (max-width: 1023px) {
   .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }

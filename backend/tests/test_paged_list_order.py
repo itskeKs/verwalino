@@ -28,7 +28,7 @@ PAGES = {
     ("api/property_data_domains.py", "page_grants"): (
         "/api/property-data-domains/{domain_id}/grants/page", "PropertyDataGrant.reason"
     ),
-    ("api/person_data_domains.py", "page_domains"): ("/api/person-data-domains/page", "PersonDataDomain.label"),
+    ("api/person_data_domains.py", "page_domains"): ("/api/person-data-domains/page", "person_name_key(PersonDataDomain.person_id)"),
     ("api/person_data_domains.py", "page_grants"): (
         "/api/person-data-domains/{domain_id}/grants/page", "PersonDataGrant.reason_code"
     ),
@@ -83,8 +83,8 @@ def test_all_paging_calls_and_serializers_are_accounted_for():
                 assert site not in pages, site
                 key = call.args[3]
                 if isinstance(key, ast.Name):
-                    key = next(node.value for node in ast.walk(owner) if isinstance(node, ast.Assign)
-                               and isinstance(node.targets[0], ast.Name) and node.targets[0].id == key.id)
+                    key = next((node.value for node in ast.walk(owner) if isinstance(node, ast.Assign)
+                               and isinstance(node.targets[0], ast.Name) and node.targets[0].id == key.id), key)  # else a named constant
                 pages[site] = ast.unparse(key)
     assert pages == {site: key for site, (_, key) in PAGES.items()}
     assert serializers == SERIALIZERS.keys()

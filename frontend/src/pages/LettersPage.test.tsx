@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { AuthCtx } from "../auth/useAuth";
 import * as letters from "../api/letters";
 import * as endpoints from "../api/endpoints";
-import { ApiError } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { LettersPage } from "./LettersPage";
 
 const template = { id: "t1", name: "Hinweis", subject: "An {{mieter.name}}", body: "<script>alert(1)</script> {{objekt.adresse}}", created_at: "2026-10-21", updated_at: "2026-10-21" };
@@ -27,7 +27,46 @@ beforeEach(() => {
   vi.spyOn(letters, "updateLetterTemplate").mockResolvedValue({ ...template, body: "Geändert" });
   vi.spyOn(letters, "issueLetters").mockResolvedValue([document]);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const scrolled: Element[] = [];
+Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: Element) { scrolled.push(this); } });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); scrolled.length = 0; });
+it("opens the template editor under the selection, brings it into view, focuses its first field and returns the focus", async () => {
+  show(); await selectInputs();
+  for (const name of ["Neue Vorlage", "Vorlage bearbeiten"]) {
+    const opener = screen.getByRole("button", { name });
+    opener.focus(); fireEvent.click(opener);
+    const field = screen.getByLabelText("Vorlagenname *");
+    expect(field).toHaveFocus();
+    const editor = field.closest("section")!;
+    expect(scrolled).toContain(editor);
+    expect(screen.getByRole("region", { name: "Briefauswahl" }).nextElementSibling).toBe(editor);
+    fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(opener).toHaveFocus();
+    scrolled.length = 0;
+  }
+  const opener = screen.getByRole("button", { name: "Neue Vorlage" });
+  opener.focus(); fireEvent.click(opener);
+  for (const [label, value] of [["Vorlagenname *", "Neue Vorlage"], ["Betreff *", "Betreff"], ["Brieftext *", "Text"]]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
+  await waitFor(() => expect(screen.queryByLabelText("Vorlagenname *")).toBeNull());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Neue Vorlage" })).toHaveFocus());
+});
+it("shows a refused letter right under the selection and brings it into view", async () => {
+  vi.mocked(letters.issueLetters).mockRejectedValueOnce(new ApiError(409, "Vorlage geändert."));
+  show(); await selectInputs();
+  fireEvent.click(screen.getByRole("button", { name: "Briefe erstellen" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Jetzt erstellen" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Vorlage geändert.");
+  expect(screen.getByRole("region", { name: "Briefauswahl" }).nextElementSibling).toBe(alert);
+  await waitFor(() => expect(scrolled).toContain(alert));
+});
+it("says that the server cannot be reached, never the browser's own words, when the page cannot load", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(endpoints.listProperties).mockImplementationOnce(() => api.get("/api/properties"));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
 it("requires explicit inputs and confirmation, then shows retained recipient PDFs", async () => {
   show();
   expect(screen.getByLabelText("Stichtag *")).toHaveValue("");
@@ -76,10 +115,13 @@ it("reloads persistent history from the server on remount", async () => {
   show(); await selectInputs(); expect(await screen.findByRole("link", { name: "PDF für Anna Mieter" })).toBeVisible();
   expect(letters.listLetterDocuments).toHaveBeenCalledTimes(2); expect(letters.issueLetters).not.toHaveBeenCalled();
 });
-it("preserves request ID on uncertain failure and replaces it after inputs change", async () => {
+it.each([
+  ["a lost reply", () => Promise.reject(new TypeError("offline"))],
+  ["an accepted answer that cannot be read", () => Promise.resolve(new Response("<html>Wartung</html>", { status: 200 }))],
+])("preserves request ID after %s and replaces it after inputs change", async (_, answer) => {
   vi.mocked(letters.issueLetters).mockRestore();
   vi.spyOn(letters, "issueLetters");
-  vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+  vi.spyOn(globalThis, "fetch").mockImplementation(answer);
   show(); await selectInputs();
   async function issue() {
     fireEvent.click(screen.getByRole("button", { name: "Briefe erstellen" }));

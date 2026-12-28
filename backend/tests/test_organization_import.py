@@ -2534,6 +2534,16 @@ async def person_data_domain_page(world, person):
         return answer.json()['items']
 
 
+async def stored_domain_label(db, world, person):
+    """The generated column itself; the page shows the contact's name instead."""
+    await db.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:admin,true)"),
+                     {'org': str(world['org']), 'admin': str(world['admin'])})
+    label = await db.scalar(text('SELECT label FROM person_data_domain WHERE organization_id=:org AND person_id=:person'),
+                            {'org': world['org'], 'person': uuid.UUID(person)})
+    await db.rollback()
+    return label
+
+
 def archive_with_person_id_moved(files, person):
     """The archive as a restore after the source's deletion has it: the contact's id is one nobody holds in the target."""
     from app.services.organization_import_service import remap
@@ -2557,7 +2567,8 @@ async def test_import_restores_a_person_data_domain_with_the_label_the_database_
     Restored as after a deletion of the source, so the importer is the archived creator of the domain.
     """
     person, domain = await person_data_domain_of_an_owner(rent_world)
-    assert domain['label'] == f'Contact {person}'
+    assert domain['label'] == 'Synthetic Owner contact'
+    assert await stored_domain_label(rent_db, rent_world, person) == f'Contact {person}'
     files = unpack(await exported(rent_world))
     assert files['entities/person_data_domain.jsonl'].splitlines()
     if ids == 'kept':
@@ -2569,10 +2580,11 @@ async def test_import_restores_a_person_data_domain_with_the_label_the_database_
         mapping = answer.json()['id_map']
     restored = await person_data_domain_page(import_target, mapping['person'][person])
     assert len(restored) == 1
-    # The target derives the label from the contact's id there: the archived one when the id is kept.
-    assert restored[0]['label'] == f"Contact {mapping['person'][person]}"
+    # The target derives the stored label from the contact's id there, the archived one when the id is kept, and shows the name.
+    assert await stored_domain_label(rent_db, import_target, mapping['person'][person]) == f"Contact {mapping['person'][person]}"
+    assert restored[0]['label'] == 'Synthetic Owner contact'
     if ids == 'kept':
-        assert mapping['person'][person] == person and restored[0]['label'] == f'Contact {person}'
+        assert mapping['person'][person] == person
     await rent_db.rollback()
 
 
@@ -2580,10 +2592,10 @@ async def test_import_ignores_the_generated_column_an_archive_carries(
     rent_world, import_target, rent_db, export_store,
 ):
     """Every archive exported so far carries `label`; the database value wins over the archived one."""
-    person, domain = await person_data_domain_of_an_owner(rent_world)
+    person, _ = await person_data_domain_of_an_owner(rent_world)
     files = unpack(await exported(rent_world))
     rows = [json.loads(line) for line in files['entities/person_data_domain.jsonl'].splitlines()]
-    assert rows and all(row['label'] == domain['label'] for row in rows)
+    assert rows and all(row['label'] == f'Contact {person}' for row in rows)
     rows[0]['label'] = 'Contact edited after the export'
     files['entities/person_data_domain.jsonl'] = b''.join(json.dumps(row).encode() + b'\n' for row in rows)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
@@ -2591,7 +2603,8 @@ async def test_import_ignores_the_generated_column_an_archive_carries(
         answer = await api.post('/api/organizations/import', files={'file': ('old.tar.gz', repack(files))})
         assert answer.status_code == 200, answer.text
         mapped = answer.json()['id_map']['person'][person]
-    assert [d['label'] for d in await person_data_domain_page(import_target, mapped)] == [f'Contact {mapped}']
+    assert await stored_domain_label(rent_db, import_target, mapped) == f'Contact {mapped}'
+    assert [d['label'] for d in await person_data_domain_page(import_target, mapped)] == ['Synthetic Owner contact']
     await rent_db.rollback()
 
 

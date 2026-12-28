@@ -75,6 +75,7 @@ UNORDERED = {
         services/intake_service.py:IntakeService.require_parents
         services/organization_export_service.py:visible_snapshot
         services/organization_import_service.py:foreign_keys
+        services/person_data_domain_service.py:PersonDataDomainService.shown
         services/weg_statement_resolution.py:resolution_links
         workers/declaration_import.py:DeclarationImportWorker.schema_ready
     """,

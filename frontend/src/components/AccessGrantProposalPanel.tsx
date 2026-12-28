@@ -1,6 +1,7 @@
 import { DateTimeField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { formatDateTime } from "../lib/format";
+import { roleLabel } from "../lib/roles";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { BreakableText } from "./ui/BreakableText";
@@ -101,13 +102,13 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     </div>
     {loadError && <Notice tone="error" inView={reload > 0}>{loadError}</Notice>}
     <div className="actions">
-      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
+      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setLoadError(null);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
     </div>
     {!loaded && !loadError && <ListState flush loading error={null} empty={null} />}
     {proposal ? <>
       <ul className="grid gap-4 [&>*]:!my-0">{proposal.changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}</li>)}</ul>
       {proposal.acceptance ? <Notice tone="success">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</Notice> : <>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
+        <label><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
         <div className="actions">
           <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
         </div>
@@ -117,7 +118,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
       <form onSubmit={event => event.preventDefault()}>
       <fieldset disabled={busy || !complete || !reviewed} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
         <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=>{const t=target(item)!;return <option key={item.id} value={item.id}>{labels[t.kind]} · {item.resource_id}</option>;})}</Select></label>
-        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {String(item.references.role ?? "Ohne Rolle")}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
+        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {item.references.role ? roleLabel(String(item.references.role)) : "Ohne Rolle"}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
         {action==="set" && <><div className="scope-capabilities flex [&>*]:!my-0">{choices.map(cap=><label key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>

@@ -89,7 +89,7 @@ export function RuntimeBudgetPanel() {
         <label className="select-caption-stack">Begründung der Budgetprüfung
           <textarea className="w-full" value={reason} maxLength={2000} disabled={busy || loading} onChange={event => setReason(event.target.value)} />
         </label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy || loading || !verified} onChange={event => setAcknowledged(event.target.checked)} />
+        <label className="choice-hang"><input type="checkbox" checked={acknowledged} disabled={busy || loading || !verified} onChange={event => setAcknowledged(event.target.checked)} />
           <span>Ich habe die angezeigte Budgetregel einschließlich Zeitraum und Reservierungsdauer geprüft.</span>
         </label>
         <div className="actions">
@@ -97,7 +97,7 @@ export function RuntimeBudgetPanel() {
         </div>
       </>}
     </>}
-    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
+    {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
     {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

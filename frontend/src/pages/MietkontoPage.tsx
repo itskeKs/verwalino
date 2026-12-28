@@ -3,6 +3,7 @@ import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { keyTerm } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { personName } from "../lib/personName";
@@ -13,7 +14,7 @@ import { personName } from "../lib/personName";
  * then view the account statement. Only the due balance is labelled as arrears.
  */
 
-import { useEffect, useState, useCallback, useContext, useRef } from "react";
+import { useEffect, useState, useCallback, useContext, useRef, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   listLeases,
@@ -38,7 +39,7 @@ import type {
   EconomicPlan,
 } from "../api/types";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { AuthCtx } from "../auth/useAuth";
 import { getOpenItemsContext } from "../lib/openItemsNavigation";
@@ -114,7 +115,7 @@ export function MietkontoPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(err instanceof ApiError ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -175,12 +176,9 @@ export function MietkontoPage() {
     return !result.owners.some((owner) => owner.valid_from <= due && (owner.valid_to === null || due <= owner.valid_to));
   }
 
-  async function handleQuery() {
-    if (viewMode === "lease" && !selectedLeaseId) return;
-    if (viewMode === "unit" && !selectedUnitId) return;
-    if (!periodStart || !periodEnd) return;
-    if (!asOf) return;
-
+  // The form asks its required fields first, so a missing choice is refused at its field.
+  async function handleQuery(event: FormEvent) {
+    event.preventDefault();
     setQuerying(true);
     setQueryError(null);
     setResult(null);
@@ -201,11 +199,7 @@ export function MietkontoPage() {
       }
       setResultPeriod([periodStart, periodEnd]);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setQueryError(err.message);
-      } else {
-        setQueryError(String(err));
-      }
+      setQueryError(errorMessage(err));
     } finally {
       setQuerying(false);
     }
@@ -241,7 +235,7 @@ export function MietkontoPage() {
       {error && <ListState loading={false} error={error} retry={loadLookups} empty={null} />}
 
       {/* Selection form */}
-      <div className="card grid gap-4 [&>*]:!my-0">
+      <form className="card grid gap-4 [&>*]:!my-0" onSubmit={event => void handleQuery(event)}>
         <h2>Kontoauszug abrufen</h2>
         <fieldset disabled={querying} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0 [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0"  onChangeCapture={event => {
           if ((event.target as Element).closest(".ui-date-calendar")) return;
@@ -359,22 +353,18 @@ export function MietkontoPage() {
           </label>
 
           <div className="actions self-end [&>*]:!my-0">
-            <button
-              className="btn btn--primary"
-              onClick={handleQuery}
-              disabled={querying}
-            >
+            <button type="submit" className="btn btn--primary" disabled={querying}>
               {querying ? "Laden…" : "Abrufen"}
             </button>
           </div>
         </fieldset>
-      </div>
+      </form>
 
       {/* Result */}
       {result && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Kontoauszug</h2>
-          {"owners" in result && <p className="grid gap-4 [&>*]:!my-0">{ownersLine(result.owners)}</p>}
+          {"owners" in result && <p><BreakableText>{ownersLine(result.owners)}</BreakableText></p>}
           {noPlanNote && <div className="grid gap-4 [&>*]:!my-0">{noPlanNote}</div>}
 
           {/* Summary */}
@@ -493,7 +483,7 @@ export function MietkontoPage() {
           )}
           {"dunning_notices" in result && scopeId === null && (
             <p className="muted">
-              Ältere Mahnungen ohne Vertragszuordnung finden Sie unter <Link to="/mahnungen" className="underline">Mahnungen</Link>.
+              Ältere Mahnungen ohne Vertragszuordnung finden Sie unter <Link to="/mahnungen" className="link underline">Mahnungen</Link>.
             </p>
           )}
         </div>

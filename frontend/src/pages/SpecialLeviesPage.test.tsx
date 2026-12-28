@@ -255,6 +255,7 @@ it("confirms a saved levy, empties the amount and leaves no stale filter hint", 
   expect(screen.getByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeVisible();
   fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   expect((await screen.findByText("Sonderumlage gespeichert.")).closest("[role=status]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Sonderumlage anlegen" }).closest("form")).toContainElement(screen.getByRole("status"));
   expect(screen.getByRole("button", { name: "Schließen" })).toBeVisible();
   expect(screen.getByText("Ada Besitzer 1")).toBeVisible();
   expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("");
@@ -288,4 +289,36 @@ it("names the form's circle when a save is tried without one", async () => {
   chooseOption(screen.getByLabelText("Abrechnungskreis der Sonderumlage"), "scope-p1");
   expect(screen.queryByText("Bitte den Abrechnungskreis der Sonderumlage wählen.")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says in German that the server could not be reached", async () => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers its selects without dashes and breaks a long owner name and unit number", async () => {
+  const long = "B".repeat(60), answer = vi.mocked(api.get).getMockImplementation()!;
+  vi.mocked(api.get).mockImplementation(async (url, options) => {
+    if (url === "/api/persons") return [1, 2, 3].map(n => ({ id: `person${n}`, first_name: "Ada", last_name: long }));
+    if (url.startsWith("/api/units")) return [1, 2, 3].map(n => ({ id: `u${n}`, property_id: "p1", number: long, usage_type: "WOHNUNG" }));
+    return answer(url, options);
+  });
+  getRows = async () => [levy];
+  const view = show();
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  const options = (name: string) => nativeSelect(screen.getByLabelText(name)).options[0].text;
+  expect(options("WEG-Objekt *")).toBe("WEG-Objekt wählen");
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "p1");
+  chooseOption(screen.getByLabelText("Abrechnungskreis read"), "scope-p1");
+  await screen.findByRole("table");
+  expect(options("Beschluss *")).toBe("Angenommenen Beschluss wählen");
+  for (const cell of Array.from(view.container.querySelector("tbody tr")!.children).slice(0, 2))
+    expect(cell.querySelector(".breakable-token")).toHaveTextContent(long);
 });

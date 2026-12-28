@@ -1,5 +1,5 @@
 import { Select } from "../components/ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
@@ -53,7 +53,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
   return <form className="card grid min-w-0 gap-4 [&>*]:!my-0" onSubmit={submit}>
     <div className="grid gap-2 [&>*]:!my-0">
       <h2>Original {source.document_id.slice(0, 8)}</h2>
-      <p>Zielobjekt: <Link to={`/objekte/${source.property_id}`}><BreakableText>{source.property_name}</BreakableText></Link> · {source.linked_import_count} Importverknüpfung(en)</p>
+      <p>Zielobjekt: <Link to={`/objekte/${source.property_id}`}><BreakableText>{source.property_name}</BreakableText></Link> · {countOf(source.linked_import_count, 'Importverknüpfung', 'Importverknüpfungen')}</p>
       {source.can_preview ? <p><a href={`${endpoint}/originals/${source.document_id}/content`} target="_blank" rel="noreferrer">Eigenes Original prüfen</a></p> : <p>Die Originaldatei ist für diese Prüfung nicht zugänglich.</p>}
       {!source.can_admit && <p>Die Quelle kann nicht freigegeben werden. Sie können sie für die spätere Aktivierung sperren, ohne ihre Herkunft umzuschreiben.</p>}
     </div>
@@ -66,7 +66,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
     <details><summary>Original identifizieren</summary><p>SHA-256: <BreakableText>{source.content_sha256}</BreakableText></p></details>
     <label className="select-caption-stack">Begründung der Einstufung
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></label>
-    <label><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
+    <label className="choice-hang"><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
       {decision === "ADMITTED" ? "Ich habe mein Original und das Zielobjekt geprüft und bestätige die Freigabe für die spätere Aktivierung." : "Ich bestätige die Sperre dieser Quelle für die spätere Aktivierung. Ihre Herkunft bleibt unverändert."}</label>
     {error && <Notice tone="error" inView>{error}</Notice>}
     <div className="actions"><button className="btn btn--primary" disabled={busy || !confirmed || !reason.trim() || !source.quiescent} type="submit">{busy ? "Speichere…" : submitted ? "Denselben Auftrag wiederholen" : "Einstufung speichern"}</button></div>
@@ -76,12 +76,16 @@ function ReviewForm({ source }: { source: PendingSource }) {
 function PendingReviews() {
   const page = usePagedList<PendingSource>(endpoint + "/pending/page");
   const [generation, setGeneration] = useState(0);
-  function refresh() { setGeneration(value => value + 1); page.reload(); }
+  // The list also loads when the page opens: only a failure the button asked for moves the page. The flag is set one task
+  // after the press, when the reload has cleared the old message, so that the press itself does not scroll to it.
+  const [asked, setAsked] = useState(false);
+  function refresh() { setGeneration(value => value + 1); page.reload(); setTimeout(() => setAsked(true)); }
   return <>
     <p>Hier erscheinen bereits zugeordnete Originale in den Datenbereichen, für die Sie ausdrückliche Prüf- und Freigaberechte haben.</p>
     <ListSearch label="Nach Dokument-ID suchen" onSearch={page.setQuery} />
     <div className="actions"><button className="btn" disabled={page.loading} onClick={refresh}>Liste neu laden</button></div>
-    <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length ? null : "Keine offenen Altquellen verfügbar."} />
+    {asked && page.error && !page.items.length ? <Notice tone="error" inView>{page.error}</Notice>
+      : <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length ? null : "Keine offenen Altquellen verfügbar."} />}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(source => <ReviewForm key={`${generation}:${source.id}`} source={source} />)}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;

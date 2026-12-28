@@ -48,7 +48,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
   return <div className="intake-journey min-w-0 grid gap-6"><div className={headerRow}><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
     <p>Diese Zuordnung unterstützt die manuelle Prüfung weiterer Belege. Ein Widerruf beendet die künftige Wiederverwendung auch für frühere Leistungszeiträume.</p>
     <ListState flush loading={busy} error={error} retry={() => setGeneration(n => n + 1)} empty={null} />
-    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</Notice>}
+    {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</Notice>}
     {view && <section className="card min-w-0 grid gap-4">
       <h2>Aktueller Zustand: {view.current.state === 'active' ? 'aktiv' : 'widerrufen'}</h2>
       <p>Version {view.current.revision_number}{view.receipt.id !== view.current.id ? ` · geöffneter Nachweis: Version ${view.receipt.revision_number}` : ''}</p>
@@ -59,9 +59,11 @@ function MappingDetail({ versionId }: { versionId: string }) {
       {view.can_prepare && (view.current.state === 'active' || submitted) && <>
         <fieldset className="grid gap-4" disabled={blocked || submitted}>
           <label>Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
+          <label className="choice-hang"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /><span>Wiederverwendung dieser Zuordnung beenden.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
+        </div>
       </>}
     </section>}
   </div>;

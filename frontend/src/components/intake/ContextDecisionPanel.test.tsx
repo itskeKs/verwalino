@@ -71,6 +71,7 @@ it('preserves stale entries until the new property snapshot is explicitly adopte
   await waitFor(() => expect(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' })).toBeEnabled());
   // Not clickable before the new basis has arrived: the first state offering it is still loading.
   expect(offered[0]).toBe(false);
+  expect(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   expect(screen.getByLabelText('Zitat zur Objektzuordnung')).toHaveValue('Original property address');
   expect(screen.getByRole('button', { name: 'Kontextprüfung speichern' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Neue Kontextgrundlage übernehmen' }));
@@ -138,4 +139,9 @@ it('does not let a readable successor authorize a denied frozen predecessor', as
   expect(screen.getByLabelText('Zitat zur Objektzuordnung')).toHaveValue('');
   expect(screen.queryByRole('button', { name: 'Dieselbe Kontextprüfung erneut senden' })).not.toBeInTheDocument();
   expect(props.onDenied).not.toHaveBeenCalled();
+});
+it('names the property kinds a check needs in German words', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('context-preview') ? { ...preview, can_review: false } : empty)));
+  render(<ContextDecisionPanel {...props} />);
+  expect(await screen.findByText(/die nötigen Rechte für ein vollständiges WEG- oder Mietobjekt benötigt\./)).toBeInTheDocument();
 });

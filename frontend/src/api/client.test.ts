@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, errorMessage, refusalMessage, uploadFormData } from "./client";
+import { ApiError, api, errorMessage, refusalMessage, uploadFormData, withNextStep } from "./client";
 
 function response(body: unknown, status = 200): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -51,6 +51,74 @@ describe("api client", () => {
     const abort = new DOMException("Cancelled", "AbortError");
     vi.mocked(fetch).mockRejectedValue(abort);
     await expect(api.get("/api/properties")).rejects.toBe(abort);
+  });
+
+  const call = (upload: boolean) => upload ? uploadFormData("/api/attachments", new FormData()) : api.get("/api/properties");
+  // Every way a body is read after its reply has arrived.
+  const reads = {
+    json: () => call(false), upload: () => call(true),
+    file: () => api.getBlob("/api/reports/x"), download: () => api.getDownload("/api/organizations/export"),
+  };
+  const readers = ["json", "upload", "file", "download"] as const;
+  const failing = (reason: unknown) => new Response(new ReadableStream({ start: stream => stream.error(reason) }), { status: 200 });
+
+  it.each(readers)("counts a reply that is lost while it is read as unreachable (%s)", async reader => {
+    vi.mocked(fetch).mockResolvedValue(failing(new TypeError("network error")));
+    const error = await reads[reader]().catch(reason => reason);
+    expect(errorMessage(error)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it.each(readers)("keeps a cancellation while the reply is read (%s)", async reader => {
+    const abort = new DOMException("Cancelled", "AbortError");
+    vi.mocked(fetch).mockResolvedValue(failing(abort));
+    await expect(reads[reader]()).rejects.toBe(abort);
+  });
+
+  // Every way a caller sends a request. The type asks for an entry when a method is added to `api`.
+  const everyCall: Record<keyof typeof api | "upload", () => Promise<unknown>> = {
+    get: () => api.get("/api/x"), post: () => api.post("/api/x", {}), put: () => api.put("/api/x", {}),
+    patch: () => api.patch("/api/x", {}), delete: () => api.delete("/api/x"), getBlob: () => api.getBlob("/api/x"),
+    getDownload: () => api.getDownload("/api/x"), upload: () => uploadFormData("/api/x", new FormData()),
+  };
+
+  // The guard of a class: callers tell a refusal, after which a request key may be dropped, from an unknown outcome by an
+  // ApiError and its status. An answer the server accepted may have saved something, so it never arrives as one.
+  it.each([200, 201, 202])("never hands an accepted answer (%i) to a caller as an ApiError", async status => {
+    expect(Object.keys(everyCall)).toEqual(expect.arrayContaining(Object.keys(api)));
+    const refused: string[] = [];
+    for (const [name, send] of Object.entries(everyCall)) {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response("<html>Wartung</html>", { status }));
+      const reason = await send().then(() => undefined, (error: unknown) => error);
+      if (reason === undefined) continue; // A file is taken as it comes.
+      expect(errorMessage(reason), name).toBe("Bitte erneut versuchen.");
+      expect(refusalMessage(reason, "Anmeldung fehlgeschlagen"), name).toBe("Anmeldung fehlgeschlagen");
+      expect(withNextStep(reason, "Ergebnis ungewiss."), name).toBe("Ergebnis ungewiss.");
+      if (reason instanceof ApiError) refused.push(name);
+    }
+    expect(refused).toEqual([]);
+  });
+
+  it.each([false, true])("words a server failure without a message in German, not with the English status text (upload=%s)", async upload => {
+    const failure = (headers?: Record<string, string>) => new Response("<html>Error</html>", { status: 500, statusText: "Internal Server Error", headers });
+    vi.mocked(fetch).mockResolvedValueOnce(failure()).mockResolvedValueOnce(failure({ "X-Request-ID": "failure-1234" }));
+    const plain = await call(upload).catch(reason => reason);
+    expect(plain).toMatchObject({ status: 500, message: "Bitte erneut versuchen." });
+    expect(refusalMessage(plain, "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
+    expect(withNextStep(plain, "Ergebnis ungewiss.")).toBe("Ergebnis ungewiss.");
+    const traced = await call(upload).catch(reason => reason);
+    expect(traced).toMatchObject({ message: "Bitte erneut versuchen. (Request-ID: failure-1234)" });
+    expect(withNextStep(traced, "Ergebnis ungewiss.")).toBe("Ergebnis ungewiss. (Request-ID: failure-1234)");
+  });
+
+  it("puts the next step of a page behind a failure that has words", () => {
+    expect(withNextStep(new ApiError(409, "Datengrundlage geändert."), "Bitte erneut prüfen.")).toBe("Datengrundlage geändert. Bitte erneut prüfen.");
+  });
+
+  it("words a refusal without a body and without a status text in German", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("", { status: 502, statusText: "" }));
+    const error = await call(false).catch(reason => reason);
+    expect(errorMessage(error)).toBe("Bitte erneut versuchen.");
+    expect(refusalMessage(error, "Anmeldung fehlgeschlagen")).toBe("Anmeldung fehlgeschlagen");
   });
 
   it.each(["json", "upload"])("keeps import diagnostics outside the German message for %s", async mode => {

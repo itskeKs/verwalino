@@ -166,7 +166,6 @@ const bareLinks: Record<string, string> = {
   "AssetReportDetailPage.tsx /vermoegensberichte &larr; Alle Vermögensberichte": "List has no search or filter.",
   "EconomicPlanDetailPage.tsx /wirtschaftsplaene &larr; Alle Wirtschaftspläne": "List has no search or filter.",
   "WegSettlementDetailPage.tsx /weg-abrechnungen &larr; Alle WEG-Abrechnungen": "List has no search or filter.",
-  "MandateDetailPage.tsx /mandate <ArrowLeft className=\"h-4 w-4\" /> Alle Mandate": "List has no search or filter.",
   "InvoiceDocumentDetailPage.tsx /belege &larr; Alle Belege": "List has no search or filter.",
 };
 

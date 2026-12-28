@@ -8,8 +8,9 @@ from app.core.tenant import AuthContext, get_current_user, get_db, require_admin
 from app.models.person_data_domain import PersonDataDomain, PersonDataGrant
 from app.models.user import User
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.person_repo import NAME_CURSOR, person_name_key
 from app.schemas.person_data_domain import DomainCreate, DomainOut, DataGrantCreate, DataGrantOut, DataGrantListOut
-from app.services.person_data_domain_service import PersonDataDomainService
+from app.services.person_data_domain_service import CONTACT_LABEL, PersonDataDomainService
 
 router = APIRouter(prefix='/api/person-data-domains',tags=['person_data_domains'])
 
@@ -17,20 +18,24 @@ router = APIRouter(prefix='/api/person-data-domains',tags=['person_data_domains'
 @router.get('/page',response_model=Page[DomainOut])
 async def page_domains(person_id: uuid.UUID | None = None, query: PageQuery = Depends(page_query),
                        auth: AuthContext = Depends(get_current_user), db: AsyncSession = Depends(get_live_member_db)):
-    rows, cursor = await page_rows(db,auth,PersonDataDomain,PersonDataDomain.label,[PersonDataDomain.label],query,
-        filters=(PersonDataDomain.person_id == person_id,) if person_id else (),context=str(person_id or ''))
-    return Page(items=[DomainOut.model_validate(row) for row in rows],next_cursor=cursor)
+    # In the order of the list of people. A contact the reader may not read has no key either: its domain comes first, by the
+    # domain's own id, so the order says nothing about the hidden name.
+    rows, cursor = await page_rows(db,auth,PersonDataDomain,person_name_key(PersonDataDomain.person_id),[CONTACT_LABEL],query,
+        filters=(PersonDataDomain.person_id == person_id,) if person_id else (),context=f'{NAME_CURSOR}:{person_id or ""}')
+    return Page(items=await PersonDataDomainService(db,auth).shown(rows),next_cursor=cursor)
 
 
 @router.post('',response_model=DomainOut,status_code=201)
 async def create_domain(body: DomainCreate,idempotency_key: uuid.UUID = Header(),
                         auth: AuthContext = Depends(require_admin_dep),db: AsyncSession = Depends(get_db, scope="function")):
-    return await PersonDataDomainService(db,auth).create(body,idempotency_key)
+    service = PersonDataDomainService(db,auth)
+    return (await service.shown([await service.create(body,idempotency_key)]))[0]
 
 
 @router.get('/{domain_id}',response_model=DomainOut)
 async def domain_detail(domain_id: uuid.UUID,auth: AuthContext = Depends(get_current_user),db: AsyncSession = Depends(get_live_member_db)):
-    return await PersonDataDomainService(db,auth).get(domain_id)
+    service = PersonDataDomainService(db,auth)
+    return (await service.shown([await service.get(domain_id)]))[0]
 
 
 @router.get('/{domain_id}/grants/page',response_model=Page[DataGrantListOut])

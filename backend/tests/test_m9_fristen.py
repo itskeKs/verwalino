@@ -200,7 +200,7 @@ class TestFristenmonitor:
         assert r.status_code == 200, r.text
         item = _bk_item(r.json())
         assert item is not None, "expected a BK obligation for Fristenhaus"
-        assert item["reference"] == "Fristenhaus -- BK 2024"
+        assert item["reference"] == "Fristenhaus – BK 2024"
         assert item["due_date"] == "2025-12-31"  # §556 III: period end + 12 months
         assert item["status"] == "OVERDUE"
         assert item["is_statutory"] is True

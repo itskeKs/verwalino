@@ -236,7 +236,7 @@ it("keeps a reserve contribution that is no amount, names the field in German an
 it.each([
   [new ApiError(404, "Wirtschaftspläne konnten nicht geladen werden."), "Wirtschaftspläne konnten nicht geladen werden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new Error("Synthetic network failure"), "Synthetic network failure"],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -260,4 +260,33 @@ it("right-aligns the Rücklage heading with its amounts", async () => {
   const amount = await screen.findByRole("cell", { name: "3.000,00 €" });
   expect(amount).toHaveClass("numeric");
   expect(screen.getByRole("columnheader", { name: "Rücklage" })).toHaveClass("numeric");
+});
+
+it("says in German that the server could not be reached on the plan list", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    renderPage();
+    expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("asks for the property without dashes, breaks a long name and names an unknown status in German", async () => {
+  const name = "E".repeat(60);
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans") return [{ id: "plan", property_id: "p", plan_year: 2026, period_start: "2026-01-01", period_end: "2026-12-31", reserve_contribution_total: "0.00", status: "archived" }] as never;
+    if (path === "/api/properties") return [{ id: "p", name, management_type: "WEG", fiscal_year_start_month: 1 }] as never;
+    if (path.startsWith("/api/accounting-scopes/page?")) return { items: [], next_cursor: null } as never;
+    return [] as never;
+  });
+  const view = renderPage();
+  await screen.findByRole("link", { name: "Details" });
+  const cells = view.container.querySelectorAll("tbody td");
+  expect(cells[1].querySelector(".breakable-token")).toHaveTextContent(name);
+  expect(view.container.querySelector(".cell-name")).toBeNull();
+  expect(cells[4]).toHaveTextContent("Unbekannter Status");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: "WEG-Objekt *" })).options[0].text).toBe("Objekt wählen");
 });

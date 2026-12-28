@@ -93,3 +93,22 @@ it("keeps the active secondary group open on its page", () => {
   expect(screen.getByRole("link", { name: "Aufgaben" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "Aufgaben" }).closest("details.navigation-group")).toHaveAttribute("open");
 });
+
+it.each(["/personen", "/bankkonten", "/fristen", "/personen/p1"])("marks Weitere Bereiche for %s, whose entry is not in the bar", path => {
+  const { container } = renderSidebar(path);
+  const summary = container.querySelector(".navigation-more > summary")!;
+  expect(summary).toHaveAttribute("aria-current", "true");
+  expect(summary).toHaveClass("app-nav-link", "active");
+});
+
+it.each(["/", "/objekte", "/zahlungen", "/nirgends"])("leaves Weitere Bereiche unmarked for %s", path => {
+  const { container } = renderSidebar(path);
+  const summary = container.querySelector(".navigation-more > summary")!;
+  expect(summary).not.toHaveAttribute("aria-current");
+  expect(summary).not.toHaveClass("active");
+});
+
+it("does not mark the summary in the drawer, where the open group shows the active link", () => {
+  const { container } = renderSidebar("/personen", "OWNER_ADMIN", true);
+  expect(container.querySelector(".navigation-more > summary")).not.toHaveAttribute("aria-current");
+});

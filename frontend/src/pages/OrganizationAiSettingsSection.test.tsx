@@ -37,6 +37,10 @@ it("refuses to store a new key without the provider confirmation and stores it w
   expect(await screen.findByText(/KI-Einstellungen gespeichert/)).toBeVisible();
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ api_key: "sk-neu", confirmation: true }));
   expect(keyInput).toHaveValue("");
+  // The confirmation stands at the button that saved, below the last field, so that the page does not jump up to it.
+  const confirmed = screen.getByRole("status");
+  expect(screen.getByLabelText("Monatliches Limit in USD (optional)").compareDocumentPosition(confirmed)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(confirmed.compareDocumentPosition(screen.getByRole("button", { name: "KI-Einstellungen speichern" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("refuses a legacy stored key saved without the tick, with the message at the field and no success message", async () => {
@@ -307,4 +311,29 @@ it("shows the invoice wording again once the settings say that invoices are proc
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
   expect(await screen.findByLabelText("Teilungserklärungen importieren sowie Rechnungen und Dokumente im Posteingang auswerten")).toBeInTheDocument();
   expect(screen.getByLabelText(/Dokumente \(Teilungserklärungen, Rechnungen und Dokumente im Posteingang\) und extrahierte Texte/)).toBeInTheDocument();
+});
+
+it("asks to load the models only until a list was loaded, then names the empty entry after what saving does with it", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, model: null, document_model: null, qa_enabled: false } as never);
+  vi.spyOn(api, "post").mockResolvedValue(listed as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  const reading = await screen.findByLabelText("Dokumente einlesen");
+  const extraction = screen.getByLabelText("Informationen extrahieren");
+  const empty = (select: HTMLElement) => nativeSelect(select).options[0].textContent;
+  expect([empty(reading), empty(extraction)]).toEqual(["Bitte Modelle laden und auswählen", "Bitte Modelle laden und auswählen"]);
+  fireEvent.click(screen.getByRole("button", { name: "Modelle laden" }));
+  await within(nativeSelect(reading)).findByRole("option", { hidden: true, name: "future-model" });
+  // With every function off the settings save without a model.
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Kein Modell"]);
+  // A switched-on function is refused without the extraction model (write_settings), not without the reading model.
+  fireEvent.click(screen.getByLabelText("Fragen zum Objektwissen"));
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Bitte wählen"]);
+});
+
+it("names the address field and shows a neutral example with its hint", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, provider: "openai_compatible", base_url: null } as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  const address = await screen.findByLabelText("Adresse des Anbieters");
+  expect(address).toHaveAttribute("placeholder", "https://api.example.com/v1");
+  expect(address).toHaveAccessibleDescription(/^Die Adresse der Schnittstelle, zum Beispiel https:\/\/…\/v1\./);
 });

@@ -562,7 +562,7 @@ async def create_payment(
             "ck_payment_ck_payment_counterparty_type",  # naming convention applied to 0016
             "ck_payment_heating_counterparty",
         }:
-            raise payment_counterparty_error(body.payment_type) from exc
+            raise payment_counterparty_error(body.payment_type, owner_given=bool(body.owner_profile_id)) from exc
         raise
     return payment_mutation_out(payment, await svc.account_type_warning(payment))
 

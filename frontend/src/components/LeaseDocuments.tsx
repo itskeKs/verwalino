@@ -139,7 +139,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
       {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer"><BreakableText>{row.subject}</BreakableText> · PDF öffnen</a></li>)}
     </ul>}
     <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Mietvertrag erstellen</DialogTitle>
         <DialogDescription>Vorlage; rechtliche Prüfung erforderlich. Bitte prüfen Sie die Parteien und ergänzen Sie die freien Vertragsbedingungen. Die Mietbeträge gelten zum gewählten Dokumentdatum. Liegt es nach Mietende, zeigt das PDF die Beträge vom letzten Miettag. Eigentümer bei Mietbeginn werden als Vermieter vorbelegt; fehlende Daten sind als Freitext markiert.</DialogDescription>
         <form id={`${leaseId}-submit`} onSubmit={event => { void submit(event); }}>
@@ -154,7 +154,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
       </DialogContent>
     </Dialog>
     <Dialog open={handoverOpen} onOpenChange={next => { if (!mutationLock.current) setHandoverOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Übergabeprotokoll</DialogTitle>
         <DialogDescription>Bitte prüfen Sie die letzten Zählerstände und tragen Sie die Ablesungen zur Übergabe ein. Speichern erstellt ein unveränderliches PDF und erfasst die Ablesungen. Die Namen sind keine elektronische Signatur.</DialogDescription>
         <form id={`${leaseId}-submitHandover`} onSubmit={event => { void submitHandover(event); }}>
@@ -163,16 +163,16 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-type`}>Art</Label><Select id={`${leaseId}-type`} className="w-full select-tight" value={type} onChange={event => { changed(); setType(event.target.value); }}><option>Einzug</option><option>Auszug</option></Select></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-parties`}>Anwesende Parteien</Label><textarea id={`${leaseId}-parties`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={parties} onChange={event => { changed(); setParties(event.target.value); }} /></div>
             {meterLoading && <p role="status">Zählerstände werden geladen…</p>}
-            {meterError && <div><Notice tone="error">{meterError}</Notice><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div>}
+            {meterError && <div className="grid gap-2"><Notice tone="error">{meterError}</Notice><div className="actions"><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div></div>}
             {!meterLoading && !meterError && meters.length === 0 && <p>Dieser Einheit sind keine Zähler zugeordnet.</p>}
             {meters.map((meter, index) => <div className="grid gap-2" key={meter.id}><div className="select-caption-stack"><Label htmlFor={`${leaseId}-${meter.id}`}>Zählerstand <BreakableText>{meter.meter_number}</BreakableText></Label><Input id={`${leaseId}-${meter.id}`} aria-describedby={`${leaseId}-${meter.id}-place`} inputMode="decimal" required value={meter.value ?? prefilledValue(meter)?.replace('.', ',') ?? ''} onChange={event => { changed(); setMeters(previous => previous.map((row, i) => i === index ? { ...row, value: event.target.value } : row)); }} /></div><span id={`${leaseId}-${meter.id}-place`} className="text-sm text-muted-foreground"><BreakableText>{`${meterTypeLabel(meter.meter_type)} · ${meter.location}`}</BreakableText></span></div>)}
             <fieldset className="min-w-0 grid gap-4"><legend className="font-medium">Schlüssel</legend>
               {keys.map((key, index) => <div className="grid gap-2 rounded-md border border-border p-3" key={index}>
                 <Label htmlFor={`${leaseId}-key-${index}`}>Schlüsselart {index + 1}</Label><Input id={`${leaseId}-key-${index}`} required maxLength={100} value={key.type} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, type: event.target.value } : row)); }} />
                 <Label htmlFor={`${leaseId}-count-${index}`}>Anzahl {index + 1}</Label><Input id={`${leaseId}-count-${index}`} type="number" required min={0} max={1000} step={1} value={key.count} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, count: event.target.value } : row)); }} />
-                <Button type="button" variant="outline" className="justify-self-start" onClick={() => { changed(); setKeys(previous => previous.filter((_, i) => i !== index)); }}>Schlüssel {index + 1} entfernen</Button>
+                <div className="actions"><Button type="button" variant="outline" onClick={() => { changed(); setKeys(previous => previous.filter((_, i) => i !== index)); }}>Schlüssel {index + 1} entfernen</Button></div>
               </div>)}
-              <Button type="button" variant="outline" className="justify-self-start" disabled={keys.length >= 100} onClick={() => { changed(); setKeys(previous => [...previous, { type: '', count: '1' }]); }}>Schlüssel hinzufügen</Button>
+              <div className="actions"><Button type="button" variant="outline" disabled={keys.length >= 100} onClick={() => { changed(); setKeys(previous => [...previous, { type: '', count: '1' }]); }}>Schlüssel hinzufügen</Button></div>
             </fieldset>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-notes`}>Mängel / Notizen</Label><textarea id={`${leaseId}-notes`} rows={4} maxLength={10000} className="w-full rounded-md border border-input p-3" value={notes} onChange={event => { changed(); setNotes(event.target.value); }} /></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-signatures`}>Unterschriften (Namen)</Label><textarea id={`${leaseId}-signatures`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={signatures} onChange={event => { changed(); setSignatures(event.target.value); }} /></div>

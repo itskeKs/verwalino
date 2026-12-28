@@ -15,31 +15,28 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/designExceptions.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
-# The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
-# `.cell-name` there.
-P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
-P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
-# The pages of master data, the declaration import, costs, receipts and the inbox (#1543): the same holds there.
-MASTER_PAGES = (
-    "/objekte", "/personen", "/mandate", "/kautionen", "/teilungserklaerung", "/kosten", "/belege", "/posteingang", "/klaerungsfaelle", "/zuordnungen",
-)
-# The pages of group P6 (#1519): settings, users, permissions, data domains, source pages and the public sign-in pages.
-P6_PAGES = (
-    "/einstellungen", "/users", "/berechtigungen", "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
-    "/login", "/signup", "/setup", "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung", "/zweiter-faktor",
-)
-
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
-  const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS), masterPage = onPages(MASTER_PAGE_PATHS);
   const failures = [], debt = [];
-  const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
-    && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
-  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
-  const elements = all("body, body *");
   const rect = e => e.getBoundingClientRect();
   const style = e => getComputedStyle(e);
+  // A `display: contents` element (`.breakable-token`, a wrapper that hands its children to a grid) has no box of its own: what it
+  // holds is drawn in the box around it. It is never measured, holds no button group and clips and scrolls nothing; its text is read
+  // and measured where it is drawn, and its children stand in its place among the children of that box (`laidOut`).
+  const boxless = e => style(e).display === 'contents';
+  const boxOf = e => { while (boxless(e)) e = e.parentElement; return e; };
+  const around = e => boxOf(e.parentElement);
+  const laidOut = parent => [...parent.children].flatMap(e => boxless(e) ? laidOut(e) : [e]);
+  // What an element holds is on screen (`drawn`); it also has a box of its own to measure (`visible`).
+  const drawn = e => {
+    const box = boxOf(e);
+    return box.checkVisibility({opacityProperty:true, visibilityProperty:true}) && box.getClientRects().length
+      && !e.closest('.sr-only, [hidden], script, style, option');
+  };
+  const visible = e => !boxless(e) && drawn(e);
+  const scrolls = (e, axis) => !boxless(e) && ['auto','scroll'].includes(style(e)[axis]);
+  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
+  const elements = [...document.querySelectorAll("body, body *")].filter(drawn);
   const text = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(" ").trim();
   const palette = /^(?:[\w-]+:)*(?:bg|text|border|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+/;
   let name;
@@ -60,13 +57,45 @@ AUDIT = r"""names => {
   const buttons = controls.filter(e => e.matches(button));
   const groups = new Map();
   for (const e of buttons) {
-    if (!groups.has(e.parentElement)) groups.set(e.parentElement, []);
-    groups.get(e.parentElement).push(e);
+    if (!groups.has(around(e))) groups.set(around(e), []);
+    groups.get(around(e)).push(e);
   }
-  function content(e) {
+  function contents(e) {
     const range = document.createRange();
     range.selectNodeContents(e);
-    return range.getBoundingClientRect();
+    return range;
+  }
+  const content = e => contents(e).getBoundingClientRect();
+  // What to ask for an element's rectangles: itself, or what it holds when it has no box.
+  const measured = e => boxless(e) ? contents(e) : e;
+  // The boxes of a text node's glyphs, without the spaces around them.
+  function glyphs(node) {
+    const from = node.textContent.search(/\S/);
+    if (from < 0) return [];
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, node.textContent.trimEnd().length);
+    return [...range.getClientRects()].filter(r => r.width);
+  }
+  // The lines of an element's visible text, top to bottom: {top, bottom, left}.
+  function textLines(element) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const boxes = [], lines = [];
+    for (let node; (node = walker.nextNode());) if (drawn(node.parentElement)) boxes.push(...glyphs(node));
+    for (const box of boxes.sort((a, b) => a.top - b.top || a.left - b.left)) {
+      const line = lines.at(-1);
+      if (line && box.top < line.bottom - 2) {
+        line.left = Math.min(line.left, box.left);
+        line.bottom = Math.max(line.bottom, box.bottom);
+      } else lines.push({top: box.top, bottom: box.bottom, left: box.left});
+    }
+    return lines;
+  }
+  // Measures where the flow puts things: a sticky notice or bar is not where scrolling has pinned it over the content beside it.
+  function inFlow(measure) {
+    const pinned = [...document.querySelectorAll('*')].filter(e => style(e).position === 'sticky').map(e => [e, e.style.position]);
+    for (const [e] of pinned) e.style.position = 'static';
+    try { measure(); } finally { for (const [e, before] of pinned) e.style.position = before; }
   }
   const checks = {
     ownControls() {
@@ -74,9 +103,10 @@ AUDIT = r"""names => {
         if (style(e).appearance !== 'none') fail(e,'native choice',style(e).appearance);
       for (const e of all('.ui-file-field, label:has(> .ui-file), .ui-file:not(.ui-file-field > *, label > *)')) {
         const prev = e.previousElementSibling;
-        if (!prev || !visible(prev)) continue;
-        const gap = rect(e).top - rect(prev).bottom;
-        if (rect(prev).left < rect(e).right && rect(prev).right > rect(e).left && gap < 8)
+        if (!prev || !drawn(prev)) continue;
+        const above = measured(prev).getBoundingClientRect();
+        const gap = rect(e).top - above.bottom;
+        if (above.left < rect(e).right && above.right > rect(e).left && gap < 8)
           fail(e,'upload gap',gap);
       }
       // Chromium returns the host's computed style for this internal pseudo-element.
@@ -108,6 +138,9 @@ AUDIT = r"""names => {
       if (menu.length !== Number(mobile)) fail(null, '.app-menu-button', menu.length);
       if (nav.length !== Number(!mobile)) fail(null, '.app-desktop-nav', nav.length);
       for (const e of nav) if (rect(e).width < document.documentElement.clientWidth - .5) fail(e, 'width', rect(e).width);
+      // The app shell holds the one `main` of its page.
+      const mains = document.querySelectorAll('main').length;
+      if (document.querySelector('.app-layout') && mains !== 1) fail(null, 'main landmarks', mains);
     },
     font() {
       for (const e of all('body, button, input, textarea, select, label, th, td, dialog, [role=dialog]'))
@@ -134,9 +167,14 @@ AUDIT = r"""names => {
         fail(main, 'page', 'missing record or controls');
     },
     height() {
+      // A long value of a select is read in full, and its field grows by each further line.
+      const wrapped = e => {
+        const value = e.querySelector(':scope > .ui-select-value');
+        return value && rect(e).height - 44 <= (textLines(value).length - 1) * parseFloat(style(value).lineHeight);
+      };
       for (const e of controls) {
         const h = rect(e).height;
-        if (h < 43.5 || (h > 44.5 && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
+        if (h < 43.5 || (h > 44.5 && !wrapped(e) && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
           fail(e,'height',h);
       }
     },
@@ -147,21 +185,22 @@ AUDIT = r"""names => {
         const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
-        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
+        if (mobile && around(e).matches('.actions,.form-actions,.property-actions,.header-row')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css): a table is stacked
         // below 900 px, a `wide` one below 1024 px and a `wide="xl"` one below 1280 px.
         const cell = e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))');
         if (cell && style(cell).display === 'block') continue;
         // A button with a record's own text (`.btn--data`) that wraps stands as wide as the row it is limited by: the lines of its
         // label end short of the box by less than one character.
-        const holder = e.parentElement, box = style(holder);
+        const holder = around(e), box = style(holder);
         if (e.matches('.btn--data') && r.width >= holder.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) - 1) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
       // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
-      if (mobile) for (const e of all('.header-row > :is(.actions, .btn, button:not([class]))')) {
-        const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
-        if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
+      if (mobile) for (const row of all('.header-row')) {
+        const inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
+        for (const e of laidOut(row).filter(e => visible(e) && e.matches('.actions, .btn, button:not([class])')))
+          if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
       }
     },
     cardbuttons() {
@@ -309,8 +348,7 @@ AUDIT = r"""names => {
         fail(e,'listStyleType',style(e).listStyleType);
     },
     overflow() {
-      for (const block of all('.card.grid > *')) {
-        const card = block.parentElement;
+      for (const card of all('.card.grid')) for (const block of laidOut(card).filter(visible)) {
         if (rect(block).right > rect(card).right + .5 || rect(block).left < rect(card).left - .5)
           fail(block, 'card bounds', [rect(block).width, rect(card).width]);
       }
@@ -330,9 +368,9 @@ AUDIT = r"""names => {
       // The popover of an open calendar is bounded on purpose (`max-height`) and scrolls itself: the walk up from its day grid
       // ends there, so the grid still has to fit its popover.
       for (const e of all('table')) {
-        if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',[rect(e).width, e.parentElement.clientWidth]);
+        if (rect(e).width > around(e).clientWidth + .5) fail(e,'width',[rect(e).width, around(e).clientWidth]);
         for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
-          if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
+          if (scrolls(p, 'overflowX')) fail(p,'overflowX',style(p).overflowX);
       }
     },
     reach() {
@@ -361,7 +399,7 @@ AUDIT = r"""names => {
       // own at a step of the scale from the title. Inline, it runs into the title's last word.
       const scale = [6, 8, 16, 24];
       for (const heading of all('h1,h2,h3,h4,h5,h6')) {
-        const parts = [...heading.children].filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
+        const parts = laidOut(heading).filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
           parseFloat(style(part).fontSize) < parseFloat(style(heading).fontSize));
         for (const part of parts) {
           if (/^inline/.test(style(part).display)) { fail(part, 'inline sub-line', part.innerText.slice(0, 30)); continue; }
@@ -395,6 +433,12 @@ AUDIT = r"""names => {
           const th = row.cells[0], own = style(th), value = row.cells[1];
           if (!['left','start'].includes(style(value).textAlign)) fail(value,'value alignment',style(value).textAlign);
           if (!mobile && rect(row).height < 43.5) fail(row,'row height',rect(row).height);
+          // Side by side (not stacked): the values get at least 120 px, and beside more than 300 px of them a label keeps one line.
+          // An unbroken string somebody typed (the name of a statement line) may wrap once the column has its full width (28rem).
+          if (rect(value).left >= rect(th).right - 1) {
+            if (rect(value).width < 119.5) fail(value,'value column width',rect(value).width);
+            if (rect(value).width > 300 && !(rect(th).width > 400 && th.querySelector('.breakable-token')) && textLines(th).length > 1) fail(th,'label lines ' + th.innerText.slice(0,40),textLines(th).length);
+          }
           looks.set(own.paddingLeft + ' ' + own.backgroundColor, th);
           columns.set(Math.round(rect(th).left - rect(t).left) + ' ' + Math.round(rect(th).width), th);
         }
@@ -406,7 +450,7 @@ AUDIT = r"""names => {
       // The rows of a list have a rule between neighbours, none after the last row: it would float above the edge of the card.
       // A row with a rule above and below counts too; only a row that is boxed on every side (a tile) is not a ruled row.
       for (const list of all('ul, ol')) {
-        const last = [...list.children].filter(visible).at(-1);
+        const last = laidOut(list).filter(visible).at(-1);
         if (!last) continue;
         const s = style(last);
         if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderLeftWidth))
@@ -417,15 +461,27 @@ AUDIT = r"""names => {
       // The cards of one page that hold a section (they start with a heading, or with a header row that holds it) have one inset,
       // whatever they hold. A tile of figures (the counts of a batch) has no heading and is smaller on purpose.
       const insets = new Map();
-      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3), :scope > .header-row > :is(h2, h3)')))
+      const titled = card => laidOut(card).some(e => e.matches('h2, h3') || (e.matches('.header-row') && laidOut(e).some(t => t.matches('h2, h3'))));
+      for (const card of all('.card').filter(titled))
         insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
       if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
     },
     linkline() {
       // A link in a sentence keeps its 44 px target with a hit area (`::after`, as in ui/table.css), not with a box taller than its
       // lines: that box would push the line, and the visible text with it, further from its neighbours than their gap.
-      // A paragraph that holds nothing but the link (the back link, which is a target of its own) is no sentence.
-      for (const link of all('p a[href]:not(.btn)').filter(a => a.closest('p').innerText.trim() !== a.innerText.trim())) {
+      // A paragraph that holds nothing but links, with what separates them („A, B“, „A · B“), is no sentence: the back link and a row
+      // of links are targets of their own. It is one when a word or a number stands before the first link or after the last one.
+      const sentence = paragraph => {
+        const links = [...paragraph.querySelectorAll('a[href]:not(.btn)')];
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          if (!/[\p{L}\p{N}]/u.test(node.textContent) || !drawn(node.parentElement) || links.some(link => link.contains(node))) continue;
+          if (links[0].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING
+              || links.at(-1).compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) return true;
+        }
+        return false;
+      };
+      for (const link of all('p a[href]:not(.btn)').filter(a => sentence(a.closest('p')))) {
         const s = style(link.closest('p')), line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.5;
         const range = document.createRange();
         range.selectNodeContents(link);
@@ -441,16 +497,29 @@ AUDIT = r"""names => {
         if (table && rect(caption).width < rect(table).width - 1)
           fail(caption, 'table caption ' + caption.innerText.slice(0,40), [rect(caption).width, rect(table).width]);
       }
-      for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
-        const label = field.parentElement, box = rect(field);
+      // Every choice label, in a form or outside it: the box keeps 8 px to its text, the text is centred on the box, every line of it
+      // starts at one x, and the label is a 44 px target. The two design previews of the settings page draw their own.
+      for (const label of all('label:has(> input:is([type=checkbox],[type=radio])):not(.theme-option)')) {
+        const field = label.querySelector(':scope > input:is([type=checkbox],[type=radio])');
+        if (!visible(field)) continue;
+        const who = label.innerText.slice(0,40), box = rect(field), lines = textLines(label);
+        if (rect(label).height < 43.5) fail(field, 'choice height ' + who, rect(label).height);
+        if (!lines.length) continue;
         const range = document.createRange();
         range.selectNodeContents(label);
         range.setStartAfter(field);
         const caption = range.getBoundingClientRect();
-        const gap = caption.left - box.right;
+        const gap = lines[0].left - box.right;
         const offset = (caption.top + caption.bottom - box.top - box.bottom) / 2;
-        if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
-          fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
+        if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1) fail(field, 'choice caption ' + who, [gap, offset]);
+        if (lines.some(line => Math.abs(line.left - lines[0].left) > 1))
+          fail(field, 'choice caption lines ' + who, lines.map(line => line.left.toFixed(1)));
+      }
+      // A search and choice group has one visible caption: the search and the choice name themselves (`aria-label`).
+      for (const group of all('.search-choice, .property-selector')) {
+        const captions = [...group.querySelectorAll('legend, label')].filter(e => visible(e) && e.innerText.trim()
+          && !(e.matches('label') && e.closest('legend')) && !e.matches(':has(> input:is([type=checkbox],[type=radio]))'));
+        if (captions.length !== 1) fail(group, 'captions of a choice group', captions.map(e => e.innerText.trim()).join(' | ') || 'none');
       }
       // A stacked cell without content shows no caption over nothing (a booked month of the Hausgeld booking).
       for (const cell of all('td')) {
@@ -474,15 +543,20 @@ AUDIT = r"""names => {
           if (rect(label).right <= box.left && rect(label).bottom > box.top) continue;
           bottom = rect(label).bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth);
         } else {
-          // A grid's anonymous text item has a line box, unlike the glyphs in a Range.
+          // A grid's anonymous text item has a line box, unlike the glyphs in a Range. The item goes on through the text of a boxless
+          // element (`BreakableText`), so that whole run is wrapped.
           if (s.display === 'flex' && s.flexDirection === 'row' && rect(wrapper).left > rect(label).left) continue;
-          const caption = [...label.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
-          if (caption) {
-            const span = document.createElement('span');
-            caption.replaceWith(span);
-            span.append(caption);
+          const nodes = [...label.childNodes];
+          const running = n => n.nodeType === 3 || (n.nodeType === 1 && boxless(n) && !n.contains(wrapper));
+          const from = nodes.findIndex(n => running(n) && n.textContent.trim());
+          if (from >= 0) {
+            let to = from + 1;
+            while (to < nodes.length && running(nodes[to])) to++;
+            const run = nodes.slice(from, to), span = document.createElement('span');
+            run[0].before(span);
+            span.append(...run);
             bottom = rect(span).bottom;
-            span.replaceWith(caption);
+            span.replaceWith(...run);
           } else {
             const child = [...label.children].find(n => !n.contains(wrapper) && n.innerText && visible(n));
             if (!child) continue;
@@ -497,8 +571,7 @@ AUDIT = r"""names => {
       // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
-      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 and of master data nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`, `MASTER_PAGES`).
+      // A heading, a button label or a badge never breaks inside any word.
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -510,7 +583,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`, a long token of `BreakableText`) is no word.
-          if (parent.closest(p4Page || p2Page || p6Page || masterPage ? '.break-all,.breakable-token,code,pre' : '.cell-name,.break-all,.breakable-token,code,pre')) continue;
+          if (parent.closest('.break-all,.breakable-token,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -523,13 +596,15 @@ AUDIT = r"""names => {
             if (!lines.some(r => r.top > lines[0].top + 1)) continue;
             // An amount keeps its own rules (a number may wrap between its digits in a narrow column).
             if (!control && /^\p{N}+$/u.test(token[0])) continue;
-            // A button that carries a record's own text (`.btn--data`) breaks a token only when that token, in one piece, is wider
-            // than the line the button can offer: the pieces on the lines add up to its width.
-            const data = parent.closest('.btn--data');
+            // A button that carries a record's own text (`.btn--data`), or the value of a select, breaks a token only when that token, in
+            // one piece, is wider than the line it can offer: the pieces on the lines add up to its width. The line of a select's value is
+            // the value's own width, beside the arrow.
+            const data = parent.closest('.btn--data,.ui-select-value');
             if (data) {
-              const holder = data.parentElement, box = style(holder), own = style(data);
-              const line = holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
-                - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
+              const holder = around(data), box = style(holder), own = style(data);
+              const line = data.matches('.ui-select-value') ? data.clientWidth
+                : holder.clientWidth - ['paddingLeft', 'paddingRight'].reduce((sum, key) => sum + parseFloat(box[key]), 0)
+                  - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(own[key]), 0);
               if (lines.reduce((sum, r) => sum + r.width, 0) > line + .5) continue;
             }
             if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
@@ -549,13 +624,13 @@ AUDIT = r"""names => {
         const width = main.clientWidth - parseFloat(style(main).paddingInlineStart) - parseFloat(style(main).paddingInlineEnd);
         if (box.width > width + .5) fail(e,'control width',box.width);
         if (!e.matches('button,.btn,summary,.today-quick-action,.app-topbar a')) continue;
-        // Measure the painted value box for ellipsized selects and the icon for screen-reader-labelled actions.
+        // Measure the box of a select's value and the icon for screen-reader-labelled actions.
         const painted = e.querySelector(':scope > .ui-select-value, :scope > svg:has(+ .sr-only)');
         const label = painted ? rect(painted) : content(e);
         if (!label.width) continue;
         let left = 0, right = innerWidth;
         for (let p = e.parentElement; p; p = p.parentElement) {
-          if (style(p).overflowX === 'visible') continue;
+          if (boxless(p) || style(p).overflowX === 'visible') continue;
           left = Math.max(left, rect(p).left + p.clientLeft);
           right = Math.min(right, rect(p).left + p.clientLeft + p.clientWidth);
         }
@@ -592,19 +667,8 @@ AUDIT = r"""names => {
       const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
       // `.theme-option`: the two design previews of the settings page keep their own drawing until step R retires them.
       const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date,.theme-option';
-      // The children as the layout sees them: a `display: contents` child is replaced by its own children.
-      const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
       // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
       const occupies = e => e.checkVisibility() && !e.closest('.sr-only, [hidden], script, style, option');
-      // A sticky box is measured where the flow puts it, not where scrolling has pinned it.
-      const placed = e => {
-        if (style(e).position !== 'sticky') return rect(e);
-        const before = e.style.position;
-        e.style.position = 'static';
-        const box = rect(e);
-        e.style.position = before;
-        return box;
-      };
       // The resolved tracks of a grid container as [start, end] pairs in viewport pixels, or null.
       const tracks = parent => {
         const s = style(parent);
@@ -630,7 +694,7 @@ AUDIT = r"""names => {
       const trackAt = (list, point) => list.findIndex(([a, b]) => point >= a - .5 && point <= b + .5);
       // The app shell is the frame's. A fragment without main or dialog is measured whole.
       const roots = document.querySelector('main, dialog, [role=dialog]') ? 'main, dialog, [role=dialog]' : 'body';
-      for (const parent of all(roots.split(', ').flatMap(root => [root, root + ' *']).join(', '))) {
+      inFlow(() => { for (const parent of all(roots.split(', ').flatMap(root => [root, root + ' *']).join(', '))) {
         if (parent.matches(own) || parent.closest(frame)) continue;
         const s = style(parent), flex = /flex/.test(s.display), grid = /grid/.test(s.display);
         if (/^(inline|contents|none)$/.test(s.display) || (!flex && !grid && parent.matches('ul') && s.listStyleType !== 'none')) continue;
@@ -641,7 +705,7 @@ AUDIT = r"""names => {
         const boxes = laidOut(parent).filter(e => occupies(e) && rect(e).height && rect(e).width &&
           !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only,legend') &&
           !['absolute','fixed'].includes(style(e).position) && !/^(inline|contents)/.test(style(e).display))
-          .map(e => { const box = placed(e); return {e, top:box.top, bottom:box.bottom, left:box.left, right:box.right,
+          .map(e => { const box = rect(e); return {e, top:box.top, bottom:box.bottom, left:box.left, right:box.right,
             caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')}; })
           .filter(box => !grids || (overlapping(grids.rows, box.top, box.bottom) < 2 && !spansRows(box.e)))
           .sort((a,b) => a.top-b.top || a.left-b.left);
@@ -683,8 +747,14 @@ AUDIT = r"""names => {
           const previous = rows[i-1];
           // The gap between two rows is free space when one side hands it out with an auto margin.
           const handedOut = i && (freeRow || previous.cells.some(box => auto(box.e,'bottom')) || row.cells.some(box => auto(box.e,'top')));
-          // A separate caption and its field are one group, distinct from the gap to the next field.
-          if (i && !handedOut) measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',row.top-previous.bottom,previous.cells.at(-1),row.cells[0]);
+          // A separate caption and its field are one group, distinct from the gap to the next field. A dialog keeps 16 px above its
+          // footer and 8 px under its title, so the gap above the footer is none of its rows'.
+          if (i && !handedOut) {
+            const above = row.top - previous.bottom;
+            if (!parent.matches('.dialog-content') || !row.cells[0].e.matches('.dialog-footer'))
+              measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',above,previous.cells.at(-1),row.cells[0]);
+            else if (Math.abs(above - 16) >= .5) report(parent, 'footer gap', above);
+          }
           row.cells.forEach((box,j) => {
             const before = row.cells[j-1];
             const free = j && (freeColumn || auto(before.e,'right') || auto(box.e,'left'));
@@ -700,71 +770,89 @@ AUDIT = r"""names => {
               report(box.e, 'child margin adds to the gap', style(box.e).margin);
           });
         });
-      }
+      } });
     },
     touching() {
       const containers = 'form,fieldset,dialog,[role=dialog]';
       const fields = 'label,fieldset,.form-grid,.select-caption-stack,input,textarea,.ui-date,.ui-select';
-      for (const parent of all(`${containers},:is(${containers}) *,:has(> .actions, > label)`)) {
-        if (parent.matches('label,table,thead,tbody,tr,select,.ui-date,.ui-select')) continue;
-        const inside = parent.closest(containers);
-        const blocks = [...parent.children].filter(e => visible(e) && rect(e).height &&
-          !e.matches('.ui-select-carrier,.ui-date-carrier') &&
-          !['inline','contents'].includes(style(e).display) && !['absolute','fixed'].includes(style(e).position));
-        for (let i=1;i<blocks.length;i++) {
-          const prev=blocks[i-1], next=blocks[i], a=rect(prev), b=rect(next);
-          if (!inside && !next.matches(fields + ',.actions,.form-actions') && !prev.matches(fields)) continue;
-          // A separate caption and its control are one field. The captions check owns their 6px gap.
-          if (prev.matches('label,legend') && next.matches('input,textarea,.ui-date,.ui-select')) continue;
-          if (a.right>b.left && b.right>a.left && b.top>=a.top && b.top-a.bottom<8)
-            fail(next,'block '+prev.innerText.slice(0,20)+' to '+next.innerText.slice(0,20),b.top-a.bottom);
+      // The blocks of a card, of a page root and of a section, whatever they are.
+      const boxed = '.card,main > div,section';
+      inFlow(() => {
+        for (const parent of all(`${containers},:is(${containers}) *,:has(> .actions, > label),${boxed}`)) {
+          if (parent.matches('label,table,thead,tbody,tr,select,.ui-date,.ui-select')) continue;
+          const inside = parent.closest(containers);
+          const blocks = laidOut(parent).filter(e => visible(e) && rect(e).height &&
+            !e.matches('.ui-select-carrier,.ui-date-carrier') &&
+            style(e).display !== 'inline' && !['absolute','fixed'].includes(style(e).position));
+          for (let i=1;i<blocks.length;i++) {
+            const prev=blocks[i-1], next=blocks[i], a=rect(prev), b=rect(next);
+            const field = inside || next.matches(fields + ',.actions,.form-actions') || prev.matches(fields);
+            if (!field && !parent.matches(boxed)) continue;
+            // A separate caption and its control are one field. The captions check owns their 6px gap.
+            if (prev.matches('label,legend') && next.matches('input,textarea,.ui-date,.ui-select')) continue;
+            // Beside a field or an action group two blocks keep 8 px; two other blocks keep at least the smallest step of the scale.
+            if (a.right>b.left && b.right>a.left && b.top>=a.top && b.top-a.bottom<(field ? 8 : 6))
+              fail(next,'block '+prev.innerText.slice(0,20)+' to '+next.innerText.slice(0,20),b.top-a.bottom);
+          }
         }
-      }
-      // Inline links may occupy several disjoint line fragments.
-      // For targets in different panes only the painted portions can touch.
-      // Within a pane keep testing even the rows below the fold.
-      // A sticky bar is measured where the flow puts it, not where scrolling has pinned it over the content below the fold.
-      const pinned = all('*').filter(e => style(e).position === 'sticky').map(e => [e, e.style.position]);
-      for (const [e] of pinned) e.style.position = 'static';
-      const boxes = interactive.map(e => {
-        let pane = e.parentElement;
-        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
-        const full = [...e.getClientRects()];
-        const clipped = pane ? full.map(r => ({
-          left:r.left, right:r.right, top:Math.max(r.top,rect(pane).top), bottom:Math.min(r.bottom,rect(pane).bottom)
-        })).filter(r => r.bottom > r.top) : full;
-        return {pane,full,clipped};
-      });
-      for (const [e, before] of pinned) e.style.position = before;
-      interactive.forEach((e,i) => {
-        for (let j=0;j<i;j++) {
-          const other=interactive[j];
-          const composite = e.closest('.ui-select,.ui-date');
-          if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
-          if (other.contains(e) || e.contains(other)) continue;
-          const view = boxes[i].pane === boxes[j].pane ? 'full' : 'clipped';
-          for (const a of boxes[i][view]) for (const b of boxes[j][view]) {
-            const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
-            if ((x<0 && y<8) || (y<0 && x<8))
-              fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
+        // A badge keeps 4 px from the text or the badge beside it on its line; the spaces around the text are not part of it.
+        for (const badge of all('.badge')) {
+          if (['absolute','fixed'].includes(style(badge).position)) continue;
+          const box = rect(badge);
+          for (const side of ['previousSibling', 'nextSibling']) {
+            let other = badge[side];
+            while (other && (other.nodeType === 3 ? !other.textContent.trim() : other.nodeType !== 1 || !drawn(other))) other = other[side];
+            if (!other) continue;
+            const boxes = other.nodeType === 3 ? glyphs(other) : [...measured(other).getClientRects()];
+            const near = side === 'previousSibling' ? boxes.at(-1) : boxes[0];
+            if (!near || Math.min(box.bottom, near.bottom) - Math.max(box.top, near.top) <= 2) continue;
+            const gap = Math.max(box.left - near.right, near.left - box.right);
+            if (gap < 3.95) fail(badge, 'badge beside ' + other.textContent.trim().slice(0,20), gap);
+          }
+        }
+        for (const e of all('.ui-notice .ui-notice')) fail(e, 'notice in a notice', e.innerText.slice(0,40));
+        // Inline links may occupy several disjoint line fragments.
+        // For targets in different panes only the painted portions can touch.
+        // Within a pane keep testing even the rows below the fold.
+        const boxes = interactive.map(e => {
+          let pane = e.parentElement;
+          while (pane && !scrolls(pane, 'overflowY')) pane = pane.parentElement;
+          const full = [...e.getClientRects()];
+          const clipped = pane ? full.map(r => ({
+            left:r.left, right:r.right, top:Math.max(r.top,rect(pane).top), bottom:Math.min(r.bottom,rect(pane).bottom)
+          })).filter(r => r.bottom > r.top) : full;
+          return {pane,full,clipped};
+        });
+        interactive.forEach((e,i) => {
+          for (let j=0;j<i;j++) {
+            const other=interactive[j];
+            const composite = e.closest('.ui-select,.ui-date');
+            if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
+            if (other.contains(e) || e.contains(other)) continue;
+            const view = boxes[i].pane === boxes[j].pane ? 'full' : 'clipped';
+            for (const a of boxes[i][view]) for (const b of boxes[j][view]) {
+              const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
+              if ((x<0 && y<8) || (y<0 && x<8))
+                fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
+            }
+          }
+        });
+        // The heading of a stacked cell is its ::before (ui/table.css): no element holds its box, so the pair test above never
+        // sees a control that lies over it. Nothing inside the cell may reach into the heading's box.
+        for (const cell of all('td')) {
+          const heading = getComputedStyle(cell, '::before');
+          if (heading.content === 'none' || heading.display !== 'block') continue;
+          const box = rect(cell), own = style(cell);
+          const left = box.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft);
+          const top = box.top + parseFloat(own.borderTopWidth) + parseFloat(own.paddingTop);
+          const right = left + parseFloat(heading.width), bottom = top + parseFloat(heading.height);
+          for (const inner of cell.querySelectorAll('*')) {
+            const r = rect(inner);
+            if (visible(inner) && r.left < right - 1 && r.right > left + 1 && r.top < bottom - 1 && r.bottom > top + 1)
+              fail(inner, 'covers the heading', heading.content);
           }
         }
       });
-      // The heading of a stacked cell is its ::before (ui/table.css): no element holds its box, so the pair test above never
-      // sees a control that lies over it. Nothing inside the cell may reach into the heading's box.
-      for (const cell of all('td')) {
-        const heading = getComputedStyle(cell, '::before');
-        if (heading.content === 'none' || heading.display !== 'block') continue;
-        const box = rect(cell), own = style(cell);
-        const left = box.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft);
-        const top = box.top + parseFloat(own.borderTopWidth) + parseFloat(own.paddingTop);
-        const right = left + parseFloat(heading.width), bottom = top + parseFloat(heading.height);
-        for (const inner of cell.querySelectorAll('*')) {
-          const r = rect(inner);
-          if (visible(inner) && r.left < right - 1 && r.right > left + 1 && r.top < bottom - 1 && r.bottom > top + 1)
-            fail(inner, 'covers the heading', heading.content);
-        }
-      }
     },
     columns() {
       // The rows of one list start every column at the same x, and a header label stands over its values. A row is a grid whose cells
@@ -774,7 +862,7 @@ AUDIT = r"""names => {
       const sets = new Map();
       for (const row of all('*')) {
         if (!/grid/.test(style(row).display)) continue;
-        const cells = [...row.children].filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
+        const cells = laidOut(row).filter(c => visible(c) && !/^(?:absolute|fixed)$/.test(style(c).position) && rect(c).width);
         if (cells.length < 2) continue;
         const first = rect(cells[0]);
         if (cells.some(c => rect(c).top >= first.bottom || rect(c).bottom <= first.top)) continue;
@@ -818,6 +906,13 @@ AUDIT = r"""names => {
           fail(e,'direction in brackets',e.innerText.slice(0,60));
         if (whole(e) && both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
       }
+      // In a definition list without row wrappers the term says the direction and its value the amount.
+      for (const value of all('dl > dd')) {
+        let term = value.previousElementSibling;
+        while (term?.matches('dd')) term = term.previousElementSibling;
+        if (term?.matches('dt') && word.test(term.innerText) && signed.test(value.innerText))
+          fail(value,'minus beside a direction word',(term.innerText + ' ' + value.innerText).slice(0,60));
+      }
       // Every element is read by its own text; a cell, a definition, a line or an amount also by the text of its parts
       // („Rückstand“ and the amount may stand in two spans).
       const signedAmount = /[-\u2212\u2013]\s?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/;
@@ -835,7 +930,7 @@ AUDIT = r"""names => {
       const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
       for (const bar of bars) {
         let pane = bar.parentElement;
-        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        while (pane && !scrolls(pane, 'overflowY')) pane = pane.parentElement;
         pane ??= document.scrollingElement;
         const top = pane.scrollTop;
         for (const e of interactive) {
@@ -857,21 +952,36 @@ AUDIT = r"""names => {
       for (const e of elements) if (/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/.test(text(e)) ||
         (e.matches('td,th,.badge') && /^(MIET|MISCH|WOHNUNG|GEWERBE|STELLPLATZ|MANUAL|active)$/.test(e.innerText.trim())))
         fail(e,'code',e.innerText);
+      // No review marker for developers, and no id where a name belongs: in a heading, a link or a message. A user's own text stands
+      // there too and may hold an id, so only what the software writes itself is judged: an id that opens the heading, link or
+      // message (nothing names the record), or one right after the software's word for a record („Contact <id>“, once the label of
+      // a contact's data domain). Not seen: an id behind any other word or outside these three places. A user's text of one of
+      // these two forms cannot be told from the software's and fails.
+      for (const e of elements) if (/\[§|fachlich\]/.test(text(e))) fail(e,'review marker',text(e));
+      const id = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i;
+      const unnamed = /(?:^|\b(?:Contact|Kontakt|Person|Objekt|Einheit|Mietvertrag|Beleg|Dokument|Abrechnung|Konto|Bankkonto|Zahlung|Datenbereich|Benutzer|Mieter|Eigentümer) )[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-/;
+      const places = new Set(elements.filter(e => id.test(text(e))).map(e => e.closest('h1,h2,h3,h4,a,.ui-notice')).filter(Boolean));
+      for (const e of places) if (unnamed.test(e.innerText.replace(/\s+/g,' ').trim())) fail(e,'id instead of a name',e.innerText);
     },
     decimals() {
-      // A dot decimal before its unit (`0.05 USD`, `0.000001 USD`); a dot followed by exactly three digits is German grouping (`1.234 USD`).
-      for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e)) || /(?<![\d.])\d+\.(?!\d{3}\b)\d+\s+USD/.test(text(e)))
+      // A dot decimal before its unit (`0.05 USD`, `0.125 USD`). Dots are German grouping only between groups of three digits after
+      // one to three digits that do not start with 0 (`1.234 USD`).
+      const grouped = /^[1-9]\d{0,2}(?:\.\d{3})+$/;
+      for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e))
+          || [...text(e).matchAll(/(?<![\d.])(\d+(?:\.\d+)+)\s+USD/g)].some(match => !grouped.test(match[1])))
         fail(e,'decimal',text(e));
     },
     footer() {
       // A button group inside a notice is the notice's own action (the export offered by the deletion dialog), not the footer.
-      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')))
+      // In a dialog with a footer of its own, a group in the content (a button that adds a row) belongs to the fields.
+      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')
+          && (e.matches('footer,.dialog-footer') || !e.closest('dialog,[role=dialog]').querySelector('footer,.dialog-footer'))))
         if (!e.querySelector('button')?.matches('.btn--primary')) fail(e,'first button',e.querySelector('button')?.className);
     }
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES)).replace("MASTER_PAGE_PATHS", json.dumps(MASTER_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
 
 
 async def audit(page, names):
@@ -1100,7 +1210,7 @@ OPENERS = {
     "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
     "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
     "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
-    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Bankkonto reaktivieren", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
     "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
@@ -1274,17 +1384,24 @@ async def disclosure_checks(page, checks, selector):
     failures = []
     opened = []
     names = []
-    # DOM order exposes nested summaries after their parent opens.
-    for summary in await page.locator(selector).all():
-        if not await summary.is_visible() or await summary.evaluate("s => s.parentElement.open || !!s.closest('[aria-hidden=true]')"):
-            continue
-        name = (await summary.inner_text()).strip()
-        if name not in DISCLOSURES:
-            failures.append(f"unclassified control {name!r}")
-            continue
-        await summary.click()
-        opened.append(summary)
-        names.append(name)
+    closed = "items => items.some(s => !s.parentElement.open && s.checkVisibility() && !s.closest('[aria-hidden=true]'))"
+    # DOM order exposes nested summaries after their parent opens. A second pass opens those that opening only just rendered.
+    for depth in range(2):
+        if depth and not (opened and await page.locator(selector).evaluate_all(closed)):
+            break
+        for summary in await page.locator(selector).all():
+            if not await summary.is_visible() or await summary.evaluate("s => s.parentElement.open || !!s.closest('[aria-hidden=true]')"):
+                continue
+            name = (await summary.inner_text()).strip()
+            if name not in DISCLOSURES:
+                if (failure := f"unclassified control {name!r}") not in failures:
+                    failures.append(failure)
+                continue
+            # A handle, not the nth summary: what opening renders shifts the positions of those that follow.
+            element = await summary.element_handle()
+            await element.click()
+            opened.append(element)
+            names.append(name)
     if opened:
         context = ", ".join(names)
         failures.extend(f"{context}: {item}" for item in await audit(page, checks))
@@ -1309,6 +1426,9 @@ async def opened_checks(page, pattern, checks):
             actions.append((name, names[:position].count(name)))
         elif name in OTHER_CONTROLS.get(pattern, []) or name in {
             "Abmelden", "Navigation umschalten",
+            # Appends the next page of a long list (components/ListSearch.tsx). It stands on any list that the earlier
+            # scenarios of a run filled beyond one page, and opens nothing.
+            "Weitere laden",
             # The tabs of the permission area (which the legacy routes redirect to) are links to sibling pages, no action.
             "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen",
         }:

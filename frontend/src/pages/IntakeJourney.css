@@ -23,6 +23,7 @@
   background: hsl(var(--muted));
 }
 .intake-journey .btn[hidden] { display: none; }
+.intake-journey .actions[hidden] { display: none; }
 .intake-journey summary {
   align-content: center;
 }
@@ -39,6 +40,7 @@
 }
 .intake-review-grid > * { min-width: 0; }
 .intake-coverage {
+  position: relative;
   max-height: 12rem;
   overflow: auto;
   color: hsl(var(--destructive));
@@ -54,6 +56,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  position: relative;
   max-height: 12rem;
   overflow: auto;
   padding: 0;

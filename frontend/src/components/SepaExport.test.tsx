@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import type { BankAccount, Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { api, ApiError } from "../api/client";
 import * as sepa from "../api/sepa";
 import { SepaExport } from "./SepaExport";
 
@@ -175,4 +175,24 @@ it.each(["change", "unmount"])("never downloads a stale in-flight blob after %s"
   fireEvent.click(screen.getByRole("button", { name: "SEPA-XML herunterladen" }));
   if (mode === "change") change("Nachrichten-ID *", "OTHER"); else view.unmount();
   await act(async () => resolve(new Blob(["<Document/>"]))); expect(click).not.toHaveBeenCalled();
+});
+
+it("names an unreachable server in German, once and without a second request to retry", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(sepa.getSepaAccount).mockImplementation(() => api.get("/api/sepa/bank-accounts/b1"));
+  show(); change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Der Server ist nicht erreichbar\. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut\.$/);
+});
+
+it.each([
+  ["an accepted answer that cannot be read", 200, "OK", "Bitte erneut versuchen."],
+  ["a server failure without a message", 502, "Bad Gateway", "Bitte erneut versuchen."],
+  ["a conflict without a message", 409, "", "Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen."],
+])("says one thing after %s", async (_, status, statusText, expected) => {
+  show(); await ready();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+  vi.mocked(sepa.downloadSepaXml).mockImplementationOnce(() => api.post("/api/x", {}));
+  fireEvent.click(screen.getByRole("button", { name: "SEPA-XML herunterladen" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });

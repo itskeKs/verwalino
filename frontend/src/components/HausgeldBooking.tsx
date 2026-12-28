@@ -16,7 +16,7 @@ import { Link } from "react-router-dom";
 import { bookHausgeld, getHausgeldBooking, listBankAccounts } from "../api/endpoints";
 import type { BankAccount, EconomicPlan, HausgeldBookingRow, OwnerProfile, Payment } from "../api/types";
 import { normalizePlanAmount } from "../api/previousPlan";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { centsFromDecimal, formatIban, formatMoney } from "../lib/format";
 import { amountInputValue } from "../lib/germanAmount";
 
@@ -56,10 +56,6 @@ function monthsLabel({ open, drafts, unknown }: { open: number; drafts: number; 
   return parts.length > 0 ? parts.join(", ") : "alle gebucht";
 }
 
-function message(err: unknown): string {
-  return err instanceof ApiError ? err.message : String(err);
-}
-
 interface Props {
   plan: EconomicPlan;
   /** The owners in the order of their names, as the server lists them. */
@@ -89,7 +85,7 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
       setAccounts(bank.filter(account => account.is_active !== false));
       setLoadError(null);
     } catch (err) {
-      setLoadError(message(err));
+      setLoadError(errorMessage(err));
     }
   }, [plan.id, plan.property_id]);
 
@@ -180,7 +176,7 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
       setResult({ count: booked.length, total: booked.reduce((sum, payment) => sum + centsFromDecimal(payment.amount), 0n), bankAccountId: accountId });
       await load();
     } catch (err) {
-      setError(message(err));
+      setError(errorMessage(err));
       // A conflict means the offer changed under the form (a month was booked meanwhile): show the real state.
       if (err instanceof ApiError && err.status === 409) await load();
     } finally {
@@ -209,7 +205,7 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
                 <label>
                   Bankkonto
                   <Select aria-label="Bankkonto" value={accountId} onChange={e => setAccountId(e.target.value)}>
-                    <option value="">-- Bankkonto wählen --</option>
+                    <option value="">Bankkonto wählen</option>
                     {accounts.map(account => (
                       <option key={account.id} value={account.id}>{account.label}{account.iban ? ` (${formatIban(account.iban)})` : ""}</option>
                     ))}
@@ -218,7 +214,7 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
                 <label>
                   Einheit
                   <Select aria-label="Einheit" value={unitId} onChange={e => { setUnitPick(e.target.value); setPayerPick(""); setResult(null); setError(null); }}>
-                    <option value="">-- Einheit wählen --</option>
+                    <option value="">Einheit wählen</option>
                     {units.map(([id, count]) => (
                       <option key={id} value={id}>{unitLabel(id)} – {monthsLabel(count)}</option>
                     ))}
@@ -228,7 +224,7 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
                   <label>
                     Zahler
                     <Select aria-label="Zahler" value={payerId} onChange={e => { setPayerPick(e.target.value); setResult(null); setError(null); }}>
-                      <option value="">-- Zahler wählen --</option>
+                      <option value="">Zahler wählen</option>
                       {payers.map(id => (
                         <option key={id} value={id}>{ownerLabel(id)}</option>
                       ))}
@@ -297,11 +293,11 @@ export function HausgeldBooking({ plan, owners, ownerLabel, unitLabel }: Props) 
                   </DataTable>
               )}
               {invalidKeys.size > 0 && (
-                <p className="error-text">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
+                <p className="error-text" role="alert">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
               )}
               {error && <Notice tone="error">{error}</Notice>}
               {result && (
-                <Notice tone="success" sticky onClose={() => setResult(null)}>
+                <Notice tone="success" confirmation onClose={() => setResult(null)}>
                   {countLabel(result.count)} über {formatMoney(result.total)} gebucht.{" "}
                   <Link className="link underline" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
                 </Notice>

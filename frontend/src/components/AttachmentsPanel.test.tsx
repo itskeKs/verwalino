@@ -251,3 +251,10 @@ it("lists two documents as separate entries on the 16 px scale, each with its ow
   expect(entries).toHaveLength(2);
   for (const entry of entries) expect(within(entry).getByRole("button", { name: /Archivieren/ })).toBeVisible();
 });
+
+it("hangs the archive choice into the card and keeps the upload button at its own width", async () => {
+  render(<AttachmentsPanel propertyId="property" canWrite />);
+  await screen.findByText("Keine Dokumente vorhanden.");
+  expect(screen.getByRole("checkbox", { name: "Archivierte anzeigen" }).closest("label")).toHaveClass("choice-hang");
+  expect(screen.getByRole("button", { name: "Dokument hochladen" }).parentElement).toHaveClass("actions", "form-full-width");
+});

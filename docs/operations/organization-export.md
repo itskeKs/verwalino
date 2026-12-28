@@ -661,7 +661,7 @@ the same way.
 
 What differs from the source in a restored domain and grant: the `label` (`Contact `
 and the contact's id, which is a new id when the installation still holds the source's
-contacts, see "Generated columns"), a domain's `created_at` (the restore stamps it
+contacts, see "Generated columns"; the pages show the contact's name instead), a domain's `created_at` (the restore stamps it
 again) and the names the accounts carry in the importing organization. The trigger also
 writes its own audit event (`person_data.domain_prepared`, `person_data.grant_prepared`)
 for the restore insert, naming the importing administrator as the actor of that act and

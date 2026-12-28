@@ -49,7 +49,7 @@ import type {
   LeaseUpdate,
   LeaseRentChange,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { centsFromDecimal, formatDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { formatLegalMea, formatMeaShare } from "../lib/mea";
 import { rentAmount } from "../lib/rentAmount";
@@ -64,6 +64,7 @@ import { MeterPanel } from "../components/MeterPanel";
 import { LeaseDocuments } from "../components/LeaseDocuments";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -101,6 +102,9 @@ function AdvanceModePicker({ mode, allowLegacy, disabled, onChange }: {
     </Select>
   </label>;
 }
+
+// A person whose profile or record the reader may not see: the page names that, never an identifier.
+const UNKNOWN_NAME = "Name nicht verfügbar";
 
 function advanceAmountLabel(mode: AdvanceMode | null | undefined) {
   return mode === "COMBINED" ? "Betriebskosten-Vorauszahlung inkl. Heizkosten (EUR)" : "Betriebskosten-Vorauszahlung (EUR)";
@@ -147,7 +151,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   // The unit list and the person page open this form through the address (lib/ownershipEntry.ts).
   const [query, setQuery] = useSearchParams();
   const requestedOwner = useRef(ownershipEntryOwner(query));
-  const ownerFormCard = useRef<HTMLDivElement>(null);
+  const { formRef: ownerFormRef, press: pressOwner } = useFormOpener(showOwnerForm);
   const ownerSelect = useRef<HTMLButtonElement>(null);
   const ownerFrom = useRef<HTMLInputElement>(null);
   const showEntryForm = useRef<"owner" | "date" | null>(null);
@@ -163,9 +167,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const [savingLease, setSavingLease] = useState(false);
   const [leaseStatus, setLeaseStatus] = useState<string | null>(null);
   const [invalidLeaseAmount, setInvalidLeaseAmount] = useState<string | null>(null);
+  const { formRef: leaseFormRef, press: pressLease } = useFormOpener(showLeaseForm);
 
   const profileLabel = (profile?: OwnerProfile | TenantProfile) =>
-    personName(persons.find((person) => person.id === profile?.person_id), "Name nicht verfügbar");
+    personName(persons.find((person) => person.id === profile?.person_id), UNKNOWN_NAME);
   const ownerProfileLabel = (profileId: string) => profileLabel(ownerProfiles.find((op) => op.id === profileId));
   const tenantProfileLabel = (profileId: string) => profileLabel(tenantProfiles.find((tp) => tp.id === profileId));
 
@@ -199,7 +204,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
@@ -226,9 +231,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     if (!showOwnerForm || !showEntryForm.current) return;
     const target = showEntryForm.current === "date" ? ownerFrom.current : ownerSelect.current;
     showEntryForm.current = null;
-    ownerFormCard.current?.scrollIntoView?.({ block: "start" });
+    ownerFormRef.current?.scrollIntoView?.({ block: "start" });
     target?.focus({ preventScroll: true });
-  }, [showOwnerForm]);
+  }, [showOwnerForm, ownerFormRef]);
 
   async function handleOwnerSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -257,10 +262,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           "Überschneidung: Für diese Einheit existiert bereits ein Eigentumseintrag im angegebenen Zeitraum. " +
           "Bitte wählen Sie einen anderen Zeitraum oder beenden Sie den bestehenden Eintrag zuerst."
         );
-      } else if (err instanceof ApiError) {
-        setOwnerFormError(err.message);
       } else {
-        setOwnerFormError(String(err));
+        setOwnerFormError(errorMessage(err));
       }
     } finally {
       ownerMutationLock.current = false;
@@ -330,10 +333,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             ? "Änderung nicht möglich: Zeitraum überschneidet sich oder Beträge sind durch Buchungen bzw. Abrechnungen gesperrt. Ende und Notiz können separat geändert werden."
             : "Überschneidung: Bitte beenden Sie den bestehenden Vertrag zuerst."
         );
-      } else if (err instanceof ApiError) {
-        setLeaseFormError(err.message);
       } else {
-        setLeaseFormError(String(err));
+        setLeaseFormError(errorMessage(err));
       }
     } finally {
       setSavingLease(false);
@@ -341,7 +342,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   }
 
   if (loading && !unit) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!unit || !property) return <ListState loading={false} error={error ?? "Einheit nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!unit || !property) return (
+    <div className="grid gap-6">
+      <p><Link to={`/objekte/${propertyId}`} state={listReturnState} className="list-back-link link">&larr; Zum Objekt</Link></p>
+      <h1>Einheit</h1>
+      <ListState flush loading={false} error={error ?? "Einheit nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   return (
     <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
@@ -351,8 +359,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       <div className={headerRow}>
         <h1>Einheit <BreakableText>{unit.number}</BreakableText></h1>
         <div className="actions empty:hidden">
-          {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
           {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+          {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
         </div>
       </div>
 
@@ -382,7 +390,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
 
       <div className={headerRow}>
         <h2>Eigentümer-Historie</h2>
-        {canWriteOwnership && <button className="btn btn--primary" disabled={savingOwner} onClick={() => {
+        {canWriteOwnership && <button className="btn btn--primary" disabled={savingOwner} onClick={event => {
+          if (pressOwner(event.currentTarget, showOwnerForm)) return;
+          setOwnerStatus(null);
           setOwnerFormError(null);
           setOwnerForm({ owner_profile_id: "", valid_from: ownerSuggestion?.valid_from ?? "", valid_to: "", mea_share: ownerSuggestion?.mea_share ?? "" });
           setShowOwnerForm(true);
@@ -391,10 +401,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {ownerStatus && <Notice tone="success" sticky onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
+      {ownerStatus && <Notice tone="success" confirmation onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
 
       {canWriteOwnership && showOwnerForm && (
-        <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormCard}>
+        <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormRef}>
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
             <p className="empty-hint empty-hint--flush">
@@ -412,7 +422,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 value={ownerForm.owner_profile_id}
                 onChange={(e) => setOwnerForm({ ...ownerForm, owner_profile_id: e.target.value })}
               >
-                <option value="">-- wählen --</option>
+                <option value="">Eigentümer wählen</option>
                 {ownerProfiles.map((op) => (
                   <option key={op.id} value={op.id}>{profileLabel(op)}</option>
                 ))}
@@ -447,7 +457,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               <button type="submit" className="btn btn--primary" disabled={savingOwner}>
                 {savingOwner ? "Speichern…" : "Speichern"}
               </button>
-              <button type="button" className="btn" onClick={() => setShowOwnerForm(false)}>
+              <button type="button" className="btn" onClick={() => { setShowOwnerForm(false); setOwnerStatus(null); }}>
                 Abbrechen
               </button>
             </div>
@@ -466,7 +476,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 <th>Von</th>
                 <th>Bis</th>
                 <th>MEA-Anteil</th>
-                {canWriteOwnership && <th>Aktion</th>}
+                {canWriteOwnership && <th><span className="sr-only">Aktionen</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -479,7 +489,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                   <td data-label="Von">{formatDate(o.valid_from)}</td>
                   <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
                   <td data-label="MEA-Anteil">{formatMeaShare(o.mea_share)}</td>
-                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <div className="actions">
+                  {canWriteOwnership && <td data-label="">{!o.corrected_at && o.unit_id === unitId && <div className="actions justify-end">
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
                       ownerLabel={ownerProfileLabel(o.owner_profile_id)}
@@ -489,8 +499,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                         setLeaseStatus(null);
                         setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${formatDate(nextDay)} bewusst auswählen und speichern.`);
                         setOwnerFormError(null);
-                        setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
-                        setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
+                        const share = sharePrefill(o.mea_share ?? null);
+                        setOwnerSuggestion({ valid_from: nextDay, mea_share: share });
+                        setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: share });
                         setShowOwnerForm(true);
                       }}
                     />}
@@ -516,11 +527,13 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {/* Lease Agreements */}
       <div className={headerRow}>
         <h2>Mietverträge</h2>
-        {canWriteOwnership && <button className="btn btn--primary" onClick={() => {
+        {canWriteOwnership && <button className="btn btn--primary" onClick={event => {
+          if (pressLease(event.currentTarget, showLeaseForm && !editingLease)) return;
+          setLeaseStatus(null);
           setLeaseFormError(null);
           setEditingLease(null);
           setLeaseForm({
-            tenant_profile_id: tenantProfiles[0]?.id ?? "",
+            tenant_profile_id: "",
             valid_from: "", valid_to: "",
             base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
           });
@@ -530,9 +543,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {leaseStatus && <Notice tone="success" sticky onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
+      {leaseStatus && <Notice tone="success" confirmation onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
       {canWriteOwnership && showLeaseForm && (
-        <div className="card grid gap-4 [&>*]:!my-0">
+        <div ref={leaseFormRef} className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>
           {!editingLease && tenantProfiles.length === 0 && (
             <p className="empty-hint empty-hint--flush">
@@ -550,7 +563,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 value={leaseForm.tenant_profile_id}
                 onChange={(e) => setLeaseForm({ ...leaseForm, tenant_profile_id: e.target.value })}
               >
-                <option value="">-- wählen --</option>
+                <option value="">Mieter wählen</option>
                 {tenantProfiles.map((tp) => (
                   <option key={tp.id} value={tp.id}>{profileLabel(tp)}</option>
                 ))}
@@ -650,7 +663,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 <th className="numeric">Betriebskosten-Vorauszahlung</th>
                 <th className="numeric">Heizkosten-Vorauszahlung</th>
                 <th className="numeric">Kaution</th>
-                <th>Aktion</th>
+                <th><span className="sr-only">Aktionen</span></th>
               </tr>
             </thead>
             <tbody>
@@ -664,8 +677,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                     <td className="numeric">{advanceCell(la)}</td>
                     <td className="numeric">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
                     <td className="numeric">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td data-label=""><div className="actions [&_button]:whitespace-nowrap">
-                      {canWriteOwnership && <button className="btn" onClick={() => {
+                    <td data-label=""><div className="actions justify-end xl:flex-nowrap [&_button]:whitespace-nowrap">
+                      {canWriteOwnership && <button className="btn btn--small" onClick={event => {
+                        if (pressLease(event.currentTarget, showLeaseForm && editingLease?.id === la.id)) return;
+                        setLeaseStatus(null);
                         setEditingLease(la);
                         setLeaseFormError(null);
                         setLeaseForm({
@@ -676,7 +691,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                         });
                         setShowLeaseForm(true);
                       }}>Bearbeiten / beenden</button>}
-                        {canWriteOwnership && <MasterDataDelete entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag ${la.id} · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${formatDate(la.valid_from)} bis ${la.valid_to ? formatDate(la.valid_to) : "offen"}`} remove={deleteLease} onDeleted={reload} />}
+                        {canWriteOwnership && <MasterDataDelete small entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${formatDate(la.valid_from)} bis ${la.valid_to ? formatDate(la.valid_to) : "offen"}`} remove={deleteLease} onDeleted={reload} />}
                     </div>
                     </td>
                   </tr>
@@ -717,7 +732,7 @@ function ownershipEndError(error: unknown): string {
     if (error.status === 409) return "Eigentum nicht beendet: Der Eintrag wurde inzwischen geändert oder ist gesperrt. Bitte Historie prüfen.";
     if (error.status === 422) return `Eigentum nicht beendet: Datum prüfen. ${error.message}`;
   }
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
 }
 
 function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
@@ -819,7 +834,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
         ? "Keine Berechtigung, diesen Eintrag zu korrigieren."
         : cause instanceof ApiError && cause.status === 404
           ? "Eintrag nicht gefunden oder nicht zugänglich."
-          : cause instanceof Error ? cause.message : String(cause));
+          : errorMessage(cause));
     } finally {
       mutationLock.current = false;
       setSaving(false);
@@ -884,7 +899,7 @@ function rentChangeError(error: unknown): string {
     if (error.status === 403) return "Keine Berechtigung, diese Mietänderung zu speichern.";
     if (error.status === 404) return "Mietvertrag nicht gefunden oder nicht zugänglich.";
   }
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
 }
 
 function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLabel: string }) {
@@ -1101,7 +1116,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       }}>Indexmiete berechnen</button>}
     </div>
     <Dialog open={indexOpen} onOpenChange={next => { if (!mutationLock.current) setIndexOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Indexmiete berechnen</DialogTitle>
         <DialogDescription>
           <BreakableText>{contractLabel}</BreakableText>. VPI alt und VPI neu manuell aus Destatis angeben und die gleiche VPI-Basis verwenden; kein automatischer Abruf.
@@ -1132,7 +1147,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       </DialogContent>
     </Dialog>
     <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Miete ändern</DialogTitle>
         <DialogDescription>
           <BreakableText>{contractLabel}</BreakableText>. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
@@ -1153,7 +1168,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       </DialogContent>
     </Dialog>
     <Dialog open={staffelOpen} onOpenChange={next => { if (!mutationLock.current) setStaffelOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogTitle>Staffelmiete anlegen</DialogTitle>
         <DialogDescription>
           <BreakableText>{contractLabel}</BreakableText>. Die erste Erhöhung gilt am Startdatum, weitere folgen im gewählten Monatsintervall, kalendarisch am Startdatum verankert.

@@ -56,6 +56,7 @@ it('requires a fresh confirmation after a changed duplicate snapshot', async () 
   const rendered = await renderAdoption(); await fill(); current = { ...preview, preview_digest: 'changed' };
   rendered.rerender(<AllocationAdoptionPanel {...props} parentGeneration={1} />);
   const refresh = await screen.findByRole('button', { name: 'Aktuelle Übernahmegrundlage prüfen' });
+  expect(refresh.parentElement).toHaveClass('actions');
   expect(screen.getByRole('button', { name: 'Teilkosten bestätigen und Original freigeben' })).toBeDisabled();
   fireEvent.click(refresh); expect(screen.getByLabelText('Begründung der Kostenübernahme')).toHaveValue('');
   expect(screen.getAllByRole('checkbox').every(item => !(item as HTMLInputElement).checked)).toBe(true);

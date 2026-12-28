@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { BreakableText } from "./ui/BreakableText";
 import { Card, CardContent, CardDescription, CardHeader } from "./ui/card";
 import { Notice } from "./ui/notice";
 import "./PublicAuthLayout.css";
@@ -21,7 +22,7 @@ export function PublicAuthLayout({ title, description, children }: {
         <Card className="public-auth-card">
           <CardHeader className="public-auth-header">
             <h1 id="public-auth-title">{title}</h1>
-            <CardDescription>{description}</CardDescription>
+            <CardDescription><BreakableText>{description}</BreakableText></CardDescription>
           </CardHeader>
           <CardContent className="public-auth-content">{children}</CardContent>
         </Card>

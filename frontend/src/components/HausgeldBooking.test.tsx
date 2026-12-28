@@ -73,9 +73,9 @@ it("offers the active accounts of the plan's property and the units with their o
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const account = await screen.findByLabelText("Bankkonto");
   expect(within(nativeSelect(account)).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
-    "-- Bankkonto wählen --", "Hausgeldkonto (DE02 1203 0000 0000 2020 51)"]);
+    "Bankkonto wählen", "Hausgeldkonto (DE02 1203 0000 0000 2020 51)"]);
   const units = within(nativeSelect(screen.getByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
-  expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – 12 offen", "Einheit 2 – 12 offen"]);
+  expect(units).toEqual(["Einheit wählen", "Einheit 1 – 12 offen", "Einheit 2 – 12 offen"]);
   expect(screen.queryByLabelText("Eigentümer")).not.toBeInTheDocument();
 });
 
@@ -122,7 +122,7 @@ it("shows twelve months of a unit with its open amount and the due day as value 
 it("lists the owners of a unit as payer and offers only the months the chosen payer owes", async () => {
   mocks(); show(); await openFor("u2");
   expect(within(nativeSelect(screen.getByLabelText("Zahler"))).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
-    "-- Zahler wählen --", "Karl Weiß", "Lena Roth"]);
+    "Zahler wählen", "Karl Weiß", "Lena Roth"]);
   // Until a payer is chosen no month is shown and the page says why.
   expect(dataRows).toThrow();
   expect(screen.getByText("Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.")).toBeVisible();
@@ -147,7 +147,7 @@ it("offers a co-owned unit once a month with the full amount, paid by either co-
   mocks(brandt); show(); await openFor("u2");
   expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 2 – 12 offen");
   expect(within(nativeSelect(screen.getByLabelText("Zahler"))).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
-    "-- Zahler wählen --", "Bernd Brandt", "Carla Brandt"]);
+    "Zahler wählen", "Bernd Brandt", "Carla Brandt"]);
   chooseOption(screen.getByLabelText("Zahler"), "carla");
   expect(dataRows()).toHaveLength(12);
   for (const row of dataRows()) expect(within(row).getByLabelText(/Betrag/)).toHaveValue("40,00");
@@ -249,7 +249,7 @@ it("counts drafts in the unit list and keeps the booked-only wording for a unit 
   show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const units = within(nativeSelect(await screen.findByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
-  expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – alle gebucht", "Einheit 2 – 2 Entwürfe", "Einheit 3 – 5 offen, 1 Entwurf"]);
+  expect(units).toEqual(["Einheit wählen", "Einheit 1 – alle gebucht", "Einheit 2 – 2 Entwürfe", "Einheit 3 – 5 offen, 1 Entwurf"]);
 });
 
 it("shows a month whose owner is unknown as such, cannot be ticked and is never submitted", async () => {
@@ -524,4 +524,16 @@ it("handles many units: twenty units of twelve months are listed once each", asy
   expect(units.slice(1, 4)).toEqual(["Einheit 1 – 12 offen", "Einheit 2 – 12 offen", "Einheit 3 – 12 offen"]); // natural order, not 1, 10, 11
   chooseOption(screen.getByLabelText("Einheit"), "unit-20");
   expect(dataRows()).toHaveLength(12);
+});
+
+it("says in German that the server could not be reached", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+    expect(await screen.findByText(/Der Server ist nicht erreichbar\./)).toBeVisible();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

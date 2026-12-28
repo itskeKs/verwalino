@@ -138,7 +138,8 @@ async def test_the_cursor_of_the_longest_names_is_accepted(client_a_admin):
     assert sorted(row["id"] for row in await _pages(client_a_admin, "/api/persons/page", search, 1)) == sorted(ids)
 
 
-@pytest.mark.parametrize("path, table", [("/api/persons/page", "person"), ("/api/owner-profiles/page", "owner_profile")])
+@pytest.mark.parametrize("path, table", [("/api/persons/page", "person"), ("/api/owner-profiles/page", "owner_profile"),
+                                         ("/api/person-data-domains/page", "person_data_domain")])
 async def test_a_page_of_people_rejects_a_cursor_signed_before_companies_stood_under_their_name(
         client_a_admin, seed_data, path, table):
     signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v2")

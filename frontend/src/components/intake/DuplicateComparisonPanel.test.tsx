@@ -26,6 +26,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('shows exact review evidence, requires choice and prevents distinct verdict on identical bytes', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url))); render(<DuplicateComparisonPanel {...props} />); await select();
+  expect(screen.getByRole('button', { name: 'Belege gegenüberstellen · R-123' }).parentElement).toHaveClass('actions');
   expect(nativeSelect(screen.getByLabelText('Ergebnis des Belegvergleichs'))).toHaveValue(''); expect(screen.getByRole('button', { name: 'Belegvergleich speichern' })).toBeDisabled();
   expect(screen.queryByRole('option', { hidden: true, name: 'Verschiedene Belege' })).not.toBeInTheDocument();
   expect(screen.getByText(/Abweichende Felder: Umsatzsteuerbetrag/)).toBeInTheDocument();
@@ -102,4 +103,12 @@ it('states the direction of a reverse-oriented replacement in summary and retain
   render(<DuplicateComparisonPanel {...props} />); await select();
   expect(screen.getByText(/Letzter Paarvergleich: Vergleichsbeleg soll Ausgangsbeleg ersetzen/)).toBeInTheDocument();
   expect(screen.getByText(/Paarvergleich · Version 1 · Vergleichsbeleg soll Ausgangsbeleg ersetzen/)).toBeInTheDocument();
+});
+
+it('names a differing field the page does not know in German', async () => {
+  const odd = { ...candidate, evidence: { ...evidence, field_disagreements: ['new_field'] } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url, { ...page, items: [odd] })));
+  render(<DuplicateComparisonPanel {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Belege gegenüberstellen · R-123' }));
+  expect(await screen.findByText(/Abweichende Felder: weiteres Feld\./)).toBeInTheDocument();
 });

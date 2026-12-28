@@ -13,7 +13,7 @@ const sheets = [index, table, dashboard].map(css => postcss.parse(css));
 const surfaces: Record<string, RegExp> = {
   "figure tile": /\.today-totals a(?![\w-])/,
   "quick action": /\.today-quick-action(?![\w-])/,
-  "work row": /\.today-record-fields(?![\w-])/,
+  "work row arrow": /\.today-row-arrow(?![\w-])/,
   "filter": /\.today-filter(?![\w-])(?!\[)/,
   "notice row": /\.meldung-row(?![\w-])/,
 };
@@ -24,7 +24,8 @@ function fills(surface: RegExp) {
     root.walkRules(rule => {
       const fill = rule.nodes.find((node): node is postcss.Declaration => node.type === "decl" && /^background(?:-color)?$/.test(node.prop))?.value;
       for (const selector of rule.selectors) {
-        if (!surface.test(selector) || fill === undefined) continue;
+        // The square of the open record is filled already; its tints have their own guard below.
+        if (!surface.test(selector) || fill === undefined || selector.includes('[aria-current="true"]')) continue;
         for (const state of ["hover", "active"] as const) if (new RegExp(`:${state}(?![\\w-])`).test(selector)) found[state].add(fill);
       }
     });
@@ -36,6 +37,50 @@ it.each(Object.entries(surfaces))("fills the whole %s with one tint when hovered
   const { hover, active } = fills(surface);
   expect([...hover]).toEqual(["hsl(var(--accent))"]);
   expect([...active]).toEqual(["var(--row-pressed)"]);
+});
+
+// The open record's square is dark with a white arrow: the light tint of the other squares would swallow the arrow.
+it("keeps the square of the open record filled, with the tints of a primary button", () => {
+  const open: Record<string, string> = {};
+  const others: string[] = [];
+  postcss.parse(dashboard).walkRules(rule => {
+    const fill = rule.nodes.find((node): node is postcss.Declaration => node.type === "decl" && node.prop === "background")?.value;
+    for (const selector of rule.selectors.filter(item => item.includes(".today-row-arrow") && fill !== undefined)) {
+      const state = selector.match(/:(hover|active)(?![\w-])/)?.[1];
+      if (!state) continue;
+      if (selector.includes('[aria-current="true"]')) open[state] = fill!;
+      else others.push(selector);
+    }
+  });
+  expect(open).toEqual({ hover: "hsl(var(--primary-hover))", active: "color-mix(in srgb, hsl(var(--primary-hover)) 65%, hsl(var(--foreground)))" });
+  expect(others.filter(selector => !selector.includes(":not(:disabled, [aria-current])"))).toEqual([]);
+});
+
+// Only the link of a row opens its target, and in the work overview the link is the arrow square: nothing else of the row reacts.
+it("tints no work row, only its arrow square", () => {
+  const tinted: string[] = [];
+  postcss.parse(dashboard).walkRules(rule => {
+    if (!rule.nodes.some(node => node.type === "decl" && /^background(?:-color)?$/.test(node.prop))) return;
+    tinted.push(...rule.selectors.filter(selector => /\.today-row:(?:is\()?(?:hover|active|focus)/.test(selector) && !/\.today-row-arrow(?![\w-])/.test(selector)));
+  });
+  expect(tinted).toEqual([]);
+});
+
+it("takes the arrow square out of the flow only inside a work row", () => {
+  // The transactions of an account use the same square in a table cell: out of the flow all of them would stack on one spot.
+  const positioned: string[] = [];
+  postcss.parse(dashboard).walkRules(/\.today-row-arrow(?![\w-])/, rule => {
+    if (rule.nodes.some(node => node.type === "decl" && node.prop === "position")) positioned.push(...rule.selectors);
+  });
+  expect(positioned).toEqual(['[data-layout="mobile"] .today-record-fields > .today-row-arrow']);
+});
+
+it("hides an empty field of a stacked work row instead of showing a lone dash", () => {
+  const hidden: string[] = [];
+  postcss.parse(dashboard).walkRules(rule => {
+    if (rule.selector === '[data-layout="mobile"] .today-record-fields > .today-empty') rule.walkDecls("display", declaration => { hidden.push(declaration.value); });
+  });
+  expect(hidden).toEqual(["none"]);
 });
 
 it("takes the pressed tint of a list row from one token", () => {
@@ -61,6 +106,15 @@ it("gives the link of a key/value row its 44 px target inside the gap of its row
   expect(gaps).toEqual(["16px"]);
 });
 
+// An ordinary word of the statement pages stays whole; a long string breaks where `BreakableText` puts it.
+it("breaks no ordinary word on the statement pages", () => {
+  const values: string[] = [];
+  postcss.parse(journey).walkRules(rule => {
+    if (rule.selector === ".settlement-journey") rule.walkDecls("overflow-wrap", declaration => { values.push(declaration.value); });
+  });
+  expect(values).toEqual(["break-word"]);
+});
+
 it("never hyphenates the title of a dialog", () => {
   const manual: string[] = [];
   postcss.parse(index).walkRules(rule => {
@@ -71,22 +125,13 @@ it("never hyphenates the title of a dialog", () => {
 
 // Free text of the work pages (a tenant, a property, a unit, a task, a message, a template, a label, a note, a file name) may be 70 or
 // more characters without a space (#1517). It goes through `BreakableText`: a word of up to 30 characters never breaks inside the
-// word, a longer string gets a break opportunity after every character. No class and no column carries a width cap for it, and
-// `.cell-name`, the 10 rem name of the shared table, stays what it is on main.
+// word, a longer string gets a break opportunity after every character. No class and no column carries a width cap for it.
 it("keeps the shared table free of a width cap or a wrap rule for free text", () => {
   const rules: string[] = [];
   postcss.parse(table).walkRules(rule => {
-    if (/\.cell-text\b/.test(rule.selector)) rules.push(rule.selector);
+    if (/\.cell-(?:text|name)\b/.test(rule.selector)) rules.push(rule.selector);
   });
   expect(rules).toEqual([]);
-  const names: string[] = [];
-  postcss.parse(table).walkRules(rule => {
-    if (/\.cell-name\b/.test(rule.selector)) names.push(`${(rule.parent as postcss.AtRule).params ?? ""}|${rule.selector}|${rule.nodes.map(node => node.toString()).join(";")}`);
-  });
-  expect(names).toEqual([
-    "|.table-wrap--wide .cell-name|overflow-wrap: anywhere",
-    "(min-width: 1024px)|.table-wrap--wide .cell-name|display: inline-block;max-width: 10rem;overflow-wrap: break-word",
-  ]);
 });
 
 // A caption of a stacked table is no table box any more and would shrink to its widest word (one letter per line at 360 px).
@@ -125,7 +170,10 @@ const cells: [string, RegExp[]][] = [
   ["components/SettlementCorrectionGroup.tsx", [/<BreakableText>\{label\(draft\)\}/]],
   ["pages/TasksPage.tsx", [/<h2><BreakableText>\{task\.title\}/, /<BreakableText>\{task\.note\}/]],
   ["pages/MeldungenPage.tsx", [/<BreakableText>\{item\.title\}/, /<BreakableText>\{item\.subject\}/]],
-  ["components/today/WorkOverview.tsx", [/<BreakableText>\{row\.propertyName \?\? "—"\}/, /<BreakableText>\{row\.title\}/, /<BreakableText>\{selected\.task\.note\}/, /<BreakableText>\{selected\.deadline\.detail\}/]],
+  ["components/today/WorkOverview.tsx", [/<BreakableText>\{row\.propertyName \?\? "—"\}/, /<BreakableText>\{row\.title\}/, /<BreakableText>\{selected\.task\.note\}/, /<BreakableText>\{selected\.deadline\.detail\}/, /<BreakableText>\{organizationName\}/]],
+  ["components/SettlementContext.tsx", [/<BreakableText>\{context\.tenant\}/, /<BreakableText>\{context\.property\}/, /<BreakableText>\{context\.unit\}/]],
+  ["components/SettlementCostEvidence.tsx", [/<BreakableText>\{`\$\{context\.tenant\} · \$\{context\.unit\}`\}/, /<BreakableText>\{context\.property\}/, /<BreakableText>\{line\.label\}/, /<BreakableText>\{evidence\.entry\.document_number\}/, /<FileName name=\{doc\.original_filename/]],
+  ["components/DatevExport.tsx", [/<BreakableText>\{bank\.label\}/]],
 ];
 it.each(cells)("puts the free text of %s through BreakableText", (file, expected) => {
   const source = readFileSync(resolve(__dirname, "..", file), "utf8");

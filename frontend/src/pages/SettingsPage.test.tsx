@@ -71,7 +71,7 @@ it('switches provider and endpoint without carrying the old key or model to disc
   chooseOption(await screen.findByLabelText('Anbieter'), 'openai_compatible');
   expect(nativeSelect(screen.getByLabelText('Informationen extrahieren'))).toHaveValue('');
   expect(screen.getByRole('button',{name:'Modelle laden'})).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('API-Basis-URL'), {target:{value:'http://localhost:11434/v1'}});
+  fireEvent.change(screen.getByLabelText('Adresse des Anbieters'), {target:{value:'http://localhost:11434/v1'}});
   fireEvent.change(screen.getByLabelText('API-Schlüssel'), {target:{value:'synthetic-local-placeholder'}});
   fireEvent.click(screen.getByRole('button',{name:'Modelle laden'}));
   await within(nativeSelect(screen.getByLabelText('Dokumente einlesen'))).findByRole('option',{ hidden: true,name:'local-very-long-model-name'});
@@ -89,7 +89,7 @@ it('saves an endpoint timeout and resets it when the destination changes', async
   fireEvent.click(screen.getByRole('button',{name:'KI-Einstellungen speichern'}));
   await screen.findByText('KI-Einstellungen gespeichert. Sie gelten ab dem nächsten Auftrag oder der nächsten Frage.');
   expect(save).toHaveBeenCalledWith('/api/organizations/org-a/ai-settings',expect.objectContaining({request_timeout_seconds:300}));
-  fireEvent.change(screen.getByLabelText('API-Basis-URL'),{target:{value:'http://localhost:1234/v1'}});
+  fireEvent.change(screen.getByLabelText('Adresse des Anbieters'),{target:{value:'http://localhost:1234/v1'}});
   expect(timeout).toHaveValue(null);
   expect(timeout).toHaveAttribute('placeholder','180');
 });

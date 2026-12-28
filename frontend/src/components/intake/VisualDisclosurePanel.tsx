@@ -68,7 +68,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
         {scope && <p><BreakableText>{scope.label}</BreakableText> · {managementLabel(scope.scope_type)}</p>}
         {scope && target && <a className="link" href={visualExtractApi.content(artifact.id)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>Genau diesen Auszug für den Zielbereich öffnen</a>}
         <label className="block">Begründung der Offenlegung<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
-        <label className="flex gap-2"><input type="checkbox" checked={ack} disabled={!opened || !target} onChange={event => setAck(event.target.checked)} />Alle sichtbaren Inhalte dieses Auszugs für den ausgewählten Zielbereich geprüft und zur Offenlegung freigegeben.</label>
+        <label className="choice-hang"><input type="checkbox" checked={ack} disabled={!opened || !target} onChange={event => setAck(event.target.checked)} /><span>Alle sichtbaren Inhalte dieses Auszugs für den ausgewählten Zielbereich geprüft und zur Offenlegung freigegeben.</span></label>
       </fieldset>
       {loading && <p role="status">Prüfe aktuellen Freigabestand…</p>}
       {alreadyPublished && <p>Dieser Auszug ist für den gewählten Bereich bereits freigegeben.</p>}
@@ -78,7 +78,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
         <button className="btn" disabled={sending || withdrawPending} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Freigabegrundlage neu prüfen</button>
       </div>
       {error && <p role="alert" className="error-text">{error}</p>}
-      {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</Notice>}
+      {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</Notice>}
     </> : <p>Die privaten Auszugsdaten sind derzeit nicht verfügbar. Ausgehende Freigaben können Sie über die Übersicht prüfen und gegebenenfalls widerrufen.</p>}
     <div hidden={!canRead}><VisualDisclosureList endpoint={`/api/visual-extracts/${artifact.id}/disclosures`} enabled={canRead}
       onWithdrawn={() => { setReceipt(null); setGeneration(value => value + 1); }}

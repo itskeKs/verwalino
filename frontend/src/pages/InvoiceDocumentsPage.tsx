@@ -5,6 +5,7 @@ import { ShortHash } from "../components/ShortHash";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { formatFileSize } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { FileName } from "../components/ui/file-name";
 import { documentLabels } from "../lib/domainLabels";
 import { clearFileInput } from "../components/ui/form-control";
@@ -17,14 +18,14 @@ import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
  * PDF upload via multipart form-data.
  */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   listInvoiceDocuments,
   uploadInvoiceDocument,
 } from "../api/endpoints";
 import type { InvoiceDocument } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 
 export function InvoiceDocumentsPage() {
   const [documents, setDocuments] = useState<InvoiceDocument[]>([]);
@@ -43,7 +44,7 @@ export function InvoiceDocumentsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -53,9 +54,10 @@ export function InvoiceDocumentsPage() {
     reload();
   }, [reload]);
 
-  async function handleUpload() {
-    const file = fileRef.current?.files?.[0];
-    if (!file) return;
+  async function handleUpload(event: FormEvent) {
+    event.preventDefault();
+    // The field is required, so the form sends nothing without a file.
+    const file = fileRef.current!.files![0];
     setUploading(true);
     setUploadError(null);
     try {
@@ -63,7 +65,7 @@ export function InvoiceDocumentsPage() {
       clearFileInput(fileRef.current);
       reload();
     } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : String(err));
+      setUploadError(errorMessage(err));
     } finally {
       setUploading(false);
     }
@@ -77,7 +79,7 @@ export function InvoiceDocumentsPage() {
       </div>
 
       {/* Upload area */}
-      <div className="card grid gap-4">
+      <form className="card grid gap-4" onSubmit={event => void handleUpload(event)}>
         <h2>Beleg hochladen</h2>
         <p className="muted">
           Laden Sie eine Rechnung als PDF oder XML hoch. Das System extrahiert erkannte
@@ -85,25 +87,18 @@ export function InvoiceDocumentsPage() {
         </p>
         <div className="actions items-end">
           <FileField
-            caption="Belegdatei"
+            caption="Belegdatei *"
             id="invoice-document-file"
             ref={fileRef}
+            required
             accept="application/pdf,application/xml,text/xml"
           />
-          <button
-            className="btn btn--primary"
-            onClick={handleUpload}
-            disabled={uploading}
-          >
+          <button type="submit" className="btn btn--primary" disabled={uploading}>
             {uploading ? "Hochladen…" : "Hochladen"}
           </button>
         </div>
-        {uploadError && (
-          <p className="error-text">
-            {uploadError}
-          </p>
-        )}
-      </div>
+        {uploadError && <Notice tone="error">{uploadError}</Notice>}
+      </form>
 
       <ListState flush loading={loading} error={error} retry={reload} empty={null} />
       {!loading && !error && documents.length === 0 && (

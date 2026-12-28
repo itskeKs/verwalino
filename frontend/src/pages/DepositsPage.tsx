@@ -3,6 +3,7 @@ import { DataTable } from "../components/ui/table";
 import { ListState } from "../components/ui/list-state";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { errorMessage } from "../api/client";
 import { listDeposits, listLeases } from "../api/endpoints";
 import type { DepositAccount, LeaseRecord } from "../api/types";
 import { useAuth } from "../auth/useAuth";
@@ -36,7 +37,7 @@ export function DepositsPage() {
         const [leases, accounts] = await Promise.all([listLeases(), listDeposits(scopeId || undefined)]);
         if (current) setResult({ leases, accounts });
       } catch (err) {
-        if (current) setError(err instanceof Error ? err.message : String(err));
+        if (current) setError(errorMessage(err));
       } finally {
         if (current) setLoading(false);
       }
@@ -67,12 +68,12 @@ export function DepositsPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <AccountingScopeSelector capability="read" value={scopeId} onChange={changeScope} onValidityChange={setScopeValid} />
         <p className="muted">Kautionen werden getrennt vom Mietsaldo geführt. Zahlungen und Rückzahlungen werden unter Zahlungen mit Typ Kaution erfasst.</p>
-        <button className="btn" disabled={loading || !scopeValid} onClick={() => {
+        <div className="actions"><button className="btn" disabled={loading || !scopeValid} onClick={() => {
           setResult(null);
           setError(null);
           setLoading(true);
           setRevision(value => value + 1);
-        }}>Aktualisieren</button>
+        }}>Aktualisieren</button></div>
       </div>
       {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Abrechnungskreis wählen.</Notice>}
       <ListState flush loading={loading} error={error}

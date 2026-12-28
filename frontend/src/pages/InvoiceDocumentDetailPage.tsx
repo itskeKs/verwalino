@@ -42,7 +42,7 @@ import type {
   Property,
   CostEntryCreate,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { InvoiceModelUsage } from "../components/InvoiceModelUsage";
 import { InvoiceProcessingExplanation, InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
@@ -249,7 +249,7 @@ export function InvoiceDocumentDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -312,7 +312,7 @@ export function InvoiceDocumentDetailPage() {
       const result = await verifyInvoiceDocument(docId);
       setVerifyResult(result);
     } catch (err) {
-      setActionError({ place: "verify", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "verify", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -332,7 +332,7 @@ export function InvoiceDocumentDetailPage() {
       // Navigate to the new version
       navigate(`/belege/${newDoc.id}`);
     } catch (err) {
-      setVersionError(err instanceof ApiError ? err.message : String(err));
+      setVersionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -399,7 +399,7 @@ export function InvoiceDocumentDetailPage() {
       // Navigate to the new cost entry
       navigate(`/kosten/${entry.id}`);
     } catch (err) {
-      setActionError({ place: "cost", message: err instanceof ApiError ? err.message : String(err) });
+      setActionError({ place: "cost", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -712,7 +712,7 @@ export function InvoiceDocumentDetailPage() {
                   setCostForm({ ...costForm, accounting_scope_id: null, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -741,7 +741,7 @@ export function InvoiceDocumentDetailPage() {
                   });
                 }}
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {categoryLabel(c)}

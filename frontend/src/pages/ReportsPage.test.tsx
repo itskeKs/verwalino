@@ -21,9 +21,9 @@ const report: PropertyYearReport = {
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const anlageV: AnlageVSummary = {
   property_id: "p1", property_name: "Sonnenhof", year: 2026, accounting_scope_id: null,
-  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "[§/fachlich] Wohnraummiete und Zufluss prüfen." },
-    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "[§/fachlich] Abfluss prüfen." }],
-  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "[§/fachlich] Keine eindeutige Zuordnung." }],
+  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "Wohnraummiete und Zufluss prüfen." },
+    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "Abfluss prüfen." }],
+  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "Keine eindeutige Zuordnung." }],
   reconciliation: [{ section: "Einnahmen", mapped_total: "1234.56", unmapped_total: "0.00", report_total: "1234.56", difference: "0.00" },
     { section: "Werbungskosten", mapped_total: "100.03", unmapped_total: "-0.01", report_total: "100.02", difference: "0.00" }],
   footnote: "Zuordnungshilfe, keine Steuerberatung. Zeilennummern je Formularjahr prüfen.",
@@ -57,6 +57,22 @@ async function anlageVPanel() {
 }
 
 describe("Objekt-Jahresübersicht", () => {
+  it("starts with the current year and lists the expenses without their category codes", async () => {
+    render(<ReportsPage />);
+    expect(screen.getByLabelText("Jahr *")).toHaveValue(new Date().getFullYear());
+    await load();
+    const expenses = screen.getByRole("table", { name: "Ausgaben" });
+    expect(within(expenses).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Kategorie", "Umlagefähigkeit", "Betrag (EUR)"]);
+    expect(within(expenses).queryByText("REPARATUR")).toBeNull();
+  });
+  it("says that the server cannot be reached, never the browser's own words, for a lost report", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    vi.mocked(endpoints.getPropertyYearReport).mockImplementationOnce(() => api.post("/api/reports/property-year", {}));
+    render(<ReportsPage />);
+    const user = await choose();
+    await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  });
   it("lets the name of a property break in the heading of the overview", async () => {
     const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
     vi.spyOn(endpoints, "getPropertyYearReport").mockResolvedValue({ ...report, property_name: name });

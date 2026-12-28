@@ -24,7 +24,7 @@ import {
 } from "../api/endpoints";
 import type { Person, PersonCreate, OwnerProfile, TenantProfile, Vendor } from "../api/types";
 import { formatIban } from "../lib/format";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MasterDataEditor } from "../components/MasterDataEditor";
@@ -33,6 +33,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -47,7 +48,6 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const requestVersion = useRef(0);
-  const pageTop = useRef<HTMLDivElement>(null);
   const [person, setPerson] = useState<Person | null>(null);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
@@ -56,9 +56,13 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+  // The confirmation of a save stands where its action is: at the top (the person), in „Rollen / Profile“ or with the service
+  // provider details. A refused role action (`actionError`) stands in „Rollen / Profile“ too.
+  const [success, setSuccess] = useState<{ text: string; at: "page" | "roles" | "vendor" } | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const { formRef, press: pressOpener } = useFormOpener(editOpening > 0);
 
   // Vendor form state
   const [showVendorForm, setShowVendorForm] = useState(false);
@@ -90,7 +94,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
@@ -107,10 +111,10 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     try {
       const profile = await createOwnerProfile(personId);
       setOwnerProfiles(current => [...current, profile]);
-      setSuccess("Eigentümerprofil gespeichert.");
+      setSuccess({ text: "Eigentümerprofil gespeichert.", at: "roles" });
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -124,10 +128,10 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     try {
       const profile = await createTenantProfile(personId);
       setTenantProfiles(current => [...current, profile]);
-      setSuccess("Mieterprofil gespeichert.");
+      setSuccess({ text: "Mieterprofil gespeichert.", at: "roles" });
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -138,15 +142,14 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     setSuccess(null);
     setActionLoading(true);
     setActionError(null);
+    setSaveError(null);
     try {
       setPerson(await updatePerson(personId, body));
       setEditOpening(0);
-      setSuccess("Person gespeichert.");
-      // The form was tall and the user is far down it: show the top, so that the sticky confirmation does not cover the saved row.
-      requestAnimationFrame(() => pageTop.current?.scrollIntoView?.({ block: "start" }));
+      setSuccess({ text: "Person gespeichert.", at: "page" });
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setSaveError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -165,45 +168,55 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         vat_id: vendorVatId || undefined,
       });
       setVendors(current => [...current, vendor]);
-      setSuccess("Dienstleister gespeichert.");
+      setSuccess({ text: "Dienstleister gespeichert.", at: "roles" });
       setShowVendorForm(false);
       setVendorTaxId("");
       setVendorVatId("");
       reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
   }
 
   if (loading && !person) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!person) return <ListState loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!person) return (
+    <div className="grid gap-6">
+      <p><ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink></p>
+      <h1>Person</h1>
+      <ListState flush loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const hasOwner = ownerProfiles.length > 0;
   const hasTenant = tenantProfiles.length > 0;
   const hasVendor = vendors.length > 0;
   const isAdmin = session?.role === "OWNER_ADMIN";
+  const confirmation = (at: "page" | "roles" | "vendor") => success?.at === at
+    && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success.text}</Notice>;
 
   return (
-    <div ref={pageTop} className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
       <p>
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <div className={headerRow}>
         <h1><BreakableText>{personName(person)}</BreakableText></h1>
         {isWrite && person.can_prepare && <div className="actions">
-          <button type="button" className="btn btn--small" onClick={() => { setSuccess(null); setEditOpening(n => n + 1); }}>Bearbeiten</button>
+          <button type="button" className="btn" onClick={event => { setSuccess(null); if (!pressOpener(event.currentTarget, editOpening > 0)) { setSaveError(null); setEditOpening(n => n + 1); } }}>Bearbeiten</button>
           <MasterDataDelete entityId={person.id} title="Person löschen" entityName={personName(person)} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
         </div>}
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {actionError && <Notice tone="error">{actionError}</Notice>}
-      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      {confirmation("page")}
 
       {isWrite && person.can_prepare && editOpening > 0 && (
-        <PersonForm key={editOpening} person={person} saving={actionLoading} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+        <div ref={formRef}>
+          <PersonForm key={editOpening} person={person} saving={actionLoading} error={saveError} onSubmit={savePerson} onCancel={() => setEditOpening(0)} />
+        </div>
       )}
 
       <div className="card grid gap-4 [&>*]:!my-0">
@@ -262,6 +275,9 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
             </button>
           )}
         </div>
+        {/* A refused designation or service provider stands where its confirmation would. */}
+        {actionError && <Notice tone="error" inView>{actionError}</Notice>}
+        {confirmation("roles")}
 
         {isWrite && person.can_prepare && showVendorForm && (
           <form onSubmit={handleVendorSubmit} className="form-grid">
@@ -304,13 +320,14 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       {hasVendor && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Dienstleister-Details</h2>
+          {confirmation("vendor")}
           {vendors.map((v) => (
             <section key={v.id} className="grid gap-4 [&>*]:!my-0">
             {v.is_active === false && <p>Beendet</p>}
             {isWrite && person.can_prepare && <div className="actions"><MasterDataEditor title="Dienstleister bearbeiten"
               initial={{ tax_id: v.tax_id, vat_id: v.vat_id, notes: v.notes }}
               fields={[{ key: "tax_id", label: "Steuer-Nr.", maxLength: 20, nullable: true }, { key: "vat_id", label: "USt-IdNr.", maxLength: 20, nullable: true }, { key: "notes", label: "Notizen", maxLength: 1000 }]}
-              save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess("Dienstleister gespeichert."); reload(); }}
+              save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess({ text: "Dienstleister gespeichert.", at: "vendor" }); reload(); }}
               active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} /></div>}
             <DataTable>
               <tbody>

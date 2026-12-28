@@ -1,7 +1,7 @@
 import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
 import { FileField } from "../components/ui/file-field";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from '../lib/uploads';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -54,7 +54,7 @@ function NewIntake() {
           received.current.add(item.client_item_key);
         } catch { failed.push(item.filename); }
       }
-      if (failed.length) setError(`Für ${failed.length} Datei(en) fehlt die Empfangsbestätigung: ${failed.join(', ')}. Wiederholen Sie die Übertragung oder öffnen Sie den Stapel.`);
+      if (failed.length) setError(`Für ${countOf(failed.length, 'Datei', 'Dateien')} fehlt die Empfangsbestätigung: ${failed.join(', ')}. Wiederholen Sie die Übertragung oder öffnen Sie den Stapel.`);
       else navigate(`/posteingang/${current.id}`);
     } catch {
       setError('Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Auswahl bleibt erhalten.');
@@ -74,9 +74,11 @@ function NewIntake() {
     {progress && <p role="status"><BreakableText>{progress}</BreakableText></p>}
     {error && <p role="alert" className="error-text"><BreakableText>{error}</BreakableText></p>}
     {batch && <p><Link className="link" to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
-    <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
-      {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
-    </button>
+    <div className="actions">
+      <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
+        {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
+      </button>
+    </div>
   </section>;
 }
 
@@ -113,7 +115,7 @@ export function InboxPage() {
       <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)}
         empty={!rows.length ? "Keine zugänglichen Eingänge vorhanden." : null} />
       {rows.map(row => <article className="card actions justify-between" key={row.id}>
-        <div className="min-w-0 grid gap-2"><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p></div>
+        <div className="min-w-0 grid gap-2"><h3>{countOf(row.item_count, 'Datei', 'Dateien')}</h3><p>{formatDateTime(row.created_at)}</p></div>
         <Link className="btn" to={`/posteingang/${row.id}`}>Stapel öffnen</Link>
       </article>)}
       {cursor && <button className="btn" disabled={busy} onClick={() => void more()}>Weitere Eingänge</button>}

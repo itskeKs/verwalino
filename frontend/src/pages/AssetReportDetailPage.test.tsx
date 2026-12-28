@@ -488,3 +488,37 @@ it("does not save the Datengrundlage while an account has no Kontostand", async 
   expect(await screen.findByRole("alert")).toHaveTextContent("Kontostand · Rücklage: Bitte den Kontostand zum Stichtag eingeben");
   expect(bodies).toHaveLength(0);
 });
+
+const page = () => render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+
+it('keeps the title and the way back around a lost read and names the unreachable server', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  page();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar.');
+  expect(screen.getByRole('heading', { level: 1, name: 'Vermögensbericht' })).toBeVisible();
+  expect(screen.getByRole('link', { name: '← Alle Vermögensberichte' })).toHaveAttribute('href', '/vermoegensberichte');
+  expect(screen.getByRole('button', { name: 'Erneut laden' })).toBeEnabled();
+});
+
+it('says in German that a calculation could not reach the server, breaks long free text and names an unknown status', async () => {
+  const name = 'N'.repeat(60), note = 'h'.repeat(60);
+  const run = { id: 'run-1', status: 'draft', property_id: 'property-1', lines: [{ id: '1', line_type: 'RECEIVABLE', label: name, note, amount: '1.00' }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') throw new TypeError('Failed to fetch');
+    if (url === '/api/properties') return json([{ id: 'property-1', name }]);
+    if (url.includes('/bank-accounts')) return json([]);
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' });
+    return json(run);
+  }));
+  const view = page();
+  await screen.findByRole('heading', { name: 'Vermögensaufstellung' });
+  expect(Array.from(view.container.querySelectorAll('.data-table .breakable-token'), token => token.textContent)).toEqual([name, name, note]);
+  fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Der Server ist nicht erreichbar.');
+  expect(alert).not.toHaveTextContent('Failed to fetch');
+  cleanup();
+  run.status = 'archived';
+  page();
+  expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Unbekannter Status');
+});

@@ -127,7 +127,7 @@ async def waits_for_the_division(browser_world):
         await _open_batch(browser_world)
         item = page.locator("main article")
         await expect(item.locator(".badge")).to_have_text("Zur Sichtung")
-        await expect(item).to_contain_text("Aufteilung ausstehend · 1 Beleg(e), 0 zur Sichtung")
+        await expect(item).to_contain_text("Aufteilung ausstehend · 1 Beleg, 0 zur Sichtung")
         await expect(item).to_contain_text(WAITS)
         await expect(item).to_contain_text(NOTHING_SENT)
         await expect(item).to_contain_text("Das Original bleibt erhalten; es wurde nichts übernommen.")

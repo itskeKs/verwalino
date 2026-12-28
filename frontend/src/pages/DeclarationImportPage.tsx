@@ -400,16 +400,16 @@ export function DeclarationImportPage() {
   // An address of a started import that has not been read yet shows neither the form nor a step.
   if (importId && !item) {
     return (
-      <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
         <ListState loading={!statusError} error={statusError} retry={() => navigate(0)} empty={null} />
-      </main>
+      </div>
     );
   }
 
   if (item && item.status !== "DRAFT") {
     return (
-      <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
         {errorLine}
         <DeclarationImportStatus
@@ -422,12 +422,12 @@ export function DeclarationImportPage() {
           onRetry={() => void retryImport()}
         />
         <DeclarationRunBudget runs={item.runs ?? []} />
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
+    <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
       {heading}
       {errorLine || (creating || !item) && <p className="declaration-import-live" aria-live="polite">Importentwurf wird vorbereitet.</p>}
 
@@ -490,24 +490,26 @@ export function DeclarationImportPage() {
             ))}
           </div>
         )}
-        <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
-          {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
+            {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
+          </button>
+        </div>
       </section>
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-processing-heading">
         <h2 id="declaration-processing-heading">3. Verarbeitung</h2>
         <p>Für die Extraktion werden die benötigten Dokumentabschnitte vom KI-Anbieter Ihrer Organisation verarbeitet. Die Originaldateien bleiben dem Importentwurf zugeordnet und werden nicht automatisch als Stammdaten übernommen.</p>
         {!canStart && item?.status === "DRAFT" && <p className="empty-hint empty-hint--flush">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
-        <button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
+        <div className="actions"><button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
           {starting ? "Import wird gestartet…" : "Import starten"}
-        </button>
+        </button></div>
       </section>
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
         <p className="empty-hint empty-hint--flush">Kein abschließendes Ergebnis vorhanden.</p>
       </section>
-    </main>
+    </div>
   );
 }

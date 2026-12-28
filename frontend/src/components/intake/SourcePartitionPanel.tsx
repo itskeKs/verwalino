@@ -105,9 +105,11 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
     {needsDivision && <p>Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben, und dann jeder Beleg nur mit seinen eigenen Seiten. Wählen Sie nur den Beleg mit allen Seiten, um das Original als einen Beleg zu bestätigen.</p>}
     <ListState flush loading={busy} error={error} retry={() => { setError(null); refresh(); }}
       empty={null} />
-    {saved !== null && <Notice tone="success" sticky onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
+    {saved !== null && <Notice tone="success" confirmation onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
     {state && <>
-      <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
+      <div className="actions" hidden={inspecting && canInspect}>
+        <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
+      </div>
       <div className="intake-review-grid" data-inspecting={inspecting && canInspect}>
       <section className="intake-source-pane grid gap-4" aria-label="Originalseiten">
         <h3 ref={sourceHeading} tabIndex={-1}>Originalseiten</h3>
@@ -138,10 +140,12 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       {!state.can_review && <p>Die Aufteilung ist derzeit nur lesbar.</p>}
       {state.can_review && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Für eine neue Prüfung übernehmen Sie zuerst den aktuellen Stand. Dabei werden die Eingaben in diesem Formular zurückgesetzt.</p>
-          <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button>
+          </div></div>}
         <fieldset disabled={blocked || submitted} className="min-w-0 grid gap-4">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
-          <div className="max-h-64 overflow-auto grid gap-2">{documents.map((item, index) => <label key={item.id} className="flex items-center gap-2">
+          <div className="choice-hang relative ps-2 max-h-64 overflow-auto grid gap-2">{documents.map((item, index) => <label key={item.id} className="choice-hang">
             <input type="checkbox" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
               updateDraft({ ...draft, pendingKey: undefined, selected: event.target.checked ? [...draft.selected, item.id] : draft.selected.filter(id => id !== item.id) }); setSaved(null);
             }} /><span>Beleg {index + 1} · {range(item)}</span></label>)}</div>
@@ -157,7 +161,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           </div>}
           <div className="select-caption-stack"><label className="block" htmlFor="partition-reason">Begründung der Aufteilung</label>
           <textarea id="partition-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => updateDraft({ ...draft, pendingKey: undefined, reason: event.target.value })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
             <span>Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.</span></label>
         </fieldset>
         <div className="actions"><button className="btn btn--primary" disabled={blocked || (!submitted && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>
@@ -213,7 +217,9 @@ function RangeCreator({ refId, documents, pages, disabled, onDenied, onCreated, 
     </fieldset>
     {exists && !submitted && <p>Dieser Seitenbereich ist bereits in der Auswahl vorhanden.</p>}
     {documents.length >= 200 && <p>Die Höchstzahl von 200 Belegvorschlägen ist erreicht.</p>}
-    <button className="btn" disabled={disabled || busy || (!submitted && !valid)} onClick={() => void create()}>{submitted ? 'Denselben Seitenbereich erneut senden' : 'Seitenbereich anlegen'}</button>
+    <div className="actions">
+      <button className="btn" disabled={disabled || busy || (!submitted && !valid)} onClick={() => void create()}>{submitted ? 'Denselben Seitenbereich erneut senden' : 'Seitenbereich anlegen'}</button>
+    </div>
     {error && <p role="alert" className="error-text">{error}</p>}
   </div></details>;
 }

@@ -1,5 +1,5 @@
 import { Select } from "./ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
@@ -44,6 +44,9 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
   const [acknowledged,setAcknowledged] = useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
+  // The entries also load when a stand is opened: only a failure the button asked for moves the page. The flag is set one
+  // task after the press, when the reload has cleared the old message, so that the press itself does not scroll to it.
+  const [asked,setAsked] = useState(false);
   const [receipt,setReceipt] = useState<Review|null>(null);
   const request = useRef<string|null>(null);
   const inFlight = useRef(false);
@@ -63,13 +66,13 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Gespeicherter Prüfstand">
     <div className="grid gap-2 [&>*]:!my-0">
       <h3>Stand vom {formatDateTime(snapshot.generated_at)}</h3>
-      <p>{snapshot.item_count} Einträge · {snapshot.finding_count} Einträge mit Prüfhilfen oder offenen Punkten</p>
+      <p>{countOf(snapshot.item_count, "Eintrag", "Einträge")} · {countOf(snapshot.finding_count, "Eintrag", "Einträge")} mit Prüfhilfen oder offenen Punkten</p>
       <p>Dieser gespeicherte Stand ändert sich nicht. Freigaben gelten nur entsprechend ihrer aktuellen Gültigkeit. Ein Prüfvermerk löst keine offenen Punkte und aktiviert keine Zugriffsregeln.</p>
     </div>
     <details><summary>Prüfkennung</summary><code className="block break-all">{snapshot.manifest_digest}</code></details>
-    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Einträge erneut laden</button></div>
+    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={()=>{page.reload();setTimeout(()=>setAsked(true));}}>Einträge erneut laden</button></div>
     {page.loading && <ListState flush loading error={null} empty={null} />}
-    {page.error && !page.items.length && <Notice tone="error">Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
+    {page.error && !page.items.length && <Notice tone="error" inView={asked}>Prüfeinträge nicht verfügbar. Bitte erneut laden.</Notice>}
     <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => {
       const next = proposal(item.kind);
       const projected = strictAudience(item.references.strict_audience);
@@ -77,11 +80,11 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         <h4>{kinds[item.kind] ?? "Quellenbezug"}</h4><p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
         {item.findings.length ? <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{findings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>
           : <p>Keine offenen Befunde in dieser Prüfung. Aktuelle Rechte und fachliche Voraussetzungen werden beim Vorgang erneut geprüft.</p>}
-        {item.audience.map(grant => <p key={grant.grant_id}>Teamkennung <BreakableText>{grant.user_id}</BreakableText>: {grant.effective_capabilities.map(cap => capabilities[cap] ?? cap).join(", ") || "Keine wirksame Berechtigung"}</p>)}
+        {item.audience.map(grant => <p key={grant.grant_id}>Teamkennung <BreakableText>{grant.user_id}</BreakableText>: {grant.effective_capabilities.map(cap => capabilities[cap] ?? "Unbekannt").join(", ") || "Keine wirksame Berechtigung"}</p>)}
         {projected && <section className="grid gap-2 [&>*]:!my-0" aria-label="Gemeinsam geprüfte Berechtigungen">
           <h5>Gemeinsam geprüfte Berechtigungen · Vorschau</h5>
           <p>Berücksichtigt die benötigten Quellen, Kontakte und Abrechnungskreise je Teammitglied. Diese Vorschau erteilt keine Freigaben.</p>
-          {projected.length ? projected.map(row => <p key={row.user_id}>Teamkennung <BreakableText>{row.user_id}</BreakableText>: {row.capabilities.map(cap => capabilities[cap] ?? cap).join(", ")}</p>)
+          {projected.length ? projected.map(row => <p key={row.user_id}>Teamkennung <BreakableText>{row.user_id}</BreakableText>: {row.capabilities.map(cap => capabilities[cap] ?? "Unbekannt").join(", ")}</p>)
             : <p>Keine gemeinsam ausreichenden Berechtigungen.</p>}
         </section>}
         <details><summary>Zuordnungen und Freigabekennungen</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify({ references:item.references, grants:item.audience },null,2)}</pre></details>
@@ -91,7 +94,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Prüfeinträge nicht verfügbar. Bitte erneut laden." : null} />
     {reviewed ? <Notice tone="success">Prüfvermerk gespeichert · {formatDateTime(reviewed.reviewed_at)} · Offene Punkte bleiben bestehen.</Notice>
       : <div className="grid gap-4 [&>*]:!my-0">
-        <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
+        <label><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event=>setAcknowledged(event.target.checked)} />
           <span>Ich habe diesen Stand einschließlich Teamfreigaben und offener Punkte geprüft. Dies erteilt keine neuen Berechtigungen.</span></label>
         <div className="actions"><button className="btn" type="button" disabled={!acknowledged || busy || page.loading || !!page.error || !!page.nextCursor} onClick={()=>void review()}>Stand als geprüft vermerken</button></div>
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}
@@ -108,6 +111,7 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
   const [created,setCreated] = useState<Snapshot|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
+  const [asked,setAsked] = useState(false);
   const request = useRef<{key:string; predecessor:string|null}|null>(null);
   const inFlight = useRef(false);
   const active = history.items.find(item=>item.id===selected) ?? (created?.id===selected ? created : null);
@@ -127,13 +131,13 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
       <p>Erfasst Kennungen, wirksame Freigaben und Prüfhilfen. Quelleninhalte werden hier nicht angezeigt. Das Erfassen und Prüfen eines Stands allein aktiviert keine Zugriffsregeln.</p>
     </div>
     <div className="actions"><button className="btn" type="button" disabled={busy} onClick={()=>void capture()}>Neuen Prüfstand erfassen</button>
-      <button className="btn" type="button" disabled={history.loading} onClick={history.reload}>Gespeicherte Prüfstände laden</button></div>
+      <button className="btn" type="button" disabled={history.loading} onClick={()=>{history.reload();setTimeout(()=>setAsked(true));}}>Gespeicherte Prüfstände laden</button></div>
     {error && <Notice tone="error" inView>{error}</Notice>}
     {history.loading && <ListState flush loading error={null} empty={null} />}
-    {history.error && !history.items.length && <Notice tone="error">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
+    {history.error && !history.items.length && <Notice tone="error" inView={asked}>Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
     {history.items.length>0 && <label className="select-caption-stack">Gespeicherten Stand auswählen
       <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
-        <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}
+        <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {countOf(row.item_count, "Eintrag", "Einträge")}{row.review ? " · geprüft" : ""}</option>)}
       </Select></label>}
     <MoreResults available={!!history.nextCursor} loading={history.loading} onMore={()=>void history.loadMore()} error={history.items.length && history.error ? "Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden." : null} />
     {active && <SnapshotDetail key={active.id} snapshot={active} onDecisionSelected={onDecisionSelected} onReviewed={history.reload} />}

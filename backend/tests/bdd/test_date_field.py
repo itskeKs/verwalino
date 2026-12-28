@@ -152,3 +152,72 @@ async def normalize_invoice_date(browser_world, typed):
     await invoice.press("Tab")
     await expect_date(invoice, "2026-07-01")
     await expect(invoice).not_to_have_attribute("aria-invalid", "true")
+
+
+@then(parsers.parse("the payment calendar stays below the app header and above its caption at {width:d} pixels"))
+@browser_step
+async def calendar_below_header(browser_world, width):
+    page = browser_world.page
+    await resize_window(page, width, 640)
+    await browser_world.visit("/zahlungen")
+    # The total of the list stands above the form and appears with the loaded list. Arriving later, it pushes the field down,
+    # out of the window, and the calendar closes.
+    await expect(page.get_by_label("Listensaldo", exact=True)).to_be_visible()
+    await button(page, "+ Neue Zahlung").click()
+    due = field(page, "Wertstellungsdatum *")
+    await due.wait_for()
+    # The longest month name, so that the header select has to show it whole.
+    await due.fill("01.09.2026")
+    # A field at the lower edge of the window: the calendar has to open upwards.
+    await due.evaluate("el => el.scrollIntoView({block: 'end'})")
+    await due.focus()
+    await due.press("Alt+ArrowDown")
+    calendar = page.get_by_role("dialog", name="Datum wählen")
+    await expect(calendar).to_be_visible()
+    boxes = await due.evaluate("""el => {
+        const range = document.createRange();
+        const label = el.closest('label');
+        range.selectNodeContents(label.firstChild);
+        const calendar = document.querySelector('.ui-date-calendar').getBoundingClientRect();
+        return {
+          header: document.querySelector('.app-topbar').getBoundingClientRect().bottom,
+          top: calendar.top, bottom: calendar.bottom,
+          field: el.getBoundingClientRect().top, caption: range.getBoundingClientRect().top,
+        };
+    }""")
+    assert boxes["top"] >= boxes["header"], boxes
+    assert boxes["bottom"] <= boxes["field"], boxes
+    assert boxes["bottom"] <= boxes["caption"] - 8 + 0.5, boxes
+    header = await calendar.locator(".ui-date-header .ui-select-value").evaluate_all("""values => values.map(value => ({
+        text: value.textContent, cut: value.scrollWidth - value.clientWidth,
+        lines: Math.round(value.getBoundingClientRect().height / parseFloat(getComputedStyle(value).lineHeight)),
+    }))""")
+    assert [entry["text"] for entry in header] == ["September", "2026"], header
+    for entry in header:
+        assert entry["cut"] <= 0 and entry["lines"] == 1, header
+    await page.keyboard.press("Escape")
+
+
+@then("a hovered calendar button stays inside the focus ring of its field")
+@browser_step
+async def icon_inside_ring(browser_world):
+    page = browser_world.page
+    due = field(page, "Wertstellungsdatum *")
+    await due.focus()
+    icon = due.locator("..").locator("button.ui-date-icon")
+    measure = """button => {
+        const input = button.parentElement.querySelector('input').getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const style = getComputedStyle(button);
+        const painted = [box.left + parseFloat(style.borderLeftWidth), box.top + parseFloat(style.borderTopWidth),
+          box.right - parseFloat(style.borderRightWidth), box.bottom - parseFloat(style.borderBottomWidth)];
+        const ring = [input.left + 3, input.top + 3, input.right - 3, input.bottom - 3];
+        return {painted, ring, glyph: input.right - button.querySelector('svg').getBoundingClientRect().right};
+    }"""
+    before = await icon.evaluate(measure)
+    await icon.hover()
+    after = await icon.evaluate(measure)
+    painted, ring = after["painted"], after["ring"]
+    assert painted[1] >= ring[1] - 0.5 and painted[2] <= ring[2] + 0.5 and painted[3] <= ring[3] + 0.5, after
+    # The icon keeps its place at the text inset.
+    assert abs(after["glyph"] - 13) <= 0.5 and after["glyph"] == before["glyph"], (before, after)

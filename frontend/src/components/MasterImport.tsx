@@ -2,12 +2,12 @@ import { Notice } from "./ui/notice";
 import { DataTable } from "./ui/table";
 import { masterImportLabel, managementLabel, usageLabel } from "../lib/domainLabels";
 import { areaDecimal, formatDecimal } from "../lib/format";
-import { keyTerm, keyValue } from "../lib/utils";
+import { keyTerm } from "../lib/utils";
 import { FileField } from "./ui/file-field";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { countOf } from "../lib/format";
 import {
   applyMasterImport, previewMasterImport, readMasterImportFile,
@@ -109,7 +109,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       const text = await readMasterImportFile(file);
       if (generation.current === current) setCsvText(text);
     } catch (failure) {
-      if (generation.current === current) setError(failure instanceof Error ? failure.message : String(failure));
+      if (generation.current === current) setError(errorMessage(failure));
     } finally {
       if (generation.current === current) { busyRef.current = false; setBusy(null); }
     }
@@ -138,7 +138,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       previewInput.current = input;
       setPreview(response);
     } catch (failure) {
-      if (generation.current === current && !controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      if (generation.current === current && !controller.signal.aborted) setError(errorMessage(failure));
     } finally {
       if (generation.current === current) { busyRef.current = false; setBusy(null); }
     }
@@ -165,7 +165,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       setResult(response);
     } catch (failure) {
       if (generation.current === current && !controller.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+        setError(errorMessage(failure));
         setUncertain(!(failure instanceof ApiError) || failure.status >= 500);
       }
       return;
@@ -188,7 +188,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     <h2>CSV-Stammdatenimport</h2>
     <p>Neue Objekte, Einheiten und Kontakte anlegen. Bestehende Daten bleiben unverändert.
       Kontakte erhalten keine Profile, Mietverträge oder Objektfreigaben.</p>
-    <p><a className="btn btn--primary" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
+    <div className="actions"><a className="btn btn--primary" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></div>
     <p>Die Vorlage enthält die Kopfzeile und je eine Beispielzeile für ein Objekt, eine Einheit und einen Kontakt. Ersetzen Sie die Beispiele durch Ihre Daten und lassen Sie die Kopfzeile unverändert.</p>
     <ul className="grid gap-2">
       <li>UTF-8 mit oder ohne BOM, höchstens 256 KiB und 500 Datenzeilen. Spalten mit Semikolon trennen.</li>
@@ -204,11 +204,11 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     <FileField caption="CSV-Datei" accept=".csv,text/csv" onChange={event => void selectFile(event.target.files?.[0])} />
     {session?.role === "OWNER_ADMIN" && <fieldset>
       <legend>Datenfreigabe für neue Objekte</legend>
-      <label>
+      <label className="choice-hang">
         <input type="checkbox" checked={withAudience} disabled={busy === "file"} onChange={event => { invalidate(); setWithAudience(event.target.checked); }} />
         <span>Datenbereich anlegen und mir Lesen, Bearbeiten und Exportieren erlauben</span>
       </label>
-      {withAudience && <label>Begründung der Freigabe
+      {withAudience && <label>Begründung der Freigabe *
         <input required maxLength={2000} value={reason} disabled={busy === "file"} onChange={event => { invalidate(); setReason(event.target.value); }} />
       </label>}
       <p className="muted">Nur nach ausdrücklicher Auswahl für neue Objekte; keine automatische Freigabe für Kontakte oder bestehende Objekte.
@@ -216,7 +216,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     </fieldset>}
     {session?.role === "CLERK" && <p className="muted">Keine administrative Selbstfreigabe. Für Echtdaten kann eine durch die Administration eingerichtete Datenfreigabe erforderlich sein.</p>}
     <p>Änderungen an Datei oder Datenfreigabe verwerfen Vorschau und Wiederholungsschlüssel. Bei unklarem Importausgang zuerst denselben Import erneut versuchen, statt die Eingaben zu ändern.</p>
-    <button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button>
+    <div className="actions"><button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button></div>
     {busy && <p role="status">{busy === "file" ? "CSV-Datei wird gelesen…" : busy === "preview" ? "Vorschau wird geprüft…" : "Import läuft…"}</p>}
     {error && <Notice tone="error"><p>{error}</p>
       {uncertain && <p>Der Importausgang ist unklar. Erneut versuchen verwendet dieselbe Anfrage und denselben Wiederholungsschlüssel; es wird kein zweiter Import gestartet.</p>}
@@ -228,7 +228,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
           <td>{row.line}</td><td><BreakableText>{kindLabel(row.kind)}</BreakableText></td><td><BreakableText>{row.key}</BreakableText></td>
           <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt className={keyTerm}>{masterImportLabel(field)}</dt>
-            <dd className={keyValue}><BreakableText>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
+            <dd><BreakableText>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
               : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</BreakableText></dd></div>)}</dl></td>
         </tr>)}</tbody>
       </DataTable>
@@ -236,13 +236,13 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         <ul className="grid gap-2">{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {masterImportLabel(row.field)}: {row.message}</li>)}</ul>
         <p>Bitte die CSV-Datei korrigieren und erneut auswählen. Import ist bei Zeilenfehlern gesperrt.</p>
       </section> : preview.rows.length > 0 ? <>
-        <label>
+        <label className="choice-hang">
           <input type="checkbox" checked={confirmed} disabled={busy === "apply"} onChange={event => setConfirmed(event.target.checked)} />
           <span>Ich bestätige, dass die geprüften CSV-Zeilen als neue Stammdaten importiert werden sollen.</span>
         </label>
-        <button type="button" className="btn btn--primary" disabled={!confirmed || !!busy} onClick={() => void apply()}>
+        <div className="actions"><button type="button" className="btn btn--primary" disabled={!confirmed || !!busy} onClick={() => void apply()}>
           {applyStarted ? "Import erneut versuchen" : "Stammdaten importieren"}
-        </button>
+        </button></div>
       </> : <p>Keine importierbaren Zeilen vorhanden.</p>}
     </section>}
     {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>

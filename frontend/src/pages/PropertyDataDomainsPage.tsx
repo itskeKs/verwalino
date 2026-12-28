@@ -52,7 +52,7 @@ function DomainList() {
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   return <>
-    {created ? <Notice tone="success" sticky onClose={() => setCreated(null)}>Datenbereich vorbereitet: <Link to={`/gebaeudedaten-rechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamfreigaben vorbereiten</Link></Notice> :
+    {created ? <Notice tone="success" confirmation onClose={() => setCreated(null)}>Datenbereich vorbereitet: <Link to={`/gebaeudedaten-rechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamfreigaben vorbereiten</Link></Notice> :
       <form className="card grid gap-4 [&>*]:!my-0" onSubmit={submit}>
         <div className="grid gap-2 [&>*]:!my-0"><h2>Datenbereich vorbereiten</h2>
           <p>Jedes Objekt erhält einen gemeinsamen Datenbereich. Die Zuordnung wird dauerhaft festgehalten.</p></div>
@@ -63,13 +63,13 @@ function DomainList() {
           <div className="actions form-full-width"><button className="btn btn--primary" disabled={!property || busy} type="submit">Datenbereich vorbereiten</button></div>
         </fieldset>
       </form>}
-    {(error || (!page.items.length && page.error)) && <Notice tone="error" inView={!!error}>{error || page.error}</Notice>}
+    {error && <Notice tone="error" inView>{error}</Notice>}
     <ListSearch label="Datenbereiche suchen" initialValue={page.query} onSearch={page.setQuery} />
-    <div className="card grid gap-4 [&>*]:!my-0">
+    {page.items.length === 0 && page.error ? <ListState loading={false} error={page.error} retry={page.reload} empty={null} /> : <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 ? <ListState flush loading={page.loading} error={null} empty="Noch keine Datenbereiche vorbereitet." /> : <ul className="grid gap-2 [&>*]:!my-0">
         {page.items.map(domain => <li key={domain.id}><Link to={`/gebaeudedaten-rechte/${domain.id}`} state={listReturnState}><BreakableText>{domain.label}</BreakableText></Link> · Vorbereitet</li>)}
       </ul>}
-    </div>
+    </div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
@@ -121,14 +121,14 @@ function DomainGrants({ domainId }: { domainId: string }) {
         <div className="actions form-full-width"><button className="btn btn--primary" disabled={!member || busy} type="submit">Teamfreigabe vorbereiten</button></div>
       </fieldset>
     </form>
-    {(error || (!page.items.length && page.error)) && <Notice tone="error" inView={!!error}>{error || page.error}</Notice>}
-    <div className="card grid gap-4 [&>*]:!my-0">
-      {page.items.length === 0 && !page.error ? <ListState flush loading={page.loading} error={null} empty="Noch keine Teamfreigaben vorbereitet." /> : page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
+    {error && <Notice tone="error" inView>{error}</Notice>}
+    {page.items.length === 0 && page.error ? <ListState loading={false} error={page.error} retry={page.reload} empty={null} /> : <div className="card grid gap-4 [&>*]:!my-0">
+      {page.items.length === 0 ? <ListState flush loading={page.loading} error={null} empty="Noch keine Teamfreigaben vorbereitet." /> : <DataTable wide="xl"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
       {page.items.map(grant => <tr key={grant.id}><td><BreakableText>{grant.user_display_name}</BreakableText></td><td>{grant.capabilities.map(cap => capabilities[cap as keyof typeof capabilities]).join(", ")}</td><td><BreakableText>{grant.reason}</BreakableText></td>
         <td>{grant.revoked_at ? "Widerrufen" : grant.expires_at ? `Vorbereitet bis ${formatDateTime(grant.expires_at)}` : "Vorbereitet ohne Ablauf"}</td>
         <td data-label="">{refused?.id === grant.id && <div className="pb-2"><Notice tone="error" inView>{refused.text}</Notice></div>}{!grant.revoked_at && <div className="actions"><button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button></div>}</td></tr>)}
     </tbody></DataTable>}
-    </div>
+    </div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </>;
 }
@@ -136,7 +136,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
 export function PropertyDataDomainsPage() {
   const { session } = useAuth();
   const { domainId } = useParams();
-  if (session?.role !== "OWNER_ADMIN") return <AdminOnlyNotice />;
+  if (session?.role !== "OWNER_ADMIN") return <AdminOnlyNotice title="Gemeinsame Gebäudedaten" />;
   return <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2">
     <div className="grid gap-2 [&>*]:!my-0"><h1>Gemeinsame Gebäudedaten</h1>
       <p>Diese Freigaben bestimmen bei aktivem Quellschutz den Zugriff auf Gebäudedaten und Quellen. Den aktuellen Zustand und die nächsten Schritte finden Sie unter Berechtigungen.</p>

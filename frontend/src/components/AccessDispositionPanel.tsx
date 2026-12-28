@@ -1,4 +1,4 @@
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
@@ -32,6 +32,8 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
   const [loadError, setLoadError] = useState<string | null>(null);
   // The load also runs when the card opens: only a failure the button asked for moves the page.
   const [asked, setAsked] = useState(false);
+  // Set one task after the press, when the reload of the entries has cleared the old message.
+  const [retried, setRetried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const request = useRef<{ body: string; key: string } | null>(null);
@@ -80,14 +82,14 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
     </div>
-    {loading && <ListState flush loading error={null} empty={null} />}
+    {(loading || (page.loading && !page.items.length)) && <ListState flush loading error={null} empty={null} />}
     {state && <div className="grid gap-2 [&>*]:!my-0">
-      <p>{state.retained_count} gesperrte Altbestände · {state.team_count} Teamzuordnungen · {state.blocker_count} offene Einträge · {state.active_work_count} laufende Vorgänge</p>
+      <p>{countOf(state.retained_count, "gesperrter Altbestand", "gesperrte Altbestände")} · {countOf(state.team_count, "Teamzuordnung", "Teamzuordnungen")} · {countOf(state.blocker_count, "offener Eintrag", "offene Einträge")} · {countOf(state.active_work_count, "laufender Vorgang", "laufende Vorgänge")}</p>
       {verified && !state.current && <Notice tone="warning">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</Notice>}
       {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
     </div>}
-    {page.error && !page.items.length && <Notice tone="error"><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={page.reload}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
+    {page.error && !page.items.length && <Notice tone="error" inView={retried}><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={() => { page.reload(); setTimeout(() => setRetried(true)); }}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
       <h4>{coverageKinds[item.kind] ?? "Quellenbezug"} · {labels[item.disposition]}</h4>
       <p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
@@ -96,8 +98,8 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Entscheidungseinträge nicht verfügbar." : null} />
     {saved ? <Notice tone="success">Entscheidung gespeichert · {formatDateTime(saved.accepted_at)} · <BreakableText>{saved.reason}</BreakableText>. Diese Entscheidung erteilt keine Freigaben.</Notice> : <>
       <label className="select-caption-stack">Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
-      <label className="flex items-start gap-2"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
-      <label className="flex items-start gap-2"><input type="checkbox" checked={retention} disabled={busy || loading || !verified} onChange={event => setRetention(event.target.checked)} /><span>Ich bestätige, dass die aufgeführten Altbestände nach der Umstellung gesperrt aufbewahrt werden und hierfür keine Freigaben erteilt werden.</span></label>
+      <label className="choice-hang"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
+      <label className="choice-hang"><input type="checkbox" checked={retention} disabled={busy || loading || !verified} onChange={event => setRetention(event.target.checked)} /><span>Ich bestätige, dass die aufgeführten Altbestände nach der Umstellung gesperrt aufbewahrt werden und hierfür keine Freigaben erteilt werden.</span></label>
       {!allLoaded && <p>Vor der Entscheidung alle Einträge laden und prüfen.</p>}
       <div className="actions">
         <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>

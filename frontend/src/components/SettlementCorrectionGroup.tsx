@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { finalizeSettlementCorrectionGroup, listSettlements, previewSettlementCorrectionGroup } from "../api/endpoints";
 import type { CorrectionGroupPreview, CorrectionGroupRequest, CostEntry, ExternalAmountIn, LeaseRecord, ManualAmountIn, SettlementRun } from "../api/types";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
 import { settlementDirected } from "../lib/settlementContext";
 import { needsExternalInput, needsManualInput } from "../lib/settlementInputNeeds";
@@ -139,9 +139,9 @@ function groupRefusalMessage(error: unknown): string {
 export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
   const [closed, setClosed] = useState(false);
   if (closed) return null;
-  return <Notice tone="success" sticky onClose={() => setClosed(true)}><section className="grid gap-2 [&>*]:!my-0">
-    <strong>{runs.length} Korrekturen finalisiert.</strong>
-    {runs.map(item => <p key={item.id}>{label(item)}{" "}
+  return <Notice tone="success" confirmation onClose={() => setClosed(true)}><section className="grid gap-2 [&>*]:!my-0">
+    <strong>{countOf(runs.length, "Korrektur finalisiert.", "Korrekturen finalisiert.")}</strong>
+    {runs.map(item => <p key={item.id}><BreakableText>{label(item)}</BreakableText>{" "}
       <Link className="link underline" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}
   </section></Notice>;
 }
@@ -173,7 +173,7 @@ export function SettlementCorrectionGroup(props: Props) {
   if (!originals.has(run.id)) return null;
   if (!candidates.length) return <>{standing.map(item => <p key={item.id} className="settlement-correction-hint muted">
     Wenn Sie den gemeinsamen manuellen Betrag ändern, erstellen Sie auch eine Korrektur für{" "}
-    <Link className="link underline" to={`/abrechnungen/${item.id}`}>{label(item)}</Link>.
+    <Link className="link underline" to={`/abrechnungen/${item.id}`}><BreakableText>{label(item)}</BreakableText></Link>.
   </p>)}</>;
 
   function edit(next: Row[]) {
@@ -241,9 +241,9 @@ export function SettlementCorrectionGroup(props: Props) {
         <DialogDescription>Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die zuletzt gespeicherte Berechnung der jeweiligen Korrektur.</DialogDescription>
         <p>{props.notice}</p>
         {candidates.length > 9 && <p>Es können höchstens zehn Korrekturen gemeinsam geprüft werden. Weitere verbundene Entwürfe wurden nicht ausgewählt.</p>}
-        {error?.message && <p role="alert" tabIndex={-1} className="error-text">{error.message}</p>}
+        {error?.message && <p role="alert" tabIndex={-1} className="error-text"><BreakableText>{error.message}</BreakableText></p>}
         {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy}>
-          <legend>{label(row.draft)}</legend>
+          <legend><BreakableText>{label(row.draft)}</BreakableText></legend>
           {row.fields.map((field, index) => {
             const blank = error?.missing && !field.value.trim();
             const errorId = `amount-error-${row.draft.id}-${index}`;
@@ -267,7 +267,7 @@ export function SettlementCorrectionGroup(props: Props) {
           </div>}
         </fieldset>)}
         {removed.map(row => <div key={row.draft.id} className="correction-removed">
-          <span>{label(row.draft)} entfernt.</span>
+          <span><BreakableText>{label(row.draft)}</BreakableText> entfernt.</span>
           <button className="btn" disabled={!!busy} onClick={() => {
             setRemoved(removed.filter(item => item !== row));
             edit([...rows, row]);

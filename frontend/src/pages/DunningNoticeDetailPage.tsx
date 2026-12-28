@@ -1,5 +1,5 @@
 import { headerRow, keyTerm } from "../lib/utils";
-import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatIban, formatMoney, formatMonthYear } from "../lib/format";
+import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatIban, formatMoney, formatMonthYear, formatPercent } from "../lib/format";
 import { dunningLevelLabels, dunningStatusLabels } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { useConfirm } from "../components/ui/useConfirm";
@@ -39,7 +39,7 @@ import type {
   OwnerProfile,
   Person,
 } from "../api/types";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { useAuth } from "../auth/useAuth";
@@ -103,6 +103,9 @@ function premiumRule(premium: 5 | 9) {
     ? `${head}Die Einheit wird gewerblich genutzt, deshalb wurden 9 Prozentpunkte angewendet (Annahme: kein Verbraucher). Für jede andere Einheit gelten 5 Prozentpunkte.`
     : `${head}Die Einheit wird nicht gewerblich genutzt, deshalb wurden 5 Prozentpunkte angewendet. Für eine gewerblich genutzte Einheit gelten 9 Prozentpunkte (Annahme: kein Verbraucher).`;
 }
+
+/** A stored rate as the notice shows it („2,5 %“); a rate the snapshot does not hold reads as a dash. */
+const percent = (value: string | null | undefined) => value ? formatPercent(value) : "—";
 
 export function DunningNoticeDetailPage() {
   const confirm = useConfirm();
@@ -182,7 +185,7 @@ export function DunningNoticeDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (current === requestId.current) setLoading(false); });
@@ -285,7 +288,7 @@ export function DunningNoticeDetailPage() {
           setActionError(err.message);
         }
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -318,7 +321,7 @@ export function DunningNoticeDetailPage() {
           setActionError(err.message);
         }
       } else {
-        setActionError(String(err));
+        setActionError(errorMessage(err));
       }
     } finally {
       setActionLoading(false);
@@ -333,8 +336,14 @@ export function DunningNoticeDetailPage() {
   // --- Render ---
 
   if (loading) return <ListState loading error={null} empty={null} />;
-  if (error) return <ListState loading={false} error={error} retry={reload} empty={null} />;
-  if (!notice) return <Notice tone="error">Mahnung nicht gefunden.</Notice>;
+  if (error || !notice) return (
+    <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
+      {source && <p><OpenItemsBackLink source={source} /></p>}
+      <p><ListBackLink to="/mahnungen" className="link underline">&larr; Alle Mahnungen</ListBackLink></p>
+      <h1>Mahnung</h1>
+      <ListState loading={false} error={error ?? "Mahnung nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const includedItems = notice.included_items ?? [];
   const issuedAt = notice.issued_at ? formatDateTime(notice.issued_at) : null;
@@ -349,7 +358,8 @@ export function DunningNoticeDetailPage() {
       </p>
 
       <div className={headerRow}>
-        <h1 ref={headingRef} tabIndex={-1}>
+        {/* The gap keeps the badge apart from the level and the centred row holds both on one line. */}
+        <h1 ref={headingRef} tabIndex={-1} className="flex flex-wrap items-center gap-2">
           {dunningLevelLabels[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}
@@ -476,12 +486,12 @@ export function DunningNoticeDetailPage() {
         <h2>Eingefrorene Zinsberechnung</h2>
         {notice.interest_snapshot.premium
           ? <>
-            <p>Basiszinssatz + {notice.interest_snapshot.premium} Prozentpunkte (§ 288 Abs. {notice.interest_snapshot.premium === 9 ? 2 : 1} BGB)</p>
+            <p>Basiszinssatz + {formatDecimal(String(notice.interest_snapshot.premium))} Prozentpunkte (§ 288 Abs. {notice.interest_snapshot.premium === 9 ? 2 : 1} BGB)</p>
             {notice.interest_snapshot.premium_rule === "unit_usage" && <p>{premiumRule(notice.interest_snapshot.premium)}</p>}
           </>
           : <>
-            <p>Basiszinssatz: {formatDecimal(notice.interest_snapshot.base_interest_rate)} %</p>
-            <p>Jahreszinssatz: {formatDecimal(notice.interest_snapshot.annual_rate)} % (Basiszinssatz + 5 Prozentpunkte)</p>
+            <p>Basiszinssatz: {percent(notice.interest_snapshot.base_interest_rate)}</p>
+            <p>Jahreszinssatz: {percent(notice.interest_snapshot.annual_rate)} (Basiszinssatz + 5 Prozentpunkte)</p>
           </>}
         <p>Stichtag: <span>{formatDate(notice.interest_snapshot.reference_date)}</span></p>
         <p className="muted">Gespeicherte Werte dieser Mahnung; keine Neuberechnung mit heutigen Zinssätzen.</p>
@@ -507,8 +517,8 @@ export function DunningNoticeDetailPage() {
                 <td>{formatDate(segment.start)} bis {formatDate(segment.end)}</td>
                 <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(segment.interest))}</span></td>
                 <td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(segment.principal))}</span></td>
-                <td className="numeric">{formatDecimal(segment.annual_rate)} %</td>
-                <td className="numeric">{formatDecimal(segment.base_interest_rate)} %</td>
+                <td className="numeric">{percent(segment.annual_rate)}</td>
+                <td className="numeric">{percent(segment.base_interest_rate)}</td>
                 <td className="numeric">{segment.days}</td>
                 <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? "—"}</td>
               </tr>) ?? [])}</tbody>

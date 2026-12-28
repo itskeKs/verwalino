@@ -12,7 +12,7 @@ import {
   type LetterDocument, type LetterTemplate, type LetterTemplateInput,
 } from "../api/letters";
 import type { Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 
@@ -21,7 +21,6 @@ const placeholders = ["{{mieter.name}}", "{{mieter.adresse}}", "{{objekt.adresse
   "{{vertrag.beginn}}", "{{vertrag.ende}}", "{{vertrag.kaltmiete}}", "{{vertrag.vorauszahlung}}", "{{vertrag.mietaufstellung}}", "{{vertrag.kaution}}",
   "{{vertrag.uebergabe}}", "{{vertrag.vereinbarungen}}"];
 const emptyTemplate = (): LetterTemplateInput => ({ name: "", subject: "", body: "" });
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function LettersPage() {
   const { session } = useAuth();
@@ -46,7 +45,23 @@ export function LettersPage() {
   const requestId = useRef<string | null>(null);
   const alive = useRef(false);
 
+  const editorSection = useRef<HTMLElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const editorOpen = editor !== null;
+
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (!editorOpen) return;
+    editorSection.current?.scrollIntoView?.({ block: "nearest" });
+    nameField.current?.focus();
+  }, [editorOpen]);
+  // The buttons are disabled while the editor is open or a save runs, so the focus goes back to the one that opened it afterwards.
+  useEffect(() => {
+    if (editorOpen || busy) return;
+    opener.current?.focus();
+    opener.current = null;
+  }, [editorOpen, busy]);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -54,7 +69,7 @@ export function LettersPage() {
       .then(([nextProperties, nextTemplates]) => {
         if (active) { setProperties(nextProperties); setTemplates(nextTemplates); }
       })
-      .catch(error => { if (active) setLoadError(message(error)); })
+      .catch(error => { if (active) setLoadError(errorMessage(error)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
   }, [reload]);
@@ -65,7 +80,7 @@ export function LettersPage() {
     const controller = new AbortController();
     listLetterDocuments(propertyId, controller.signal)
       .then(documents => { if (active) setHistory({ propertyId, documents, loading: false, error: null }); })
-      .catch(error => { if (active) setHistory({ propertyId, documents: [], loading: false, error: message(error) }); });
+      .catch(error => { if (active) setHistory({ propertyId, documents: [], loading: false, error: errorMessage(error) }); });
     return () => { active = false; controller.abort(); };
   }, [propertyId, historyReload]);
 
@@ -80,8 +95,9 @@ export function LettersPage() {
     invalidateIssue(); setPropertyId(id);
     setHistory({ propertyId: id, documents: [], loading: !!id, error: null });
   }
-  function openEditor(id: string | null) {
+  function openEditor(id: string | null, trigger: HTMLElement) {
     if (!canWrite || lock.current) return;
+    opener.current = trigger;
     setResult(null); setConfirming(false); setSaveError(null);
     setEditor({ id, form: id && template ? { name: template.name, subject: template.subject, body: template.body } : emptyTemplate() });
   }
@@ -95,7 +111,7 @@ export function LettersPage() {
       setTemplates(items => [...items.filter(item => item.id !== saved.id), saved]);
       setTemplateId(saved.id); setEditor(null); invalidateIssue();
     } catch (error) {
-      if (alive.current) setSaveError(message(error));
+      if (alive.current) setSaveError(errorMessage(error));
     } finally {
       lock.current = null; if (alive.current) setBusy(null);
     }
@@ -117,7 +133,7 @@ export function LettersPage() {
       const uncertain = !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
       if (!uncertain) requestId.current = null;
       setConfirming(false);
-      setIssueError(`${message(error)}${uncertain ? " Ergebnis unklar. Bei unveränderten Eingaben wird derselbe Auftrag erneut abgefragt; bitte erneut bestätigen. Änderungen starten einen neuen Auftrag." : ""}`);
+      setIssueError(`${errorMessage(error)}${uncertain ? " Ergebnis unklar. Bei unveränderten Eingaben wird derselbe Auftrag erneut abgefragt; bitte erneut bestätigen. Änderungen starten einen neuen Auftrag." : ""}`);
     } finally {
       lock.current = null; if (alive.current) setBusy(null);
     }
@@ -125,7 +141,7 @@ export function LettersPage() {
 
   return <div className="grid gap-6 [&>*]:!my-0">
     <h1>Briefe</h1>
-    {result && <Notice tone="success" sticky onClose={() => setResult(null)}>{result}</Notice>}
+    {result && <Notice tone="success" confirmation onClose={() => setResult(null)}>{result}</Notice>}
     <p>Erstellen Sie für jeden Mieter am Stichtag ein PDF. Die Briefe werden nicht versendet.</p>
     <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefauswahl">
       <ListState flush loading={loading} error={loadError} retry={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}
@@ -141,27 +157,18 @@ export function LettersPage() {
         <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
       {canWrite ? <div className="actions">
-        <button className="btn" disabled={!!busy || !!editor || loading || !!loadError} onClick={() => openEditor(null)}>Neue Vorlage</button>
-        <button className="btn" disabled={!template || !!busy || !!editor || loading || !!loadError} onClick={() => openEditor(templateId)}>Vorlage bearbeiten</button>
+        <button className="btn" disabled={!!busy || !!editor || loading || !!loadError} onClick={event => openEditor(null, event.currentTarget)}>Neue Vorlage</button>
+        <button className="btn" disabled={!template || !!busy || !!editor || loading || !!loadError} onClick={event => openEditor(templateId, event.currentTarget)}>Vorlage bearbeiten</button>
         <button className="btn btn--primary" disabled={!ready} onClick={() => { if (ready && !lock.current) setConfirming(true); }}>Briefe erstellen</button>
       </div> : <p>Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden.</p>}
     </section>
 
-    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Platzhalterhilfe">
-      <h2>Platzhalter und Klartext</h2>
-      <p>Diese Platzhalter exakt einschließlich der doppelten geschweiften Klammern in Betreff oder Brieftext verwenden:</p>
-      <ul className="flex flex-wrap gap-2 [&>*]:!my-0">{placeholders.map(value => <li className="min-w-0 rounded border p-2" key={value}>{value}</li>)}</ul>
-      <p>Das Datum ist der gewählte Stichtag. Kein HTML und keine Skripte: Alle Inhalte werden ausschließlich als Klartext behandelt. Andere Platzhalter werden nicht unterstützt.</p>
-      <p>Vertragsdaten beziehen sich auf den ausgewählten Mietvertrag des Empfängers. Mietbeträge gelten zum gewählten Stichtag. Bei mehreren Verträgen wird nur einer verwendet. Übergabedatum und Vereinbarungen werden über „Mietvertrag erstellen“ in der Einheit ergänzt. Bitte lassen Sie die Vorlage rechtlich prüfen.</p>
-      <p>„vertrag.mietaufstellung“ enthält die Kaltmiete und Vorauszahlungen. Bei Heizkosten-Vorauszahlung über 0 erscheinen Betriebskosten-Vorauszahlung, Heizkosten-Vorauszahlung und Gesamtmiete als eigene Zeilen; auch „vertrag.vorauszahlung“ enthält dann diese Aufstellung. Bei Heizkosten-Vorauszahlung 0 bleibt „vertrag.vorauszahlung“ ein einzelner Betrag.</p>
-      <p>Änderungen an einer gespeicherten Vorlage gelten nur für neue Briefe. Bereits erstellte PDFs bleiben unverändert.</p>
-    </section>
-
-    {canWrite && editor && <section className="card grid gap-4 [&>*]:!my-0">
+    {issueError && <Notice tone="error" inView>{issueError}</Notice>}
+    {canWrite && editor && <section ref={editorSection} className="card grid gap-4 [&>*]:!my-0">
       <h2>{editor.id ? "Gespeicherte Vorlage bearbeiten" : "Vorlage anlegen"}</h2>
       <form className="grid gap-4 [&>*]:!my-0" onSubmit={saveTemplate}>
         <fieldset disabled={!!busy} style={{ border: 0, padding: 0 }} className="form-grid">
-          <label>Vorlagenname *<input required value={editor.form.name} onChange={event => setEditor({ ...editor, form: { ...editor.form, name: event.target.value } })} /></label>
+          <label>Vorlagenname *<input ref={nameField} required value={editor.form.name} onChange={event => setEditor({ ...editor, form: { ...editor.form, name: event.target.value } })} /></label>
           <label>Betreff *<input required value={editor.form.subject} onChange={event => setEditor({ ...editor, form: { ...editor.form, subject: event.target.value } })} /></label>
           <label style={{ gridColumn: "1 / -1" }}>Brieftext *<textarea required rows={10} value={editor.form.body} onChange={event => setEditor({ ...editor, form: { ...editor.form, body: event.target.value } })} /></label>
         </fieldset>
@@ -172,13 +179,20 @@ export function LettersPage() {
         </div>
       </form>
     </section>}
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Platzhalterhilfe">
+      <h2>Platzhalter und Klartext</h2>
+      <p>Diese Platzhalter exakt einschließlich der doppelten geschweiften Klammern in Betreff oder Brieftext verwenden:</p>
+      <ul className="flex flex-wrap gap-2 [&>*]:!my-0">{placeholders.map(value => <li className="min-w-0 rounded border p-2" key={value}>{value}</li>)}</ul>
+      <p>Das Datum ist der gewählte Stichtag. Kein HTML und keine Skripte: Alle Inhalte werden ausschließlich als Klartext behandelt. Andere Platzhalter werden nicht unterstützt.</p>
+      <p>Vertragsdaten beziehen sich auf den ausgewählten Mietvertrag des Empfängers. Mietbeträge gelten zum gewählten Stichtag. Bei mehreren Verträgen wird nur einer verwendet. Übergabedatum und Vereinbarungen werden über „Mietvertrag erstellen“ in der Einheit ergänzt. Bitte lassen Sie die Vorlage rechtlich prüfen.</p>
+      <p>„vertrag.mietaufstellung“ enthält die Kaltmiete und Vorauszahlungen. Bei Heizkosten-Vorauszahlung über 0 erscheinen Betriebskosten-Vorauszahlung, Heizkosten-Vorauszahlung und Gesamtmiete als eigene Zeilen; auch „vertrag.vorauszahlung“ enthält dann diese Aufstellung. Bei Heizkosten-Vorauszahlung 0 bleibt „vertrag.vorauszahlung“ ein einzelner Betrag.</p>
+      <p>Änderungen an einer gespeicherten Vorlage gelten nur für neue Briefe. Bereits erstellte PDFs bleiben unverändert.</p>
+    </section>
+
     {template && !editor && <section className="card grid gap-4 [&>*]:!my-0" aria-label="Gespeicherte Vorlage">
       <h2><BreakableText>{`Gespeicherte Vorlage: ${template.name}`}</BreakableText></h2>
       <p><BreakableText>{`Betreff: ${template.subject}`}</BreakableText></p><p className="whitespace-pre-wrap"><BreakableText>{template.body}</BreakableText></p>
     </section>}
-    {issueError && <Notice tone="error">{issueError}</Notice>}
-
-
     <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefhistorie">
       <h2>Erstellte Briefe</h2>
       {!propertyId ? <p>Bitte ein Objekt wählen, um die gespeicherten Briefe zu sehen.</p> : history.propertyId === propertyId && <>
@@ -193,7 +207,7 @@ export function LettersPage() {
     <Dialog open={confirming} onOpenChange={open => { if (!lock.current) setConfirming(open); }}>
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogHeader><DialogTitle>Briefe verbindlich erstellen?</DialogTitle><DialogDescription>Für alle am Stichtag aktuellen Mieter wird je Person ein unveränderliches PDF gespeichert. Es wird nichts versendet.</DialogDescription></DialogHeader>
-        <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {formatDate(asOf)}</p>
+        <p>Objekt: <BreakableText>{property?.name ?? ""}</BreakableText> · Vorlage: <BreakableText>{template?.name ?? ""}</BreakableText> · Stichtag: {formatDate(asOf)}</p>
         <DialogFooter><button className="btn btn--primary" disabled={!ready} onClick={() => void issue()}>{busy === "issue" ? "Erstellt…" : "Jetzt erstellen"}</button><button className="btn" disabled={!!busy} onClick={() => { if (!lock.current) setConfirming(false); }}>Abbrechen</button></DialogFooter>
       </DialogContent>
     </Dialog>

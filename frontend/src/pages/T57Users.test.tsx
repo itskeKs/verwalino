@@ -68,7 +68,8 @@ it("guards self-demotion and self-deactivation with a server-conflict explanatio
   show("OWNER_ADMIN", "target/id"); const dialog = await open();
   expect(within(dialog).getByLabelText("Rolle")).toBeDisabled();
   expect(within(dialog).getByLabelText("Aktiv")).toBeDisabled();
-  expect(within(dialog).getByText(/409/)).toBeVisible();
+  expect(within(dialog).getByText(/Der Server verhindert Selbstherabstufung und Selbstdeaktivierung\.$/)).toBeVisible();
+  expect(within(dialog).queryByText(/409/)).not.toBeInTheDocument();
 });
 it.each([403, 404, 409, 422])("shows PATCH %s unchanged without retry", async status => {
   vi.mocked(api.patch).mockRejectedValueOnce(new ApiError(status, `Originalfehler ${status}`));

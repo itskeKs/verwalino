@@ -46,11 +46,12 @@ async function configure() {
 async function ready() { const user = await configure(); await user.click(screen.getByRole("button", { name: "DATEV-Vorschau erstellen" })); await screen.findByRole("table", { name: "DATEV-Vorschau" }); return user; }
 
 describe("DATEV export", () => {
-  it("starts without defaults, requires a whole-property selection and export scope capability", async () => {
+  it("starts with the period alone, requires a whole-property selection and export scope capability", async () => {
     render(<DatevExport properties={properties} />);
-    expect(nativeSelect(screen.getByLabelText("Kontenrahmen *"))).toHaveValue("");
-    expect(screen.getByLabelText("Wirtschaftsjahresbeginn *")).toHaveValue("");
-    expect(screen.getByLabelText("Sachkontenlänge *")).toHaveValue(null);
+    // The account configuration and its confirmation belong to the loaded sources and show only with them.
+    for (const label of ["Kontenrahmen *", "Sachkontenlänge *"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "DATEV-Vorschau erstellen" })).toBeNull();
     expect(screen.getByRole("button", { name: "DATEV-Quellen laden" })).toBeDisabled();
     await selection();
     expect(datev.getDatevSources).not.toHaveBeenCalled();
@@ -58,6 +59,19 @@ describe("DATEV export", () => {
     expect(screen.getByText(/vollständigen Exportzugriff/)).toBeVisible();
     expect(screen.getByText(/kein Delta/)).toBeVisible();
     expect(screen.getByText(/kein Importerfolg/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "DATEV-Quellen laden" }));
+    expect(nativeSelect(await screen.findByLabelText("Kontenrahmen *"))).toHaveValue("");
+    expect(screen.getByLabelText("Wirtschaftsjahresbeginn *")).toHaveValue("");
+    expect(screen.getByLabelText("Sachkontenlänge *")).toHaveValue(null);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+  });
+  it("says that the server cannot be reached, never the browser's own words, for lost sources", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    vi.mocked(datev.getDatevSources).mockImplementationOnce(() => api.post("/api/reports/datev/sources", {}));
+    render(<DatevExport properties={properties} />);
+    const user = await selection();
+    await user.click(screen.getByRole("button", { name: "DATEV-Quellen laden" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
   });
   it("requires every explicit mapping and confirmation; posts exact config without money arithmetic", async () => {
     render(<DatevExport properties={properties} />); const user = await configure();
@@ -132,7 +146,7 @@ describe("DATEV export", () => {
     render(<DatevExport properties={properties} />); const user = await configure();
     await user.click(screen.getByRole("button", { name: "DATEV-Vorschau erstellen" })); expect(await screen.findByRole("alert")).toHaveTextContent("Vorschaufehler");
     await user.click(screen.getByRole("button", { name: "DATEV-Vorschau erstellen" })); await screen.findByRole("table");
-    await user.click(screen.getByRole("button", { name: "DATEV-Datei herunterladen" })); expect(await screen.findByRole("alert")).toHaveTextContent("Vorübergehend nicht verfügbar");
+    await user.click(screen.getByRole("button", { name: "DATEV-Datei herunterladen" })); expect(await screen.findByRole("alert")).toHaveTextContent("DATEV-Export fehlgeschlagen. Bitte erneut versuchen.");
     click.mockImplementationOnce(() => { throw new Error("Browserfehler"); });
     await user.click(screen.getByRole("button", { name: "DATEV-Datei herunterladen" })); expect(await screen.findByRole("alert")).toHaveTextContent("Browserfehler");
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:datev"); expect(document.querySelector("a[download]")).toBeNull();

@@ -191,7 +191,7 @@ async def test_import_restores_a_domain_and_a_grant_the_second_administrator_mad
     # Domain and grant equal the source: reason, rights, expiry, revocation and the grantee, the importing administrator.
     assert without_stamp(restored_domains) == without_stamp(in_target_ids(source_domains, ids))
     assert without_stamp(restored_grants) == without_stamp(in_target_ids(source_grants, ids))
-    assert (restored_domains[0]['reason_code'], restored_domains[0]['label']) == ('TEAM_ACCESS', f"Contact {ids['person'][person]}")
+    assert (restored_domains[0]['reason_code'], restored_domains[0]['label']) == ('TEAM_ACCESS', 'Anna Berg')
     assert (restored_grants[0]['capabilities'], restored_grants[0]['reason_code']) == (['export', 'read'], 'TEAM_ACCESS')
     assert restored_grants[0]['user_id'] == str(import_target['admin']) == ids['user'][str(world['admin'])]
     # The creator and the grantor stay the second administrator's account: a placeholder that cannot act, never the importer.

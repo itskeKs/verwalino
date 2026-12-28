@@ -53,6 +53,7 @@ it('clears sensitive output on denial and keeps history failures retryable', asy
   vi.stubGlobal('fetch', vi.fn(async () => fail ? json({}, 404) : json({ items: [receipt], next_cursor: null })));
   render(<VisualExtractPanel {...props} />); choose();
   await screen.findByRole('link', { name: 'Seiten 1–2 öffnen' }); fail = true;
+  expect(screen.getByRole('button', { name: 'Freigabe dieses Auszugs prüfen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Auszüge neu laden' }));
   await screen.findByText(/Kein Zugriff auf private Auszüge/);
   expect(screen.queryByRole('link', { name: 'Seiten 1–2 öffnen' })).not.toBeInTheDocument();

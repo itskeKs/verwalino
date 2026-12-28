@@ -6,7 +6,7 @@ import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
 from tests.weg_statement import statement_block
-from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, native, pressed_box, resize_window, confirm_in_app, value_cell
+from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, hung_table, native, pressed_box, resize_window, confirm_in_app, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -84,7 +84,7 @@ def saved_details_browser(browser_world, world, weg_balance):
             await b.page.get_by_role('button', name='+ Neue Zahlung', exact=True).click()
             await b.select('Bankkonto *', w['bank'])
             await b.select('Zahlungstyp *', 'HAUSGELD_VORSCHUSS')
-            await b.select('Eigentümer', w['owners'][0])
+            await b.select('Eigentümer *', w['owners'][0])
             await b.page.get_by_label('Betrag *', exact=True).fill('600.00')
             await fill_date(b.page.get_by_label('Wertstellungsdatum *', exact=True), '2026-01-05')
             await save_and_read('/api/payments')
@@ -509,11 +509,9 @@ async def assert_weg_review_layout(page, width):
     assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
         .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
-        .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
-            || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => !el.matches('thead, .sr-only'))
-        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
-        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !HUNG)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""".replace("HUNG", hung_table()))
     assert not overflow, overflow
     grid = page.locator('.weg-review')
     assert await grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == (2 if width >= 1024 else 1)
@@ -554,7 +552,7 @@ async def assert_review_focus(element):
         const probe = document.createElement('span'); probe.style.color = 'hsl(var(--ring))';
         el.append(probe); const expected = getComputedStyle(probe).color; probe.remove();
         const top = el.closest('main').getBoundingClientRect().top;
-        const boxed = el.matches('.btn:not(.btn--primary, .btn--danger)');
+        const boxed = el.matches(':is(.btn, button):not(.link, .link-button, .today-back)');
         const edge = el.getBoundingClientRect().top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset);
         return edge >= top && style.outlineStyle === 'solid' && style.outlineWidth === '3px'
             && style.outlineOffset === (boxed ? '-3px' : '3px') && style.outlineColor === (boxed ? style.color : expected);

@@ -115,6 +115,7 @@ it('retains stale input until explicitly replacing it with the current human rev
   await screen.findByText(/Menschlicher Prüfstand · Version 1/);
   expect(screen.getByLabelText('Begründung der Feldprüfung')).toHaveValue('Verified against original');
   expect(screen.getByRole('button', { name: 'Feldprüfung speichern' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Neue Feldgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Neue Feldgrundlage übernehmen' }));
   expect(screen.getByLabelText('Aussteller geprüft')).toHaveValue('Reviewed Utility'); expect(screen.getByLabelText('Begründung der Feldprüfung')).toHaveValue('');
   expect(screen.getByRole('checkbox')).not.toBeChecked();

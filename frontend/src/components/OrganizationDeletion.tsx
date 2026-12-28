@@ -82,7 +82,7 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
     <div className="actions"><Button type="button" variant="destructive" disabled={busy} onClick={() => void request()}>Organisation löschen</Button></div>
     {error && !preview && <Notice tone="error" inView>{error}</Notice>}
     <Dialog open={preview !== null} onOpenChange={open => { if (!open && !busy) setPreview(null); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto transition-none">
+      <DialogContent className="transition-none">
         <DialogHeader><DialogTitle>Organisation löschen</DialogTitle><DialogDescription>Prüfen Sie die Aufbewahrung und sichern Sie Ihre Daten vor der Bestätigung.</DialogDescription></DialogHeader>
         {preview && <div className="grid gap-4 [&>*]:!my-0">
           <p>{preview.notice}</p>
@@ -90,10 +90,11 @@ export function OrganizationDeletion({ changed, download, exporting, exportFeedb
             <div className="grid gap-2 [&>*]:!my-0">
               <p><strong>Wir empfehlen dringend einen frischen Export, bevor Sie die Löschung bestätigen.</strong></p>
               <div className="actions"><Button type="button" variant="outline" disabled={exporting || busy} onClick={() => { setExportRequested(true); void download(); }}>{exporting ? "Export wird vorbereitet …" : "Jetzt frischen Export erstellen"}</Button></div>
-              {exportRequested && exportFeedback}
               <ImportCapacityNotice limits={exceeded} bare />
             </div>
           </Notice>
+          {/* The outcome of the export is a notice of its own: it does not stand inside the recommendation. */}
+          {exportRequested && exportFeedback}
           <div className="grid gap-2 [&>*]:!my-0">
             <h3>Aufbewahrungspflichtige Unterlagen</h3>
             <ul className="grid gap-2 break-words [&>*]:!my-0">

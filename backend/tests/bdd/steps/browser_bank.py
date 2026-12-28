@@ -48,7 +48,8 @@ async def open_transactions(browser):
     await field(page, "Objekte durchsuchen").fill(browser.world.data["property"]["name"])
     await browser.select("Nach Objekt filtern", browser.world.data["property"]["id"])
     row = page.get_by_role("row").filter(has=value_cell(page, browser.world.data["account"]["label"]))
-    row = row.filter(has=value_cell(page, browser.world.data["property"]["name"]))
+    # The property shares its cell with the Abrechnungskreis, so its name is matched as a text of its own.
+    row = row.filter(has=page.get_by_text(browser.world.data["property"]["name"], exact=True))
     await row.get_by_role("link", name="Kontoauszug importieren", exact=True).click()
     await expect(page.get_by_role("heading", name=f"Umsätze – {browser.world.data['account']['label']}", exact=True)).to_be_visible()
 

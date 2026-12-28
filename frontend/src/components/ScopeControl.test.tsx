@@ -50,3 +50,30 @@ it("does not show the old state when refreshing after a successful command fails
   expect(screen.queryByText("Bereichsbezogene Finanzaktionen nach bestehenden Rechten aktiv")).toBeNull();
   expect(screen.queryByLabelText("Begründung der Betriebsänderung")).toBeNull();
 });
+
+it("brings a failed reload of the state into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockRejectedValue(new Error("Denied"));
+    render(<ScopeControl />);
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Betriebsstatus neu laden" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});
+
+it("brings the refusal of a change into view", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockResolvedValue(initial);
+    vi.spyOn(api, "post").mockRejectedValue(new Error("Reply lost"));
+    render(<ScopeControl />);
+    fireEvent.change(await screen.findByLabelText("Begründung der Betriebsänderung"), { target: { value: "Review" } });
+    fireEvent.click(pause());
+    await screen.findByRole("alert");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});

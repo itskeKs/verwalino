@@ -26,8 +26,8 @@ export function ListSearch({ label, onSearch, state, initialValue = "" }: ListSe
 export function MoreResults({ available, loading, onMore, error }: { available: boolean; loading: boolean; onMore: () => void; error?: string | null }) {
   return <>
     {error && <Notice tone="error" inView>{error}</Notice>}
-    {available ? <button type="button" className="btn" disabled={loading} onClick={onMore} style={{ marginTop: "1rem" }}>
+    {available ? <div className="actions load-more"><button type="button" className="btn" disabled={loading} onClick={onMore}>
       {loading ? "Wird geladen …" : "Weitere laden"}
-    </button> : null}
+    </button></div> : null}
   </>;
 }

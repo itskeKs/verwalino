@@ -1,5 +1,5 @@
 import { chooseOption, nativeSelect } from "../test/select";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { PersonDetailPage } from "./PersonDetailPage";
@@ -15,7 +15,7 @@ vi.mock("../components/AttachmentsPanel", () => ({
 
 const authRole = vi.hoisted(() => ({ value: "CLERK", get role() { return this.value; } }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: authRole }) }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); authRole.value = "CLERK"; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); authRole.value = "CLERK"; });
 const person: Person = { id: "one", first_name: "Private", last_name: "Contact", company_name: null,
   email: "private@example.test", phone: null, street: "", zip_code: "", city: "", iban: null, bic: null,
   bank_name: null, can_prepare: false, can_export: false };
@@ -48,6 +48,35 @@ it("keeps contact data while refreshing a saved tenant designation", async () =>
   expect(screen.queryByRole("button", { name: "Als Mieter kennzeichnen" })).not.toBeInTheDocument();
 });
 
+it("confirms a designation in the card of its button, not at the top of the page", async () => {
+  profiles();
+  vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  vi.spyOn(endpoints, "createOwnerProfile").mockResolvedValue({ id: "owner" } as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Als Eigentümer kennzeichnen" }));
+  const confirmation = await screen.findByRole("status");
+  expect(confirmation).toHaveTextContent("Eigentümerprofil gespeichert.");
+  expect(screen.getByRole("heading", { name: "Rollen / Profile" }).closest(".card")).toContainElement(confirmation);
+});
+
+it.each([
+  ["a designation", "createOwnerProfile", ["Als Eigentümer kennzeichnen"]],
+  ["a new service provider", "createVendor", ["Als Dienstleister kennzeichnen", "Dienstleister anlegen"]],
+] as const)("refuses %s in the card of its button, not at the top of the page, and brings it into view", async (_, call, buttons) => {
+  profiles();
+  vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  vi.spyOn(endpoints, call).mockRejectedValue(new ApiError(409, "Speichern abgelehnt"));
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+  show();
+  for (const name of buttons) fireEvent.click(await screen.findByRole("button", { name }));
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent("Speichern abgelehnt");
+  expect(screen.getByRole("heading", { name: "Rollen / Profile" }).closest(".card")).toContainElement(refusal);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(refusal));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
 it("retains useful contact data after a failed refresh and reports the failure", async () => {
   profiles();
   const get = vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
@@ -55,7 +84,7 @@ it("retains useful contact data after a failed refresh and reports the failure",
   show(); await screen.findByRole("heading", { name: "Private Contact" });
   get.mockRejectedValueOnce(new Error("Nachladen fehlgeschlagen"));
   fireEvent.click(screen.getByRole("button", { name: "Als Mieter kennzeichnen" }));
-  await screen.findByText("Error: Nachladen fehlgeschlagen");
+  await screen.findByText("Nachladen fehlgeschlagen");
   expect(screen.getByText("private@example.test")).toBeVisible();
   expect(screen.queryByText("Mieterprofil gespeichert.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Als Mieter kennzeichnen" })).not.toBeInTheDocument();
@@ -65,7 +94,7 @@ it("does not confirm a failed tenant designation", async () => {
   profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
   vi.spyOn(endpoints, "createTenantProfile").mockRejectedValue(new Error("Speichern fehlgeschlagen"));
   show(); fireEvent.click(await screen.findByRole("button", { name: "Als Mieter kennzeichnen" }));
-  await screen.findByText("Error: Speichern fehlgeschlagen");
+  await screen.findByText("Speichern fehlgeschlagen");
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Als Mieter kennzeichnen" })).toBeEnabled();
 });
@@ -79,7 +108,7 @@ it("clears prior contact values when the next contact is inaccessible", async ()
   profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValueOnce(person).mockRejectedValue(new Error("Kontakt nicht gefunden oder nicht zugänglich."));
   show(); await screen.findByRole("heading", { name: "Private Contact" });
   fireEvent.click(screen.getByRole("link", { name: "Other contact" }));
-  await screen.findByText("Error: Kontakt nicht gefunden oder nicht zugänglich.");
+  await screen.findByText("Kontakt nicht gefunden oder nicht zugänglich.");
   expect(screen.queryByText("private@example.test")).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Private Contact" })).not.toBeInTheDocument();
 });
@@ -154,7 +183,7 @@ it("leads an owner without a unit to the ownership form of the chosen unit", asy
   const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
   expect(await within(card).findByText(NOTHING_VISIBLE)).toBeVisible();
   const unit = within(card).getByRole("combobox", { name: "Einheit *" });
-  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1 · Sonnenhof", "Einheit 2 · Sonnenhof"]);
+  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["Einheit wählen", "Einheit 1 · Sonnenhof", "Einheit 2 · Sonnenhof"]);
   const groups = within(nativeSelect(unit)).getAllByRole("group", { hidden: true });
   expect(groups.map(group => group.getAttribute("label"))).toEqual(["Sonnenhof"]);
   expect(within(groups[0]).getAllByRole("option", { hidden: true })).toHaveLength(2);
@@ -269,17 +298,25 @@ it("shows the saved street at once, before the refresh answers, and confirms wit
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
-it("brings the top of the page back into view after the save, so that the sticky confirmation does not cover the saved row", async () => {
+it("brings the confirmation into view after the save and returns the focus to „Bearbeiten“ without scrolling", async () => {
   profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
   vi.spyOn(endpoints, "updatePerson").mockResolvedValue({ ...anna, street: "Lindenweg 12" });
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
   try {
-    show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    show(); const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+    fireEvent.click(edit);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
     fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-    await screen.findByRole("status");
+    const confirmation = await screen.findByRole("status");
     await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
-    expect(scroll.mock.contexts[0]).toBe(screen.getByRole("link", { name: /Alle Personen/ }).closest("p")!.parentElement);
-  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+    // The page shows the confirmation itself; the focus must not scroll back to the button.
+    expect(scroll.mock.contexts[0]).toBe(confirmation);
+    expect(focus.mock.contexts.at(-1)).toBe(edit);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(edit).toHaveFocus();
+  } finally {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });
 
 it("refuses an empty last name at its field and saves nothing", async () => {
@@ -305,10 +342,49 @@ it("keeps the typed values and names the refusal of the API when saving fails", 
   vi.spyOn(endpoints, "updatePerson").mockRejectedValue(new ApiError(409, "Kontakt wurde geändert; bitte neu laden"));
   show(); fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Lindenweg 12" } });
-  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Kontakt wurde geändert; bitte neu laden");
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Kontakt wurde geändert; bitte neu laden");
+  expect(save.closest("form")).toContainElement(alert);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
   expect(screen.getByLabelText("Straße")).toHaveValue("Lindenweg 12");
   expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "Hauptstraße 1" })).toBeVisible();
+});
+
+it("keeps what was typed when „Bearbeiten“ is pressed again, and returns the focus to it", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
+  show(); const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  expect(edit).toHaveClass("btn");
+  expect(edit).not.toHaveClass("btn--small");
+  fireEvent.click(edit);
+  fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Neue Gasse 1" } });
+  fireEvent.click(edit);
+  expect(screen.getByLabelText("Straße")).toHaveValue("Neue Gasse 1");
+  expect(screen.getByLabelText("Vorname")).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(edit).toHaveFocus();
+});
+
+it("keeps the way back and the title when the person cannot be loaded", async () => {
+  profiles();
+  const get = vi.spyOn(endpoints, "getPerson").mockRejectedValue(new ApiError(500, "Interner Fehler"));
+  show();
+  expect(await screen.findByRole("heading", { level: 1, name: "Person" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Alle Personen/ })).toHaveAttribute("href", "/personen");
+  expect(screen.getByRole("alert")).toHaveTextContent("Interner Fehler");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("says that the server cannot be reached when a designation cannot be saved", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  show(); const button = await screen.findByRole("button", { name: "Als Mieter kennzeichnen" });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });

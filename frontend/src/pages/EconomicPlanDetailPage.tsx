@@ -38,7 +38,8 @@ import type {
   Unit,
 } from "../api/types";
 import { AuthCtx } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
 import { formatMeaFraction } from "../lib/mea";
@@ -143,7 +144,7 @@ export function EconomicPlanDetailPage() {
         setComputedKey(stored && pl.lines.length > 0 ? calculationKey(savedRows, savedReserve) : null);
         setAmountError(null);
       })
-      .catch((err) => { if (current) setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)); })
+      .catch((err) => { if (current) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [planId]);
@@ -221,7 +222,7 @@ export function EconomicPlanDetailPage() {
       // A refused calculation discards the draft's stored result on the server: show what it holds now.
       const stored = planId ? await getEconomicPlan(planId).catch(() => null) : null;
       if (stored) setPlan(stored);
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -268,14 +269,22 @@ export function EconomicPlanDetailPage() {
       const n = await createEconomicPlanCorrection(planId);
       navigate(`/wirtschaftsplaene/${n.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
 
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!plan) return <ListState loading={false} error={error ?? "Wirtschaftsplan nicht gefunden."} retry={reload} empty={null} />;
+  const back = <p><Link to="/wirtschaftsplaene" className="list-back-link link">&larr; Alle Wirtschaftspläne</Link></p>;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!plan) return (
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      {back}
+      <h1>Wirtschaftsplan</h1>
+      <ListState flush loading={false} error={error ?? "Wirtschaftsplan nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const editor = buildRequest();
   const ownerLines = plan.lines.filter((l) => l.owner_profile_id);
@@ -283,14 +292,12 @@ export function EconomicPlanDetailPage() {
 
   return (
     <div className="weg-page grid gap-6 [&>*]:!my-0">
-      <p>
-        <Link to="/wirtschaftsplaene" className="list-back-link link">&larr; Alle Wirtschaftspläne</Link>
-      </p>
+      {back}
       <div className={headerRow}>
         <h1>
           Wirtschaftsplan {plan.plan_year}{" "}
           <span className={`badge align-middle ${STATUS_CSS[plan.status] ?? ""}`}>
-            {STATUS_LABELS[plan.status] ?? plan.status}
+            {STATUS_LABELS[plan.status] ?? "Unbekannter Status"}
           </span>
         </h1>
         {isFinalized && !plan.superseded_by_id && (
@@ -330,7 +337,7 @@ export function EconomicPlanDetailPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <DataTable><tbody>
-          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${plan.property_id}`} className="link">{propName(plan.property_id)}</Link></td></tr>
+          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${plan.property_id}`} className="link"><BreakableText>{propName(plan.property_id)}</BreakableText></Link></td></tr>
           <tr><th scope="row">Zeitraum</th><td>{formatDate(plan.period_start)} bis {formatDate(plan.period_end)}</td></tr>
           {!needsRecompute && <tr><th scope="row">Rücklagenzuführung</th><td>{formatMoney(centsFromDecimal(plan.reserve_contribution_total))}</td></tr>}
           <tr><th scope="row">Engine-Version</th><td><code>{plan.engine_version}</code></td></tr>
@@ -348,7 +355,7 @@ export function EconomicPlanDetailPage() {
                   <tr key={idx}>
                     <td>
                       <Select className="planned-cost-category" aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
-                        <option value="">-- Kategorie --</option>
+                        <option value="">Kategorie wählen</option>
                         {r.category_code && !categories.some(c => c.code === r.category_code && (!r.category_id || c.id === r.category_id)) && (
                           <option value={r.category_code} disabled>{categoryLabel(r)} (historische Kategorie)</option>
                         )}
@@ -406,8 +413,8 @@ export function EconomicPlanDetailPage() {
                 {ownerLines.map((l: EconomicPlanLine) => (
                   <tr key={l.id}>
                     <td>
-                      <div>{ownerName(l.owner_profile_id)}</div>
-                      <div className="text-sm text-muted-foreground">{unitLabel(l.unit_id)}</div>
+                      <div><BreakableText>{ownerName(l.owner_profile_id)}</BreakableText></div>
+                      <div className="text-sm text-muted-foreground"><BreakableText>{unitLabel(l.unit_id)}</BreakableText></div>
                     </td>
                     <td>
                       {l.distribution_base_share != null && l.distribution_base_total != null ? formatMeaFraction(l.distribution_base_share, l.distribution_base_total) : "—"}

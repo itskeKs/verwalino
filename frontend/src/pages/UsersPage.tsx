@@ -35,7 +35,7 @@ function useMutationGuard() {
   return { mountedRef, busyRef };
 }
 
-function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
+function CreateUserForm({ onSuccess }: { onSuccess: (email: string) => void }) {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
@@ -57,7 +57,7 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
       await createUser(email, password, displayName, role);
       if (!mountedRef.current) return;
       setEmail(""); setPassword(""); setDisplayName(""); setRole("CLERK");
-      onSuccess();
+      onSuccess(email);
     } catch (err: unknown) {
       if (mountedRef.current) setError(errorMessage(err));
     } finally {
@@ -134,7 +134,7 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
         <h3>Benutzer einladen</h3>
         <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
       </div>
-      {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
       <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
         <div className="select-caption-grid form-grid [&>*]:!my-0">
           <label className="select-caption-stack">E-Mail *
@@ -158,7 +158,9 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
 }
 
 function PendingInvitations({ reloadToken }: { reloadToken: number }) {
-  const [invitations, setInvitations] = React.useState<UserInvitation[]>([]);
+  // Null while the list loads: an empty list is only said of one that arrived.
+  const [invitations, setInvitations] = React.useState<UserInvitation[] | null>(null);
+  const [loadError, setLoadError] = React.useState("");
   // A refused row action says so in its row: the top of the list is out of sight from the lower rows.
   const [refused, setRefused] = React.useState<{ id: string; text: string } | null>(null);
   const [notice, setNotice] = React.useState("");
@@ -167,11 +169,17 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
   const reload = React.useCallback(async () => {
     try {
       setInvitations(await listUserInvitations());
-    } catch {
+      setLoadError("");
+    } catch (err: unknown) {
       setInvitations([]);
+      setLoadError(errorMessage(err));
     }
   }, []);
   React.useEffect(() => { void reload(); }, [reload, reloadToken]);
+  function retry() {
+    setInvitations(null); setLoadError("");
+    void reload();
+  }
 
   async function resend(invitation: UserInvitation) {
     if (busyRef.current || !mountedRef.current) return;
@@ -205,12 +213,13 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
 
   return <div className="card grid gap-4 [&>*]:!my-0">
     <h3>Offene Einladungen</h3>
-    {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
-    {invitations.length === 0 ? <ListState flush loading={false} error={null} empty="Keine offenen Einladungen." /> : <DataTable wide="xl">
+    {notice && <Notice tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+    {loadError ? <ListState loading={false} error={loadError} retry={retry} empty={null} />
+      : !invitations?.length ? <ListState flush loading={!invitations} error={null} empty="Keine offenen Einladungen." /> : <DataTable wide="xl">
       <thead><tr><th>E-Mail</th><th>Rolle</th><th>Link gültig bis</th><th>Aktion</th></tr></thead>
       <tbody>{invitations.map(invitation => <tr key={invitation.id}>
         <td><BreakableText>{invitation.email}</BreakableText></td>
-        <td>{roles.find(option => option.value === invitation.role)?.label ?? invitation.role}</td>
+        <td>{roles.find(option => option.value === invitation.role)?.label ?? "Unbekannt"}</td>
         <td>{formatDateTime(invitation.expires_at)}</td>
         <td>{refused?.id === invitation.id && <div className="pb-2"><Notice tone="error" inView>{refused.text}</Notice></div>}<div className="actions [&>*]:!my-0">
           <button type="button" className="btn" onClick={() => void resend(invitation)}>Erneut senden</button>
@@ -300,8 +309,8 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select></label>
             <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
-            {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung (409).</p>}
-            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: <BreakableText>{user.email}</BreakableText> verliert den Zugang.</label>}
+            {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung.</p>}
+            {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /><span>Deaktivierung bestätigen: <BreakableText>{user.email}</BreakableText> verliert den Zugang.</span></label>}
           </> : <>
             <div className="grid gap-2 [&>*]:!my-0">
               <label className="select-caption-stack">Neues Passwort<input type="password" autoComplete="new-password" value={password} minLength={12} maxLength={128} required onChange={event => setPassword(event.target.value)} /></label>
@@ -419,7 +428,7 @@ function ProblemReportDialog({ onClose }: { onClose: () => void }) {
   }
 
   return <Dialog open onOpenChange={value => { if (!value) onClose(); }}>
-    <DialogContent className="max-h-[90vh] overflow-y-auto">
+    <DialogContent>
       <DialogTitle>Problem melden</DialogTitle>
       <DialogDescription>
         Das Paket enthält Version, Systeminformationen, Konfigurationsschlüssel mit Typ oder Länge,
@@ -447,15 +456,15 @@ function UserAdministration({ actorId }: { actorId: string }) {
   return <>
     <div className="actions"><ProblemReport /></div>
     <InvitationSection />
-    <CreateUserForm onSuccess={page.reload} />
+    <CreateUserForm onSuccess={email => { page.reload(); setNotice(`Benutzer ${email} angelegt.`); }} />
+    {notice && <Notice key={notice} tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     <ListSearch label="Benutzer suchen" onSearch={page.setQuery} />
-    {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Benutzer gefunden." />}
       {page.items.length > 0 && <DataTable wide="xl"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
           <td>{user.display_name ? <BreakableText>{user.display_name}</BreakableText> : "—"}</td><td><BreakableText>{user.email}</BreakableText></td>
-          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
+          <td>{roles.find(option => option.value === user.role)?.label ?? (user.role ? "Unbekannt" : "—")}</td>
           <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
           <td><div className="actions [&>*]:!my-0">
             <button type="button" className="btn" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
@@ -471,7 +480,10 @@ function UserAdministration({ actorId }: { actorId: string }) {
           onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. ${user.is_active
             ? "Die Person richtet ihn bei der nächsten Anmeldung neu ein."
             : "Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein."}`)} />
-      : action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={page.reload} />}
+      : action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={() => {
+          page.reload();
+          setNotice(action.mode === "edit" ? `Benutzer ${action.user.email} gespeichert.` : `Passwort von ${action.user.email} zurückgesetzt.`);
+        }} />}
   </>;
 }
 

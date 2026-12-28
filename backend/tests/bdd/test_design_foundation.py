@@ -66,6 +66,11 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("textsize", '<p style="font-size:12px">Hint</p>'),
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
+    ("codes", '<p>[§/fachlich] Laufende Umlagen</p>'),
+    ("codes", '<h2><span>Contact 606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d</span></h2>'),
+    # A real id where a name belongs: nothing but the id in a row link, or the software's word for the record and its id.
+    ("codes", '<main><ul><li><a href="/"><span class="breakable-token">606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d</span></a> · Vorbereitet</li></ul></main>'),
+    ("codes", '<div class="ui-notice"><p>Der Beleg 606992d8-0b1f-4c1e-9d3a-5f1f0a7b2c3d wurde gespeichert.</p></div>'),
     ("decimals", '<p>5.00 €</p>'),
     ("rhythm", '<form style="display:grid"><input><input></form>'),
     ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),
@@ -90,6 +95,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("rhythm", '<main><ul style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ul></main>'),
     ("rhythm", '<main><ol style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ol></main>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
+    ("footer", '<dialog open><div class="actions"><button>Cancel</button></div></dialog>'),
     # A card's content box is narrower than the card by its padding and its borders: a button that fills it beside one that does not.
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button style="width:100%">Alle</button><button>Kurz</button></div></main>'),
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px"><button style="width:100%;display:block">Alle</button><button style="width:120px">Kurz</button></div></main>'),
@@ -109,7 +115,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("amounts", '<main><p>Zahlung vom 01.01.2026: -100,00 €</p></main>'),
     ("amounts", '<main><dl><div><dt>Zahlung</dt><dd>-200,00 €</dd></div></dl></main>'),
     # A stacked cell of a choice shows no caption: the checkbox names itself.
-    ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell" style="display:flex;min-height:44px"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
     # A stacked cell with nothing in it shows no caption over nothing.
     ("captions", '<style>td::before {content:"Betrag (EUR) und Wertstellung"}</style><main><table><tbody><tr><td></td></tr></tbody></table></main>'),
     # A table that starts as a key/value table keeps to it: a row without a row header is a defect, not another kind of table.
@@ -124,6 +130,8 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     # A title that sits in a header row (beside its action) starts a section like a title that stands alone.
     ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><div class="header-row"><h2>B</h2><button>Aktion</button></div></div></main>'),
     ("linkline", '<main><p>Objekt <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a> · Kreis</p></main>'),
+    ("linkline", '<main><p>Siehe <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">Objekte</a>, '
+                 '<a href="/personen" style="display:inline-flex;align-items:center;min-height:44px">Personen</a></p></main>'),
     # Every row of a list is a grid of its own that sizes its columns from its own longest word: the second column starts at
     # a different x in each row, and under the header label of the first.
     ("columns", '<main><style>.r {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>'
@@ -137,6 +145,42 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
                 '<table><thead style="position:absolute;width:1px;height:1px;overflow:hidden"><tr><th>Name</th></tr></thead></table></main></div>'),
     # A text that runs out of its paragraph: the paragraph keeps its place, the page scrolls sideways.
     ("pagebox", '<div class="app-layout"><main class="app-main" style="width:200px;overflow:auto"><p>' + "W" * 95 + '</p></main></div>'),
+    # A block that touches the next one in a card, a page root or a section, not only beside a form field or an action group.
+    ("touching", '<main><div class="card"><p style="margin:0">Hinweis</p><div style="height:20px">Karte</div></div></main>'),
+    ("touching", '<main><div><h2 style="margin:0">Titel</h2><p style="margin:4px 0 0">Text</p></div></main>'),
+    ("touching", '<main><section><div style="height:20px">A</div><div style="height:20px">B</div></section></main>'),
+    # A badge that touches the text or the badge beside it; the space that separates it from a word at body size is too narrow.
+    ("touching", '<main><p><strong>Konto</strong><span class="badge">Beendet</span></p></main>'),
+    ("touching", '<main><h1><span class="badge">Gebucht</span><span class="badge">Storniert</span></h1></main>'),
+    ("touching", '<main><p><span class="badge">Beendet</span><strong>Konto</strong></p></main>'),
+    ("touching", '<main><p style="font:10px monospace">Konto<span class="badge" style="margin-left:3px">Beendet</span></p></main>'),
+    # A notice inside a notice is a box in a box.
+    ("touching", '<main><div class="ui-notice">Warnung<div class="ui-notice">Export erstellt</div></div></main>'),
+    # Every visible choice label, also outside forms and dialogs: 8 px between box and text, one x for every line, 44 px high.
+    ("captions", '<main><label style="display:flex;align-items:center;gap:4px;min-height:44px"><input type="checkbox">Text</label></main>'),
+    ("captions", '<main><label style="display:block;width:110px;min-height:44px;line-height:20px"><input type="checkbox" style="margin:0 8px 0 0;vertical-align:middle">Sehr langer Text der umbricht</label></main>'),
+    ("captions", '<main><label style="display:flex;align-items:center;gap:8px"><input type="radio" style="margin:0">Kurz</label></main>'),
+    ("captions", '<main><label class="choice-cell" style="display:flex"><input type="checkbox" aria-label="Januar auswählen"></label></main>'),
+    # A search and choice group has one visible caption, not one for the search and another for the choice.
+    ("captions", '<main><fieldset class="search-choice"><legend><label for="s">Mandat suchen</label></legend><input id="s" type="search">'
+                 '<label for="c">Mandat</label><select id="c"></select></fieldset></main>'),
+    ("captions", '<main><fieldset class="property-selector" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Objekt</legend>'
+                 '<label style="display:grid;gap:6px">Objekte durchsuchen<input type="search"></label></fieldset></main>'),
+    ("captions", '<main><fieldset class="search-choice"><input type="search" aria-label="Mandat suchen"></fieldset></main>'),
+    # A minus beside a direction word in a definition list without row wrappers.
+    ("direction", '<main><dl><dt>Guthaben</dt><dd>-144,60 €</dd></dl></main>'),
+    ("direction", '<main><dl><dt>Rückstand</dt><dd>Offene Forderung</dd><dd>-100,00 €</dd></dl></main>'),
+    # A page inside the app shell has one `main`: the shell's.
+    ("frame", '<style>body {margin:0}</style><div class="app-layout"><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>'
+              '<main class="app-main"><main>Seite</main></main></div>'),
+    # A row header that wraps beside a value column that is wide, and a value column that is too narrow to read.
+    ("keyvalue", '<main><table style="width:900px;table-layout:fixed"><tbody><tr style="height:44px">'
+                 '<th scope="row" style="width:140px">Nicht zugeordnete Originale mit unbekannter Herkunft</th><td>3</td></tr></tbody></table></main>'),
+    ("keyvalue", '<main><table style="width:300px;table-layout:fixed;border-collapse:collapse"><tbody><tr style="height:44px">'
+                 '<th scope="row" style="width:220px">Anzahl</th><td>3</td></tr></tbody></table></main>'),
+    # A dot decimal of three places is no German grouping: a leading zero or four digits before the dot give it away.
+    ("decimals", '<p>0.125 USD</p>'),
+    ("decimals", '<p>1234.567 USD</p>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
@@ -173,6 +217,8 @@ async def probe(page, name, markup):
     # A direction is the word and the unsigned amount; a neutral amount keeps its sign.
     ("direction", '<main><table><tbody><tr><td>Guthaben 144,60 €</td><td>Rückstand 100,00 €</td><td>Offen 1.900,00 €</td><td>-50,00 €</td></tr></tbody></table><p>Zeitraumsaldo: Offen 1.900,00 €</p></main>'),
     ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">Guthaben 144,60 €</td></tr></tbody></table></main>'),
+    # A button that adds a row belongs to the fields of the dialog, not to its footer.
+    ("footer", '<div role="dialog"><div class="actions"><button>Schlüssel hinzufügen</button></div><div class="dialog-footer actions"><button class="btn--primary">PDF erstellen</button></div></div>'),
     # An open dialog lies over the table behind it on purpose.
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
@@ -182,6 +228,15 @@ async def probe(page, name, markup):
     ("words", '<main style="width:400px"><table style="width:60px;table-layout:fixed"><tr><td><span class="breakable-token" style="overflow-wrap:anywhere">Hohenlohe-Schillingsfürst-Wartenberg</span></td></tr></table></main>'),
     ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
     ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
+    # One `main` in the app shell, one line of label beside a wide value, and a direction named with the unsigned amount.
+    ("frame", '<div class="app-layout"><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav><main class="app-main">Seite</main></div>'),
+    ("keyvalue", '<main><table style="width:900px"><tbody><tr style="height:44px"><th scope="row" style="width:420px;text-align:left">'
+                 'Nicht zugeordnete Originale mit unbekannter Herkunft</th><td>3</td></tr></tbody></table></main>'),
+    ("direction", '<main><dl><dt>Nachzahlung</dt><dd>2.730,00 €</dd><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></dl></main>'),
+    # A user's own text may hold an id: it is no id where a name belongs, in a link, a heading or a message.
+    ("codes", '<main><ul><li><a href="/">Roof repair <span class="breakable-token">06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f</span></a> · Vorbereitet</li></ul>'
+              '<h2>Second WEG <span class="breakable-token">06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f</span></h2>'
+              '<div class="ui-notice">Datenbereich vorbereitet: <a href="/">Sonnenweg 06f7ad64-2e4b-4a7e-9f3c-1d2b3a4c5e6f – Teamfreigaben vorbereiten</a></div></main>'),
 ])
 def test_data_checks_accept_the_layout(browser_world, name, markup):
     async def accepts():
@@ -250,37 +305,17 @@ async def accepts_columns(page, markup):
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize(("path", "failing"), [
-    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/zahlungen/3", True), ("/mahnungen", True),
-    ("/kosten", True), ("/objekte/7", True), ("/belege", True), ("/personen/3", True),
-    ("/versammlungen", False),
-])
-def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
-    browser_world.run(check_cell_name_words(browser_world.page, path, failing))
+@pytest.mark.parametrize("width", ["5rem", "60px"])
+def test_words_flag_a_width_cap_that_breaks_an_ordinary_word(browser_world, width):
+    """No class exempts a name from the rule: `.cell-name`, the former cap of the shared table, is a defect like any other."""
+    markup = (f'<!doctype html><main><style>.cell-name {{display:inline-block; max-width:{width}; overflow-wrap:anywhere}}</style>'
+              '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
 
-
-# A `.cell-name` of 5 rem that takes an ordinary word apart (the cap of the shared table at its narrowest).
-CAPPED_NAME = ('<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style>'
-               '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
-
-
-@pytest.mark.browser
-@pytest.mark.parametrize("path", ["/bankkonten", "/mietkonto", "/offene-posten"])
-def test_words_flag_a_capped_cell_name_on_the_p2_pages(browser_world, path):
-    browser_world.run(check_cell_name_words(browser_world.page, path, True, "<!doctype html>" + CAPPED_NAME))
-
-
-async def check_cell_name_words(page, path, failing, markup=None):
-    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2, of the master data, costs, receipts and inbox, and a skipped legacy cap elsewhere."""
-    markup = markup or ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
-                        '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
-    await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
-    try:
-        await page.goto(path)
-        result = await page.evaluate(AUDIT, ["words"])
-    finally:
-        await page.unroute("**" + path)
-    assert bool(result["failures"]) is failing, (path, result)
+    async def run():
+        page = browser_world.page
+        await page.set_content(markup)
+        assert (await page.evaluate(AUDIT, ["words"]))["failures"]
+    browser_world.run(run())
 
 
 @pytest.mark.browser
@@ -295,7 +330,7 @@ async def check_cell_name_words(page, path, failing, markup=None):
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:right">Σ Abrechnungsspitze</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right;white-space:nowrap">Nachzahlung 2.730,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
-    ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+    ("captions", '<main><table><tbody><tr><td><label class="choice-cell" style="display:flex;min-height:44px"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
     # Two dates wrap between them, an IBAN between its groups; a hidden heading row inside a positioned box leaves the document as tall as the shell.
     ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">01.01.2024 bis 31.12.2026</td></tr></table></main>'),
     ("dates", '<main><table style="width:100px;table-layout:fixed"><tr><td style="padding:0">DE89 3704 0044 0532 0130 00</td></tr></table></main>'),
@@ -313,6 +348,30 @@ async def check_cell_name_words(page, path, failing, markup=None):
     # A stacked cell with content keeps its caption; one that holds nothing and is not shown has none to show.
     ("captions", '<style>td::before {content:"Betrag"}</style><main><table><tbody><tr><td>Entwurf</td></tr></tbody></table></main>'),
     ("captions", '<style>td::before {content:"Betrag"} td:empty {display:none}</style><main><table><tbody><tr><td></td><td>Entwurf</td></tr></tbody></table></main>'),
+    # Blocks of a card or a section a step of the scale apart, and a sticky notice or bar measured where the flow puts it.
+    ("touching", '<main><div class="card" style="display:grid;gap:6px"><p style="margin:0">A</p><p style="margin:0">B</p></div>'
+                 '<section style="display:grid;gap:16px;margin-top:24px"><p style="margin:0">C</p><p style="margin:0">D</p></section></main>'),
+    ("touching", '<main><div class="card"><form><p style="height:100px;margin:0">A</p><div data-sticky style="position:sticky;top:0;height:40px;margin-top:16px">Gespeichert</div>'
+                 '<p style="margin:16px 0 0;height:2000px">B</p></form></div></main><script>scrollTo(0, 150)</script>'),
+    ("touching", '<main><form><p style="height:2000px;margin:0">A</p><div data-sticky style="position:sticky;bottom:0;height:44px;margin-top:16px">Bar</div></form></main>'),
+    # A badge a step away from the text or the badge beside it, and one on its own line.
+    ("touching", '<main><p style="font-size:24px">Zahlung <span class="badge">Gebucht</span> <span class="badge">Storniert</span></p></main>'),
+    ("touching", '<main><div style="display:flex;gap:8px"><strong>Konto</strong><span class="badge">Beendet</span></div></main>'),
+    ("touching", '<main><p><strong>Konto</strong><br><span class="badge">Beendet</span></p></main>'),
+    ("touching", '<main><div style="display:grid;gap:16px"><div class="ui-notice">A</div><div class="ui-notice">B</div></div></main>'),
+    # A choice label of any place, a long caption beside its box, and a search group with its one caption.
+    ("captions", '<main><label style="display:flex;align-items:center;gap:8px;min-height:44px;width:150px"><input type="checkbox" style="margin:0;flex:none">'
+                 '<span>Sehr langer Text der umbricht</span></label></main>'),
+    ("captions", '<main><fieldset class="search-choice" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Mandat</legend>'
+                 '<input type="search" aria-label="Mandat suchen" style="display:block"><select aria-label="Mandat"></select></fieldset></main>'),
+    ("captions", '<main><fieldset class="property-selector" style="border:0;margin:0;padding:0"><legend style="padding:0;margin:0 0 6px">Objekt</legend>'
+                 '<input type="search" aria-label="Objekte durchsuchen" style="display:block"></fieldset>'
+                 '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" style="margin:0">Archivierte anzeigen</label></main>'),
+    # A paragraph of links and separators is no sentence: its links keep their 44 px boxes.
+    ("linkline", '<main><p><a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">Objekte</a>, '
+                 '<a href="/personen" style="display:inline-flex;align-items:center;min-height:44px">Personen</a> · '
+                 '<a href="/mandate" style="display:inline-flex;align-items:center;min-height:44px">Mandate</a></p></main>'),
+    ("decimals", '<p>1.234 USD, 1.234.567 USD und 0,125 USD</p>'),
 ])
 def test_design_checks_accept_the_rule(browser_world, name, markup):
     browser_world.run(accepts(browser_world.page, name, markup))
@@ -356,3 +415,91 @@ def test_parameterized_route_coverage():
     covered = [path for paths in FAMILIES.values() for path in paths] + list(EXEMPT)
     assert len(covered) == len(set(covered))
     assert set(covered) == {path for path in foundation_routes() if ":" in path}
+
+
+@pytest.mark.browser
+def test_a_disclosure_that_opening_renders_is_opened_too(browser_world):
+    browser_world.run(check_lazy_disclosure(browser_world.page))
+
+
+async def check_lazy_disclosure(page):
+    # The inner disclosure does not exist before its parent is opened, so one look at the page does not find it.
+    await page.set_content("""<main><details><summary onclick="this.parentElement.querySelector('div').innerHTML =
+          '&lt;details&gt;&lt;summary&gt;Unbekannt&lt;/summary&gt;&lt;/details&gt;'">Mahneinstellungen</summary><div></div></details></main>""")
+    errors = await opened_checks(page, "/objekte/:propertyId", "radius")
+    assert "unclassified control 'Unbekannt'" in errors, errors
+    assert await page.locator("details[open]").count() == 0
+
+
+# A `display: contents` element has no box of its own: the long token of `BreakableText`, a wrapper that hands its children to a grid. What
+# it holds is drawn in the box around it, so the audit reads its text, measures its lines and sees its children where the layout puts them.
+BREAKABLE_TEXT = Path(__file__).resolve().parents[3] / "frontend/src/components/ui/BreakableText.css"
+TOKEN = '<span class="breakable-token">kollegin-' + "x" * 40 + "@example.invalid</span>"
+WRAPPER = '<div style="display:contents">'
+ROW = '<div class="row">' + WRAPPER
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "width", "markup", "fails"), [
+    # A choice whose text runs on behind a long token starts every line at one x; a field keeps 6 px under the last line of its caption.
+    ("captions", 1280, '<label style="display:flex;align-items:center;gap:8px;width:240px;min-height:44px"><input type="checkbox" style="margin:0;flex:none">'
+                       "<span>Deaktivierung von " + TOKEN + " verliert sofort den Zugang zu allen Objekten</span></label>", False),
+    ("captions", 1280, '<label style="display:grid;gap:6px;width:240px">Abrechnung ' + TOKEN + "<input></label>", False),
+    ("captions", 1280, '<label style="display:grid;gap:4px;width:240px">' + TOKEN + "<input></label>", True),
+    ("keyvalue", 1280, '<table style="width:900px;table-layout:fixed"><tr style="height:44px"><th scope="row" style="width:140px">' + TOKEN + "</th><td>3</td></tr></table>", True),
+    ("keyvalue", 1280, '<table style="width:900px;table-layout:fixed"><tr style="height:44px"><th scope="row" style="width:420px">' + TOKEN + "</th><td>3</td></tr></table>", False),
+    ("linkline", 1280, "<p>" + TOKEN + ' <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a></p>', True),
+    ("touching", 1280, "<p>" + TOKEN + '<span class="badge">Beendet</span></p>', True),
+    ("codes", 1280, '<p><span class="breakable-token">SEHR_LANGER_UNUEBERSETZTER_ZUSTANDSCODE</span></p>', True),
+    ("textsize", 1280, '<p>Text <span style="display:contents;font-size:12px">Hinweis</span></p>', True),
+    ("ownControls", 1280, '<div style="display:grid"><span class="breakable-token">Vertrag</span><span class="ui-file-field">Datei</span></div>', True),
+    # The children of a wrapper are the neighbours, cells, rows and blocks of the box around it.
+    ("touching", 1280, '<div class="card">' + WRAPPER + '<div style="height:20px">A</div><div style="height:20px">B</div></div></div>', True),
+    ("columns", 1280, "<style>.row {display:grid;grid-template-columns:max-content max-content;gap:8px}</style>"
+                      + ROW + "<span>Frist</span><span>Vorgang</span></div></div>" + ROW + "<span>Schwarzenberger</span><span>Prüfen</span></div></div>", True),
+    ("headings", 1280, '<h2 style="font-size:20px">Erika' + WRAPPER + '<span style="font-size:14px">Seestraße 1</span></div></h2>', True),
+    ("lastrule", 1280, "<ul>" + WRAPPER + '<li style="border-bottom:1px solid">A</li></div></ul>', True),
+    ("overflow", 1280, '<div class="card grid" style="display:grid;width:100px">' + WRAPPER + '<div style="width:300px">A</div></div></div>', True),
+    ("cardinset", 1280, '<div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px">' + WRAPPER + "<h2>B</h2></div></div>", True),
+    ("stretch", 360, '<div class="header-row">' + WRAPPER + "<button>A</button></div></div>", True),
+    ("words", 1280, '<div style="width:200px">' + WRAPPER + '<button class="btn btn--data" style="width:40px;overflow-wrap:anywhere">Ergebnis</button></div></div>', True),
+    # A wrapper is no parent of the layout: it holds no button group, has no width to overflow, and clips and scrolls nothing.
+    ("groups", 1280, '<div class="actions">' + WRAPPER + "<button>A</button><button>B</button></div></div>", False),
+    ("stretch", 360, '<div class="actions" style="display:flex">' + WRAPPER + '<button style="flex:1">A</button></div></div>', False),
+    ("tablefit", 1280, '<div style="display:contents;overflow:auto"><table><tr><td>A</td></tr></table></div>', False),
+    ("bounds", 360, '<div style="display:contents;overflow:hidden"><button>Edit</button></div>', False),
+    ("touching", 1280, '<div style="display:contents;overflow:auto"><a href="/">Link</a></div><button>Next</button>', True),
+])
+def test_boxless_content_is_read_where_it_is_drawn(browser_world, name, width, markup, fails):
+    browser_world.run(check_sample(browser_world.page, name, width, markup, fails))
+
+
+async def check_sample(page, name, width, markup, fails):
+    await page.set_viewport_size({"width": width, "height": 800})
+    await page.set_content(f"<!doctype html><style>body {{margin:0; font:16px/20px monospace}} {BREAKABLE_TEXT.read_text()}</style><main>{markup}</main>")
+    failures = (await page.evaluate(AUDIT, [name]))["failures"]
+    assert bool(failures) is fails and all(item.startswith(name + " ") for item in failures), failures
+
+
+# Two settled layouts that the measurements would take for defects: a long value of a select is read in full and its field grows with
+# every line, and a dialog keeps 8 px under its title and 16 px above its footer (DESIGN.md).
+SELECT = ('<button class="ui-select-trigger" style="display:flex;align-items:center;width:160px;min-height:44px;box-sizing:border-box;'
+          'padding:0 12px;border:1px solid;font:inherit"><span class="ui-select-value" style="min-width:0;margin-block:6px;line-height:1.35;'
+          'text-align:left;overflow-wrap:anywhere">')
+DIALOG = ('<div class="dialog-content" role="dialog" style="display:flex;flex-direction:column"><div>Titel</div><div style="margin-top:8px">Text</div>'
+          '<div class="dialog-footer actions" style="margin-top:{}px"><button>OK</button></div></div>')
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "width", "markup", "fails"), [
+    ("height", 360, SELECT + "Gebuehren Nebenkosten</span></button>", False),
+    ("height", 360, SELECT + "Gebuehren Nebenkosten Verwaltung</span></button>", False),
+    ("height", 360, SELECT.replace("min-height:44px", "height:57px") + "Kurz</span></button>", True),
+    ("height", 1280, SELECT + "Gebuehren Nebenkosten</span></button>", False),
+    ("words", 360, SELECT + "modell-" + "x" * 40 + "</span></button>", False),
+    ("words", 360, SELECT.replace("overflow-wrap:anywhere", "word-break:break-all") + "Gebuehren Nebenkosten</span></button>", True),
+    ("rhythm", 360, DIALOG.format(16), False),
+    ("rhythm", 360, DIALOG.format(8), True),
+])
+def test_settled_layouts_are_measured_by_their_own_rule(browser_world, name, width, markup, fails):
+    browser_world.run(check_sample(browser_world.page, name, width, markup, fails))

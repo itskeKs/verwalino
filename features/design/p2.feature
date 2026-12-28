@@ -73,3 +73,75 @@ Feature: Payments, bank accounts and reminders
       | 1280  |
       | 1024  |
       | 360   |
+
+  Scenario Outline: Keep status badges apart from the text beside them
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
+    And a rental bank account ready for a statement
+    And two ended bank accounts and a reversed rent payment
+    When the foundation is opened at <width> pixels
+    Then the badges of the ended accounts, the reversed payment and the reminder stand 8 px apart
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Keep an IBAN together in the account list
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
+    And a rental bank account ready for a statement
+    And that account holds an IBAN of 34 characters
+    When the foundation is opened at <width> pixels
+    Then the IBAN of the account list wraps only between groups and stands on one line from 1280 px
+    And the IBAN of an import preview wraps only between groups and stands on one line from 1280 px where there is room
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Keep the account list inside its card beside long names
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And an account without an Abrechnungskreis at a property with a word of 30 characters in its name
+    And an account whose property, Abrechnungskreis, label and bank are words of 30 characters
+    When the foundation is opened at <width> pixels
+    Then the account lists beside long names stay inside their cards with every word whole and the unfiled account keeps the IBAN on one line from 1280 px
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
+      | 360   |
+
+  Scenario Outline: Give the save buttons of the reminder fees their own width
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG property for the reminder fees
+    When the foundation is opened at <width> pixels
+    Then the save buttons of the reminder settings and the owner fees are <size>
+
+    Examples:
+      | width | size                          |
+      | 1280  | as wide as their label        |
+      | 360   | as wide as their form         |
+
+  Scenario Outline: Keep the statement page still while its account loads
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
+    And a rental bank account ready for a statement
+    When the foundation is opened at <width> pixels
+    Then the heading and the list keep their place while the account loads
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario: Never leave a currency sign on a line of its own
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a rental bank account with a full rent receipt, a partial receipt and an unrelated receipt
+    When the foundation is opened at 360 pixels
+    Then no line of the statement preview, the suggestion, the split dialog and the receipt holds a lone currency sign

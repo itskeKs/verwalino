@@ -27,6 +27,19 @@ class AnlageVLine:
     section: Section
 
 
+# The income of the year overview by its name, in the words the overview itself uses for each payment type.
+INCOME_LABELS: dict[str, str] = {
+    'KALTMIETE': 'Kaltmiete',
+    'NK_VORAUSZAHLUNG': 'Betriebskosten-Vorauszahlung',
+    'HK_VORAUSZAHLUNG': 'Heizkosten-Vorauszahlung',
+    'KAUTION': 'Kaution (durchlaufend)',
+    'HAUSGELD_VORSCHUSS': 'Hausgeld-Vorschuss',
+    'RUECKLAGENANTEIL': 'Rücklagenanteil',
+    'RUECKLAGENENTNAHME': 'Rücklagenentnahme (durchlaufend)',
+    'SONDERZAHLUNG': 'Sonder-/Nachzahlung',
+    'NACHZAHLUNG': 'Nachzahlung (Mieter)',
+}
+
 ANLAGE_V_LINES = (
     AnlageVLine('rent', 'Mieteinnahmen für Wohnungen (ohne Umlagen)', 'Einnahmen'),
     AnlageVLine('levies', 'Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen)', 'Einnahmen'),
@@ -69,52 +82,53 @@ def build_category_mapping(rows: Iterable[CategoryMapping]) -> MappingProxyType[
             raise ValueError(f'Duplicate Anlage V category: {row.code}')
         if row.line_key is not None and row.line_key not in keys:
             raise ValueError(f'Unknown Anlage V line: {row.line_key}')
-        if not row.note.startswith('[§/fachlich] '):
+        if not row.note.strip():
             raise ValueError(f'Anlage V mapping needs a judgement note: {row.code}')
         result[row.code] = row
     return MappingProxyType(result)
 
 
+# [§/fachlich] Every assignment is a proposal that needs a tax review; its note is shown beside the amount and says what to check.
 DEFAULT_CATEGORY_MAPPING = build_category_mapping([
-    CategoryMapping('KALTMIETE', 'rent', '[§/fachlich] Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen.'),
-    CategoryMapping('NK_VORAUSZAHLUNG', 'levies', '[§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen.'),
-    CategoryMapping('HK_VORAUSZAHLUNG', 'levies', '[§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen.'),
-    CategoryMapping('NACHZAHLUNG', 'levies', '[§/fachlich] Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen.'),
-    CategoryMapping('KAUTION', None, '[§/fachlich] Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen.', frozenset()),
-    CategoryMapping('RUECKLAGENENTNAHME', None, '[§/fachlich] Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten.', frozenset()),
-    CategoryMapping('HAUSGELD_VORSCHUSS', None, '[§/fachlich] Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
-    CategoryMapping('RUECKLAGENANTEIL', None, '[§/fachlich] Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
-    CategoryMapping('SONDERZAHLUNG', None, '[§/fachlich] Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
-    CategoryMapping('GRUNDSTEUER', 'property_tax', '[§/fachlich] Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen.'),
-    CategoryMapping('KALTWASSER', 'water', '[§/fachlich] Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen.'),
-    CategoryMapping('ENTWAESSERUNG', 'water', '[§/fachlich] Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen.'),
-    CategoryMapping('HEIZUNG_ZENTRAL', 'heating', '[§/fachlich] Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen.'),
-    CategoryMapping('WARMWASSER_ZENTRAL', 'heating', '[§/fachlich] Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen.'),
-    CategoryMapping('MUELLBESEITIGUNG', 'waste', '[§/fachlich] Laufende Müllabfuhr; Abfluss und Umlage prüfen.'),
-    CategoryMapping('STRASSENREINIGUNG', 'waste', '[§/fachlich] Laufende Straßenreinigung; Abfluss und Umlage prüfen.'),
-    CategoryMapping('WINTERDIENST', 'waste', '[§/fachlich] Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen.'),
-    CategoryMapping('GEBAEUDEREINIGUNG', 'cleaning', '[§/fachlich] Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen.'),
-    CategoryMapping('GARTENPFLEGE', 'other', '[§/fachlich] Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar.'),
-    CategoryMapping('ALLGEMEINSTROM', 'lighting', '[§/fachlich] Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen.'),
-    CategoryMapping('SCHORNSTEINREINIGUNG', 'chimney', '[§/fachlich] Laufende Schornsteinreinigung; Abfluss und Umlage prüfen.'),
-    CategoryMapping('GEBAEUDEVERSICHERUNG', 'insurance', '[§/fachlich] Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen.'),
-    CategoryMapping('HAFTPFLICHTVERSICHERUNG', 'insurance', '[§/fachlich] Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug.'),
-    CategoryMapping('AUFZUG', 'lift', '[§/fachlich] Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen.'),
-    CategoryMapping('WASCHRAUM', 'other', '[§/fachlich] Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen.'),
-    CategoryMapping('HAUSMEISTER', 'caretaker', '[§/fachlich] Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen.'),
-    CategoryMapping('SONSTIGE_BK', 'other', '[§/fachlich] Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen.'),
-    CategoryMapping('KABEL_BREITBAND', 'other', '[§/fachlich] Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen.'),
-    CategoryMapping('MESSDIENST', None, '[§/fachlich] Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden.'),
-    CategoryMapping('CO2_KOSTEN', 'heating', '[§/fachlich] Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen.'),
-    CategoryMapping('WEG_VERWALTERKOSTEN', 'administration', '[§/fachlich] Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil.'),
-    CategoryMapping('BUCHHALTUNG', 'administration', '[§/fachlich] Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen.'),
-    CategoryMapping('EIGENTUEMERVERSAMMLUNG', 'administration', '[§/fachlich] Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen.'),
-    CategoryMapping('BANKGEBUEHREN', 'administration', '[§/fachlich] Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis.'),
-    CategoryMapping('RECHTSBERATUNG', None, '[§/fachlich] Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen.'),
-    CategoryMapping('INSTANDHALTUNG', 'maintenance', '[§/fachlich] Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen.'),
-    CategoryMapping('INSTANDSETZUNG', 'maintenance', '[§/fachlich] Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen.'),
-    CategoryMapping('ERHALTUNGSRUECKLAGE', None, '[§/fachlich] Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt.'),
-    CategoryMapping('SONDERUMLAGE', None, '[§/fachlich] Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung.'),
+    CategoryMapping('KALTMIETE', 'rent', 'Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen.'),
+    CategoryMapping('NK_VORAUSZAHLUNG', 'levies', 'Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen.'),
+    CategoryMapping('HK_VORAUSZAHLUNG', 'levies', 'Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen.'),
+    CategoryMapping('NACHZAHLUNG', 'levies', 'Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen.'),
+    CategoryMapping('KAUTION', None, 'Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen.', frozenset()),
+    CategoryMapping('RUECKLAGENENTNAHME', None, 'Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten.', frozenset()),
+    CategoryMapping('HAUSGELD_VORSCHUSS', None, 'Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
+    CategoryMapping('RUECKLAGENANTEIL', None, 'Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
+    CategoryMapping('SONDERZAHLUNG', None, 'Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt.', frozenset({'WEG'})),
+    CategoryMapping('GRUNDSTEUER', 'property_tax', 'Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen.'),
+    CategoryMapping('KALTWASSER', 'water', 'Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen.'),
+    CategoryMapping('ENTWAESSERUNG', 'water', 'Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen.'),
+    CategoryMapping('HEIZUNG_ZENTRAL', 'heating', 'Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen.'),
+    CategoryMapping('WARMWASSER_ZENTRAL', 'heating', 'Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen.'),
+    CategoryMapping('MUELLBESEITIGUNG', 'waste', 'Laufende Müllabfuhr; Abfluss und Umlage prüfen.'),
+    CategoryMapping('STRASSENREINIGUNG', 'waste', 'Laufende Straßenreinigung; Abfluss und Umlage prüfen.'),
+    CategoryMapping('WINTERDIENST', 'waste', 'Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen.'),
+    CategoryMapping('GEBAEUDEREINIGUNG', 'cleaning', 'Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen.'),
+    CategoryMapping('GARTENPFLEGE', 'other', 'Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar.'),
+    CategoryMapping('ALLGEMEINSTROM', 'lighting', 'Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen.'),
+    CategoryMapping('SCHORNSTEINREINIGUNG', 'chimney', 'Laufende Schornsteinreinigung; Abfluss und Umlage prüfen.'),
+    CategoryMapping('GEBAEUDEVERSICHERUNG', 'insurance', 'Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen.'),
+    CategoryMapping('HAFTPFLICHTVERSICHERUNG', 'insurance', 'Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug.'),
+    CategoryMapping('AUFZUG', 'lift', 'Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen.'),
+    CategoryMapping('WASCHRAUM', 'other', 'Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen.'),
+    CategoryMapping('HAUSMEISTER', 'caretaker', 'Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen.'),
+    CategoryMapping('SONSTIGE_BK', 'other', 'Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen.'),
+    CategoryMapping('KABEL_BREITBAND', 'other', 'Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen.'),
+    CategoryMapping('MESSDIENST', None, 'Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden.'),
+    CategoryMapping('CO2_KOSTEN', 'heating', 'Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen.'),
+    CategoryMapping('WEG_VERWALTERKOSTEN', 'administration', 'Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil.'),
+    CategoryMapping('BUCHHALTUNG', 'administration', 'Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen.'),
+    CategoryMapping('EIGENTUEMERVERSAMMLUNG', 'administration', 'Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen.'),
+    CategoryMapping('BANKGEBUEHREN', 'administration', 'Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis.'),
+    CategoryMapping('RECHTSBERATUNG', None, 'Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen.'),
+    CategoryMapping('INSTANDHALTUNG', 'maintenance', 'Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen.'),
+    CategoryMapping('INSTANDSETZUNG', 'maintenance', 'Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen.'),
+    CategoryMapping('ERHALTUNGSRUECKLAGE', None, 'Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt.'),
+    CategoryMapping('SONDERUMLAGE', None, 'Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung.'),
 ])
 
 
@@ -180,7 +194,7 @@ def map_property_year(report: PropertyYearReport) -> AnlageVSummary:
     Tenant-recoverable expenses and advances are retained, not netted away.
     """
     sources = [
-        ('Einnahmen', row.payment_type, row.payment_type, row.amount) for row in report.income
+        ('Einnahmen', row.payment_type, INCOME_LABELS.get(row.payment_type, 'Unbekannter Zahlungstyp'), row.amount) for row in report.income
     ] + [
         ('Werbungskosten', row.category_code, row.category_name, row.amount) for row in report.expenses
     ]
@@ -198,7 +212,7 @@ def map_property_year(report: PropertyYearReport) -> AnlageVSummary:
             if key is None or sections[key] != section:
                 unmapped.append(UnmappedAmount(code=code, label=label, section=section, amount=amount,
                     note=mapping.note if mapping and key is None else
-                    '[§/fachlich] Keine eindeutige Zuordnung; Herkunft und Beleg gesondert prüfen.'))
+                    'Keine eindeutige Zuordnung; Herkunft und Beleg gesondert prüfen.'))
             else:
                 totals[key] += Decimal(amount)
                 if mapping.note not in notes[key]:
@@ -218,6 +232,6 @@ def map_property_year(report: PropertyYearReport) -> AnlageVSummary:
             year=report.year, accounting_scope_id=report.accounting_scope_id,
             lines=[AnlageVAmount(key=line.key, label=line.label, section=line.section,
                 amount=f'{totals[line.key]:.2f}', note=' '.join(notes[line.key]) or
-                '[§/fachlich] Kein zugeordneter Berichtsbetrag; fehlende Steuerdaten gesondert prüfen.')
+                'Kein zugeordneter Berichtsbetrag; fehlende Steuerdaten gesondert prüfen.')
                 for line in ANLAGE_V_LINES],
             unmapped=unmapped, reconciliation=reconciliation)

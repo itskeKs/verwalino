@@ -136,7 +136,10 @@ Direct payment creation and bank assignment use the same counterparty rule.
 Tenant types require a tenant and reject an owner. Owner types require an owner
 and reject a tenant. A mismatch returns HTTP 422 with the code
 `PAYMENT_COUNTERPARTY_TYPE_MISMATCH`. The rent message is “Dieser Zahlungstyp
-gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” The owner message is
+gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” when an owner was given, and “Bitte wählen Sie einen
+Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis.” when nobody was. The payment form asks for the
+counterparty before it sends: „Mieter *“ or „Eigentümer *“ by the payment type, and „Mietvertrag *“ for a
+deposit, are required and refused at the field. The owner message is
 “Dieser Zahlungstyp erfordert einen Eigentümer als Gegenpartei.” An invalid split
 leaves the bank receipt pending and creates no payments; correct the target and
 submit again.
@@ -995,11 +998,13 @@ display do not change bookings, costs or histories; they do not replace a tax re
 `year`, and the existing optional `accounting_scope_id`; it reuses the report
 dependency, complete-source checks, date basis and scope limitations. The response
 contains property/year/scope context, `lines` (key, German label, section, amount,
-judgement note), `unmapped` (source code, original label, section, amount, note),
+judgement note), `unmapped` (source code, German label, section, amount, note),
 and `reconciliation` for income and expenses (mapped, unassigned, original total,
 difference). Money is always a decimal string with two places. The `/berichte`
 panel shows the server amounts as `1.234,56 €`, including zero lines, exclusions
-and unknown categories. A changed selection removes the old panel and download;
+and unknown categories. An unassigned payment type carries its German name (`INCOME_LABELS`, the words of the overview's own income table:
+„Kaution (durchlaufend)“), an unassigned cost the name of its category; the code stays in `code` and in the CSV behind the name. The notes
+are plain German text without a review marker. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
 Anlage V is the tax form of an owner who lets a unit, not of the community (owner
@@ -1116,45 +1121,45 @@ compares this documentation exactly.
 <!-- anlage-v-mapping:start -->
 | Category / income code | German detail label | Judgement note |
 | --- | --- | --- |
-| `KALTMIETE` | Mieteinnahmen für Wohnungen (ohne Umlagen) | [§/fachlich] Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen. |
-| `NK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
-| `HK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
-| `NACHZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen. |
-| `KAUTION` | Nicht zugeordnet | [§/fachlich] Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen. |
-| `RUECKLAGENENTNAHME` | Nicht zugeordnet | [§/fachlich] Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten. |
-| `HAUSGELD_VORSCHUSS` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
-| `RUECKLAGENANTEIL` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
-| `SONDERZAHLUNG` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt. |
-| `GRUNDSTEUER` | Grundsteuer | [§/fachlich] Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen. |
-| `KALTWASSER` | Wasserversorgung / Entwässerung | [§/fachlich] Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen. |
-| `ENTWAESSERUNG` | Wasserversorgung / Entwässerung | [§/fachlich] Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen. |
-| `HEIZUNG_ZENTRAL` | Heizung / Warmwasser | [§/fachlich] Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen. |
-| `WARMWASSER_ZENTRAL` | Heizung / Warmwasser | [§/fachlich] Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen. |
-| `MUELLBESEITIGUNG` | Straßenreinigung / Müllabfuhr | [§/fachlich] Laufende Müllabfuhr; Abfluss und Umlage prüfen. |
-| `STRASSENREINIGUNG` | Straßenreinigung / Müllabfuhr | [§/fachlich] Laufende Straßenreinigung; Abfluss und Umlage prüfen. |
-| `WINTERDIENST` | Straßenreinigung / Müllabfuhr | [§/fachlich] Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen. |
-| `GEBAEUDEREINIGUNG` | Treppenreinigung | [§/fachlich] Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen. |
-| `GARTENPFLEGE` | Sonstige Kosten | [§/fachlich] Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar. |
-| `ALLGEMEINSTROM` | Hausbeleuchtung | [§/fachlich] Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen. |
-| `SCHORNSTEINREINIGUNG` | Schornsteinreinigung | [§/fachlich] Laufende Schornsteinreinigung; Abfluss und Umlage prüfen. |
-| `GEBAEUDEVERSICHERUNG` | Hausversicherungen | [§/fachlich] Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen. |
-| `HAFTPFLICHTVERSICHERUNG` | Hausversicherungen | [§/fachlich] Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug. |
-| `AUFZUG` | Fahrstuhl | [§/fachlich] Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen. |
-| `WASCHRAUM` | Sonstige Kosten | [§/fachlich] Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen. |
-| `HAUSMEISTER` | Hauswart | [§/fachlich] Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen. |
-| `SONSTIGE_BK` | Sonstige Kosten | [§/fachlich] Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen. |
-| `KABEL_BREITBAND` | Sonstige Kosten | [§/fachlich] Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen. |
-| `MESSDIENST` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden. |
-| `CO2_KOSTEN` | Heizung / Warmwasser | [§/fachlich] Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen. |
-| `WEG_VERWALTERKOSTEN` | Verwaltungskosten | [§/fachlich] Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil. |
-| `BUCHHALTUNG` | Verwaltungskosten | [§/fachlich] Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen. |
-| `EIGENTUEMERVERSAMMLUNG` | Verwaltungskosten | [§/fachlich] Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen. |
-| `BANKGEBUEHREN` | Verwaltungskosten | [§/fachlich] Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis. |
-| `RECHTSBERATUNG` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen. |
-| `INSTANDHALTUNG` | Erhaltungsaufwendungen | [§/fachlich] Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
-| `INSTANDSETZUNG` | Erhaltungsaufwendungen | [§/fachlich] Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
-| `ERHALTUNGSRUECKLAGE` | Nicht zugeordnet | [§/fachlich] Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt. |
-| `SONDERUMLAGE` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung. |
+| `KALTMIETE` | Mieteinnahmen für Wohnungen (ohne Umlagen) | Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen. |
+| `NK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
+| `HK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
+| `NACHZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen. |
+| `KAUTION` | Nicht zugeordnet | Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen. |
+| `RUECKLAGENENTNAHME` | Nicht zugeordnet | Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten. |
+| `HAUSGELD_VORSCHUSS` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
+| `RUECKLAGENANTEIL` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
+| `SONDERZAHLUNG` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt. |
+| `GRUNDSTEUER` | Grundsteuer | Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen. |
+| `KALTWASSER` | Wasserversorgung / Entwässerung | Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen. |
+| `ENTWAESSERUNG` | Wasserversorgung / Entwässerung | Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen. |
+| `HEIZUNG_ZENTRAL` | Heizung / Warmwasser | Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen. |
+| `WARMWASSER_ZENTRAL` | Heizung / Warmwasser | Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen. |
+| `MUELLBESEITIGUNG` | Straßenreinigung / Müllabfuhr | Laufende Müllabfuhr; Abfluss und Umlage prüfen. |
+| `STRASSENREINIGUNG` | Straßenreinigung / Müllabfuhr | Laufende Straßenreinigung; Abfluss und Umlage prüfen. |
+| `WINTERDIENST` | Straßenreinigung / Müllabfuhr | Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen. |
+| `GEBAEUDEREINIGUNG` | Treppenreinigung | Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen. |
+| `GARTENPFLEGE` | Sonstige Kosten | Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar. |
+| `ALLGEMEINSTROM` | Hausbeleuchtung | Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen. |
+| `SCHORNSTEINREINIGUNG` | Schornsteinreinigung | Laufende Schornsteinreinigung; Abfluss und Umlage prüfen. |
+| `GEBAEUDEVERSICHERUNG` | Hausversicherungen | Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen. |
+| `HAFTPFLICHTVERSICHERUNG` | Hausversicherungen | Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug. |
+| `AUFZUG` | Fahrstuhl | Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen. |
+| `WASCHRAUM` | Sonstige Kosten | Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen. |
+| `HAUSMEISTER` | Hauswart | Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen. |
+| `SONSTIGE_BK` | Sonstige Kosten | Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen. |
+| `KABEL_BREITBAND` | Sonstige Kosten | Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen. |
+| `MESSDIENST` | Nicht zugeordnet | Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden. |
+| `CO2_KOSTEN` | Heizung / Warmwasser | Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen. |
+| `WEG_VERWALTERKOSTEN` | Verwaltungskosten | Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil. |
+| `BUCHHALTUNG` | Verwaltungskosten | Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen. |
+| `EIGENTUEMERVERSAMMLUNG` | Verwaltungskosten | Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen. |
+| `BANKGEBUEHREN` | Verwaltungskosten | Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis. |
+| `RECHTSBERATUNG` | Nicht zugeordnet | Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen. |
+| `INSTANDHALTUNG` | Erhaltungsaufwendungen | Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
+| `INSTANDSETZUNG` | Erhaltungsaufwendungen | Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
+| `ERHALTUNGSRUECKLAGE` | Nicht zugeordnet | Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt. |
+| `SONDERUMLAGE` | Nicht zugeordnet | Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung. |
 <!-- anlage-v-mapping:end -->
 
 ### 6.13 List export (Phase 2, T40)

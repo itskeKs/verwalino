@@ -37,7 +37,7 @@ import type {
   Vendor,
 } from "../api/types";
 import type { CostEntryListQuery } from "../api/endpoints";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { rentAmount } from "../lib/rentAmount";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
@@ -98,6 +98,18 @@ function makeEmptyForm(): CostEntryCreate {
   };
 }
 
+/** Each vendor by the name and the town of its person, in the order the server lists them, which is by that name. A vendor
+ *  whose person cannot be read is numbered in this order, never named by its id. */
+function vendorChoices(vendors: Vendor[], persons: Person[]) {
+  let unnamed = 0;
+  return vendors.map((vendor) => {
+    const person = persons.find((item) => item.id === vendor.person_id);
+    const name = personName(person, "");
+    const parts = name ? [name, person?.city] : [`Dienstleister ${++unnamed}`, vendor.vat_id && `USt-IdNr. ${vendor.vat_id}`];
+    return { id: vendor.id, label: parts.filter(Boolean).join(" · ") };
+  });
+}
+
 export function CostEntriesPage() {
   const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -145,23 +157,24 @@ export function CostEntriesPage() {
       listCostCategories(),
       listProperties(),
       listVendors(),
-      listPersons(),
+      // Only names the vendors: a refused or failed read does not take the list away.
+      listPersons().catch(() => [] as Person[]),
     ])
-      .then(([e, c, p, v, people]) => {
+      .then(([e, c, p, v, names]) => {
         if (!current()) return;
         setLoaded({ query: params, key: queryKey });
         setEntries(e);
         setCategories(c);
         setProperties(p);
-        setPersons(people);
         setVendors(v);
+        setPersons(names);
       })
       .catch((err) => {
         if (!current()) return;
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (current()) setLoading(false); });
@@ -214,7 +227,7 @@ export function CostEntriesPage() {
         URL.revokeObjectURL(url);
       }
     } catch (reason) {
-      if (current()) setDownloadError(reason instanceof Error ? reason.message : "CSV konnte nicht geladen werden.");
+      if (current()) setDownloadError(reason instanceof Error ? errorMessage(reason) : "CSV konnte nicht geladen werden.");
     } finally {
       if (current()) { lifecycle.current.downloading = false; setDownloading(false); }
     }
@@ -227,7 +240,7 @@ export function CostEntriesPage() {
 
   function getPropertyName(id: string): string {
     const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+    return prop ? prop.name : "Objekt nicht verfügbar";
   }
 
   function onCategoryChange(categoryId: string) {
@@ -296,11 +309,7 @@ export function CostEntriesPage() {
       setShowForm(false);
       reload();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setSaveError(err.message);
-      } else {
-        setSaveError(String(err));
-      }
+      setSaveError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -368,7 +377,7 @@ export function CostEntriesPage() {
                   setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -383,7 +392,7 @@ export function CostEntriesPage() {
                 value={form.cost_category_id}
                 onChange={(e) => onCategoryChange(e.target.value)}
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {categoryLabel(c)}
@@ -402,10 +411,10 @@ export function CostEntriesPage() {
                   })
                 }
               >
-                <option value="">(kein)</option>
-                {vendors.map((v) => (
+                <option value="">Kein Dienstleister</option>
+                {vendorChoices(vendors, persons).map((v) => (
                   <option key={v.id} value={v.id}>
-                    {personName(persons.find((p) => p.id === v.person_id), "Name nicht verfügbar")}
+                    {v.label}
                   </option>
                 ))}
               </Select>
@@ -606,7 +615,7 @@ export function CostEntriesPage() {
                 <th>Datum</th>
                 <th>Kategorie</th>
                 <th>Objekt</th>
-                <th>Brutto</th>
+                <th className="numeric">Brutto</th>
                 <th>Status</th>
                 <th>Quelle</th>
                 <th></th>

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./dialog";
+import { Notice } from "./notice";
 
 function Rows({ onCloseAutoFocus, conditional = false }: { onCloseAutoFocus?: (event: Event) => void; conditional?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -132,6 +133,34 @@ it.each(["Entfernen", "Deaktivieren"])("focuses the main heading when the opener
   await waitFor(() => expect(heading).toHaveFocus());
   expect(heading).toHaveAttribute("tabindex", "-1");
   expect(headingFocus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+function Saving() {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  return <main>
+    <h1>Konten</h1>
+    <button onClick={() => { setSaved(false); setOpen(true); }}>Bearbeiten</button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogTitle>Bearbeiten</DialogTitle>
+        <DialogDescription>Kontodaten ändern</DialogDescription>
+        <button type="button" onClick={() => { setSaved(true); setOpen(false); }}>Speichern</button>
+      </DialogContent>
+    </Dialog>
+    {saved && <Notice tone="success" confirmation onClose={() => setSaved(false)}>Bankkonto gespeichert.</Notice>}
+  </main>;
+}
+
+it("returns the focus to the opener without moving the page after a save, which shows its confirmation", async () => {
+  const user = userEvent.setup();
+  render(<Saving />, { reactStrictMode: true });
+  const opener = screen.getByRole("button", { name: "Bearbeiten" });
+  await user.click(opener);
+  const focus = vi.spyOn(opener, "focus");
+  await user.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(opener).toHaveFocus());
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
 });
 
 it("honors a caller that cancels close autofocus", async () => {

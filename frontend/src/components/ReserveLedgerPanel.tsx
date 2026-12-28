@@ -4,6 +4,8 @@ import { keyTerm, keyValue } from "../lib/utils";
 import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
+import { BreakableText } from './ui/BreakableText';
+import { errorMessage } from '../api/client';
 import { reserveCostOptions, reserveResolutionOptions } from '../lib/reserveEvidence';
 import { useEffect, useId, useRef, useState, type FocusEvent } from 'react';
 import { addReserveOverride, deleteReserveContribution, reduceReserveContribution, getReserveLedger, listCostEntries, listPayments, listRegisterEntries } from '../api/endpoints';
@@ -32,6 +34,7 @@ const labels: Record<string, string> = { PLANNED: 'Geplant (Soll)', CONTRIBUTION
 const componentLabels: Record<string, string> = { ...labels, CONTRIBUTION: 'Zuführungskorrektur', PAYMENT_ASSIGNMENT: 'Gebuchte Zuführung', WITHDRAWAL: 'Entnahmekorrektur', OPENING: 'Korrektur Anfangsbestand' };
 // Rows of the payment record that carry their own sentence as the label (a pinned entry, a counter-entry, a kept late row).
 const recordRowCorrections = new Set(['PINNED', 'COUNTER', 'KEPT']);
+const unknownLabel = 'Sonstige Buchung';
 const reversalLabels: Record<string, string> = { WITHDRAWAL: 'Rücknahme einer Entnahmekorrektur', ADJUSTMENT: 'Rücknahme einer sonstigen Korrektur' };
 const cents = (amount: string) => {
   const [whole, fraction = ''] = amount.replace('-', '').split('.');
@@ -81,7 +84,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     let active = true;
     setLedger(null); setError(''); onOpeningLoaded?.(null);
     getReserveLedger(runId).then(value => { if (active) { setLedger(value); onOpeningLoaded?.(value.opening_balance); } })
-      .catch(err => { if (active) setError(formatError ? formatError(err, 'Rücklagenbuch konnte nicht geladen werden.') : err instanceof Error ? err.message : 'Rücklagenbuch konnte nicht geladen werden.'); });
+      .catch(err => { if (active) setError(formatError ? formatError(err, 'Rücklagenbuch konnte nicht geladen werden.') : err instanceof Error ? errorMessage(err) : 'Rücklagenbuch konnte nicht geladen werden.'); });
     return () => { active = false; };
   }, [runId, status, version, refreshKey, onOpeningLoaded, formatError]);
 
@@ -122,7 +125,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       await addReserveOverride(runId, body);
       if (component === 'PAYMENT_ASSIGNMENT') setComponent('CONTRIBUTION');
       setOpen(false); setAmount(''); setReason(''); setPayment(''); setUnit(''); setVersion(v => v + 1); onChanged();
-    } catch (err) { setFormError(formatError ? formatError(err, 'Korrektur konnte nicht gespeichert werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht gespeichert werden.'); }
+    } catch (err) { setFormError(formatError ? formatError(err, 'Korrektur konnte nicht gespeichert werden. Bitte erneut versuchen.') : err instanceof Error ? errorMessage(err) : 'Korrektur konnte nicht gespeichert werden.'); }
     finally { setSaving(false); }
   }
 
@@ -140,7 +143,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       if (remove) await deleteReserveContribution(runId, reduction.id, reductionReason.trim());
       else await reduceReserveContribution(runId, reduction.id, target, reductionReason.trim());
       setReduction(null); setVersion(v => v + 1); onChanged();
-    } catch (err) { setReductionError(formatError ? formatError(err, 'Korrektur konnte nicht geändert werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht geändert werden.'); }
+    } catch (err) { setReductionError(formatError ? formatError(err, 'Korrektur konnte nicht geändert werden. Bitte erneut versuchen.') : err instanceof Error ? errorMessage(err) : 'Korrektur konnte nicht geändert werden.'); }
     finally { setSaving(false); }
   }
 
@@ -154,7 +157,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     try {
       await deleteReserveContribution(runId, takeBack.id, takeBackReason.trim());
       setTakeBack(null); setVersion(v => v + 1); onChanged();
-    } catch (err) { setTakeBackError(formatError ? formatError(err, 'Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht zurückgenommen werden.'); }
+    } catch (err) { setTakeBackError(formatError ? formatError(err, 'Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.') : err instanceof Error ? errorMessage(err) : 'Korrektur konnte nicht zurückgenommen werden.'); }
     finally { setSaving(false); }
   }
 
@@ -185,15 +188,15 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
             <td><span className="whitespace-nowrap">{formatDate(entry.date)}</span></td>
-            <td>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
+            <td>{recordRow ? <BreakableText>{entry.reason!}</BreakableText> : <>{labels[entry.kind] ?? unknownLabel}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? unknownLabel}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
-              {entry.reason && !recordRow && <div style={{ overflowWrap: 'break-word' }}>{entry.reason}</div>}
-              {entry.owner_name && <div>Eigentümer: {entry.owner_name}</div>}
-              {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
-              {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
-              {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
+              {entry.reason && !recordRow && <div><BreakableText>{entry.reason}</BreakableText></div>}
+              {entry.owner_name && <div>Eigentümer: <BreakableText>{entry.owner_name}</BreakableText></div>}
+              {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: <BreakableText>{entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</BreakableText></a></div>}
+              {entry.unit_id && <div>Einheit: <BreakableText>{entry.unit_number ?? 'Nicht verfügbar'}</BreakableText></div>}
+              {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: <BreakableText>{entry.cost_document_number || 'Beleg öffnen'}</BreakableText></a></div>}
               {!readOnly && !locked && entry.id && entry.can_take_back && <div className="actions">{entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
@@ -204,10 +207,10 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td className="numeric">{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></DataTable>}
-      {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
+      {!readOnly && <div className="actions"><button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
-      }}>Korrektur erfassen</button>}
+      }}>Korrektur erfassen</button></div>}
       {locked && <p id={lockReasonId}>Die Rücklage dieses Zeitraums ist finalisiert.</p>}
     </>}
     <Dialog open={reduction !== null} onOpenChange={value => { if (!saving && !value) setReduction(null); }}>
@@ -216,7 +219,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
         <DialogDescription>Jede Änderung wird mit Ihrer Begründung als neue Gegenbuchung festgehalten. Sie können die Korrektur bis zum ursprünglichen Betrag und nur im Rahmen des gebuchten Hausgelds wiederherstellen. Beim Löschen wird der verbleibende Korrekturbetrag vollständig aufgehoben.</DialogDescription>
         <form noValidate onSubmit={event => { event.preventDefault(); void reduce(false); }}>
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
-            <p>Einheit: {reduction?.unit_number}. Verbleibende Korrektur: {formatMoney(centsFromDecimal(reduction?.current_amount ?? '0.00'))}.</p>
+            <p>Einheit: <BreakableText>{reduction?.unit_number ?? ''}</BreakableText>. Verbleibende Korrektur: {formatMoney(centsFromDecimal(reduction?.current_amount ?? '0.00'))}.</p>
             <label>Verbleibender Korrekturbetrag *<input required inputMode="decimal" value={reducedTo} onChange={event => setReducedTo(event.target.value)} /></label>
             <div className="grid gap-4 [&>*]:!my-0">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
@@ -225,9 +228,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             {reductionError && <DialogError message={reductionError} attempt={attempt} />}
           </fieldset>
           <div className="actions">
-            <button className="btn btn--primary" disabled={saving || disabled} type="submit">Korrektur speichern</button>
+            <button className="btn" disabled={saving || disabled} type="submit">Korrektur speichern</button>
+            <button className="btn btn--primary" disabled={saving} type="button" onClick={() => setReduction(null)}>Abbrechen</button>
             <button className="btn btn--danger" disabled={saving || disabled} type="button" onClick={() => void reduce(true)}>Korrektur löschen</button>
-            <button className="btn" disabled={saving} type="button" onClick={() => setReduction(null)}>Abbrechen</button>
           </div>
         </form>
       </DialogContent>
@@ -238,8 +241,8 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
         <DialogDescription>Die Korrektur bleibt im Rücklagenbuch sichtbar. Eine Gegenbuchung in gleicher Höhe mit Ihrer Begründung hebt sie auf.</DialogDescription>
         <form noValidate onSubmit={event => { event.preventDefault(); void takeBackCorrection(); }}>
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
-            <p>{takeBack?.component ? componentLabels[takeBack.component] ?? takeBack.component : ''} · {formatMoney(centsFromDecimal(takeBack?.amount ?? '0.00'))}
-              {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
+            <p>{takeBack?.component ? componentLabels[takeBack.component] ?? unknownLabel : ''} · {formatMoney(centsFromDecimal(takeBack?.amount ?? '0.00'))}
+              {takeBack?.cost_entry_id && <> · Kostenbeleg: <BreakableText>{takeBack.cost_document_number || 'Beleg'}</BreakableText></>}</p>
             <div className="grid gap-4 [&>*]:!my-0">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
               <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
@@ -247,8 +250,8 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             {takeBackError && <DialogError message={takeBackError} attempt={attempt} />}
           </fieldset>
           <div className="actions">
-            <button className="btn btn--primary" disabled={saving || disabled} type="submit">Zurücknehmen</button>
-            <button className="btn" disabled={saving} type="button" onClick={() => setTakeBack(null)}>Abbrechen</button>
+            <button className="btn btn--primary" disabled={saving} type="button" onClick={() => setTakeBack(null)}>Abbrechen</button>
+            <button className="btn btn--danger" disabled={saving || disabled} type="submit">Zurücknehmen</button>
           </div>
         </form>
       </DialogContent>

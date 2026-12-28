@@ -75,11 +75,11 @@ const pickers: [string, () => Promise<string[]>][] = [
   ["„Eigentümer *“ in „+ Eigentum“", async () => { unitPage(); await click("+ Eigentum"); return offered("Eigentümer *"); }],
   ["„Mieter *“ in „+ Mietvertrag“", async () => { unitPage(); await click("+ Mietvertrag"); return offered("Mieter *"); }],
   ["„Mieter *“ in „+ Neue Mahnung“", async () => { show(<DunningNoticesPage />); await click("+ Neue Mahnung"); return offered("Mieter *"); }],
-  ["„Mieter“ in „+ Neue Zahlung“", async () => { show(<PaymentsPage />); await click("+ Neue Zahlung"); return offered("Mieter"); }],
+  ["„Mieter *“ in „+ Neue Zahlung“", async () => { show(<PaymentsPage />); await click("+ Neue Zahlung"); return offered("Mieter *"); }],
   ["„Mietvertrag“ in „+ Neue Zahlung“", async () => { show(<PaymentsPage />); await click("+ Neue Zahlung"); return offered("Mietvertrag"); }],
-  ["„Eigentümer“ in „+ Neue Zahlung“", async () => {
+  ["„Eigentümer *“ in „+ Neue Zahlung“", async () => {
     show(<PaymentsPage />); await click("+ Neue Zahlung"); pick(await screen.findByLabelText("Zahlungstyp *"), "HAUSGELD_VORSCHUSS");
-    return offered("Eigentümer");
+    return offered("Eigentümer *");
   }],
   ["„Mietvertrag“ in „Umsatz aufteilen“", async () => {
     show(<BankTransactionsPage />, "/bankkonten/konto/umsaetze?transaction=tx", "/bankkonten/:id/umsaetze"); await click("Aufteilen");

@@ -66,7 +66,12 @@ export function PropertyKnowledgePage() {
   }
 
   if (loading) return <ListState loading error={null} retry={load} empty={null} />;
-  if (error || !overview || !propertyId) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={load} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (error || !overview || !propertyId) return <div className="knowledge-page grid !gap-6 [&>*]:!my-0">
+    <p><Link to={`/objekte/${propertyId}`} className="link">← Zum Objekt</Link></p>
+    <h1>Dokumente &amp; Wissen</h1>
+    <ListState flush loading={false} error={error ?? "Objekt nicht gefunden."} retry={load} empty={null} />
+  </div>;
 
   // The topic is a free text of the reading model: rules of topics that read alike share one heading.
   const topics = new Map<string, PropertyRule[]>();
@@ -101,7 +106,7 @@ export function PropertyKnowledgePage() {
       <p className="knowledge-disclosure">Automatisierte Zusammenfassung freigegebener Teilungserklärungsdaten. Sie ändert keine Abrechnung, Reparaturzuständigkeit, Verträge oder Stammdaten.</p>
       <form onSubmit={submitQuestion} className="knowledge-question-form !gap-4">
         <label>Frage an Gebäudewissen<textarea value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} /></label>
-        <button className="btn btn--primary justify-self-start" type="submit" disabled={asking || !question.trim()}>{asking ? "Prüfe…" : "Frage stellen"}</button>
+        <div className="actions"><button className="btn btn--primary" type="submit" disabled={asking || !question.trim()}>{asking ? "Prüfe…" : "Frage stellen"}</button></div>
       </form>
       {questionError && <Notice tone="error">{questionError}</Notice>}
       {answer && <div ref={(node) => { answerHeading.current = node?.querySelector("#knowledge-answer-heading") ?? null; }}><KnowledgeAnswer answer={answer} onSource={openSource} /></div>}

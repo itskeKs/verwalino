@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { nativeSelect } from '../test/select';
 import { ResolutionRegisterPage } from './ResolutionRegisterPage';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -43,4 +44,25 @@ it('shows disclosed levy summaries and links to the levy page', async () => {
   { headers: { 'Content-Type': 'application/json' } })));
   render(<MemoryRouter initialEntries={['/beschluss-sammlung?property_id=p']}><ResolutionRegisterPage /></MemoryRouter>);
   expect(await screen.findByRole('link', { name: /Sonderumlage 1\.200,00\s€, fällig 01\.07\.2026/ })).toHaveAttribute('href', '/sonderumlagen?property_id=p&accounting_scope_id=scope#sonderumlage-levy');
+});
+
+it('says in German that the server could not be reached', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  render(<MemoryRouter initialEntries={['/beschluss-sammlung?property_id=p']}><ResolutionRegisterPage /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar.');
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});
+
+it('asks for the property without dashes and breaks a long name and place without spelling ordinary words', async () => {
+  const long = 'B'.repeat(60);
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/properties'
+    ? [{ id: 'p', name: long, management_type: 'WEG' }]
+    : [{ id: 'entry', property_id: 'p', sequence_number: 1, resolution_date: '2026-05-15', entry_date: '2026-05-16', wording: 'Dach', location: long }]),
+  { headers: { 'Content-Type': 'application/json' } })));
+  const view = render(<MemoryRouter initialEntries={['/beschluss-sammlung?property_id=p']}><ResolutionRegisterPage /></MemoryRouter>);
+  await screen.findByText('Dach');
+  expect(screen.getByRole('heading', { level: 2 }).querySelector('.breakable-token')).toHaveTextContent(long);
+  expect(view.container.querySelectorAll('tbody td')[3].querySelector('.breakable-token')).toHaveTextContent(long);
+  expect(view.container.querySelector('.cell-name')).toBeNull();
+  expect(nativeSelect(screen.getByRole('combobox', { name: 'Objektfilter' })).options[0].text).toBe('WEG-Objekt wählen');
 });

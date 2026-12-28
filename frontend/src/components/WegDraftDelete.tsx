@@ -32,7 +32,7 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
   useEffect(() => {
     if (notice && location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [notice, location, navigate]);
-  if (run.status !== 'draft') return notice && !noticeClosed ? <Notice tone="success" sticky onClose={() => setNoticeClosed(true)}>{notice}</Notice> : null;
+  if (run.status !== 'draft') return notice && !noticeClosed ? <Notice tone="success" confirmation onClose={() => setNoticeClosed(true)}>{notice}</Notice> : null;
 
   async function remove() {
     if (!await confirm({
@@ -60,9 +60,9 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
 
   return <div className="card grid gap-4 [&>*]:!my-0">
     {run.delete_restriction ? <p>{run.delete_restriction.message}</p>
-      : !refused && <button className="btn btn--danger" disabled={disabled || busy} onClick={remove}>
+      : !refused && <div className="actions"><button className="btn btn--danger" disabled={disabled || busy} onClick={remove}>
         {busy ? 'Wird gelöscht…' : 'Entwurf löschen'}
-      </button>}
+      </button></div>}
     {error && <Notice tone="error">{error}</Notice>}
   </div>;
 }

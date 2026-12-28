@@ -430,15 +430,15 @@ async def journey_five_expense_table(browser_world):
     overview = page.get_by_role('region', name='Jahresübersicht', exact=True)
     table = overview.get_by_role('table', name='Ausgaben', exact=True)
     headers = table.get_by_role('columnheader')
-    await expect(headers).to_have_text(['Kategorie', 'Code', 'Umlagefähigkeit', 'Betrag (EUR)'])
-    electricity = table.get_by_role('row').filter(has=value_cell(page, 'ALLGEMEINSTROM'))
-    insurance = table.get_by_role('row').filter(has=value_cell(page, 'GEBAEUDEVERSICHERUNG'))
+    await expect(headers).to_have_text(['Kategorie', 'Umlagefähigkeit', 'Betrag (EUR)'])
+    electricity = table.get_by_role('row').filter(has=value_cell(page, 'Allgemeinstrom / Beleuchtung'))
+    insurance = table.get_by_role('row').filter(has=value_cell(page, 'Gebäudeversicherung'))
     await expect(table.locator('tbody tr')).to_have_count(2)
     await expect(electricity.get_by_role('cell')).to_have_text([
-        'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefähig', '600,00 €',
+        'Allgemeinstrom / Beleuchtung', 'Voll umlagefähig', '600,00 €',
     ])
     await expect(insurance.get_by_role('cell')).to_have_text([
-        'Gebäudeversicherung', 'GEBAEUDEVERSICHERUNG', 'Voll umlagefähig', '312,00 €',
+        'Gebäudeversicherung', 'Voll umlagefähig', '312,00 €',
     ])
     await expect(overview.locator('dd')).to_have_text(['14.660,00 €', '912,00 €', '13.748,00 €'])
 
@@ -459,8 +459,8 @@ async def journey_five_expense_table(browser_world):
         # Every table stacks below 900 px (one block per row, the column heading in front of each value) and keeps its
         # columns in a row above: neither needs to scroll sideways.
         assert scroll_range <= 0, (width, scroll_range)
-        columns = ['Kategorie', 'Code', 'Umlagefähigkeit', 'Betrag (EUR)']
-        for column in range(4):
+        columns = ['Kategorie', 'Umlagefähigkeit', 'Betrag (EUR)']
+        for column in range(3):
             if width != 360:
                 header = headers.nth(column)
                 await header.scroll_into_view_if_needed()

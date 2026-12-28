@@ -16,6 +16,8 @@ export function ScopeControl() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  // The state also loads when the card opens: only a failure that a press asked for moves the page.
+  const [asked, setAsked] = useState(false);
   const replay = useRef({ body: "", key: "" });
   useEffect(() => {
     const controller = new AbortController();
@@ -26,7 +28,7 @@ export function ScopeControl() {
     return () => controller.abort();
   }, [revision]);
   function reload() {
-    setState(null); setError(null); setLoading(true); setRevision(value => value + 1);
+    setAsked(true); setState(null); setError(null); setLoading(true); setRevision(value => value + 1);
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -34,7 +36,7 @@ export function ScopeControl() {
     const body = { mode: state.mode === "paused" ? "compatibility" : "paused", expected_event_id: state.event?.id ?? null, reason: reason.trim() };
     const serialized = JSON.stringify(body);
     if (replay.current.body !== serialized) replay.current = { body: serialized, key: crypto.randomUUID() };
-    setBusy(true); setError(null);
+    setAsked(true); setBusy(true); setError(null);
     try {
       await api.post<ControlEvent>(endpoint, body, { headers: { "Idempotency-Key": replay.current.key } });
       // A replay receipt can precede a later resume. Only a fresh GET is current.
@@ -61,7 +63,7 @@ export function ScopeControl() {
         </fieldset>
       </form>
     </>}
-    {error && <Notice tone="error" inView>{error}</Notice>}
+    {error && <Notice tone="error" inView={asked}>{error}</Notice>}
     <div className="actions"><button className="btn" type="button" disabled={busy || loading} onClick={reload}>Betriebsstatus neu laden</button></div>
   </section>;
 }

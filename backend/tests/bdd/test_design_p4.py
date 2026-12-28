@@ -46,6 +46,11 @@ def overview_records(world, count):
         })
 
 
+@given("a due task without property and assignee")
+def bare_task(world):
+    create(world, "/api/tasks", {"title": "Ablage ohne Objekt", "due_date": date.today().isoformat()})
+
+
 @given("the records of the work pages carry long unbreakable texts")
 def long_records(world):
     data = world.data
@@ -267,6 +272,8 @@ async def long_texts_fit(browser_world, names):
     try:
         await browser_world.visit("/fristen")
         await expect(page.get_by_text(LONG["subject"], exact=True)).to_be_visible()
+        # A stored text that says „section 556“ reads as the paragraph sign on the page.
+        await expect(page.locator("td").filter(has_text=f"§ 556 {LONG['line note']}")).to_have_count(1)
         await check("/fristen")
     finally:
         await page.unroute(fristen)
@@ -379,4 +386,158 @@ async def hausgeld_of_a_unit(browser_world, names):
     finally:
         for pattern, handler in routes.items():
             await page.unroute(pattern, handler)
+    assert not failures, failures
+
+
+# Only the link of a row opens its target (#1401); in the work list the link is the arrow square at the end of the row.
+@then("the work list opens a record by its arrow only")
+@browser_step
+async def arrow_only(browser_world):
+    page = browser_world.page
+    mobile = page.viewport_size["width"] == 360
+    await browser_world.visit("/")
+    await page.wait_for_load_state("networkidle")
+    row = page.locator(".today-record").last
+    link, arrow = row.locator("button.today-row"), row.locator(".today-row-arrow")
+    await row.scroll_into_view_if_needed()
+    await expect(link).not_to_have_attribute("aria-current", "true")
+    fill = "e => getComputedStyle(e).backgroundColor"
+    title = row.locator(".today-record-fields > span strong")
+    await page.mouse.move(0, 0)
+    resting = [await arrow.evaluate(fill), await row.locator(".today-record-fields").evaluate(fill)]
+    box = await title.bounding_box()
+    centre = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    await page.mouse.move(*centre)
+    assert [await arrow.evaluate(fill), await row.locator(".today-record-fields").evaluate(fill)] == resting
+    await page.mouse.click(*centre)
+    await expect(link).not_to_have_attribute("aria-current", "true")
+    await expect(page.get_by_role("button", name="Zurück zur Arbeitsübersicht")).to_have_count(0)
+
+    await link.hover()
+    hovered = await arrow.evaluate(fill)
+    assert hovered != resting[0]
+    assert await row.locator(".today-record-fields").evaluate(fill) == resting[1]
+    square, target, record = await arrow.bounding_box(), await link.bounding_box(), await row.bounding_box()
+    assert (square["width"], square["height"]) == (44, 44), square
+    assert all(abs(square[side] - target[side]) <= 0.1 for side in ("x", "y", "width", "height")), (square, target)
+    assert abs((square["y"] + square["height"] / 2) - (record["y"] + record["height"] / 2)) <= 1, (square, record)
+    assert abs(record["x"] + record["width"] - square["x"] - square["width"] - (8 if mobile else 12)) <= 1, (square, record)
+    await page.mouse.click(square["x"] + 22, square["y"] + 22)
+    if mobile:
+        await button(page, "Zurück zur Arbeitsübersicht").click()
+        await expect(row).to_be_visible()
+    else:
+        await expect(link).to_have_attribute("aria-current", "true")
+        # The square of the open record stays dark under the pointer, so its white arrow stays visible.
+        await link.hover()
+        assert await arrow.evaluate(fill) not in [*resting, hovered]
+
+
+@then("a stacked work row shows no field that holds only a dash")
+@browser_step
+async def no_lone_dash(browser_world):
+    page = browser_world.page
+    await browser_world.visit("/")
+    await page.wait_for_load_state("networkidle")
+    await expect(page.locator(".today-record").filter(has_text="Ablage ohne Objekt")).to_be_visible()
+    dashes = await page.evaluate("""() => [...document.querySelectorAll('.today-record-fields *')]
+      .filter(e => e.textContent.trim() === '—' && e.checkVisibility()).length""")
+    # Under its column heading a field without a value reads „—“; a stacked row has no headings and leaves it out.
+    assert dashes == 0 if page.viewport_size["width"] == 360 else dashes > 0, dashes
+
+
+@then("the cells of a deadline row start on one line")
+@browser_step
+async def deadline_row(browser_world):
+    page = browser_world.page
+    deadline = {"kind": "OFFENE_POSTEN", "reference": "Mietkonto", "due_date": "2026-03-01", "status": "INFO", "is_statutory": False,
+                "is_provisional": False, "property_id": browser_world.world.data["property"]["id"], "detail": "section 556 III BGB"}
+    fristen = re.compile(r"/api/fristen\?")
+    await page.route(fristen, lambda route: route.fulfill(json=[deadline]))
+    try:
+        await browser_world.visit("/fristen")
+        await expect(page.locator("td").filter(has_text="§ 556 Abs. 3 BGB")).to_have_count(1)
+        await expect(page.get_by_text("(§ 556 Abs. 3 BGB)", exact=False)).to_be_visible()
+        # A stacked card puts one cell under the other.
+        if page.viewport_size["width"] > 360:
+            tops = await page.evaluate("""() => [...document.querySelectorAll('tbody tr td')].slice(1).map(cell => {
+              const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode();
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              return range.getClientRects()[0].top;
+            })""")
+            assert max(tops) - min(tops) <= 1, tops
+    finally:
+        await page.unroute(fristen)
+
+
+@then("a new letter template opens in view with its name focused")
+@browser_step
+async def letter_editor(browser_world):
+    page = browser_world.page
+    await browser_world.visit("/briefe")
+    opener = button(page, "Neue Vorlage")
+    await expect(opener).to_be_enabled()
+    await opener.click()
+    name = page.get_by_label("Vorlagenname *", exact=True)
+    await expect(name).to_be_focused()
+    await expect(name).to_be_in_viewport(ratio=1)
+    await button(page, "Abbrechen").click()
+    await expect(opener).to_be_focused()
+
+
+@then("the DATEV export asks for the period before anything else")
+@browser_step
+async def datev_export(browser_world):
+    page = browser_world.page
+    width = page.viewport_size["width"]
+    sources = {"banks": [{"id": str(uuid4()), "label": "Girokonto " + LONG["subject"]}], "payment_types": ["KALTMIETE"],
+               "categories": [{"id": str(uuid4()), "code": "GRUNDSTEUER", "label": "Grundsteuer"}], "payment_total": "0.00", "cost_total": "0.00"}
+    pattern = re.compile(r"/api/reports/datev/sources\?")
+    await page.route(pattern, lambda route: route.fulfill(json=sources))
+    try:
+        await browser_world.visit("/berichte")
+        await expect(field(page, "Jahr *")).to_have_value(str(date.today().year))
+        await button(page, "DATEV-Export öffnen").click()
+        card = page.get_by_role("region", name="DATEV-Export", exact=True)
+        await expect(card).to_be_visible()
+        await expect(card.get_by_role("checkbox")).to_have_count(0)
+        await expect(card.get_by_label("Beraternummer *", exact=True)).to_have_count(0)
+        if width > 360:
+            assert (await card.bounding_box())["height"] < 500, await card.bounding_box()
+        await browser_world.select("DATEV-Objekt *", browser_world.world.data["property"]["id"], card)
+        await fill_date(card.get_by_label("Zeitraum von *", exact=True), "2026-01-01")
+        await fill_date(card.get_by_label("Zeitraum bis *", exact=True), "2026-12-31")
+        await browser_world.scope()
+        await button(card, "DATEV-Quellen laden").click()
+        choice = card.locator("label").filter(has=page.get_by_role("checkbox"))
+        await expect(choice).to_be_visible()
+        gap, lefts = await choice.evaluate("""label => {
+          const box = label.querySelector('input').getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(label.querySelector('span'));
+          const lines = [...range.getClientRects()];
+          return [lines[0].left - box.right, lines.map(line => line.left)];
+        }""")
+        assert abs(gap - 8) <= 1 and max(lefts) - min(lefts) <= 1, (gap, lefts)
+        failures = await audit(page, "frame font colour radius height stretch fits equal native overflow captions words bounds touching textsize rhythm")
+        assert not failures, failures
+    finally:
+        await page.unroute(pattern)
+
+
+@then("the footer of the task editor stays in view on a low screen")
+@browser_step
+async def task_editor(browser_world):
+    page = browser_world.page
+    await page.set_viewport_size({"width": page.viewport_size["width"], "height": 600})
+    await browser_world.visit("/aufgaben")
+    await page.get_by_role("button", name="Bearbeiten", exact=True).first.click()
+    dialog = page.get_by_role("dialog")
+    await expect(dialog.get_by_role("button", name="Speichern", exact=True)).to_be_in_viewport(ratio=1)
+    await expect(dialog.get_by_text("ohne Objektbindung angelegt", exact=False)).to_have_count(0)
+    await dialog.locator(".dialog-body").evaluate("body => { body.scrollTop = body.scrollHeight; }")
+    await expect(dialog.get_by_role("button", name="Abbrechen", exact=True)).to_be_in_viewport(ratio=1)
+    await expect(dialog.get_by_label("Titel *", exact=True)).to_be_attached()
+    failures = await audit(page, "frame font colour radius stretch fits equal native overflow captions words bounds touching textsize rhythm dialog footer")
     assert not failures, failures

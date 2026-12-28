@@ -198,6 +198,15 @@ async def _input_owners(w):
     return [w.names[owner] for owner in await _get(w.api, f"/api/weg-settlements/{run}/input-owners")]
 
 
+async def _data_domains(w):
+    """A data domain of every person; its list calls it by the contact."""
+    for row in w.rows:
+        response = await w.api.post("/api/person-data-domains", headers={"Idempotency-Key": str(uuid.uuid4())},
+                                    json={"person_id": row["person"], "reason_code": "INITIAL_SETUP"})
+        assert response.status_code == 201, response.text
+    return [row["label"] for row in await _pages(w.api, "/api/person-data-domains/page") if row["person_id"] in w.names]
+
+
 ADDRESSEES = [person_addressee(SimpleNamespace(**person)) for person in PEOPLE if person["label"] in AT_HOME]
 # Every list that shows people by name: how to read the names it shows, and the names of `person_names.json` it holds.
 LISTS = {
@@ -206,6 +215,7 @@ LISTS = {
     "/api/tenant-profiles": (_by("id", "/api/tenant-profiles"), LABELS),
     "/api/owner-profiles": (_by("id", "/api/owner-profiles"), LABELS),
     "/api/owner-profiles/page": (_owner_page, LABELS),
+    "/api/person-data-domains/page": (_data_domains, LABELS),
     "/api/vendors": (_by("id", "/api/vendors"), LABELS),
     "/api/leases": (_by("id", "/api/leases"), LABELS),
     "/api/payments/open-items": (_by("lease_agreement_id", "/api/payments/open-items", **YEAR), LABELS),
@@ -237,6 +247,7 @@ NAMED = {
     "api/owner_profiles.py::list_owner_profiles": "/api/owner-profiles",
     "api/owner_profiles.py::page_owners": "/api/owner-profiles/page",
     "api/payments.py::all_lease_open_items": "/api/payments/open-items",
+    "api/person_data_domains.py::page_domains": "/api/person-data-domains/page",
     "api/persons.py::list_persons": "/api/persons",
     "api/persons.py::page_persons": "/api/persons/page",
     "api/tenant_profiles.py::list_tenant_profiles": "/api/tenant-profiles",
@@ -251,6 +262,7 @@ NAMED = {
     "services/meeting_service.py::MeetingService._invitation_owners": "/api/mail/{kind}/{document_id}",
     "services/meeting_service.py::MeetingService.invitation_blocker": "/api/mail/{kind}/{document_id}",
     "services/payment_service.py::PaymentService.deposits": "/api/payments/deposits",
+    "services/person_data_domain_service.py::<module>": "/api/person-data-domains/page",
     "services/sepa_service.py::SepaService.account": "/api/payments/sepa/accounts/{bank_id}",
     "services/sepa_service.py::SepaService.prepare": "/api/payments/sepa/accounts/{bank_id}",
     "repositories/lease_agreement_repo.py::tenant_name_order": "the definition for a lease",
@@ -367,7 +379,6 @@ NOT_BY_NAME = {
     "/api/ownership": "start",
     "/api/payments": "date",
     "/api/payments/mietkonto/unit/{unit_id} owners": "start",
-    "/api/person-data-domains/page items": "label of the domain",
     "/api/settlements": "creation",
     "/api/settlements/batch errors": "the leases as requested",
     "/api/settlements/batch skipped": "the leases as requested",
@@ -435,5 +446,5 @@ def test_each_typed_list_that_refers_to_people_is_read_by_the_guard_or_says_its_
     assert by_name == {
         "/api/persons", "/api/persons/page items", "/api/tenant-profiles", "/api/owner-profiles", "/api/owner-profiles/page items",
         "/api/vendors", "/api/leases", "/api/payments/open-items", "/api/payments/deposits", "/api/dunning/batch/preview candidates",
-        "/api/bank-transactions items.suggestions", "/api/special-levies allocations"}
+        "/api/bank-transactions items.suggestions", "/api/special-levies allocations", "/api/person-data-domains/page items"}
     assert set(NOT_BY_NAME) <= _arrays_of_people()

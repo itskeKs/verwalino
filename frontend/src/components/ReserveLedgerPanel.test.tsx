@@ -594,3 +594,38 @@ it('labels a pinned, a counter and a kept row with their reason and says the rea
   expect(cell(rows[3])).toHaveTextContent(generic);
   expect(cell(rows[3]).textContent!.split('Rücklagenanteil bereits im Hausgeld-Soll enthalten')).toHaveLength(2);
 });
+
+it('names an unknown kind of movement in German and breaks long free text', async () => {
+  const long = (letter: string) => letter.repeat(60);
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { kind: 'NEW_KIND', component: 'NEW_COMPONENT', date: '2025-01-15', amount: '1.00', reason: long('r'), owner_name: long('o'),
+      payment_id: 'p', payment_note: long('p'), unit_id: 'u', unit_number: long('u'), cost_entry_id: 'c', cost_document_number: long('c') },
+  ] })));
+  const view = render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  await screen.findByText('15.01.2025');
+  const cell = view.container.querySelector('tbody td:nth-child(2)')!;
+  expect(cell).toHaveTextContent('Sonstige Buchung · Sonstige Buchung');
+  expect(cell).not.toHaveTextContent('NEW_');
+  expect(Array.from(cell.querySelectorAll('.breakable-token'), token => token.textContent)).toEqual(['r', 'o', 'p', 'u', 'c'].map(long));
+});
+
+it.each([['Korrektur ändern / löschen', 'Korrektur löschen', true], ['Korrektur zurücknehmen', 'Zurücknehmen', false]] as const)('puts „Abbrechen“ before the destructive action of %s', async (action, destructive, amount) => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { id: 'correction-1', kind: 'OVERRIDE', component: amount ? 'CONTRIBUTION' : 'ADJUSTMENT', date: '2025-12-31', amount: '300.00', can_take_back: true,
+      ...(amount ? { current_amount: '300.00', unit_id: 'unit-3', unit_number: '3' } : {}), reason: 'Abgeglichen' },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const buttons = within(screen.getByRole('dialog')).getAllByRole('button').filter(button => button.parentElement!.matches('.actions'));
+  const names = buttons.map(button => button.textContent);
+  expect(names.slice(-2)).toEqual(['Abbrechen', destructive]);
+  expect(buttons.at(-1)).toHaveClass('btn--danger');
+  expect(buttons.filter(button => button.classList.contains('btn--primary')).map(button => button.textContent)).toEqual(['Abbrechen']);
+});
+
+it('says in German that the server could not be reached', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  expect(await screen.findByText(/Der Server ist nicht erreichbar\./)).toBeVisible();
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});

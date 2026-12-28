@@ -23,7 +23,7 @@ import {
 } from "../api/endpoints";
 import type { RegisterEntry, Property } from "../api/types";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { BreakableText } from "../components/ui/BreakableText";
 
 export function ResolutionRegisterPage() {
@@ -58,7 +58,7 @@ export function ResolutionRegisterPage() {
           if (err instanceof ApiError && err.status === 401) {
             setError("Nicht authentifiziert. Bitte erneut anmelden.");
           } else {
-            setError(String(err));
+            setError(errorMessage(err));
           }
         })
         .finally(() => setLoading(false));
@@ -72,7 +72,7 @@ export function ResolutionRegisterPage() {
           if (err instanceof ApiError && err.status === 401) {
             setError("Nicht authentifiziert. Bitte erneut anmelden.");
           } else {
-            setError(String(err));
+            setError(errorMessage(err));
           }
         })
         .finally(() => setLoading(false));
@@ -135,10 +135,8 @@ export function ResolutionRegisterPage() {
         setAnnotationError(
           "Fehler: Dieser Eintrag kann nicht mehr geändert werden.",
         );
-      } else if (err instanceof ApiError) {
-        setAnnotationError(err.message);
       } else {
-        setAnnotationError(String(err));
+        setAnnotationError(errorMessage(err));
       }
     } finally {
       setAnnotationSaving(false);
@@ -169,7 +167,7 @@ export function ResolutionRegisterPage() {
           onChange={(e) => setFilter("property_id", e.target.value)}
           className="compact-filter"
         >
-          <option value="">-- WEG-Objekt wählen --</option>
+          <option value="">WEG-Objekt wählen</option>
           {wegProperties.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -197,7 +195,7 @@ export function ResolutionRegisterPage() {
       {propertyFilter && !loading && !error && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>
-            Beschluss-Sammlung: {getPropertyName(propertyFilter)}
+            Beschluss-Sammlung: <BreakableText>{getPropertyName(propertyFilter)}</BreakableText>
           </h2>
           <ListState flush loading={false} error={null} empty={entries.length === 0 ? "Keine Einträge in der Beschluss-Sammlung vorhanden." : null} />
           {entries.length > 0 && <DataTable wide>
@@ -221,10 +219,10 @@ export function ResolutionRegisterPage() {
                     </td>
                     <td>{formatDate(entry.resolution_date)}</td>
                     <td>{formatDate(entry.entry_date)}</td>
-                    <td><span className="cell-name">{entry.location || "—"}</span></td>
+                    <td><BreakableText>{entry.location || "—"}</BreakableText></td>
                     <td>
                       <div className="whitespace-pre-wrap"><BreakableText>{entry.wording}</BreakableText></div>
-                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
+                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}><span>Sonderumlage <span className="amount">{formatMoney(centsFromDecimal(levy.amount))}</span>, fällig {formatDate(levy.due_date)}</span></Link></p>)}
                     </td>
                     <td>
                       {editingEntryId === entry.id ? (

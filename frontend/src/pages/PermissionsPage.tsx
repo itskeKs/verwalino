@@ -71,7 +71,7 @@ function Overview() {
     <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="source-security-heading">
       <h2 id="source-security-heading">Quellschutz für Ihr Team</h2>
       {loading && <ListState loading error={null} empty={null} />}
-      {statusError && <Notice tone="error">Der aktuelle Quellschutz ist nicht verfügbar. Bitte erneut laden.</Notice>}
+      {statusError && <Notice tone="error" inView={revision > 0}>Der aktuelle Quellschutz ist nicht verfügbar. Bitte erneut laden.</Notice>}
       {state && guidance && <>
         <div><Badge tone={guidance.tone}>{sourceSecurityLabels[state.mode]}</Badge></div>
         <p>{guidance.meaning}</p>
@@ -84,7 +84,7 @@ function Overview() {
     </section>
     <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="inventory-heading">
       <div className="grid gap-2 [&>*]:!my-0"><h2 id="inventory-heading">Offene Punkte im Bestand</h2><p className="text-sm text-muted-foreground">Kategorien können sich überschneiden. Diese Zahlen bestätigen keine Freigabe oder vollständige Prüfung.</p></div>
-      {inventoryError && <Notice tone="error">Die Bestandszahlen sind nicht verfügbar. Bitte erneut laden.</Notice>}
+      {inventoryError && <Notice tone="error" inView={revision > 0}>Die Bestandszahlen sind nicht verfügbar. Bitte erneut laden.</Notice>}
       {inventory && <>
         <p className="text-sm text-muted-foreground">Stand: {formatDateTime(inventory.generated_at)}</p>
         <DataTable staticRows aria-label="Offene Punkte im Bestand"><tbody>{metrics.map(([key, label]) => <tr key={key}>

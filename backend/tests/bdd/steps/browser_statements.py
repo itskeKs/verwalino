@@ -9,7 +9,7 @@ from tests.bdd.steps.browser_common import button, euro, field, fill_date, wait_
 from tests.bdd.steps.browser_setup import create
 
 
-TENANT_DEBT = "24 überfällige(r) Posten (Mahnwesen prüfen)."
+TENANT_DEBT = "24 überfällige Posten (Mahnwesen prüfen)."
 ALL_CLEAR = re.compile("Keine überfälligen|Keine Fristen vorhanden|Alle fälligen")
 DASHBOARD_ALL_CLEAR = re.compile("alles im grünen Bereich|Alles erledigt|keine offenen Posten")
 RETENTION_UNKNOWN = "Aufbewahrungsübersicht nicht verfügbar; die Belegzuordnung ist noch unvollständig."

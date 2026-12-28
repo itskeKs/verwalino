@@ -1,4 +1,5 @@
 import postcss from "postcss";
+import parser, { type Selector } from "postcss-selector-parser";
 import tailwindcss from "tailwindcss";
 import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -20,10 +21,12 @@ const allSource = Object.values(sources).join("\n");
 // Classes Tailwind or the browser never define on their own: variant anchors.
 const markers = new Set(["group", "peer"]);
 
-const classPattern = /\.(-?(?:[_a-zA-Z]|\\.)(?:[\w-]|\\.)*)/g;
+// An escape is a backslash with the character, or with its hex code (`.\32 xl\:grid-cols-2` is `2xl:grid-cols-2`).
+const classPattern = /\.(-?(?:[_a-zA-Z]|\\[0-9a-fA-F]{1,6} ?|\\.)(?:[\w-]|\\[0-9a-fA-F]{1,6} ?|\\.)*)/g;
 
 function selectorClasses(selector: string): string[] {
-  return [...selector.matchAll(classPattern)].map((match) => match[1].replace(/\\(.)/g, "$1"));
+  return [...selector.matchAll(classPattern)].map((match) => match[1].replace(/\\(?:([0-9a-fA-F]{1,6}) ?|(.))/g,
+    (_, hex: string | undefined, char: string) => hex ? String.fromCodePoint(parseInt(hex, 16)) : char));
 }
 
 // Strings compared with `===` are values, not classes.
@@ -200,6 +203,10 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Scroll boundaries clip outside outlines.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
+  '../index.css | .btn.btn--primary:focus-visible, .btn.btn--danger:focus-visible, .ui-date-day[aria-selected="true"]:focus-visible, .today-row[aria-current="true"]:focus-visible, .today-row-arrow[aria-current="true"]:focus-visible': {
+    reason: 'Keep a rim of the fill around the inset ring of a filled button.',
+    declarations: { 'outline-offset': '-5px' },
+  },
   '../index.css | .app-navigation :is(a, summary):focus-visible': {
     reason: 'Draw inside scrollable navigation links to avoid clipping.',
     declarations: { 'outline-offset': '-3px' },
@@ -208,8 +215,8 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
-  '../index.css | :is(.btn--primary, .btn--danger, .link, .link-button, .today-back, .dialog-close):focus-visible': {
-    reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
+  '../index.css | :is(.link, .link-button, .today-back):focus-visible': {
+    reason: 'Text actions without a box keep the outer ring: inset it would cross their letters or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
   '../components/ui/table.css | .table-wrap td:has(> a:not(.btn):only-of-type:focus-visible)': {
@@ -404,6 +411,59 @@ it('checks layout rules against the actual form and dialog ancestry', () => {
   });
 });
 
+// Preflight resets these properties on these elements with an element selector (0,0,1). A rule of zero specificity loses to it
+// whatever its position, so such a declaration never reaches the page: it is dead, or the rule needs an element outside `:where()`.
+const resetByPreflight: Record<string, RegExp> = {
+  margin: /^(?:h[1-6]|p|dl|dd|figure|blockquote|pre|hr|fieldset|ol|ul|menu|button|input|select|textarea)$/,
+  padding: /^(?:fieldset|legend|ol|ul|menu|button|input|select|textarea|dialog)$/,
+  color: /^(?:a|button|input|select|textarea)$/,
+  "text-decoration": /^a$/,
+};
+// The theme preview of the settings page draws its own miniature; its rules are kept as they are.
+const preflightExceptions = [":where(.theme-option-caption input)", ":where(.theme-option-caption p)"];
+
+function subjectTags(selector: Selector): string[] {
+  const tags: string[] = [];
+  for (const node of [...selector.nodes].reverse()) {
+    if (node.type === "combinator") break;
+    if (node.type === "tag") tags.push(node.value);
+    if (node.type === "pseudo" && [":is", ":where"].includes(node.value)) tags.push(...node.nodes.flatMap(subjectTags));
+  }
+  return tags;
+}
+
+function lostToPreflight(css: string) {
+  const found: string[] = [];
+  postcss.parse(css).walkRules(rule => {
+    for (const selector of rule.selectors) {
+      const parsed = parser().astSync(selector).first;
+      const zero = parsed.nodes.every(node => node.type === "pseudo" && node.value === ":where");
+      if (!zero || preflightExceptions.includes(selector)) continue;
+      const tags = subjectTags(parsed);
+      rule.walkDecls(({ prop }) => {
+        const property = Object.keys(resetByPreflight).find(name => prop === name || prop.startsWith(name + "-"));
+        if (property && tags.some(tag => resetByPreflight[property].test(tag))) found.push(`${selector} | ${prop}`);
+      });
+    }
+  });
+  return found;
+}
+
+it.each([
+  [":where(a) { color: red }", [":where(a) | color"]],
+  [":where(.x p) { margin-top: 1px }", [":where(.x p) | margin-top"]],
+  [":where(.x > :is(p, label)) { margin-block: 1px }", [":where(.x > :is(p, label)) | margin-block"]],
+  ["a:where(.x) { color: red }", []],
+  [":where(.x span) { margin: 0 }", []],
+  [":where(.x summary)::after { margin: 0 }", []],
+])("finds the declarations of %s that preflight overrides", (css, expected) => {
+  expect(lostToPreflight(css)).toEqual(expected);
+});
+
+it("keeps no rule of zero specificity that loses to the preflight reset", () => {
+  expect(authoredStyles.flatMap(({ path, css }) => lostToPreflight(css).map(found => `${path.slice(3)} | ${found}`))).toEqual([]);
+});
+
 it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'])('rejects local caption wrapper utility %s', utility => {
   expect(wrapperLayoutUtility.test(utility)).toBe(true);
 });
@@ -420,7 +480,7 @@ const sharedWrapperRules = new Set([
   '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
   '.form-grid .select-caption-stack', '.search-choice.select-caption-stack', '.form-grid.select-caption-grid .search-choice.select-caption-stack',
   '.select-caption-row', '.select-caption-row.actions', '.select-caption-column', '.search-choice', '.property-selector',
-  '.form-grid .property-selector', ':where(.property-selector > label)', ':where(.form-grid .property-selector > label)',
+  '.form-grid .property-selector',
 ]);
 
 it('prevents form-container wrapper rules and utilities from overriding the shared caption layouts', () => {
@@ -516,6 +576,68 @@ describe('accessible control styling', () => {
     ['primary-foreground', 'primary-hover'], ['destructive-foreground', 'destructive'],
   ])('keeps %s readable on %s', (ink, fill) => {
     expect(contrast(colour(ink), colour(fill))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // The ring of a button takes its ink (`currentColor`), so on a filled button it is white on the fill, in every state.
+  it('keeps the inset ring of a filled button distinguishable on every one of its fills', () => {
+    for (const [fill, ink] of [['primary', 'primary-foreground'], ['destructive', 'destructive-foreground']]) {
+      const rest = colour(fill);
+      const hover = fill === 'primary' ? colour('primary-hover') : tint(rest, colour('foreground'), .85);
+      const pressed = tint(fill === 'primary' ? colour('primary-hover') : rest, colour('foreground'), .65);
+      for (const surface of [rest, hover, pressed]) expect(contrast(colour(ink), surface), fill).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrast(colour('muted-foreground'), colour('muted')), 'disabled').toBeGreaterThanOrEqual(3);
+  });
+
+  // Flush with the edge of a filled button, the white ring stands beside the light page, where it cannot be seen: the button
+  // only looks smaller. So the ring of every filled button leaves a rim of its fill around it. Every rule that fills something
+  // with the button colour or the destructive colour is named here: the button it fills, or `null` for what is no button.
+  it('leaves a rim of the fill around the ring of every filled button', () => {
+    const filled: Record<string, string | null> = {
+      '.btn--primary': '.btn.btn--primary',
+      '.btn--danger': '.btn.btn--danger',
+      '.ui-date-day[aria-selected="true"]': '.ui-date-day[aria-selected="true"]',
+      '.ui-date-day[aria-selected="true"]:is(:hover, :active)': '.ui-date-day[aria-selected="true"]',
+      '.today .ui-date-day[aria-selected="true"]:is(:hover, :active)': '.ui-date-day[aria-selected="true"]',
+      // The work overview fills the square under the transparent button of the open row.
+      '.today-row[aria-current="true"] + .today-record-fields .today-row-arrow': '.today-row[aria-current="true"]',
+      '.topbar-count--open': null,
+      '[type="checkbox"]:is(:checked, :indeterminate)': null,
+    };
+    const found: string[] = [];
+    const offsets = new Map<string, number>();
+    for (const { root } of authoredStyles) {
+      root.walkRules(rule => {
+        rule.walkDecls(/^background(-color)?$/, declaration => {
+          if (/^hsl\(var\(--(primary|destructive)\)\)$/.test(declaration.value)) found.push(...rule.selectors);
+        });
+        rule.walkDecls('outline-offset', declaration => {
+          for (const selector of rule.selectors) offsets.set(selector.replace(/:focus-visible$/, ''), parseFloat(declaration.value));
+        });
+      });
+    }
+    expect([...found].sort()).toEqual(Object.keys(filled).sort());
+    // The buttons filled by utility classes (`aria-[current=true]:bg-primary`) are listed by hand.
+    const buttons = [...new Set([...Object.values(filled), '.today-row-arrow[aria-current="true"]'])].filter(button => button !== null);
+    // 3 px of ring and at least 2 px of fill outside it.
+    for (const button of buttons) expect(offsets.get(button), button).toBeLessThanOrEqual(-5);
+    // The rim itself stands out from the page and from a card.
+    for (const fill of ['primary', 'destructive']) {
+      for (const surface of ['background', 'card']) expect(contrast(colour(fill), colour(surface)), fill).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  // A save confirmation scrolls with its form: no rule pins a notice over the content (DESIGN.md "Notices").
+  it('pins no notice over the content', () => {
+    const pinned: string[] = [];
+    for (const { path, root } of authoredStyles) {
+      root.walkRules(/\.ui-notice/, rule => {
+        rule.walkDecls('position', declaration => {
+          if (/^(?:sticky|fixed)$/.test(declaration.value)) pinned.push(`${path} | ${rule.selector}`);
+        });
+      });
+    }
+    expect(pinned).toEqual([]);
   });
 
   it('insets focus rings inside every scroll region', () => {

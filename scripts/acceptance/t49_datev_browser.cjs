@@ -326,7 +326,7 @@ let browser;
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount);
     await field(page, 'Wertstellungsdatum *').fill(date);
-    await selectId(page, 'Mieter', tenant.id);
+    await selectId(page, 'Mieter *', tenant.id);
     await selectId(page, 'Mietvertrag', lease.id);
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {
@@ -386,7 +386,7 @@ let browser;
     const number = `${prefix} ${apportionability}`;
     const filename = `${prefix.replace(/ /g, '-')}-${apportionability}.pdf`;
     await page.goto(`${base}/belege`);
-    await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
+    await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
     const { json: document } = await uiWrite('POST', '/api/invoice-documents/upload',
       () => button(page, 'Hochladen').click());
     assert.equal(document.original_filename, filename);

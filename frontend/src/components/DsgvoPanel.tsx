@@ -22,7 +22,7 @@ import {
   anonymizePerson,
 } from "../api/endpoints";
 import type { DsgvoStatus, DsgvoExport, DsgvoBinding } from "../api/types";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
 import { Badge } from "./ui/badge";
 import { formatDate, formatIban } from "../lib/format";
 import { BreakableText } from "./ui/BreakableText";
@@ -30,6 +30,7 @@ import { BreakableText } from "./ui/BreakableText";
 const BINDING_LABELS: Record<string, string> = {
   COST_ENTRY_VENDOR: "Kostenbeleg (als Dienstleister)",
   SETTLEMENT_ADDRESSEE: "Adressat einer finalisierten Abrechnung",
+  FINALIZED_LEASE: "Mietvertrag in finalisierter Betriebskostenabrechnung",
   FINALIZED_OWNERSHIP: "Eigentümer in finalisierter WEG-Abrechnung/Plan",
   DUNNING: "Adressat einer ausgestellten Mahnung",
   BOOKED_PAYMENT: "Empfänger einer gebuchten Zahlung",
@@ -57,7 +58,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
     setError(null);
     getDsgvoStatus(personId)
       .then(setStatus)
-      .catch((err) => setError(err instanceof ApiError ? err.message : String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, [personId]);
 
@@ -84,7 +85,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       setNotice(describeApplied(result.applied));
       onChanged?.();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -97,7 +98,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
     try {
       setExportData(await getDsgvoExport(personId));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -110,7 +111,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       <h2>Datenschutz (DSGVO)</h2>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
 
       {status && (
         <>
@@ -158,7 +159,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
               <ul className="grid gap-2 text-sm text-muted-foreground">
                 {status.bindings.map((b: DsgvoBinding, i) => (
                   <li key={i}>
-                    {BINDING_LABELS[b.kind] ?? b.kind}
+                    {bindingLabel(b.kind)}
                     {b.retention_until ? ` — Aufbewahrung bis ${formatDate(b.retention_until)}` : ""}
                   </li>
                 ))}
@@ -252,7 +253,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                 <ul className="grid gap-4 text-sm">
                   {exportData.retention_bindings.map((b, i) => (
                     <li key={i} className="text-foreground">
-                      {BINDING_LABELS[b.kind] ?? b.kind}
+                      {bindingLabel(b.kind)}
                       {b.retention_until ? ` — bis ${formatDate(b.retention_until)}` : ""}
                     </li>
                   ))}
@@ -264,6 +265,10 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       )}
     </div>
   );
+}
+
+function bindingLabel(kind: string): string {
+  return BINDING_LABELS[kind] ?? "Unbekannte Bindung";
 }
 
 function describeState(s: DsgvoStatus): string {

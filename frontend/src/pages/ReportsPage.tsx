@@ -12,6 +12,7 @@ import { apportionabilityLabel } from "../lib/domainLabels";
 import { keyTerm, keyValue } from "../lib/utils";
 import { offersAnlageV } from "../lib/anlageV";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { errorMessage } from "../api/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 
@@ -22,8 +23,9 @@ const REPORT_PAYMENT_TYPE_LABELS: Record<string, string> = {
   NACHZAHLUNG: "Nachzahlung (Mieter)",
 };
 
+const LOAD_FAILED = "Die Übersicht konnte nicht geladen werden. Bitte erneut versuchen.";
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : "Die Übersicht konnte nicht geladen werden. Bitte erneut versuchen.";
+  return error instanceof Error ? errorMessage(error, LOAD_FAILED) : LOAD_FAILED;
 }
 
 function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
@@ -121,7 +123,7 @@ export function ReportsPage() {
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupAttempt, setLookupAttempt] = useState(0);
   const [propertyId, setPropertyId] = useState("");
-  const [year, setYear] = useState("");
+  const [year, setYear] = useState(() => String(new Date().getFullYear()));
   const [scopeId, setScopeId] = useState<string | null>(null);
   const [scopeValid, setScopeValid] = useState(true);
   const [result, setResult] = useState<{ query: PropertyYearReportQuery; report: PropertyYearReport } | null>(null);
@@ -232,7 +234,7 @@ export function ReportsPage() {
       </div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="read" value={scopeId} onValidityChange={setScopeValid} onChange={value => { invalidate(); setScopeId(value); }} />}
       <p>Bei gebundenen Objekten bitte den genauen Abrechnungskreis wählen. Die Übersicht erfordert vollständigen Lesezugriff auf das Objekt und das Kalenderjahr.</p>
-      <button className="btn btn--primary" type="submit" disabled={!validSelection || querying}>{querying ? "Übersicht wird geladen…" : "Übersicht anzeigen"}</button>
+      <div className="actions"><button className="btn btn--primary" type="submit" disabled={!validSelection || querying}>{querying ? "Übersicht wird geladen…" : "Übersicht anzeigen"}</button></div>
     </form>
     <ListState flush loading={querying} error={error} empty={null} />
     {report && <section className="grid gap-4 [&>*]:!my-0" aria-label="Jahresübersicht">
@@ -240,12 +242,12 @@ export function ReportsPage() {
       <p>Zeitraum: {formatDate(report.period_start)} – {formatDate(report.period_end)}</p>
       <p>Einnahmen nach Wertstellungsdatum.</p>
       <p>Ausgaben nach Rechnungsdatum, bestätigte Bruttokosten.</p>
-      <DataTable aria-label="Einnahmen"><thead><tr><th scope="col">Zahlungstyp</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
-          {report.income.map(row => <tr key={row.payment_type}><td>{REPORT_PAYMENT_TYPE_LABELS[row.payment_type] ?? "Unbekannter Zahlungstyp"}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
+      <DataTable aria-label="Einnahmen"><thead><tr><th scope="col">Zahlungstyp</th><th scope="col" className="numeric">Betrag (EUR)</th></tr></thead><tbody>
+          {report.income.map(row => <tr key={row.payment_type}><td>{REPORT_PAYMENT_TYPE_LABELS[row.payment_type] ?? "Unbekannter Zahlungstyp"}</td><td className="numeric">{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.income.length ? "Keine Einnahmen vorhanden." : null} />
-      <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Code</th><th scope="col">Umlagefähigkeit</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
-          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><BreakableText>{row.category_name}</BreakableText></td><td>{row.category_code}</td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
+      <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Umlagefähigkeit</th><th scope="col" className="numeric">Betrag (EUR)</th></tr></thead><tbody>
+          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><BreakableText>{row.category_name}</BreakableText></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td className="numeric">{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.expenses.length ? "Keine Ausgaben vorhanden." : null} />
       <dl className="grid grid-cols-2 gap-2 [&>*]:!my-0"><dt className={keyTerm}>Einnahmen</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.income_total))}</dd><dt className={keyTerm}>Ausgaben</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.expense_total))}</dd><dt className={keyTerm}>Saldo</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.balance))}</dd></dl>

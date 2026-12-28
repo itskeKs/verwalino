@@ -54,7 +54,7 @@ it("keeps successful master counts and marks failed dashboard finance unavailabl
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Arbeitsübersicht$/);
   expect(screen.getByText("Testverwaltung", { exact: true })).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("2")).toBeInTheDocument();
-  expect(within(screen.getByRole("link", { name: /^Personen 1/ })).getByText("1")).toBeInTheDocument();
+  expect(within(screen.getByRole("link", { name: /^Person 1/ })).getByText("1")).toBeInTheDocument();
   for (const label of [/^Fristen überfällig/, /^Überfällige Posten/]) {
     expect(within(screen.getByRole("link", { name: label })).getByText("—")).toBeInTheDocument();
   }
@@ -64,7 +64,8 @@ it("does not invent missing financial counts or failed master counts", async () 
   vi.mocked(listFristen).mockResolvedValue([]);
   vi.mocked(listProperties).mockRejectedValue(new Error("Properties unavailable"));
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-  await screen.findByRole("alert");
+  // The master data notice and the rent figures card both report the failed property list.
+  await screen.findAllByRole("alert");
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("—")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();

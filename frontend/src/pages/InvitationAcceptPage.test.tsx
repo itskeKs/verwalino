@@ -54,3 +54,12 @@ it("keeps the stored token when the accept request is throttled", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Zu viele Versuche");
   expect(sessionStorage.getItem(tokenKey)).toBe("private-token");
 });
+it("shows a repeated mismatch as a new message that takes the focus again", async () => {
+  open(); fill("different-password-123");
+  const button = screen.getByRole("button", { name: "Passwort festlegen" });
+  await userEvent.click(button);
+  const first = await screen.findByRole("alert");
+  await userEvent.click(button);
+  expect(screen.getByRole("alert")).not.toBe(first);
+  expect(screen.getByRole("alert")).toHaveFocus();
+});

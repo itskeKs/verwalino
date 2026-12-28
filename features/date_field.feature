@@ -23,3 +23,14 @@ Feature: Shared date fields in forms, dialogs and tables
       | width |
       | 1280  |
       | 360   |
+
+  Scenario Outline: The calendar stays below the header and leaves its caption and the focus ring free
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a rental property is ready for invoice date checks
+    Then the payment calendar stays below the app header and above its caption at <width> pixels
+    And a hovered calendar button stays inside the focus ring of its field
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
