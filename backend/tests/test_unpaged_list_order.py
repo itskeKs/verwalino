@@ -26,12 +26,6 @@ PEOPLE = [("anton", "Adler"), ("Bernd", "Adler"), ("clara", "adler"), ("Doris", 
           ("Karl", "Mueller"), ("Anna", "Müller"), ("zoe", "Müller"), ("Paul", "Ober"), ("Emre", "Öztürk"),
           ("Tom", "Schaefer"), ("Anna", "Schafer"), ("Anna", "Schäfer"), ("Ute", "Schafer"), ("Vera", "SCHÄFER"),
           ("Ida", "Straße"), ("Jan", "Strasse"), ("Anna", "Zimmermann")]
-# A company (#1538) with its contact and two people, named as a list that shows the company names them. By what is shown
-# the companies stand under their own names; by the contact (Young, Zimmer) they stand last.
-COMPANIES = [("Müller Hausbau GmbH", "Zacharias", "Zimmer"), (None, "Anna", "Müller"), (None, "Bernd", "Adler"),
-             ("adler & söhne KG", "Yvonne", "Young")]
-BY_SHOWN_NAME = ["Bernd Adler", "adler & söhne KG", "Anna Müller", "Müller Hausbau GmbH"]
-BY_CONTACT = ["Bernd Adler", "Anna Müller", "adler & söhne KG", "Müller Hausbau GmbH"]
 
 
 async def _post(client, path, body):
@@ -152,66 +146,6 @@ async def test_owners_and_mail_recipients_are_ordered_by_name(client_a_admin, re
     rows = (await rent_db.scalars(select(Person).where(Person.id.in_(people)))).all()
     ordered = await PersonRepository(rent_db, org).in_name_order(rows)
     assert [people[person.id] for person in ordered] == SORTED
-
-
-async def _company_world(client):
-    """One profile of each kind and one lease with a deposit for each of `COMPANIES`, every id with its shown name."""
-    home = await _property(client)
-    world = {kind: {} for kind in ("persons", "tenant-profiles", "owner-profiles", "vendors", "leases")}
-    for number, (company, first, last) in enumerate(COMPANIES, 1):
-        shown = company or f"{first} {last}"
-        person = (await _post(client, "/api/persons", {
-            "first_name": first, "last_name": last, "company_name": company}))["id"]
-        world["persons"][person] = shown
-        profiles = {kind: (await _post(client, f"/api/{kind}", {"person_id": person}))["id"]
-                    for kind in ("tenant-profiles", "owner-profiles", "vendors")}
-        for kind, profile in profiles.items():
-            world[kind][profile] = shown
-        unit = (await _post(client, "/api/units", {
-            "property_id": home, "number": str(number), "usage_type": "WOHNUNG"}))["id"]
-        world["leases"][(await _post(client, "/api/leases", {
-            "unit_id": unit, "tenant_profile_id": profiles["tenant-profiles"], "valid_from": "2026-01-01",
-            "base_rent": "100.00", "advance_payment": "10.00", "deposit": "300.00"}))["id"]] = shown
-    return world
-
-
-@pytest.mark.asyncio
-async def test_a_company_stands_under_its_name_in_the_lists_that_show_it(client_a_admin, rent_db, seed_data):  # noqa: F811
-    world = await _company_world(client_a_admin)
-
-    assert await _listed(client_a_admin, "/api/persons", world["persons"]) == BY_SHOWN_NAME
-    assert await _listed(client_a_admin, "/api/vendors", world["vendors"]) == BY_SHOWN_NAME
-    deposits = (await client_a_admin.get("/api/payments/deposits")).json()
-    assert [row["tenant_name"] for row in deposits if row["lease_agreement_id"] in world["leases"]] == BY_SHOWN_NAME
-
-    # The recipients of a document and the owners of an invitation are named by their company.
-    people = {uuid.UUID(person): shown for person, shown in world["persons"].items()}
-    rows = (await rent_db.scalars(select(Person).where(Person.id.in_(people)))).all()
-    ordered = await PersonRepository(rent_db, seed_data["org_a_id"]).in_name_order(rows)
-    assert [people[person.id] for person in ordered] == BY_SHOWN_NAME
-
-
-@pytest.mark.asyncio
-async def test_a_list_that_shows_the_contact_only_keeps_the_company_under_its_contact(
-        client_a_admin, rent_db, seed_data):  # noqa: F811
-    world = await _company_world(client_a_admin)
-
-    for kind in ("tenant-profiles", "owner-profiles", "leases"):
-        assert await _listed(client_a_admin, f"/api/{kind}", world[kind]) == BY_CONTACT, kind
-    response = await client_a_admin.get("/api/payments/open-items",
-                                        params={"period_start": "2026-01-01", "period_end": "2026-12-31"})
-    assert response.status_code == 200, response.text
-    assert [world["leases"][row["lease_agreement_id"]] for row in response.json()
-            if row["lease_agreement_id"] in world["leases"]] == BY_CONTACT
-
-    org = seed_data["org_a_id"]
-    owners = {uuid.UUID(owner): shown for owner, shown in world["owner-profiles"].items()}
-    found = await OwnerProfileRepository(rent_db, org).ids_in_name_order(list(owners))
-    assert [owners[owner] for owner in found] == BY_CONTACT
-    people = {uuid.UUID(person): shown for person, shown in world["persons"].items()}
-    rows = (await rent_db.scalars(select(Person).where(Person.id.in_(people)))).all()
-    ordered = await PersonRepository(rent_db, org).in_name_order(rows, shows_company=False)
-    assert [people[person.id] for person in ordered] == BY_CONTACT
 
 
 def _copy(row, **changes):

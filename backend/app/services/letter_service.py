@@ -5,6 +5,7 @@ import html
 import json
 import re
 import uuid
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import column, select, text
@@ -13,7 +14,7 @@ from app.core.pdf import render_pdf
 from app.core.storage import compute_sha256, get_store, put_document
 from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
-from app.repositories.person_repo import person_name_order
+from app.repositories.person_repo import person_addressee, person_name_order
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.core.temporal import db_exclusive_to_api_inclusive
@@ -141,7 +142,7 @@ class LetterService:
                 if not owner['allowed']:
                     raise HTTPException(404, 'Vermieterkontakt nicht zugänglich')
                 await self._person_processing(owner['person_id'])
-        owner_names = [owner['company_name'] or f"{owner['first_name']} {owner['last_name']}".strip() for owner in owners]
+        owner_names = [person_addressee(SimpleNamespace(**owner)) for owner in owners]
         owner_addresses = [f"{owner['street']}\n{owner['zip_code']} {owner['city']}".strip() for owner in owners]
         sources = [{key: str(owner[key]) for key in ('id', 'organization_id', 'unit_id', 'owner_profile_id', 'person_id')} for owner in owners]
         end = db_exclusive_to_api_inclusive(lease.valid_to)
@@ -169,7 +170,7 @@ class LetterService:
             rent_summary = f'Monatliche Kaltmiete ({label}): {rent}\nMonatliche Vorauszahlung ({label}): {advance}'
             if at_tenancy_end:
                 rent_summary += f'\nMonatliche Gesamtmiete: {total} €'
-        values = {'mieter.name': person.company_name or f'{person.first_name} {person.last_name}'.strip(),
+        values = {'mieter.name': person_addressee(person),
                   'mieter.adresse': address(person), 'objekt.name': prop.name, 'objekt.adresse': address(prop),
                   'datum': as_of.strftime('%d.%m.%Y'), 'einheit.nummer': unit.number, 'einheit.lage': unit.location,
                   'einheit.flaeche': german_decimal(unit.area) + ' m²' if unit.area is not None else 'Nicht erfasst',
@@ -195,7 +196,7 @@ class LetterService:
             RETURNING *"""),
             {'org': self.org, 'template': template_id, 'property': prop.id, 'person': person.id,
              'tenant': lease.tenant_profile_id, 'lease': lease.id, 'request': request_id, 'day': as_of,
-             'name': person.company_name or f'{person.first_name} {person.last_name}'.strip(),
+             'name': person_addressee(person),
              'subject': subject, 'body': body, 'uri': stored.uri, 'digest': digest, 'bytes': stored.byte_size})).mappings().one()
         await self.check_document(row)
         return document_out(row)
@@ -256,7 +257,7 @@ class LetterService:
             lease, person = people[person_id]
             await self._person_processing(person_id)
             await self.db.refresh(person)
-            name = person.company_name or f"{person.first_name} {person.last_name}".strip()
+            name = person_addressee(person)
             values, sources = await self.variables(lease, person, prop, body.as_of,
                 landlords=any(token.startswith('vermieter.') for token in PLACEHOLDER.findall(template['subject'] + template['body'])))
             subject = replace_tokens(template["subject"], values)

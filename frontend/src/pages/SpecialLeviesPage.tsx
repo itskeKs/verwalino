@@ -13,6 +13,7 @@ import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
 import { formatMeaNumber } from "../lib/mea";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
+import { personName } from "../lib/personName";
 
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -207,8 +208,7 @@ export default function SpecialLeviesPage() {
   }
   function ownerLabel(id: string): string {
     const owner = context?.owners.find(item => item.id === id);
-    const person = context?.persons.find(item => item.id === owner?.person_id);
-    return person ? person.company_name || `${person.first_name} ${person.last_name}`.trim() : "Eigentümer nicht verfügbar";
+    return personName(context?.persons.find(item => item.id === owner?.person_id), "Eigentümer nicht verfügbar");
   }
   function unitLabel(id: string): string {
     const unit = context?.units.find(item => item.id === id);

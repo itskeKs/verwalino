@@ -2800,7 +2800,7 @@ imports and on a design token nothing reads.
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
   searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. Options keep the
   server's order: German alphabetical order, persons by last name then first name (case, umlauts and
-  ß do not separate equal last names), a company under its name where the list shows it, unit numbers
+  ß do not separate equal last names), a company under its company name, unit numbers
   naturally ([order](docs/operations/selector-pages.md#order-of-unpaged-lists-and-pickers)). The full
   property list is sorted in the browser with German numeric collation. Paged selectors differ in one
   point: digits compare one at a time.
@@ -2891,6 +2891,17 @@ Hide write actions for `READ_ONLY`. Admin-only pages say "Zugriff nur für Inhab
 admin-only nav group.
 
 ## Copy and formats
+
+### Names of people and companies (#1538)
+
+One name per person, from `personName()` (`frontend/src/lib/personName.ts`): „Vorname Nachname“, and for a company its
+name with the contact after it, „Müller Hausbau GmbH (Zacharias Zimmer)“, or the company name alone without a contact. Lists,
+pickers, headings and dialogs use it; a page never joins the parts itself (`lib/personName.test.ts`). The name comes first in
+an option that adds a unit or a date („Müller Hausbau GmbH (Zacharias Zimmer) — 3 OG links (ab 01.01.2026 (laufend))“),
+because the list is ordered by it. „Personen“ has one column „Name“ and no column „Firma“; „Vorname“, „Nachname“ and „Firma“
+stand apart only where they are entered and in „Kontaktdaten“ of the person. A name that cannot be loaded reads „—“ or
+„Name nicht verfügbar“, never a part of an id. A long name wraps in the open list, in a table cell and in a heading; the
+closed field keeps one line with an ellipsis and the full name as its title, like every shared select.
 
 ### Master data and imports
 

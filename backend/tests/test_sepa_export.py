@@ -160,16 +160,16 @@ async def test_sepa_picker_and_preview_list_the_tenants_by_name(sepa_world):
     # The tenant of the world is „Synthetic T23 tenant“. The ids run against the names: the file keeps them, the page does not.
     low, high = uuid.uuid4().int >> 8, uuid.uuid4().int | 0xff << 120
     others = [{**w, 'person': uuid.uuid4(), 'unit': uuid.uuid4(), 'tenant': uuid.UUID(int=id_), 'lease': uuid.UUID(int=id_),
-               'first': first, 'last': last, 'number': str(number), 'iban': IBAN}
-              for number, (id_, first, last) in enumerate([(low, 'Emil', 'Zimmermann'), (high, 'Zoe', 'ärmel'), (high - 1, 'Ada', 'Ärmel')], 2)]
+               'company': company, 'first': first, 'last': last, 'number': str(number), 'iban': IBAN}
+              for number, (id_, company, first, last) in enumerate([(low, 'Nordbau GmbH', 'Emil', 'Zimmermann'), (high, None, 'Zoe', 'ärmel'), (high - 1, None, 'Ada', 'Ärmel')], 2)]
     for other in others:
         for statement in (
-                "INSERT INTO person(id,organization_id,first_name,last_name,iban,street,zip_code,city) VALUES (:person,:org,:first,:last,:iban,'Testweg 1','12345','Teststadt')",
+                "INSERT INTO person(id,organization_id,company_name,first_name,last_name,iban,street,zip_code,city) VALUES (:person,:org,:company,:first,:last,:iban,'Testweg 1','12345','Teststadt')",
                 "INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (:tenant,:org,:person)",
                 "INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,:number,'WOHNUNG')",
                 "INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,base_rent,advance_payment) VALUES (:lease,:org,:unit,:tenant,'2026-01-01',600,100)"):
             await mutate(text(statement), other)
-    names = ['Ada Ärmel', 'Zoe ärmel', 'Synthetic T23 tenant', 'Emil Zimmermann']
+    names = ['Ada Ärmel', 'Zoe ärmel', 'Nordbau GmbH (Emil Zimmermann)', 'Synthetic T23 tenant']
     async with api_client(w) as api:
         await configure(api, w)
         for other in others:
@@ -183,6 +183,7 @@ async def test_sepa_picker_and_preview_list_the_tenants_by_name(sepa_world):
         assert [row['name'] for row in preview.json()['rows']] == names
         xml = await api.post('/api/payments/sepa.xml', json={**body, 'expected_source_digest': preview.json()['source_digest']})
         assert xml.status_code == 200, xml.text
+        # The file keeps the contact's name and the order of the ids.
         debtors = etree.fromstring(xml.content).xpath('//p:Dbtr/p:Nm/text()', namespaces=NS)
         assert debtors == ['Emil Zimmermann', 'Synthetic T23 tenant', 'Ada Ärmel', 'Zoe ärmel']
 

@@ -288,6 +288,16 @@ it("names the owners of the period in the header of the account, by start date a
   expect(screen.queryByText("Eigentümer unbekannt")).not.toBeInTheDocument();
 });
 
+it("names owners of one start in the order of the owner list: by last name or company", async () => {
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "0.00", ist_total: "0.00", balance: "0.00", due_balance: "0.00", not_yet_due_balance: "0.00", owners: OWNERS, open_items: [] });
+  vi.mocked(api.listOwnerProfiles).mockReset().mockResolvedValue([]).mockResolvedValueOnce([
+    { id: "owner-2", person_id: "carla", notes: "" }, { id: "owner-1", person_id: "bernd", notes: "" }] as never);
+  const user = await openUnitView();
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByText("Eigentümer im Zeitraum: Carla Brandt, Bernd Brandt")).toBeVisible();
+});
+
 it("shows the dates of owners who change inside the period and marks a claim in a gap of the ownership history", async () => {
   vi.mocked(api.unitStatement).mockResolvedValueOnce({
     soll_total: "80.00", ist_total: "0.00", balance: "80.00", due_balance: "80.00", not_yet_due_balance: "0.00",

@@ -21,7 +21,7 @@ PAGES = {
     ("api/units.py", "page_units"): ("/api/units/page", "Unit.number"),
     ("api/users.py", "page_users"): ("/api/users/page", "User.display_name"),
     ("api/mandates.py", "page_mandates"): ("/api/mandates/page", "ManagementMandate.label"),
-    ("api/owner_profiles.py", "page_owners"): ("/api/owner-profiles/page", "Person.last_name + ', ' + Person.first_name"),
+    ("api/owner_profiles.py", "page_owners"): ("/api/owner-profiles/page", "person_name_key()"),
     ("api/accounting_scopes.py", "page_scopes"): ("/api/accounting-scopes/page", "AccountingScope.label"),
     ("api/accounting_scopes.py", "page_grants"): ("/api/accounting-scopes/{scope_id}/grants/page", "ScopeGrant.reason"),
     ("api/property_data_domains.py", "page_domains"): ("/api/property-data-domains/page", "PropertyDataDomain.label"),

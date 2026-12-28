@@ -206,10 +206,12 @@ async def split_among_thirds(levy_db, ids, unit_index, mea):
 async def test_coowners_of_a_unit_come_by_name(levy_db, levy_fixture):
     ids = levy_fixture
     owners = await split_among_thirds(levy_db, ids, 0, 300)
-    # The names are given so that the order of the owner ids is the reverse of the German order of the names.
-    for owner, name in zip(owners, ("Zimmer", "Özdemir", "Adler")):
-        await levy_db.execute(text("UPDATE person SET last_name=:name WHERE id=(SELECT person_id FROM owner_profile WHERE id=:owner)"),
-                              {"owner": uuid.UUID(owner), "name": name})
+    # The names are given so that the order of the owner ids is the reverse of the German order of the names; the company
+    # stands under its name, not under that of its contact Adler.
+    for owner, company, name in zip(owners, (None, "Müller Hausbau GmbH", None), ("Zimmer", "Adler", "Busch")):
+        await levy_db.execute(text("UPDATE person SET company_name=:company, last_name=:name "
+                                   "WHERE id=(SELECT person_id FROM owner_profile WHERE id=:owner)"),
+                              {"owner": uuid.UUID(owner), "company": company, "name": name})
     await levy_db.commit()
     async with client(ids) as api:
         levy = await create(api, ids)

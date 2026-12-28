@@ -21,8 +21,10 @@ def _create(world, path, body):
 def create_people(world, names):
     people = {}
     for name in names.split(", "):
-        last, first = name.split(" ")
-        person = _create(world, PATHS["persons"], {"first_name": first, "last_name": last})
+        # „Firma (Nachname Vorname)“ is a company with its contact.
+        company, contact = name.rstrip(")").split(" (") if "(" in name else (None, name)
+        last, first = contact.split(" ")
+        person = _create(world, PATHS["persons"], {"first_name": first, "last_name": last, "company_name": company})
         people[name] = {"persons": person, **{role: _create(world, PATHS[role], {"person_id": person})
                                               for role in ("tenant profiles", "owner profiles", "vendors")}}
     world.data["people"] = people

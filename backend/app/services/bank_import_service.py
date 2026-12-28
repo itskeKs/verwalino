@@ -22,7 +22,7 @@ from app.core.tenant import AuthContext
 from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_name
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
@@ -205,7 +205,7 @@ class BankImportService:
                         statement = await payments.tenant_statement_in_current_scope(lease, start, end)
                         reads.open_items[statement_key] = statement.open_items
                     targets.append((person, MatchTarget(
-                        name=name, iban=person.iban, open_items=reads.open_items[statement_key],
+                        name=name, label=person_name(person).label, iban=person.iban, open_items=reads.open_items[statement_key],
                         lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id)))
             if sphere is None or sphere.scope_type == "WEG":
                 plans = [plan for plan in await EconomicPlanRepository(
@@ -250,12 +250,10 @@ class BankImportService:
                                                    open_amount=first.open_amount + item.open_amount)
                                 merged[item_key] = UnitOpenItem(unit_id, item)
                         targets.append((person, MatchTarget(
-                            name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id)))
+                            name=name, label=person_name(person).label, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id)))
             if len(targets) > 1:
                 # Several targets of one receipt are a pick list: by name; the engine keeps this order within a confidence.
-                # A suggestion shows the contact's name, so a company stands under it.
-                people = await PersonRepository(self._session, self._org_id).in_name_order(
-                    [person for person, _ in targets], shows_company=False)
+                people = await PersonRepository(self._session, self._org_id).in_name_order([person for person, _ in targets])
                 rank = {person.id: index for index, person in enumerate(people)}
                 targets.sort(key=lambda found: rank[found[0].id])
         # This request holds the source locks while it uses these targets.

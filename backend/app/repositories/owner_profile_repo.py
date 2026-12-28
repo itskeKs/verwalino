@@ -16,14 +16,11 @@ class OwnerProfileRepository(TenantRepository[OwnerProfile]):
     model = OwnerProfile
 
     async def ids_in_name_order(self, ids) -> list[uuid.UUID]:
-        """`ids` in the German order of the owners' names; one without a visible profile comes last.
-
-        The page that lists these owners shows the contact's name, so a company stands under it.
-        """
+        """`ids` in the German order of the owners' names; one without a visible profile comes last."""
         wanted = {uuid.UUID(str(item)) for item in ids}
         statement = select(OwnerProfile.id).where(
             OwnerProfile.organization_id == self._org_id, OwnerProfile.id.in_(wanted),
-        ).order_by(person_name_order(OwnerProfile.person_id, shows_company=False), OwnerProfile.id)
+        ).order_by(person_name_order(OwnerProfile.person_id), OwnerProfile.id)
         found = list((await self._session.scalars(statement)).all())
         return found + sorted(wanted - set(found))
 

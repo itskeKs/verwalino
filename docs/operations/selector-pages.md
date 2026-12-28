@@ -51,13 +51,14 @@ SQL wildcard characters remain literal. Units optionally filter by `property_id`
 Pages sort by the display key in German alphabetical order (DIN 5007-1).
 For example, Adler, Ärmel, Oswald, Özdemir and Zimmermann appear in that order.
 Case breaks ties after letters and accents, with lowercase first. Equal keys
-sort by UUID. Digits compare one at a time. The key of `/api/persons/page` is the
-company name of a company, else last name, then first name (below).
+sort by UUID. Digits compare one at a time. The key of `/api/persons/page` and
+`/api/owner-profiles/page` is the person's name (below); both search the first name,
+the last name and the company name.
 
 Continuation cursors are signed, expire after 24 hours and are bound to the
 organization, actor, endpoint, search and filter. Invalid/reused cursors return
-422. Cursors issued before the switch to German order, and cursors of
-`/api/persons/page` issued before companies stood under their names, return 422
+422. Cursors issued before the switch to German order, and cursors of the two
+pages of people issued before companies stood under their names, return 422
 with „Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie
 die Liste neu.“ Start again from the first page.
 Each request reevaluates current database visibility; a cursor is not an
@@ -97,7 +98,7 @@ No installation, deployment or external account is required.
 Lists and pickers without paging come in a stated order from the server, names in the same German
 order as the pages:
 
-- persons and service providers by the person's name, tenants and owners by the contact's name (below);
+- persons, tenants, owners and service providers by the person's name (below);
 - leases, deposits, open items and reminder candidates by the tenant's name; the SEPA tenant picker and
   preview, the e-mail recipients of a document, the owners and pages of an invitation and the owner inputs
   of a WEG statement by name;
@@ -118,26 +119,25 @@ first name decides: „adler“ and „Adler“, „Schäfer“ and „Schafer�
 spelling and comes before „Schäfer“. Case, umlauts and ß decide only between people whose first names are equal too;
 the id ends every order.
 
-A company is a person with a company name („Firma“). It stands under that name, and companies of one name follow each
-other by the contact's name:
+A company is a person with a company name („Firma“); a company name of spaces only is none. Every list and picker
+calls it by that name with its contact after it, „Müller Hausbau GmbH (Zacharias Zimmer)“, or by the company name alone
+when it has no contact. It stands under the company name, and companies of one name follow each other by the contact's
+last name, then first name. Everybody else is called „Vorname Nachname“. So a list always shows what it is ordered by.
 
-- on the persons page, where „Firma“ is the second column and the column „Name“ keeps the contact, and in the lists of
-  persons and service providers of the API;
-- in the deposits, the reminder candidates, the e-mail recipients of a document, the owners and pages of an invitation,
-  the recipients of the letters of one run and the co-owners of a unit in a special levy and as landlords.
+One function gives the name and the key together: `person_name()` in `backend/app/repositories/person_repo.py`.
+`person_name_key()` and `person_name_order()` are its key as SQL, for the lists that answer ids; the pages build the same
+name with `personName()` in `frontend/src/lib/personName.ts`. A picker that adds a unit or a date starts with the name.
+`backend/tests/person_names.json` holds people of every kind with their names, in order, and the tests of both sides read
+it: `backend/tests/test_person_names.py` walks every route that lists people and compares the names it shows with that
+order, and fails for a function that orders or names people, or an answer that refers to them, and is in no list of the
+test; `frontend/src/lib/personName.test.ts` fails for a page that joins the parts of a name itself.
 
-The lists that show the contact's name only keep the company under its contact: the tenant and owner pickers and the
-lists of leases (`/api/tenant-profiles`, `/api/owner-profiles`, `/api/leases`), the open items, the SEPA tenant picker
-and preview, the suggestions for a bank receipt, the owner inputs of a WEG statement and the owner search of the team
-rights (`/api/owner-profiles/page`). Two places show one name and get the other order: the two assignment pickers of
-„Bankumsätze“ show the company name but follow the contact, and the contact search of the contact data rights
-(`/api/persons/page`) shows the contact but follows the company name.
+A letter, a contract, an invitation and an e-mail's PDF are addressed to the company without its contact
+(`person_addressee()`). Refusals and other documents that name one person at a time still have their own wording (#1222).
 
-All these lists use one key, `person_name_key()` and `person_name_order()` in
-`backend/app/repositories/person_repo.py`; a list that shows the contact only passes `shows_company=False`.
-
-The SEPA file keeps the order of the tenant ids, and an issued unit reminder keeps the order of owners it
-was issued with.
+The SEPA file keeps the order of the tenant ids and names the contact as debtor, and an issued unit reminder keeps the
+order of owners it was issued with. The list of issued letters shows the recipient as the letter names it and is ordered by
+the person's present name.
 
 `backend/tests/test_list_order_guard.py` reads the source of `backend/app/`. It follows a sort key through the
 variables, labels and functions of its file and through every function that orders by a parameter, such as

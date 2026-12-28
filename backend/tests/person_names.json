@@ -1,0 +1,11 @@
+[
+  {"company_name": null, "first_name": "Bernd", "last_name": "Adler", "label": "Bernd Adler"},
+  {"company_name": "adler & söhne KG", "first_name": "Yvonne", "last_name": "Young", "label": "adler & söhne KG (Yvonne Young)"},
+  {"company_name": null, "first_name": "Carla", "last_name": "", "label": "Carla"},
+  {"company_name": "", "first_name": "Anna", "last_name": "Müller", "label": "Anna Müller"},
+  {"company_name": "Müller Hausbau GmbH", "first_name": "Berta", "last_name": "Busch", "label": "Müller Hausbau GmbH (Berta Busch)"},
+  {"company_name": "Müller Hausbau GmbH", "first_name": "Zacharias", "last_name": "Zimmer", "label": "Müller Hausbau GmbH (Zacharias Zimmer)"},
+  {"company_name": " \u00a0\t\ufeff", "first_name": " Berta", "last_name": "Ohm ", "label": "Berta Ohm"},
+  {"company_name": " Özdemir KG ", "first_name": "", "last_name": " ", "label": "Özdemir KG"},
+  {"company_name": null, "first_name": "", "last_name": "Zimmermann", "label": "Zimmermann"}
+]

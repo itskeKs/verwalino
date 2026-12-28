@@ -94,7 +94,7 @@ from app.repositories.economic_plan_repo import (
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository, tenant_name_order
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
 from app.repositories.payment_repo import PaymentRepository, SCOPE_REQUIRED_MESSAGE
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_name
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
@@ -859,8 +859,7 @@ class PaymentService:
                 "lease_agreement_id": str(lease.id),
                 "tenant_profile_id": str(lease.tenant_profile_id),
                 "unit_id": str(unit.id), "property_id": str(prop.id),
-                "tenant_name": person.company_name or " ".join(
-                    part for part in (person.first_name, person.last_name) if part),
+                "tenant_name": person_name(person).label,
                 "unit_label": unit.number, "property_name": prop.name,
                 "expected_amount": result.expected_amount, "paid_amount": result.paid_amount,
                 "refunded_amount": result.refunded_amount, "held_amount": result.held_amount,

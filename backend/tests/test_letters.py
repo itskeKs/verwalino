@@ -407,11 +407,11 @@ async def test_coowners_stand_in_a_lease_contract_as_landlords_by_name(rent_worl
     import json
     w = rent_world
     # The ids of the ownership rows run against the German order of the names.
-    for number, name in enumerate(('Zimmer', 'Özdemir', 'Adler'), start=1):
-        params = {'org': w['org'], 'unit': w['unit'], 'person': uuid.uuid4(), 'owner': uuid.uuid4(), 'name': name,
+    for number, (company, name) in enumerate(((None, 'Zimmer'), ('Nordbau GmbH', 'Özdemir'), (None, 'Adler')), start=1):
+        params = {'org': w['org'], 'unit': w['unit'], 'person': uuid.uuid4(), 'owner': uuid.uuid4(), 'company': company, 'name': name,
                   'street': f'{name}weg', 'history': uuid.UUID(int=number)}
-        await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) "
-                          "VALUES (:person,:org,'Co',:name,:street,'12345','Teststadt')"), params)
+        await mutate(text("INSERT INTO person(id,organization_id,company_name,first_name,last_name,street,zip_code,city) "
+                          "VALUES (:person,:org,:company,'Co',:name,:street,'12345','Teststadt')"), params)
         await mutate(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')"), params)
         await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
                           "VALUES (:history,:org,:unit,:owner,'2025-01-01',33.3333)"), params)
@@ -420,7 +420,7 @@ async def test_coowners_stand_in_a_lease_contract_as_landlords_by_name(rent_worl
         assert response.status_code == 201, response.text
     saved = (await rent_db.execute(text('SELECT body FROM letter_document WHERE id=:id'), {'id': response.json()['id']})).scalar_one()
     values = json.loads(saved)['variables']
-    assert values['vermieter.name'] == 'Co Adler\nCo Özdemir\nCo Zimmer'
+    assert values['vermieter.name'] == 'Co Adler\nNordbau GmbH\nCo Zimmer'
     assert values['vermieter.adresse'].splitlines()[::2] == ['Adlerweg', 'Özdemirweg', 'Zimmerweg']
 
 

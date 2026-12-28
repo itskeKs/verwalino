@@ -38,7 +38,8 @@ class UnitOpenItem:
 class MatchTarget:
     """A lease (`open_items`) or an owner (`unit_items`: the open items of the units whose debtor the owner is)."""
 
-    name: str
+    name: str  # the account holder a receipt is compared with
+    label: str  # what the page calls the target
     iban: str | None
     open_items: tuple[OpenItem, ...] = ()
     lease_agreement_id: uuid.UUID | None = None
@@ -240,7 +241,7 @@ def _suggestion(
     if not resolved:
         confidence = "LOW"
         reasons.append("Mehrere offene Komponenten; keine automatische Tilgungsreihenfolge.")
-    return MatchSuggestion(target.name, confidence, lines, tuple(reasons), requires_review,
+    return MatchSuggestion(target.label, confidence, lines, tuple(reasons), requires_review,
                            Decimal("0.00") if resolved else transaction.amount)
 
 

@@ -6,6 +6,7 @@ import { categoryLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
  *
@@ -21,6 +22,7 @@ import {
   exportCostEntriesCsv,
   listCostEntries,
   listCostCategories,
+  listPersons,
   listProperties,
   listVendors,
   createCostEntry,
@@ -30,6 +32,7 @@ import type {
   CostCategory,
   CostEntryCreate,
   CostEntryStatus,
+  Person,
   Property,
   Vendor,
 } from "../api/types";
@@ -102,6 +105,7 @@ export function CostEntriesPage() {
   const [categories, setCategories] = useState<CostCategory[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [persons, setPersons] = useState<Person[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -141,13 +145,15 @@ export function CostEntriesPage() {
       listCostCategories(),
       listProperties(),
       listVendors(),
+      listPersons(),
     ])
-      .then(([e, c, p, v]) => {
+      .then(([e, c, p, v, people]) => {
         if (!current()) return;
         setLoaded({ query: params, key: queryKey });
         setEntries(e);
         setCategories(c);
         setProperties(p);
+        setPersons(people);
         setVendors(v);
       })
       .catch((err) => {
@@ -399,7 +405,7 @@ export function CostEntriesPage() {
                 <option value="">(kein)</option>
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.id.slice(0, 8)}
+                    {personName(persons.find((p) => p.id === v.person_id), "Name nicht verfügbar")}
                   </option>
                 ))}
               </Select>

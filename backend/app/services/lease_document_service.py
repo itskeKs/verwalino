@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_addressee
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.unit_repo import UnitRepository
@@ -172,7 +172,7 @@ class LeaseDocumentService:
         subject = replace_tokens('Übergabeprotokoll · {{protokoll.art}} · Einheit {{einheit.nummer}}', variables)
         rendered = replace_tokens(HANDOVER_TEMPLATE, variables)
         meter_rows = [(r['number'], r['type'], f"{Decimal(r['value']):,.4f}".replace(',', '_').replace('.', ',').replace('_', '.')) for r in rows]
-        pdf = render_letter(person.company_name or f'{person.first_name} {person.last_name}'.strip(),
+        pdf = render_letter(person_addressee(person),
             f'{person.street}\n{person.zip_code} {person.city}'.strip(), subject, rendered, body.date, meter_rows)
         payload = {'format': LETTER_PAYLOAD_FORMAT, 'document_type': 'handover', 'input': body.model_dump(mode='json'), 'meters': rows, 'text': rendered}
         return await self.letters.save_original(template_id=None, lease=lease, person=person, prop=prop,

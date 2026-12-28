@@ -15,6 +15,7 @@ from app.models.dunning_notice import DunningNotice
 from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import tenant_name_order
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.person_repo import person_name
 from app.services.dunning_scope_service import DunningScopeService
 from app.services.dunning_service import DunningService
 
@@ -74,8 +75,7 @@ class DunningBatchService:
                 continue
             candidates.append({
                 'lease_agreement_id': str(lease.id), 'tenant_profile_id': str(tenant.id),
-                'person_name': person.company_name or ' '.join(part for part in
-                    (person.first_name, person.last_name) if part),
+                'person_name': person_name(person).label,
                 'unit_number': unit.number, 'property_name': prop.name,
                 'principal_amount': str(assembled.principal_amount),
                 'fee_amount': str(assembled.fee_amount),
