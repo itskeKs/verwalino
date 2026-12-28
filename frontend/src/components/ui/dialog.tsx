@@ -2,14 +2,14 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { focusPageHeading } from "./page-focus";
-import { forgetRecentControl, recentControl } from "./focus-return";
+import { forgetRecentControl, recentControl, returnOptions } from "./focus-return";
 
 const dialogSelector = "dialog, [role=dialog], [role=alertdialog]";
 
 function restoreFocus(target: HTMLElement | null) {
   // Restore only when focus fell back to the body after the dialog detached.
   if (document.activeElement !== document.body) return;
-  target?.focus();
+  target?.focus(returnOptions());
   if (document.activeElement === target) return;
   focusPageHeading();
 }

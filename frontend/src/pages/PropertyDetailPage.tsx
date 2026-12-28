@@ -83,7 +83,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   const [meaScaleError, setMeaScaleError] = useState<string | null>(null);
   const { formRef: unitFormRef, press: pressUnit } = useFormOpener(showUnitForm);
   const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+  // Where the saved form stood: the confirmation is shown there, in the units section or where the MEA card was.
+  const [success, setSuccess] = useState<{ at: "mea" | "unit"; text: string } | null>(null);
   const [knowledge, setKnowledge] = useState<PropertyKnowledgeOverview | null>(null);
   const [meaDenominator, setMeaDenominator] = useState<string>("");
   const [confirmingMea, setConfirmingMea] = useState(false);
@@ -135,7 +136,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         return;
       }
       await confirmMeaScale(propertyId, denominator);
-      setSuccess("MEA-Skala gespeichert.");
+      setSuccess({ at: "mea", text: "MEA-Skala gespeichert." });
       setMeaDenominator("");
       reload();
     } catch (err) {
@@ -210,7 +211,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         if (unitForm.building_part) body.building_part = unitForm.building_part;
         await createUnit(body);
       }
-      setSuccess("Einheit gespeichert.");
+      setSuccess({ at: "unit", text: "Einheit gespeichert." });
       setShowUnitForm(false);
       setEditingUnit(null);
       reload();
@@ -252,6 +253,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   );
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
+  const confirmation = (at: "mea" | "unit") => success?.at === at
+    && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success.text}</Notice>;
   const documentCount = knowledge?.documents.length ?? 0;
   const ruleCount = Object.values(knowledge?.rules_by_topic ?? {}).flat().length;
 
@@ -270,7 +273,6 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
 
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Objektdaten</h2>
@@ -290,6 +292,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <WegDunningFees propertyId={property.id} canEdit={session?.role === "OWNER_ADMIN"} />
       )}
 
+      {confirmation("mea")}
       {isWrite && showMea && property.mea_scale_status === "LEGACY_UNCONFIRMED" && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>MEA-Skala bestätigen</h2>
@@ -345,6 +348,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           </button>
         </div>}
       </div>
+
+      {confirmation("unit")}
 
       {isWrite && showUnitForm && (
         <div ref={unitFormRef} className="card grid gap-4 [&>*]:!my-0">

@@ -19,7 +19,7 @@ function Card({ keep, locked, nothingAfter, outsideCard }: { keep?: boolean; loc
   return <main>
     <h1>Einheit</h1>
     <section className={outsideCard ? undefined : "card"}>
-      {stage === "saved" && <Notice tone="success" sticky onClose={() => setStage("closed")}>Gespeichert.</Notice>}
+      {stage === "saved" && <Notice tone="success" confirmation onClose={() => setStage("closed")}>Gespeichert.</Notice>}
       {!nothingAfter && (keep || stage !== "form") && <button type="button">Bearbeiten</button>}
       {(keep || stage === "form") && <button type="button" disabled={locked && stage !== "form"} onClick={() => setStage("saved")}>Speichern</button>}
     </section>
@@ -31,7 +31,7 @@ async function saveAndClose(user: User) {
   await user.click(button("Schließen"));
 }
 
-it("gives the focus back to the control that was used before a sticky notice was closed", async () => {
+it("gives the focus back to the control that was used before a save confirmation was closed", async () => {
   const user = userEvent.setup();
   render(<Card keep />);
   await saveAndClose(user);
@@ -70,7 +70,7 @@ function Records() {
   return <main>
     <h1>Benutzer</h1>
     <section className="card">
-      {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Gespeichert.</Notice>}
+      {saved && <Notice tone="success" confirmation onClose={() => setSaved(false)}>Gespeichert.</Notice>}
       <table><tbody>{records.map(name => <tr key={name}><td>
         <button type="button" onClick={() => { setSaved(false); setEditing(true); }}>{name} bearbeiten</button>
         <button type="button" onClick={() => void reset()}>{name} zurücksetzen</button>
@@ -128,8 +128,8 @@ function TwoNotices() {
   return <main>
     <h1>Seite</h1>
     <button type="button" onClick={() => setShown("Erste.")}>Speichern</button>
-    {shown === "Erste." && <Notice tone="success" sticky onClose={() => setShown("Zweite.")}>Erste.</Notice>}
-    {shown === "Zweite." && <Notice key="second" tone="success" sticky onClose={() => setShown(null)}>Zweite.</Notice>}
+    {shown === "Erste." && <Notice tone="success" confirmation onClose={() => setShown("Zweite.")}>Erste.</Notice>}
+    {shown === "Zweite." && <Notice key="second" tone="success" confirmation onClose={() => setShown(null)}>Zweite.</Notice>}
   </main>;
 }
 

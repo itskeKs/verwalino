@@ -32,7 +32,7 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
   useEffect(() => {
     if (notice && location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [notice, location, navigate]);
-  if (run.status !== 'draft') return notice && !noticeClosed ? <Notice tone="success" sticky onClose={() => setNoticeClosed(true)}>{notice}</Notice> : null;
+  if (run.status !== 'draft') return notice && !noticeClosed ? <Notice tone="success" confirmation onClose={() => setNoticeClosed(true)}>{notice}</Notice> : null;
 
   async function remove() {
     if (!await confirm({

@@ -95,18 +95,35 @@ it.each([["info","note"], ["success","status"], ["warning","note"], ["error","al
   expect(screen.getByRole(role)).toHaveTextContent("Nachricht");
 });
 
-it("pins a sticky notice to the top edge and leaves the others in the flow", () => {
-  const { rerender } = render(<Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice>);
-  expect(screen.getByRole("status")).toHaveAttribute("data-sticky", "true");
-  rerender(<Notice tone="success">Gespeichert.</Notice>);
-  expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+it("brings a save confirmation into view once when it appears and leaves other notices where they are", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    const { rerender } = render(<Notice tone="success">Gespeichert.</Notice>);
+    await nextFrame();
+    expect(scroll).not.toHaveBeenCalled();
+    rerender(<Notice key="saved" tone="success" confirmation onClose={() => {}}>Gespeichert.</Notice>);
+    await nextFrame();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(scroll.mock.contexts[0]).toBe(screen.getByRole("status"));
+    rerender(<Notice key="saved" tone="success" confirmation onClose={() => {}}>Gespeichert.</Notice>);
+    await nextFrame();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    rerender(<Notice key="saved" tone="success" confirmation onClose={() => {}}>Erneut gespeichert.</Notice>);
+    await nextFrame();
+    expect(scroll).toHaveBeenCalledTimes(2);
+  } finally {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });
 
 const nextTask = () => new Promise(resolve => setTimeout(resolve));
 
-it("lets a sticky notice be closed by its button and by the next edit of a field outside it", async () => {
+it("lets a save confirmation be closed by its button and by the next edit of a field outside it", async () => {
   const close = vi.fn();
-  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  render(<><input aria-label="Feld" /><Notice tone="success" confirmation onClose={close}>Gespeichert.</Notice></>);
   fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
   expect(close).toHaveBeenCalledTimes(1);
   fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
@@ -118,10 +135,10 @@ it("lets a sticky notice be closed by its button and by the next edit of a field
   expect(close).toHaveBeenCalledTimes(3);
 });
 
-it("closes a sticky notice only after the edit has been handled, so a controlled field keeps its keystroke", async () => {
+it("closes a save confirmation only after the edit has been handled, so a controlled field keeps its keystroke", async () => {
   const close = vi.fn();
   const seen: number[] = [];
-  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  render(<><input aria-label="Feld" /><Notice tone="success" confirmation onClose={close}>Gespeichert.</Notice></>);
   screen.getByLabelText("Feld").addEventListener("input", () => seen.push(close.mock.calls.length));
   fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
   await Promise.resolve(); // a native input event runs the microtasks between its listeners (the field's own handler is one)
@@ -133,7 +150,7 @@ it("closes a sticky notice only after the edit has been handled, so a controlled
 it("hands the focus to the page heading when the close button of a notice takes it along", async () => {
   function Page() {
     const [open, setOpen] = useState(true);
-    return <main><h1>Seite</h1>{open && <Notice tone="success" sticky onClose={() => setOpen(false)}>Gespeichert.</Notice>}</main>;
+    return <main><h1>Seite</h1>{open && <Notice tone="success" confirmation onClose={() => setOpen(false)}>Gespeichert.</Notice>}</main>;
   }
   render(<Page />);
   const button = screen.getByRole("button", { name: "Schließen" });
@@ -145,7 +162,7 @@ it("hands the focus to the page heading when the close button of a notice takes 
 });
 
 it("leaves the focus where it is when something else holds it after the notice closed", async () => {
-  render(<main><h1>Seite</h1><button>Anderes</button><Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice></main>);
+  render(<main><h1>Seite</h1><button>Anderes</button><Notice tone="success" confirmation onClose={() => {}}>Gespeichert.</Notice></main>);
   fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
   screen.getByRole("button", { name: "Anderes" }).focus();
   await new Promise(resolve => setTimeout(resolve));

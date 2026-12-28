@@ -141,7 +141,7 @@ export function LettersPage() {
 
   return <div className="grid gap-6 [&>*]:!my-0">
     <h1>Briefe</h1>
-    {result && <Notice tone="success" sticky onClose={() => setResult(null)}>{result}</Notice>}
+    {result && <Notice tone="success" confirmation onClose={() => setResult(null)}>{result}</Notice>}
     <p>Erstellen Sie für jeden Mieter am Stichtag ein PDF. Die Briefe werden nicht versendet.</p>
     <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefauswahl">
       <ListState flush loading={loading} error={loadError} retry={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}

@@ -97,7 +97,7 @@ export function RuntimeBudgetPanel() {
         </div>
       </>}
     </>}
-    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
+    {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · <BreakableText>{receipt.reason}</BreakableText></Notice>}
     {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

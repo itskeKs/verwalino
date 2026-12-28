@@ -294,7 +294,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
               )}
               {error && <Notice tone="error">{error}</Notice>}
               {result && (
-                <Notice tone="success" sticky onClose={() => setResult(null)}>
+                <Notice tone="success" confirmation onClose={() => setResult(null)}>
                   {countLabel(result.count)} über {formatMoney(result.total)} gebucht.{" "}
                   <Link className="link underline" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
                 </Notice>

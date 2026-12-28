@@ -89,7 +89,7 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
         {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>
     </div>}
     {error && !logical && <p role="alert" className="error-text">{error}</p>}
-    {saved && canRead && !accessDenied && <Notice tone="success" sticky onClose={() => setSaved(null)}>Auszug gespeichert. <a className="link underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></Notice>}
+    {saved && canRead && !accessDenied && <Notice tone="success" confirmation onClose={() => setSaved(null)}>Auszug gespeichert. <a className="link underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></Notice>}
     {logical && canRead && <div className="grid gap-2">
       <div className="actions"><h4>Gespeicherte Auszüge</h4>
         <button className="btn" disabled={blocked || loading} onClick={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}>Auszüge neu laden</button></div>

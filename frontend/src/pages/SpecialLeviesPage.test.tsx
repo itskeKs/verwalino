@@ -255,6 +255,7 @@ it("confirms a saved levy, empties the amount and leaves no stale filter hint", 
   expect(screen.getByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeVisible();
   fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   expect((await screen.findByText("Sonderumlage gespeichert.")).closest("[role=status]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Sonderumlage anlegen" }).closest("form")).toContainElement(screen.getByRole("status"));
   expect(screen.getByRole("button", { name: "Schließen" })).toBeVisible();
   expect(screen.getByText("Ada Besitzer 1")).toBeVisible();
   expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("");

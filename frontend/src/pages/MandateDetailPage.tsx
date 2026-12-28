@@ -198,12 +198,12 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
           <CardTitle>Stammdaten</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 [&>*]:!my-0">
-          {session?.role === "OWNER_ADMIN" && <MasterDataEditor title="Mandat bearbeiten"
+          {session?.role === "OWNER_ADMIN" && <div className="actions"><MasterDataEditor title="Mandat bearbeiten"
             initial={{ label: mandate.label, mandate_type: mandate.mandate_type, start_date: mandate.start_date, end_date: mandate.end_date }}
             fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", date: true }, { key: "end_date", label: "Ende", date: true, nullable: true }]}
             save={changes => updateMandate(mandate.id, changes)} onSaved={reload}
             confirmChanges={changes => changes.end_date ? { title: "Mandat zum angegebenen Datum beenden?", description: "Historische Daten bleiben erhalten." } : null}
-            description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." />}
+            description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." /></div>}
           <DataTable>
             <tbody>
               <tr><th scope="row">Art</th><td>{MANDATE_TYPE_LABELS[mandate.mandate_type]}</td></tr>

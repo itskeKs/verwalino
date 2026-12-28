@@ -109,7 +109,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading || !allowed || !ack || !reason.trim()} onClick={() => void submit()}>{action}</button>
     </div>
-    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · <BreakableText>{receipt.reason}</BreakableText>. Der aktuelle Modus wird gesondert angezeigt.</Notice>}
+    {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · <BreakableText>{receipt.reason}</BreakableText>. Der aktuelle Modus wird gesondert angezeigt.</Notice>}
     {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;
 }

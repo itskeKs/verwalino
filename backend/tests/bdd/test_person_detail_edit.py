@@ -99,14 +99,16 @@ async def street_saved(browser_world, request, street, close):
     await expect(confirmation).to_be_visible()
     await expect(button(confirmation, close)).to_be_visible()
     await expect(page.get_by_role("heading", name="Person bearbeiten", exact=True)).to_have_count(0)
-    # The form was tall: the page is back at the saved values, and the sticky confirmation covers no saved row.
+    # The form was tall: the page is back at the saved values, with the confirmation in view above them.
+    await expect(confirmation).to_be_in_viewport(ratio=1)
     row = value_cell(page, street)
     await expect(row).to_be_in_viewport(ratio=1)
     assert await row.evaluate("""cell => {
         const r = cell.getBoundingClientRect();
         return [[r.left + 2, r.top + 2], [r.right - 2, r.bottom - 2]].every(([x, y]) => cell.contains(document.elementFromPoint(x, y)));
     }"""), "the confirmation covers the saved street"
-    # The whole card of the saved values starts below the confirmation that stays at the top.
+    # The confirmation stands in the content and scrolls with it; the whole card of the saved values starts below it.
+    assert await confirmation.evaluate("message => getComputedStyle(message).position") == "static"
     card = page.get_by_role("heading", name="Kontaktdaten", exact=True).locator("xpath=..")
     await page.wait_for_function("([card, message]) => card.getBoundingClientRect().top >= message.getBoundingClientRect().bottom",
                                  arg=[await card.element_handle(), await confirmation.element_handle()])

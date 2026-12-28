@@ -486,7 +486,7 @@ async def public_states(browser_world, names):
 
 
 # Where a refusal stands: the box of the message lies inside the scrolling area of the page (or the dialog) and inside the window, and
-# the pixel at its centre belongs to the message, so neither the top bar nor a sticky notice nor anything else covers it.
+# the pixel at its centre belongs to the message, so neither the top bar nor anything else covers it.
 IN_VIEW = """notice => {
   const box = notice.getBoundingClientRect();
   const holder = notice.closest('[role="dialog"]') ?? document.querySelector('.app-main');

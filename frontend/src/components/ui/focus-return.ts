@@ -1,5 +1,6 @@
 /** Where the focus goes back to when the element that had it goes away: the last control the user focused or pressed outside a
- *  dialog. One tracker for the dialogs and the closable notices, installed once for the module's lifetime. */
+ *  dialog, and whether going back there may move the page. One tracker for the dialogs, the forms and the closable notices,
+ *  installed once for the module's lifetime. */
 const dialogSelector = "dialog, [role=dialog], [role=alertdialog]";
 const interactiveSelector = "button, a[href], [role=button], input, select, textarea, [tabindex]";
 // The close button of a notice leaves with the notice, so it is never a control to go back to.
@@ -10,6 +11,22 @@ let lastWasPointer = false;
 // A dialog forgets the interaction when it closes. The confirmation of what it did appears after that and still has to know
 // where the user was: the control the last dialog went back to.
 let dialogOpener: HTMLElement | null = null;
+// Set when a save confirmation appears, until the user acts again: the focus that goes back after a save must not move the
+// page, which shows the confirmation at its place.
+let confirmed = false;
+
+export function noteConfirmation() {
+  confirmed = true;
+}
+
+/** How a focus goes back to a button after its form or dialog has left. */
+export function returnOptions(): FocusOptions | undefined {
+  return confirmed ? { preventScroll: true } : undefined;
+}
+
+function acted() {
+  confirmed = false;
+}
 
 function rememberFocus(event: FocusEvent | MouseEvent) {
   // Re-activating a restored button by keyboard fires click without a new focusin.
@@ -36,10 +53,14 @@ if (typeof document !== "undefined") {
   document.addEventListener("focusin", rememberFocus, true);
   document.addEventListener("click", rememberFocus, true);
   document.addEventListener("pointerdown", rememberPointer, true);
+  document.addEventListener("pointerdown", acted, true);
+  document.addEventListener("keydown", acted, true);
   import.meta.hot?.dispose(() => {
     document.removeEventListener("focusin", rememberFocus, true);
     document.removeEventListener("click", rememberFocus, true);
     document.removeEventListener("pointerdown", rememberPointer, true);
+    document.removeEventListener("pointerdown", acted, true);
+    document.removeEventListener("keydown", acted, true);
   });
 }
 

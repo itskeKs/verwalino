@@ -108,7 +108,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         </div>
       )}
 
-      {success && !page.error && !error && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      {success && !page.error && !error && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success}</Notice>}
       <ListState flush loading={loading && !persons.length} error={page.error} retry={page.retry}
         empty={persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden."} />
       {persons.length > 0 && (

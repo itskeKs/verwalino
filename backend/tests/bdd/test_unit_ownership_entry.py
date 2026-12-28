@@ -86,8 +86,7 @@ async def capture(page, name, width, present, state=None, anchor=None):
     if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
         state = state or ('after' if await present.count() else 'before')
         if anchor is not None:
-            # Below the sticky receipt line, which would otherwise hide the heading.
-            await anchor.evaluate("element => { element.style.scrollMarginTop = '56px'; element.scrollIntoView({block: 'start'}); }")
+            await anchor.evaluate("element => element.scrollIntoView({block: 'start'})")
         await page.screenshot(path=str(ROOT / f'docs/assets/design/unit-ownership-entry/{state}-{name}-{width}.png'))
 
 

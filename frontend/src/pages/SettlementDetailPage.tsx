@@ -200,7 +200,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
         <p>{combinedProposal ? "Die gemeinsame Vorauszahlung wird geändert." : singleAdvanceBlock ? "Nur die Betriebskosten-Vorauszahlung wird geändert." : "Beide Vorauszahlungen werden geändert."} Die Kaltmiete bleibt die am gewählten Tag gültige Rate.
           Der ursprüngliche Mietvertrag und die finalisierte Abrechnung bleiben unverändert.</p>
         {applyError && <Notice tone="error">{applyError}</Notice>}
-        {result && !receiptClosed && <Notice tone="success" sticky onClose={() => setReceiptClosed(true)}>Miethistorie ergänzt: ab {formatDate(result.valid_from)}, Kaltmiete {formatProposalMoney(result.base_rent)},
+        {result && !receiptClosed && <Notice tone="success" confirmation onClose={() => setReceiptClosed(true)}>Miethistorie ergänzt: ab {formatDate(result.valid_from)}, Kaltmiete {formatProposalMoney(result.base_rent)},
           {" "}Betriebskosten-Vorauszahlung{result.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ""} {formatProposalMoney(result.advance_payment)}
           {result.advance_mode !== "COMBINED" && `, Heizkosten-Vorauszahlung ${formatProposalMoney(result.heating_advance_payment)}`} monatlich.</Notice>}
       </>}
@@ -1325,7 +1325,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             </tbody>
           </DataTable>
           {renderLines(previewRun.lines, "preview")}
-          <div>
+          <div className="actions">
             <button
               className="btn"
               onClick={() => { setShowPreview(false); setEvidence(null); }}

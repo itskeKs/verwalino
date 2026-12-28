@@ -52,7 +52,7 @@ function DomainList() {
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   return <>
-    {created ? <Notice tone="success" sticky onClose={() => setCreated(null)}>Datenbereich vorbereitet: <Link to={`/gebaeudedaten-rechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamfreigaben vorbereiten</Link></Notice> :
+    {created ? <Notice tone="success" confirmation onClose={() => setCreated(null)}>Datenbereich vorbereitet: <Link to={`/gebaeudedaten-rechte/${created.id}`}><BreakableText>{created.label}</BreakableText> – Teamfreigaben vorbereiten</Link></Notice> :
       <form className="card grid gap-4 [&>*]:!my-0" onSubmit={submit}>
         <div className="grid gap-2 [&>*]:!my-0"><h2>Datenbereich vorbereiten</h2>
           <p>Jedes Objekt erhält einen gemeinsamen Datenbereich. Die Zuordnung wird dauerhaft festgehalten.</p></div>

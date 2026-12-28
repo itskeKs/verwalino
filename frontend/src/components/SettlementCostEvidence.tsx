@@ -41,6 +41,6 @@ export function SettlementCostEvidence({ entryId, line, context, onClose }: { en
       </li>)}</ul>}
       <a className="link" href={`/kosten/${entryId}`} target="_blank" rel="noreferrer">Kostenposition öffnen (neuer Tab)</a>
     </>}
-    <div><button type="button" className="btn" onClick={onClose}>Zurück zur Kostenaufstellung</button></div>
+    <div className="actions"><button type="button" className="btn" onClick={onClose}>Zurück zur Kostenaufstellung</button></div>
   </section>;
 }

@@ -1380,6 +1380,15 @@ it("asks for the owner and the tenant in the words of the field", async () => {
   expect(screen.getByRole("combobox", { name: "Mieter *" })).toHaveTextContent("Mieter wählen");
 });
 
+it("opens the new lease with no tenant chosen, although there is one to choose", async () => {
+  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }] as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Mietvertrag" }));
+  const tenant = screen.getByRole("combobox", { name: "Mieter *" });
+  expect(tenant).toHaveTextContent("Mieter wählen");
+  expect(nativeSelect(tenant)).toHaveValue("");
+});
+
 it("names a person it may not read in words, never by an identifier", async () => {
   ownershipSetup(); vi.mocked(endpoints.listOwnerProfiles).mockResolvedValue([]); show();
   const row = await screen.findByRole("row", { name: /Name nicht verfügbar/ });

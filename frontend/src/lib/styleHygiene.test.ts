@@ -211,8 +211,8 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
-  '../index.css | :is(.btn--primary, .btn--danger, .link, .link-button, .today-back, .dialog-close):focus-visible': {
-    reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
+  '../index.css | :is(.link, .link-button, .today-back):focus-visible': {
+    reason: 'Text actions without a box keep the outer ring: inset it would cross their letters or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
   '../components/ui/table.css | .table-wrap td:has(> a:not(.btn):only-of-type:focus-visible)': {
@@ -572,6 +572,30 @@ describe('accessible control styling', () => {
     ['primary-foreground', 'primary-hover'], ['destructive-foreground', 'destructive'],
   ])('keeps %s readable on %s', (ink, fill) => {
     expect(contrast(colour(ink), colour(fill))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // The ring of a button takes its ink (`currentColor`), so on a filled button it is white on the fill, in every state.
+  it('keeps the inset ring of a filled button distinguishable on every one of its fills', () => {
+    for (const [fill, ink] of [['primary', 'primary-foreground'], ['destructive', 'destructive-foreground']]) {
+      const rest = colour(fill);
+      const hover = fill === 'primary' ? colour('primary-hover') : tint(rest, colour('foreground'), .85);
+      const pressed = tint(fill === 'primary' ? colour('primary-hover') : rest, colour('foreground'), .65);
+      for (const surface of [rest, hover, pressed]) expect(contrast(colour(ink), surface), fill).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrast(colour('muted-foreground'), colour('muted')), 'disabled').toBeGreaterThanOrEqual(3);
+  });
+
+  // A save confirmation scrolls with its form: no rule pins a notice over the content (DESIGN.md "Notices").
+  it('pins no notice over the content', () => {
+    const pinned: string[] = [];
+    for (const { path, root } of authoredStyles) {
+      root.walkRules(/\.ui-notice/, rule => {
+        rule.walkDecls('position', declaration => {
+          if (/^(?:sticky|fixed)$/.test(declaration.value)) pinned.push(`${path} | ${rule.selector}`);
+        });
+      });
+    }
+    expect(pinned).toEqual([]);
   });
 
   it('insets focus rings inside every scroll region', () => {

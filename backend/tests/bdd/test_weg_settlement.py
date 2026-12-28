@@ -554,7 +554,7 @@ async def assert_review_focus(element):
         const probe = document.createElement('span'); probe.style.color = 'hsl(var(--ring))';
         el.append(probe); const expected = getComputedStyle(probe).color; probe.remove();
         const top = el.closest('main').getBoundingClientRect().top;
-        const boxed = el.matches('.btn:not(.btn--primary, .btn--danger)');
+        const boxed = el.matches(':is(.btn, button):not(.link, .link-button, .today-back)');
         const edge = el.getBoundingClientRect().top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset);
         return edge >= top && style.outlineStyle === 'solid' && style.outlineWidth === '3px'
             && style.outlineOffset === (boxed ? '-3px' : '3px') && style.outlineColor === (boxed ? style.color : expected);

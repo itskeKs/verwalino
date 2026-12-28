@@ -32,7 +32,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
-import { scrollBelowConfirmation, useFormOpener } from "../components/openForm";
+import { useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -47,7 +47,6 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const requestVersion = useRef(0);
-  const contactCard = useRef<HTMLDivElement>(null);
   const [person, setPerson] = useState<Person | null>(null);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
@@ -60,7 +59,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const { formRef, press: pressOpener, keepView } = useFormOpener(editOpening > 0);
+  const { formRef, press: pressOpener } = useFormOpener(editOpening > 0);
 
   // Vendor form state
   const [showVendorForm, setShowVendorForm] = useState(false);
@@ -143,11 +142,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     setSaveError(null);
     try {
       setPerson(await updatePerson(personId, body));
-      keepView();
       setEditOpening(0);
       setSuccess("Person gespeichert.");
-      // The form was tall and the user is far down it: show the saved rows, below the sticky confirmation.
-      requestAnimationFrame(() => { if (contactCard.current) scrollBelowConfirmation(contactCard.current); });
       reload();
     } catch (err) {
       setSaveError(errorMessage(err));
@@ -211,7 +207,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
 
       {error && <Notice tone="error">{error}</Notice>}
       {actionError && <Notice tone="error">{actionError}</Notice>}
-      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      {success && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success}</Notice>}
 
       {isWrite && person.can_prepare && editOpening > 0 && (
         <div ref={formRef}>
@@ -219,7 +215,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         </div>
       )}
 
-      <div ref={contactCard} className="card grid gap-4 [&>*]:!my-0">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontaktdaten</h2>
         <DataTable>
           <tbody>

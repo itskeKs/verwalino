@@ -169,7 +169,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
   return <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby={headingId}>
     <h2 id={headingId}>Dokumente</h2>
     <p>Originale bleiben erhalten. Archivieren löscht keine Datei. Maximal {formatUploadLimit(maxUploadBytes)} je Dokument.</p>
-    {status && <Notice tone="success" sticky onClose={() => setStatus(null)}>{status}</Notice>}
+    {status && <Notice tone="success" confirmation onClose={() => setStatus(null)}>{status}</Notice>}
     {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className={`form-grid ${propertyId ? "" : "select-caption-grid"}`}>
       {!propertyId && <>
         <label>Objekt *<Select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
@@ -180,7 +180,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
           {properties.map((property) => <option key={property.id} value={property.id}>{[property.name, property.street, [property.zip_code, property.city].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
         </Select></label>
         {propertiesLoading && <p role="status">Lade Objekte…</p>}
-        {propertiesError && <div role="alert">{propertiesError} <button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div>}
+        {propertiesError && <div role="alert" className="grid gap-2 [&>*]:!my-0"><p>{propertiesError}</p><div className="actions"><button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div></div>}
         {!propertiesLoading && !propertiesError && properties.length === 0 && <p>Keine zugänglichen Objekte für den Upload vorhanden.</p>}
       </>}
       <FileField caption="Dokumentdatei" ref={fileInput} required disabled={pending} onChange={(e) => {

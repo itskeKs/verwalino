@@ -34,7 +34,7 @@ export function OrganizationDeletionBanner() {
   const pending = deletion?.status === "cooling_off" && (revoked === null || (deletion.execute_after ?? "") !== revoked);
   return <>
     {(revoked !== null || pending) && <div className="mb-6 grid gap-6 [&>*]:!my-0">
-      {revoked !== null && <Notice tone="success" sticky onClose={() => setRevoked(null)}>Die Löschung Ihrer Organisation wurde widerrufen. Ihre Organisation ist wieder bearbeitbar.</Notice>}
+      {revoked !== null && <Notice tone="success" confirmation onClose={() => setRevoked(null)}>Die Löschung Ihrer Organisation wurde widerrufen. Ihre Organisation ist wieder bearbeitbar.</Notice>}
       {pending && <Notice tone="warning">
         <div className="grid gap-2 [&>*]:!my-0">
           <p>Die Löschung Ihrer Organisation ist vorgemerkt. Ihre Organisation ist schreibgeschützt. Die Löschung wird frühestens ab {formatDateTime(deletion.execute_after!)} durchgeführt.{" "}

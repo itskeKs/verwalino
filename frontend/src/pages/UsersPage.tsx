@@ -134,7 +134,7 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
         <h3>Benutzer einladen</h3>
         <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
       </div>
-      {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
       <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
         <div className="select-caption-grid form-grid [&>*]:!my-0">
           <label className="select-caption-stack">E-Mail *
@@ -213,7 +213,7 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
 
   return <div className="card grid gap-4 [&>*]:!my-0">
     <h3>Offene Einladungen</h3>
-    {notice && <Notice tone="success" sticky onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+    {notice && <Notice tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     {loadError ? <ListState loading={false} error={loadError} retry={retry} empty={null} />
       : !invitations?.length ? <ListState flush loading={!invitations} error={null} empty="Keine offenen Einladungen." /> : <DataTable wide="xl">
       <thead><tr><th>E-Mail</th><th>Rolle</th><th>Link gültig bis</th><th>Aktion</th></tr></thead>
@@ -457,7 +457,7 @@ function UserAdministration({ actorId }: { actorId: string }) {
     <div className="actions"><ProblemReport /></div>
     <InvitationSection />
     <CreateUserForm onSuccess={email => { page.reload(); setNotice(`Benutzer ${email} angelegt.`); }} />
-    {notice && <Notice key={notice} tone="success" sticky inView onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
+    {notice && <Notice key={notice} tone="success" confirmation onClose={() => setNotice("")}><BreakableText>{notice}</BreakableText></Notice>}
     <ListSearch label="Benutzer suchen" onSearch={page.setQuery} />
     <div className="card grid gap-4 [&>*]:!my-0">
       {page.items.length === 0 && <ListState flush loading={page.loading && page.items.length === 0} error={page.error} retry={page.reload} empty="Keine Benutzer gefunden." />}

@@ -24,8 +24,7 @@ it('keeps unknown revocation pinned after a newer activation and distinguishes r
   fireEvent.click(screen.getByRole('button', { name: 'Denselben Widerruf erneut senden' }));
   const confirmation = (await screen.findByText(/Widerruf bestätigt, Version 2/)).closest('.ui-notice') as HTMLElement; await screen.findByText('Aktueller Zustand: aktiv');
   expect(requests[0].url).toBe(requests[1].url); expect(requests[0].init).toEqual(requests[1].init);
-  // The confirmation is the sticky notice of every save confirmation: it stays in view and has „Schließen“.
-  expect(confirmation).toHaveAttribute('data-sticky', 'true');
+  // The confirmation is the notice of every save confirmation: it has „Schließen“.
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Schließen' }));
   expect(screen.queryByText(/Widerruf bestätigt/)).not.toBeInTheDocument();
 });

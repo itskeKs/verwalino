@@ -134,7 +134,7 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
       )}
       {error && <Notice tone="error">{error}</Notice>}
       {!held && error && <div className="actions"><button className="btn" onClick={() => { setError(""); setRevision(value => value + 1); }}>Erneut laden</button></div>}
-      {message && <Notice tone="success" sticky onClose={() => setMessage("")}>{message}</Notice>}
+      {message && <Notice tone="success" confirmation onClose={() => setMessage("")}>{message}</Notice>}
     </section>
   );
 }

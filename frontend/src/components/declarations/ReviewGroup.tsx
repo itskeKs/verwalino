@@ -57,14 +57,16 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
       <div className="declaration-review-group-heading [&>*]:!my-0">
         <h2 id={`review-group-${title}`}>{title}</h2>
         {safeIds.length > 0 && (
-          <button
-            type="button"
-            className="btn"
-            disabled={bulkPending}
-            onClick={() => void onBulkAccept(selectedSafeIds.length > 0 ? selectedSafeIds : safeIds)}
-          >
-            Sichere Vorschläge akzeptieren ({selectedSafeIds.length || safeIds.length})
-          </button>
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={bulkPending}
+              onClick={() => void onBulkAccept(selectedSafeIds.length > 0 ? selectedSafeIds : safeIds)}
+            >
+              Sichere Vorschläge akzeptieren ({selectedSafeIds.length || safeIds.length})
+            </button>
+          </div>
         )}
       </div>
       <div className="declaration-candidate-list !gap-4">

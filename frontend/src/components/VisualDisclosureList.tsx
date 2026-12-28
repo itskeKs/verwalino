@@ -83,6 +83,6 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
         {!pending && <button className="btn" disabled={sending} onClick={() => setSelected(null)}>Abbrechen</button>}
       </div>
     </div>}
-    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Widerruf gespeichert. {receipt.current.kind === 'withdrawn' ? 'Diese Freigabe ist derzeit gesperrt.' : 'Inzwischen besteht ein neuerer Freigabestand. Bitte erneut laden.'}</Notice>}
+    {receipt && <Notice tone="success" confirmation onClose={() => setReceipt(null)}>Widerruf gespeichert. {receipt.current.kind === 'withdrawn' ? 'Diese Freigabe ist derzeit gesperrt.' : 'Inzwischen besteht ein neuerer Freigabestand. Bitte erneut laden.'}</Notice>}
   </section>;
 }

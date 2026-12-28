@@ -412,7 +412,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {ownerStatus && <Notice tone="success" sticky onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
+      {ownerStatus && <Notice tone="success" confirmation onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
 
       {canWriteOwnership && showOwnerForm && (
         <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormRef}>
@@ -544,7 +544,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           setLeaseFormError(null);
           setEditingLease(null);
           setLeaseForm({
-            tenant_profile_id: tenantProfiles[0]?.id ?? "",
+            tenant_profile_id: "",
             valid_from: "", valid_to: "",
             base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
           });
@@ -554,7 +554,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {leaseStatus && <Notice tone="success" sticky onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
+      {leaseStatus && <Notice tone="success" confirmation onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
       {canWriteOwnership && showLeaseForm && (
         <div ref={leaseFormRef} className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>

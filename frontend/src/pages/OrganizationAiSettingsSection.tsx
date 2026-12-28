@@ -119,7 +119,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     {!settings ? error ? <div className="actions"><Button variant="outline" onClick={() => setReload(value => value + 1)}>Erneut laden</Button></div> : <ListState loading error={null} empty={null} /> :
       <form onSubmit={event => void submit(event)} className="grid gap-4 [&>*]:!my-0">
         {note && !note.models && (note.saved
-          ? <Notice tone="success" sticky onClose={() => setNote(null)}>{note.text}</Notice>
+          ? <Notice tone="success" confirmation onClose={() => setNote(null)}>{note.text}</Notice>
           : <Notice tone="info">{note.text}</Notice>)}
         <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           <div className="select-caption-stack"><Label htmlFor="ai-provider">Anbieter</Label>

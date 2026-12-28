@@ -139,7 +139,7 @@ function groupRefusalMessage(error: unknown): string {
 export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
   const [closed, setClosed] = useState(false);
   if (closed) return null;
-  return <Notice tone="success" sticky onClose={() => setClosed(true)}><section className="grid gap-2 [&>*]:!my-0">
+  return <Notice tone="success" confirmation onClose={() => setClosed(true)}><section className="grid gap-2 [&>*]:!my-0">
     <strong>{countOf(runs.length, "Korrektur finalisiert.", "Korrekturen finalisiert.")}</strong>
     {runs.map(item => <p key={item.id}><BreakableText>{label(item)}</BreakableText>{" "}
       <Link className="link underline" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}

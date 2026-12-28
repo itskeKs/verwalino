@@ -209,6 +209,7 @@
   .theme-mini { height: 148px; }
   .theme-option-caption { padding: 16px; }
   .theme-save-row { align-items: flex-start; gap: 16px; }
+  .theme-save-row > .actions { width: 100%; }
   .personal-design { padding: 20px 17px; }
 }
 
@@ -400,7 +401,7 @@ a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br, .bre
   outline-color: currentColor;
   outline-offset: -3px;
 }
-:is(.btn--primary, .btn--danger, .link, .link-button, .today-back, .dialog-close):focus-visible {
+:is(.link, .link-button, .today-back):focus-visible {
   outline-color: hsl(var(--ring));
   outline-offset: 3px;
 }

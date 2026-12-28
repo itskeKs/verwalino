@@ -219,7 +219,6 @@ export default function SpecialLeviesPage() {
     <h1>Sonderumlagen</h1>
     <p><Link to="/mietkonto">Eigentümerkonto</Link> · <Link to="/mahnungen">Mahnungen</Link></p>
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
-    {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Sonderumlage gespeichert.</Notice>}
     {contextError && <Notice tone="error">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></Notice>}
     {!context && !contextError && <ListState loading error={null} empty={null} />}
     <div className="card form-grid select-caption-grid [&>*]:!my-0">
@@ -246,6 +245,7 @@ export default function SpecialLeviesPage() {
         <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       </div>
       {pending && <p role="status" className="form-full-width">Sonderumlage wird angelegt…</p>}
+      {saved && <div className="form-full-width"><Notice tone="success" confirmation onClose={() => setSaved(false)}>Sonderumlage gespeichert.</Notice></div>}
     </form>}
     {error && <Notice tone="error">{error.message}</Notice>}
     <ListState flush loading={loading} error={listError?.message ?? null}

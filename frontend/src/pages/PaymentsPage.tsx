@@ -376,7 +376,7 @@ export function PaymentsPage() {
 
       {savedDraft?.account_type_warning && (
         <div className="card grid gap-4 [&>*]:!my-0">
-          <Notice tone="success" sticky onClose={() => setSavedDraft(null)}>
+          <Notice tone="success" confirmation onClose={() => setSavedDraft(null)}>
             <p>Zahlung als Entwurf gespeichert.</p>
           </Notice>
           <PaymentAccountWarning code={savedDraft.account_type_warning} />

@@ -105,7 +105,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
     {needsDivision && <p>Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben, und dann jeder Beleg nur mit seinen eigenen Seiten. Wählen Sie nur den Beleg mit allen Seiten, um das Original als einen Beleg zu bestätigen.</p>}
     <ListState flush loading={busy} error={error} retry={() => { setError(null); refresh(); }}
       empty={null} />
-    {saved !== null && <Notice tone="success" sticky onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
+    {saved !== null && <Notice tone="success" confirmation onClose={() => setSaved(null)}>Aufteilung als Version {saved} gespeichert.</Notice>}
     {state && <>
       <div className="actions" hidden={inspecting && canInspect}>
         <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>

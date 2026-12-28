@@ -180,11 +180,11 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} /></div>}
       </fieldset>
       {thresholdRefused && <p id="dunning-threshold-error" role="alert" className="error-text">{amountMessage("Mindestrückstand (EUR)", true)}</p>}
-      <button type="button" className="btn btn--primary" disabled={!inputValid || busy || !!pending} onClick={() => void loadPreview()}>Mahnlauf prüfen</button>
+      <div className="actions"><button type="button" className="btn btn--primary" disabled={!inputValid || busy || !!pending} onClick={() => void loadPreview()}>Mahnlauf prüfen</button></div>
       {error && <Notice tone="error">{error}</Notice>}
       {pending && <div className="grid gap-4 [&>*]:!my-0">
         <p>Gespeicherter Auftrag: {countOf(pending.body.lease_agreement_ids.length, "Mahnentwurf", "Mahnentwürfe")}; Zeitraum {formatDate(pending.body.period_start)} bis {formatDate(pending.body.period_end)}, Stichtag {formatDate(pending.body.reference_date)}. Eingaben bleiben bis zur Klärung gesperrt.</p>
-        <button type="button" className="btn" disabled={busy || pending.session !== sessionKey} onClick={() => void createDrafts(true)}>Identischen Auftrag erneut versuchen</button>
+        <div className="actions"><button type="button" className="btn" disabled={busy || pending.session !== sessionKey} onClick={() => void createDrafts(true)}>Identischen Auftrag erneut versuchen</button></div>
         {pending.session !== sessionKey && <p role="alert">Der ungewisse Auftrag gehört zu einer anderen Sitzung. Bitte zuerst mit der ursprünglichen Sitzung klären.</p>}
       </div>}
       {currentPreview && !pending && <div className="grid gap-4 [&>*]:!my-0">
@@ -215,7 +215,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           </DialogContent>
         </Dialog>}
       </div>}
-      {created?.session === sessionKey && <Notice tone="success" sticky onClose={() => setCreated(null)}><p>{countOf(created.notices.length, "Mahnentwurf", "Mahnentwürfe")} angelegt.</p>{created.notices.map((notice, index) => <p key={notice.id}><Link to={`/mahnungen/${encodeURIComponent(notice.id)}`}>Entwurf {index + 1} öffnen</Link></p>)}</Notice>}
+      {created?.session === sessionKey && <Notice tone="success" confirmation onClose={() => setCreated(null)}><p>{countOf(created.notices.length, "Mahnentwurf", "Mahnentwürfe")} angelegt.</p>{created.notices.map((notice, index) => <p key={notice.id}><Link to={`/mahnungen/${encodeURIComponent(notice.id)}`}>Entwurf {index + 1} öffnen</Link></p>)}</Notice>}
     </div>}
   </section>;
 }

@@ -73,7 +73,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
     </div>
     {loading && <p role="status">Prüfe aktuelle Berechnung und Nachweise…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
-    {saved && <Notice tone="success" sticky onClose={() => setSaved(false)}>Abschlussnachweis gespeichert. Den aktuellen Bearbeitungsstand können Sie erneut prüfen.</Notice>}
+    {saved && <Notice tone="success" confirmation onClose={() => setSaved(false)}>Abschlussnachweis gespeichert. Den aktuellen Bearbeitungsstand können Sie erneut prüfen.</Notice>}
     {pending && <div className="actions">
       <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void send()}>Denselben Abschluss erneut senden</button>
     </div>}

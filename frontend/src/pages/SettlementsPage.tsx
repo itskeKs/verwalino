@@ -312,7 +312,7 @@ export function SettlementsPage() {
         </Select>
       </div>
 
-      {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
 
       {showBatch && canWrite && (
         <section aria-label="BK-Sammellauf" className="card">
@@ -347,7 +347,7 @@ export function SettlementsPage() {
             </fieldset>
           </form>
           {batchError && <Notice tone="error">{batchError}</Notice>}
-          {batchResult && <Notice tone="success" sticky onClose={() => setBatchResult(null)}>{countOf(batchResult.created.length, "Entwurf angelegt", "Entwürfe angelegt")} · {batchResult.skipped.length} bereits vorhanden</Notice>}
+          {batchResult && <Notice tone="success" confirmation onClose={() => setBatchResult(null)}>{countOf(batchResult.created.length, "Entwurf angelegt", "Entwürfe angelegt")} · {batchResult.skipped.length} bereits vorhanden</Notice>}
           {batchResult?.errors?.map(item => <Notice tone="error" key={item.lease_agreement_id}>
             <BreakableText>{`${getLeaseLabel(item.lease_agreement_id)}: ${item.error}`}</BreakableText>
           </Notice>)}

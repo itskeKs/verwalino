@@ -294,7 +294,7 @@ function BankAccounts() {
         </div>
       )}
 
-      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
+      {success && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success}</Notice>}
       {(!error || shown.length > 0) && <div className="card grid gap-4 [&>*]:!my-0">
         {loading && !loaded ? (
           <ListState loading error={null} empty={null} />

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { CircleCheck, CircleAlert, Info, TriangleAlert, X } from "lucide-react";
 import { focusPageHeading } from "./page-focus";
-import { canTakeFocus, controlsInPlace, originControl } from "./focus-return";
+import { canTakeFocus, controlsInPlace, noteConfirmation, originControl } from "./focus-return";
 import "./notice.css";
 
 /** The focus fell to the body with the closed notice: to the first of `controls` that can take it, else to the page heading.
@@ -27,19 +27,19 @@ type Props = { tone: keyof typeof tones; children: ReactNode; id?: string;
   inView?: boolean;
   // An information or warning that appears while the page is read is announced: `status` instead of `note`.
   live?: boolean } & (
-  // `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page. It sits over
-  // the content below it, so it always has the way out: the „Schließen“ button, and the next edit of any field closes it too.
-  // Every save confirmation of a page is `sticky` with `onClose` (DESIGN.md "Notices"). The button leaves with the notice: when
-  // it had the focus, the focus goes back to where the message came from (`returnFocus`) instead of falling to the document body.
-  { sticky: true; onClose: () => void } | { sticky?: false; onClose?: () => void }
+  // `confirmation`: the confirmation of a save. It stands at its place in the form and scrolls with the content, never over it,
+  // and comes into view once when it appears. It has the way out: the „Schließen“ button, and the next edit of any field closes
+  // it too. Every save confirmation of a page is one, with `onClose` (DESIGN.md "Notices"). The button leaves with the notice:
+  // when it had the focus, the focus goes back to where the message came from (`returnFocus`) instead of falling to the body.
+  { confirmation: true; onClose: () => void } | { confirmation?: false; onClose?: () => void }
 );
 
-export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView, live }: Props) {
+export function Notice({ tone, confirmation, onClose, children, id, autoFocus, inView, live }: Props) {
   const { role, icon: Icon } = tones[tone];
   const notice = useRef<HTMLDivElement>(null);
   const close = useEffectEvent(() => onClose?.());
   useEffect(() => {
-    if (!sticky) return;
+    if (!confirmation) return;
     let pending: ReturnType<typeof setTimeout> | undefined;
     function edited(event: Event) {
       if (event.target instanceof Node && notice.current?.contains(event.target)) return;
@@ -54,7 +54,7 @@ export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView,
       document.removeEventListener("input", edited, true);
       document.removeEventListener("change", edited, true);
     };
-  }, [sticky]);
+  }, [confirmation]);
   useEffect(() => {
     if (autoFocus) notice.current?.focus();
   }, [autoFocus, children]);
@@ -68,7 +68,15 @@ export function Notice({ tone, sticky, onClose, children, id, autoFocus, inView,
   useEffect(() => {
     if (inView) notice.current?.scrollIntoView?.({ block: "nearest" });
   }, [inView, message]);
-  return <div ref={notice} id={id} role={live && role === "note" ? "status" : role} tabIndex={autoFocus ? -1 : undefined} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined} data-closable={onClose ? true : undefined}>
+  useEffect(() => {
+    if (!confirmation) return;
+    // The focus that goes back to where the form was opened leaves the page where it is; the confirmation moves it, when it
+    // has to, a frame later, so that this scroll is the last one.
+    noteConfirmation();
+    const frame = requestAnimationFrame(() => notice.current?.scrollIntoView?.({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [confirmation, message]);
+  return <div ref={notice} id={id} role={live && role === "note" ? "status" : role} tabIndex={autoFocus ? -1 : undefined} className="ui-notice" data-tone={tone} data-closable={onClose ? true : undefined}>
     <Icon aria-hidden="true" size={20} />
     <div>{children}</div>
     {onClose && <button type="button" className="notice-close" onClick={() => {

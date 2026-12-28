@@ -186,7 +186,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       <h2>Zähler</h2>
       {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={event => open(event.currentTarget, "create")}>Zähler anlegen</button>}
     </div>
-    {status && <Notice tone="success" sticky onClose={() => setStatus(null)}>{status}</Notice>}
+    {status && <Notice tone="success" confirmation onClose={() => setStatus(null)}>{status}</Notice>}
     <ListState flush loading={loading} error={listError} retry={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
@@ -210,7 +210,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
           <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td><BreakableText>{row.period ?? "—"}</BreakableText></td></tr>)}</tbody>
         </DataTable>}
         {difference && <p role="status" aria-label="Verbrauch">{difference}</p>}
-        {canWrite && <button type="button" className="btn" disabled={saving} onClick={event => open(event.currentTarget, "reading")}>Stand erfassen</button>}
+        {canWrite && <div className="actions"><button type="button" className="btn" disabled={saving} onClick={event => open(event.currentTarget, "reading")}>Stand erfassen</button></div>}
       </>}
     </section>}
     {form && canWrite && <form ref={formRef} onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>

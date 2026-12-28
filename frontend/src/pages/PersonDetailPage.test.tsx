@@ -269,29 +269,23 @@ it("shows the saved street at once, before the refresh answers, and confirms wit
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
-it("brings the contact card to the top after the save, below the sticky confirmation, and returns the focus to „Bearbeiten“", async () => {
+it("brings the confirmation into view after the save and returns the focus to „Bearbeiten“ without scrolling", async () => {
   profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue(anna);
   vi.spyOn(endpoints, "updatePerson").mockResolvedValue({ ...anna, street: "Lindenweg 12" });
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
-  // The sticky confirmation stays the gutter of the scroll area below its top edge.
-  document.body.classList.add("app-main"); document.body.style.paddingTop = "36px";
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(54);
   try {
     show(); const edit = await screen.findByRole("button", { name: "Bearbeiten" });
     fireEvent.click(edit);
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-    await screen.findByRole("status");
+    const confirmation = await screen.findByRole("status");
     await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
-    // The page scrolls to the saved card itself; the focus must not scroll back to the button.
+    // The page shows the confirmation itself; the focus must not scroll back to the button.
+    expect(scroll.mock.contexts[0]).toBe(confirmation);
     expect(focus.mock.contexts.at(-1)).toBe(edit);
     expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
-    const card = screen.getByRole("heading", { name: "Kontaktdaten" }).closest(".card") as HTMLElement;
-    expect(scroll.mock.contexts[0]).toBe(card);
-    expect(card.style.scrollMarginTop).toBe("90px");
     expect(edit).toHaveFocus();
   } finally {
-    document.body.classList.remove("app-main"); document.body.style.paddingTop = "";
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
 });

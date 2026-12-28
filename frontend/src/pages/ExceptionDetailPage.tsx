@@ -96,7 +96,7 @@ function ExceptionDetail({ id }: { id: string }) {
     <header className={headerRow}><h1>Klärungsfall</h1>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Fall aktualisieren</button></header>
     <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)} empty={null} />
-    {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
+    {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
     {view && <>
       <section className="card min-w-0 grid gap-4" aria-label="Fallgrundlage">
         <h2>{exceptionCauses[view.item.cause] ?? 'Klärung erforderlich'}</h2>
@@ -113,7 +113,7 @@ function ExceptionDetail({ id }: { id: string }) {
         {!view.item.can_work && <p>Dieser Fall ist derzeit nur lesbar.</p>}
         {view.item.can_work && draft && <>
           {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie den aktuellen Fallstand, bevor Sie Ihre Aktion darauf anwenden.</p>
-            <button className="btn" disabled={blocked} onClick={() => { setDraft({ ...draft, expected: view.item.revision_id }); setConflict(false); setError(null); }}>Aktuellen Fallstand übernehmen</button></div>}
+            <div className="actions"><button className="btn" disabled={blocked} onClick={() => { setDraft({ ...draft, expected: view.item.revision_id }); setConflict(false); setError(null); }}>Aktuellen Fallstand übernehmen</button></div></div>}
           <fieldset disabled={blocked || submitted} className="grid gap-4 min-w-0">
             <div className="select-caption-stack"><label htmlFor="exception-action">Aktion</label>
             <Select id="exception-action" className="w-full select-padded" value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value as ExceptionAction })}>

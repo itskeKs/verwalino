@@ -149,8 +149,10 @@ The `words` check accepts a split there only when the token in one piece is wide
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. A lone button of a card, form or
-fieldset sits in an `.actions` group too, so that it fills the row at phone width and keeps its natural width above
-(`lib/groupButtons.test.ts` fails for one that does not). Below 900 px,
+fieldset sits in an `.actions` group too, also when a paragraph, a section or a plain wrapper stands between, so that it
+fills the row at phone width and keeps its natural width above
+(`lib/groupButtons.test.ts` fails for one that does not, a component that renders its own button, such as `MasterDataEditor`,
+included). Below 900 px,
 direct action buttons in `.actions`, `.form-actions` and `.property-actions`
 stack at full width. Inside a scrolling table, keep the stack
 within the visible column after page gutters, card borders and padding, and cell padding.
@@ -198,8 +200,11 @@ Named exceptions, and no others:
 A `display: contents` wrapper passes its children to the nearest box, so their distances and
 margins count there. A sticky child is measured where the flow puts it, not where scrolling
 has pinned it, and a `visibility: hidden` placeholder still takes its place. A notice puts
-its icon and text 8 px apart. A save confirmation (`Notice` with `sticky`) stays at the top edge of the
-scrolling area, so a save far down a detail page still shows it. It carries its own „Schließen“ button
+its icon and text 8 px apart. A save confirmation (`Notice` with `confirmation`) stands at its place in the form and
+scrolls with the content: it sticks to no edge and so never covers content. It comes into view once when it appears (to
+the nearest edge, so nothing moves when it is already in view), so a save far down a long page or list still shows it. The
+focus that goes back to the button of the closed form or dialog then leaves the page where it is, until the next key press
+or pointer press (`ui/focus-return.ts`); the button may be out of view. It carries its own „Schließen“ button
 (`onClose`, an icon-only 44 × 44 px button, `ui/notice.tsx`), and it goes away on its own with the next
 edit in a field outside it and with navigation to another page (the page and its state are replaced).
 Every save confirmation of the master data pages is such a notice (household, meters, documents, data
@@ -259,8 +264,10 @@ The menu and close controls have 44 × 44 px targets.
 
 ### Interaction
 
-Keyboard focus uses a solid 3 px forest outline at +3 px on filled actions and
-text links. Boxed buttons, text fields, textareas and select triggers draw a current-colour outline at −3 px. Navigation links
+Keyboard focus uses a solid 3 px forest outline at +3 px on text links and text actions without a box (`.link`,
+`.link-button`, „Zurück zu den Umsätzen“). Every other button draws a current-colour outline at −3 px, inside its boundary,
+filled primary and destructive buttons too (the ring is white on the fill, at rest, hovered and pressed) and the close
+button of a dialog; so do text fields, textareas and select triggers. Navigation links
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
 the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
@@ -1277,7 +1284,10 @@ New screens follow these page structures and use a German noun as their `h1`.
   keeps the entered name and clears the error when edited.
   A form opened on the page brings the refusal of its save into view, with the focus on the refused field. A second press on
   the button that opened it keeps the typed values, shows the form from its start and focuses the first field; save and cancel
-  return the focus to that button (`components/openForm.ts`). A saved person scrolls the „Kontaktdaten“ card below the confirmation.
+  return the focus to that button (`components/openForm.ts`). A saved person shows the confirmation above the „Kontaktdaten“ card,
+  and the focus returns to „Bearbeiten“ without scrolling back to it. „Einheit gespeichert.“ stands in the units section, under
+  its heading row, and „MEA-Skala gespeichert.“ where the card „MEA-Skala bestätigen“ stood. The new lease starts with no
+  tenant chosen: „Mieter *“ reads „Mieter wählen“, as „Eigentümer *“ reads „Eigentümer wählen“.
   The buttons of a unit, lease, ownership, person and meter row sit at the right edge of the row; where a column has no visible
   title its heading „Aktionen“ is for screen readers only.
   Creating or renaming a unit to a number already in the property shows “Eine Einheit mit dieser
@@ -1902,7 +1912,7 @@ what goes: „Entwurf der Betriebskostenabrechnung für <Mieter>, <Einheit>, <Ze
 Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. Für diesen Zeitraum kann
 danach eine neue Abrechnung angelegt werden.“ While the request runs the button reads „Wird gelöscht…“ and
 is disabled. The result is reported where the user lands, on the statement list, as a
-sticky success `Notice` above the table. It says „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
+save confirmation above the table. It says „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
 „… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
 router state and is dropped from the history entry at once, so a reload shows none.
 
@@ -1985,7 +1995,7 @@ before the models are loaded and „Bitte wählen“ (required) or „Kein Model
 The refusal of a page that only the owner and the administrators may use is one warning notice
 (`components/AdminOnlyNotice.tsx`, „Zugriff nur für Inhaber/Admin.“) on the users page, the permission pages, the data-domain
 pages and the quarantine lists, under the page title; a page without tabs (the data-domain pages) keeps its `h1` above the notice. A failed list or lookup is an error notice with „Erneut laden“ (`ListState`); a saved
-setting is a sticky notice with „Schließen“. The failed „Design speichern“ keeps its notice inside `.theme-save-row`. The footer of the deletion dialog puts the primary „Abbrechen“ before the destructive „Löschung bestätigen“, like every destructive decision, and the dialog keeps the 8 px inset of the others on a phone.
+setting is a save confirmation with „Schließen“. The failed „Design speichern“ keeps its notice inside `.theme-save-row`. The footer of the deletion dialog puts the primary „Abbrechen“ before the destructive „Löschung bestätigen“, like every destructive decision, and the dialog keeps the 8 px inset of the others on a phone.
 The tabs of the permission area (**Übersicht**, **Teamrechte**, **Bestand prüfen**, **Offene Prüfungen**) are links with the
 button look, 44 px high, and wrap at 360 px. The scope lists and headings, and the visual-disclosure list and its page, show the
 management word („WEG“, „Mietobjekt“, „SEV“) of `managementLabel`, never the raw scope code.
@@ -2427,7 +2437,7 @@ Forms follow the shared rhythm. Captions sit 6 px above controls, related contro
 gap, including in the coverage review and mail history. Meeting status, the
 § 24 Abs. 7 WEG explanation and every error line use `Notice`. A save confirmation
 („Sonderumlage gespeichert.“, „Prüfung gespeichert. …“, „12 Zahlungen über 480,00 € gebucht.“,
-„Der Korrekturentwurf wurde gelöscht.“) is a `Notice` with `sticky` and „Schließen“; a link
+„Der Korrekturentwurf wurde gelöscht.“) is a `Notice` with `confirmation` and „Schließen“; a link
 in its sentence is `link underline`, and the owners without a postal address in the
 invitation notice are a list of links, 8 px apart. No raw identifier reaches the screen:
 a unit or owner without a readable name shows „Einheit (Bezeichnung nicht verfügbar)“
@@ -2799,7 +2809,7 @@ imports and on a design token nothing reads.
   | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
   | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Notices.** A square `Notice` has a 4 px leading bar and an icon beside the message.
-  A save confirmation (`sticky`) has a „Schließen“ icon button on its right (44 × 44 px, `.notice-close`) and
+  A save confirmation (`confirmation`) has a „Schließen“ icon button on its right (44 × 44 px, `.notice-close`) and
   clears with the next edit outside it, one task after the edit's own handlers ran, so a controlled field keeps the keystroke
   that closed it. A `SearchChoice` with nothing to offer (no search text, no choice)
   says why in an info `Notice` (`none`): „Bereich für neuen Upload“ on a mandate names the missing Bereich, the
@@ -2808,7 +2818,7 @@ imports and on a design token nothing reads.
   without an action of the reader („Sitzung beendet“) is `live` and uses `status`.
   The deadline monitor marks provisional deadlines „provisorisch“. Tasks, notifications
   and letter history use `ListState` for loading, empty results and failures.
-  The letter receipt, batch result and saved advance proposal use closable sticky notices.
+  The letter receipt, batch result and saved advance proposal use closable save confirmations.
   Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
@@ -2929,7 +2939,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 | Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
 | Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (36 "Keine X vorhanden." in 31 files, the voice of the master data pages: „Keine Mietänderungen vorhanden.“, „Keine Haushaltsangaben vorhanden.“, „Keine Vertragsdokumente vorhanden.“, „Keine freigegebenen Regeln vorhanden.“); "Keine Mandate vorhanden." (17 "Noch kein ..." remain in the other groups, none on a master data page); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
-| Success | A save confirmation is a `Notice` with `sticky` and „Schließen“ (master data pages); elsewhere `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
+| Success | A save confirmation is a `Notice` with `confirmation` and „Schließen“ (master data pages); elsewhere `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
 | Confirm | `useConfirm` (`ui/confirm-dialog.tsx`) | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
@@ -3729,7 +3739,7 @@ there. The processing status of a receipt („wartet auf
 Verarbeitung“ …), its explanation and the retry button sit under the title, not above it; the status line is 8 px from the `h1`
 like the line under the title of the inbox pages. The link to the documents of a file of an inbox batch („Belege
 und Vorschläge ansehen“), its download, upload and retry are one `.actions` row, not two containers. The confirmation of a
-revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice` with „Schließen“ like „Speicherung bestätigt“.
+revoked mapping („Widerruf bestätigt, Version N …“) is the save confirmation with „Schließen“ like „Speicherung bestätigt“.
 
 Free text wraps wherever it is shown, by the one rule of „Tables“ under „Recurring composites“: the file names of the receipt list and of the linked receipts (`FileName` breaks the beginning of a
 name and keeps its end in one piece), the property of the cost list (a 95-character name made that table 1328 px wide
@@ -3768,7 +3778,7 @@ with „Erneut laden“; the receipt page does the same, and its loading and fai
 `ListState` (the page itself, no `Lade…` line). Correction history, GoBD warnings and integrity
 results use `Notice`. A save confirmation of the inbox pages („Aufteilung als Version N gespeichert.“,
 „Abschlussnachweis gespeichert.“, „Auszug gespeichert.“, „Freigabebefehl gespeichert.“,
-„Speicherung bestätigt“ and the recorded action of a Klärungsfall) is a `Notice` with `sticky` and
+„Speicherung bestätigt“ and the recorded action of a Klärungsfall) is a `Notice` with `confirmation` and
 „Schließen“. Without a loaded extraction result the assignment card does not ask for property
 hints, so a failed extraction shows one explanation and one retry. The usage card of an invoice
 or inbox document (`ModelUsage`) is a `card grid gap-4` like the one of the declaration import.
@@ -4991,8 +5001,8 @@ wählen.” below the form is the hint of the filter.
 directly under that select, sends no request and keeps the inputs. The alert goes away when an
 Abrechnungskreis is chosen or the property changes.
 
-A save that the server confirms shows “Sonderumlage gespeichert.” (a success `Notice` with `sticky` and
-„Schließen“ at the top of the page), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+A save that the server confirms shows “Sonderumlage gespeichert.” (a success `Notice` with `confirmation` and
+„Schließen“ at the end of the create form), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
 refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
 changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
 
@@ -5855,7 +5865,7 @@ Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewä
 disabled until an account, a payer and at least one valid month are chosen and shows the count and the
 total next to it. The app dialog names count, total, unit and payer (“12 Zahlungen über
 zusammen 480,00 € für Einheit 2, gezahlt von Carla Brandt, buchen? Nach der Buchung sind die Zahlungen unveränderbar
-(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows a sticky `Notice` with „Schließen“,
+(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows a save confirmation with „Schließen“,
 “12 Zahlungen über 480,00 € gebucht.” and the underlined link “Zahlungen ansehen” (payment list filtered by
 account and type) and reloads the offer, so the months read “gebucht”. A refusal of the server shows
 its German message as an alert (a payer who does not owe the month: “Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026

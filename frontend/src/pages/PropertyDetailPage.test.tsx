@@ -139,6 +139,8 @@ it("keeps the property and panels while a saved unit refreshes", async () => {
   fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "42" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  // The confirmation stands in the units section, below its heading, not above the property.
+  expect(screen.getByRole("heading", { name: "Einheiten" }).compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("heading", { name: "T30 Haus" })).toBeVisible();
   expect(panel).toBeInTheDocument();
   await act(async () => finish({ id: "property", name: "T30 Haus", management_type: "MIET", fiscal_year_start_month: 1 } as never));

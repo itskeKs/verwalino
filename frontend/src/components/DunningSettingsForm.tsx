@@ -116,7 +116,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
         setError("");
         setRevision(value => value + 1);
       }}>Erneut laden</button></div>}
-      {message && <Notice tone="success" sticky onClose={() => setMessage("")}>{message}</Notice>}
+      {message && <Notice tone="success" confirmation onClose={() => setMessage("")}>{message}</Notice>}
     </details>
   );
 }

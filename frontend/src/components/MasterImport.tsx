@@ -187,7 +187,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     <h2>CSV-Stammdatenimport</h2>
     <p>Neue Objekte, Einheiten und Kontakte anlegen. Bestehende Daten bleiben unverändert.
       Kontakte erhalten keine Profile, Mietverträge oder Objektfreigaben.</p>
-    <p><a className="btn btn--primary" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
+    <div className="actions"><a className="btn btn--primary" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></div>
     <p>Die Vorlage enthält die Kopfzeile und je eine Beispielzeile für ein Objekt, eine Einheit und einen Kontakt. Ersetzen Sie die Beispiele durch Ihre Daten und lassen Sie die Kopfzeile unverändert.</p>
     <ul className="grid gap-2">
       <li>UTF-8 mit oder ohne BOM, höchstens 256 KiB und 500 Datenzeilen. Spalten mit Semikolon trennen.</li>
@@ -239,9 +239,9 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
           <input type="checkbox" checked={confirmed} disabled={busy === "apply"} onChange={event => setConfirmed(event.target.checked)} />
           <span>Ich bestätige, dass die geprüften CSV-Zeilen als neue Stammdaten importiert werden sollen.</span>
         </label>
-        <button type="button" className="btn btn--primary" disabled={!confirmed || !!busy} onClick={() => void apply()}>
+        <div className="actions"><button type="button" className="btn btn--primary" disabled={!confirmed || !!busy} onClick={() => void apply()}>
           {applyStarted ? "Import erneut versuchen" : "Stammdaten importieren"}
-        </button>
+        </button></div>
       </> : <p>Keine importierbaren Zeilen vorhanden.</p>}
     </section>}
     {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>

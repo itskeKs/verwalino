@@ -44,41 +44,87 @@ it("finds a classless button, also in a multi-line tag", () => {
 });
 
 // Below 900 px a `.btn` fills its row in `.actions` (also `.form-actions`, `.property-actions`). Straight in a card, a form or a
-// fieldset it keeps the width of its label and stands apart from the buttons of the other cards. One that fills the row itself passes,
-// and so does the button of a search row (`.list-search`), which stands beside its field.
-function looseButtons(file: string, source: string) {
-  const found: string[] = [];
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const classes = (element: ts.JsxOpeningLikeElement) => element.attributes.properties.filter(ts.isJsxAttribute)
-    .find(attribute => attribute.name.getText() === "className")?.initializer?.getText() ?? "";
-  const names = (text: string, pattern: string) => new RegExp(`(?<![\\w-])(?:${pattern})(?![\\w-])`).test(text);
+// fieldset it keeps the width of its label and stands apart from the buttons of the other cards, also when a `<p>`, a `<section>`
+// or a plain `<div>` stands between. One that fills the row itself passes, and so do the button of a header row and the one of a
+// search row (`.list-search`), which stands beside its field.
+const groups = "actions|form-actions|property-actions|list-search|header-row|headerRow";
+const cardTags = ["form", "fieldset", "Card", "CardContent"];
+// Elements that only group content: a button inside them still stands straight in the card around them.
+const wrappers = ["p", "section", "div"];
+
+const classes = (element: ts.JsxOpeningLikeElement) => element.attributes.properties.filter(ts.isJsxAttribute)
+  .find(attribute => attribute.name.getText() === "className")?.initializer?.getText() ?? "";
+const names = (text: string, pattern: string) => new RegExp(`(?<![\\w-])(?:${pattern})(?![\\w-])`).test(text);
+
+/** The kit and classed buttons of a file, and the uses of `components` that render a button without a group of their own. */
+function buttons(tree: ts.SourceFile, components: ReadonlySet<string>) {
+  const found: ts.Node[] = [];
   (function visit(node: ts.Node) {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
       const element = ts.isJsxElement(node) ? node.openingElement : node;
       const tag = element.tagName.getText();
       const own = classes(element);
-      if ((tag === "Button" || (["button", "a", "Link"].includes(tag) && names(own, "btn"))) && !names(own, "w-full")) {
-        // The element that holds the button, through conditions, fragments and lists. A button handed over as a prop stands where that
-        // component puts it; only `ListState` is known to set its `action` straight into the element around it.
-        let holder: ts.Node = node.parent;
-        const handedOver = (at: ts.Node) => ts.isJsxAttribute(at) && at.parent.parent.tagName.getText() !== "ListState";
-        while (holder && !ts.isJsxElement(holder) && !handedOver(holder)) holder = holder.parent;
-        if (holder && ts.isJsxElement(holder)) {
-          const around = classes(holder.openingElement);
-          const holds = ["form", "fieldset", "Card", "CardContent"].includes(holder.openingElement.tagName.getText()) || names(around, "card");
-          if (holds && !names(around, "actions|form-actions|property-actions|list-search")) {
-            found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
-          }
-        }
-      }
+      const button = tag === "Button" || (["button", "a", "Link"].includes(tag) && names(own, "btn")) || components.has(tag);
+      if (button && !names(own, "w-full")) found.push(node);
     }
     ts.forEachChild(node, visit);
   })(tree);
   return found;
 }
 
+/** The elements around a button, the nearest first, through conditions, fragments and lists. A button handed over as a prop
+ *  stands where that component puts it; only `ListState` is known to set its `action` straight into the element around it. */
+function holders(button: ts.Node) {
+  const found: ts.JsxElement[] = [];
+  const handedOver = (at: ts.Node) => ts.isJsxAttribute(at) && at.parent.parent.tagName.getText() !== "ListState";
+  for (let at = button.parent; at && !handedOver(at); at = at.parent) if (ts.isJsxElement(at)) found.push(at);
+  return found;
+}
+
+const parse = (file: string, source: string) => ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+function looseButtons(file: string, source: string, components: ReadonlySet<string> = new Set()) {
+  const tree = parse(file, source);
+  return buttons(tree, components).filter(button => {
+    for (const holder of holders(button)) {
+      const tag = holder.openingElement.tagName.getText();
+      const around = classes(holder.openingElement);
+      if (names(around, groups)) return false;
+      if (cardTags.includes(tag) || names(around, "card")) return true;
+      if (!wrappers.includes(tag)) return false;
+    }
+    return false;
+  }).map(button => `${file}:${tree.getLineAndCharacterOfPosition(button.getStart()).line + 1}`);
+}
+
+/** The components whose button stands in no element of their own: each use of one is a button (`MasterDataEditor`). */
+function buttonComponents(files: string[]) {
+  const found = new Set<string>();
+  const trees = files.map((source, index) => parse(`${index}.tsx`, source));
+  const componentName = (node: ts.Node): string | undefined => {
+    for (let at = node.parent; at; at = at.parent) {
+      if (ts.isJsxElement(at) || ts.isJsxAttribute(at)) return undefined;
+      if (ts.isFunctionDeclaration(at)) return at.name?.text;
+    }
+    return undefined;
+  };
+  // Until nothing is added: a component may only hand on the button of another one.
+  for (let size = -1; size !== found.size;) {
+    size = found.size;
+    for (const tree of trees) {
+      for (const button of buttons(tree, found)) {
+        const name = componentName(button);
+        if (name && /^[A-Z]/.test(name)) found.add(name);
+      }
+    }
+  }
+  return found;
+}
+
 it("keeps every button of a card, a form or a fieldset in an action group", () => {
-  expect(Object.entries(sources).flatMap(([path, source]) => looseButtons(path.slice(3), source))).toEqual([]);
+  const components = buttonComponents(Object.values(sources));
+  expect(components).toContain("MasterDataEditor");
+  expect(Object.entries(sources).flatMap(([path, source]) => looseButtons(path.slice(3), source, components))).toEqual([]);
 });
 
 it.each([
@@ -88,6 +134,10 @@ it.each([
   "const a = <Card><Button>Anlegen</Button></Card>;",
   "const a = <section className=\"card\"><ListState empty=\"Leer\" action={<button className=\"btn\">Neu</button>} /></section>;",
   "const a = <div className={`card ${x}`}>{rows.map(row => <button key={row} className=\"btn\">x</button>)}</div>;",
+  "const a = <section className=\"card\"><p><a className=\"btn\" href=\"/x\">Herunterladen</a></p></section>;",
+  "const a = <section className=\"card\">{ready && <section className=\"grid gap-4\"><><button className=\"btn\">Importieren</button></></section>}</section>;",
+  "const a = <section className=\"card\">{open && <div className=\"grid gap-4\"><button className=\"btn\">Prüfen</button></div>}</section>;",
+  "const a = <Card><CardContent><div><p><Button>Anlegen</Button></p></div></CardContent></Card>;",
 ])("finds a loose button: %s", source => {
   expect(looseButtons("x.tsx", source)).toEqual(["x.tsx:1"]);
 });
@@ -99,9 +149,22 @@ it.each([
   "const a = <fieldset className=\"actions\"><button className=\"btn\">Speichern</button></fieldset>;",
   "const a = <form><button className=\"link-button\">Entfernen</button></form>;",
   "const a = <div className=\"header-row\"><button className=\"btn\">Neu</button></div>;",
+  "const a = <section className=\"card\"><div className={headerRow}><button className=\"btn\">Neu</button></div></section>;",
   "const a = <form className=\"list-search\"><button className=\"btn\" type=\"submit\">Suchen</button></form>;",
+  "const a = <section className=\"card\"><table><tbody><tr><td><button className=\"btn\">Bearbeiten</button></td></tr></tbody></table></section>;",
+  "const a = <section><div><button className=\"btn\">Neu</button></div></section>;",
 ])("accepts it: %s", source => {
   expect(looseButtons("x.tsx", source)).toEqual([]);
+});
+
+it("counts a use of a component that renders a bare button as a button", () => {
+  const editor = "export function Editor() { return <><button className=\"btn btn--small\">Bearbeiten</button><Dialog /></>; }";
+  const hand = "function Delete() { return allowed ? <Editor /> : null; }";
+  const own = "function Grouped() { return <div className=\"actions\"><button className=\"btn\">x</button></div>; }";
+  const components = buttonComponents([editor, hand, own]);
+  expect([...components].sort()).toEqual(["Delete", "Editor"]);
+  expect(looseButtons("x.tsx", "const a = <Card><Delete /></Card>;", components)).toEqual(["x.tsx:1"]);
+  expect(looseButtons("x.tsx", "const a = <Card><div className=\"actions\"><Editor /></div></Card>;", components)).toEqual([]);
 });
 
 // „Weitere laden“ stands below its list: a further page that does not arrive is refused there, so each use hands in the failure.

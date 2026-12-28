@@ -419,18 +419,18 @@ function AccountTransactions({ id }: { id: string }) {
               <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
+          <div className="actions"><button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button></div>
         </div>}
       </section>}
 
       </div>
       {!editing && failedItem && !errorInFile && (
-        <Notice tone="error" sticky onClose={() => setMutationError(null)}>
+        <Notice tone="error" inView onClose={() => setMutationError(null)}>
           {date(failedItem.booking_date)} · <span className="amount">{money(failedItem.amount)}</span> · <BreakableText>{failedItem.purpose ?? "—"}</BreakableText>: {mutationError.message}
         </Notice>
       )}
       {success && (
-        <Notice tone="success" sticky onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transaction ? -1 : undefined} className="max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
+        <Notice tone="success" confirmation onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transaction ? -1 : undefined} className="max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
           <p>{success.message}</p>
           {success.transaction && <p>{date(success.transaction.booking_date)} · <BreakableText>{success.transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</BreakableText> · <span className="amount">{money(success.transaction.amount)}</span></p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}

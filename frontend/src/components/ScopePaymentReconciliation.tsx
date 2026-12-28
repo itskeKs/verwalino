@@ -70,7 +70,7 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
       </div>
     </fieldset>
     {error && <Notice tone="error" inView>{error}</Notice>}
-    {result !== null && <Notice tone="success" sticky onClose={() => setResult(null)}>{result === 1
+    {result !== null && <Notice tone="success" confirmation onClose={() => setResult(null)}>{result === 1
       ? "1 Zahlung wurde zugeordnet. Die ursprüngliche Buchung bleibt erhalten."
       : `${result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.`}</Notice>}
   </form>;

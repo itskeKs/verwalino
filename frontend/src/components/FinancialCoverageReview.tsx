@@ -82,7 +82,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
     <div className="actions">
       <button className="btn" disabled={busy || loadingSources || !complete || !reason.trim()} onClick={save}>Datengrundlage speichern</button>
     </div>
-    {savedValues === fingerprint && <Notice tone="success" sticky onClose={() => setSavedValues(null)}>Prüfung gespeichert. Geänderte Zahlungen oder Stammdaten erfordern eine neue Prüfung.</Notice>}
+    {savedValues === fingerprint && <Notice tone="success" confirmation onClose={() => setSavedValues(null)}>Prüfung gespeichert. Geänderte Zahlungen oder Stammdaten erfordern eine neue Prüfung.</Notice>}
     {error && <Notice tone="error">{error}</Notice>}
   </section>;
 }
