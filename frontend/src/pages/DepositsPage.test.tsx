@@ -45,7 +45,7 @@ afterEach(() => {
   expect(api.patch).not.toHaveBeenCalled();
   expect(api.put).not.toHaveBeenCalled();
   expect(api.delete).not.toHaveBeenCalled();
-  cleanup(); vi.restoreAllMocks();
+  cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 function show() { render(<MemoryRouter><DepositsPage /></MemoryRouter>); }
 
@@ -137,4 +137,12 @@ it("does not replace a lease lookup error with a misleading report", async () =>
   leaseError = new Error("Verträge nicht verfügbar"); show();
   expect(await screen.findByRole("alert")).toHaveTextContent("Verträge nicht verfügbar");
   expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("says that the server cannot be reached when the deposits cannot be loaded", async () => {
+  vi.mocked(api.get).mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  show();
+  await waitFor(() => expect(screen.getAllByRole("alert").map(alert => alert.textContent).join(" ")).toContain("Der Server ist nicht erreichbar."));
+  expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument();
 });

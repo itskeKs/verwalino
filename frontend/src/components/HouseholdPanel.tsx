@@ -2,6 +2,7 @@ import { ListState } from "./ui/list-state";
 import { Notice } from "./ui/notice";
 import { DateField } from "./ui/date-field";
 import { useEffect, useRef, useState } from 'react';
+import { errorMessage } from '../api/client';
 import { getUnitHousehold, replaceUnitHousehold } from '../api/endpoints';
 import type { UnitHouseholdRow } from '../api/types';
 import { formatDate } from "../lib/format";
@@ -27,7 +28,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
       if (current !== generation.current) return;
       setRows(saved); setError(null);
     }).catch(err => {
-      if (current === generation.current) setError(String(err));
+      if (current === generation.current) setError(errorMessage(err));
     }).finally(() => { if (current === generation.current) setLoading(false); });
     return () => { generation.current = current + 1; };
   }, [unitId, retry]);
@@ -45,7 +46,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
       if (current !== generation.current) return;
       setRows(saved); setEditing(false); setStatus('Haushalt gespeichert.');
     } catch (err) {
-      if (current === generation.current) setError(String(err));
+      if (current === generation.current) setError(errorMessage(err));
     } finally {
       mutation.current = false;
       if (current === generation.current) setSaving(false);

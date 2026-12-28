@@ -26,7 +26,7 @@ export function PropertyDocuments({ documents, relations }: PropertyDocumentsPro
             const documentRelations = relations.filter((relation) => relation.source_document_id === document.id || relation.target_document_id === document.id);
             return <li key={document.id} className="knowledge-document">
               <strong><BreakableText>{document.title}</BreakableText></strong>
-              <span>{DOC_TYPE_LABELS[document.doc_type] ?? document.doc_type}</span>
+              <span>{DOC_TYPE_LABELS[document.doc_type] ?? "Unbekannt"}</span>
               {document.document_date && <span>vom {formatDate(document.document_date)}</span>}
               {document.deed_reference && <span><BreakableText>{document.deed_reference}</BreakableText></span>}
               <span>{countOf(document.page_count, "Seite", "Seiten")}</span>

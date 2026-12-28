@@ -16,7 +16,8 @@ import { Link } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { listMandates, createMandate } from "../api/endpoints";
 import type { Mandate, MandateCreate } from "../api/types";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
+import { useFormOpener } from "../components/openForm";
 import { useAuth } from "../auth/useAuth";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -55,13 +56,14 @@ export function MandatePage() {
   const [form, setForm] = useState<MandateCreate>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const { formRef, press: pressOpener } = useFormOpener(showForm);
 
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
     listMandates()
       .then(setMandates)
-      .catch((err) => setError(String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, []);
 
@@ -69,7 +71,8 @@ export function MandatePage() {
     reload();
   }, [reload]);
 
-  function openCreate() {
+  function openCreate(button: HTMLElement) {
+    if (pressOpener(button, showForm)) return;
     setForm(emptyForm());
     setFormError(null);
     setShowForm(true);
@@ -84,7 +87,7 @@ export function MandatePage() {
       setShowForm(false);
       reload();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : String(err));
+      setFormError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -95,7 +98,7 @@ export function MandatePage() {
       <div className={headerRow}>
         <h1>Mandate</h1>
         {isAdmin && (
-          <Button onClick={openCreate}>
+          <Button onClick={event => openCreate(event.currentTarget)}>
             <Plus className="h-4 w-4" />
             Neues Mandat
           </Button>
@@ -114,67 +117,69 @@ export function MandatePage() {
       {showForm && (
         <Card>
           <CardContent className="p-5">
-            <h2>Neues Mandat anlegen</h2>
-            {formError && <Notice tone="error">{formError}</Notice>}
-            <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
-              <label>
-                Art des Mandats *
-                <Select
-                  required
-                  value={form.mandate_type}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      mandate_type: e.target.value as Mandate["mandate_type"],
-                    })
-                  }
-                >
-                  <option value="WEG">WEG-Verwaltung</option>
-                  <option value="MIET">Mietverwaltung</option>
-                  <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
-                </Select>
-              </label>
-              <label>
-                Bezeichnung
-                <input
-                  type="text"
-                  placeholder="z. B. WEG Hauptstr. 5"
-                  value={form.label}
-                  onChange={(e) => setForm({ ...form, label: e.target.value })}
-                />
-              </label>
-              <label>
-                Beginn *
-                <DateField
-                  required
-                  value={form.start_date}
-                  onChange={(e) =>
-                    setForm({ ...form, start_date: e.target.value || todayIso() })
-                  }
-                />
-              </label>
-              <label>
-                Ende (optional)
-                <DateField
-                  value={form.end_date ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, end_date: e.target.value || null })
-                  }
-                />
-              </label>
-              <div className="actions form-full-width">
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Speichern…" : "Mandat anlegen"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowForm(false)}
-                >
-                  Abbrechen
-                </Button>
-              </div>
-            </form>
+            <div ref={formRef}>
+              <h2>Neues Mandat anlegen</h2>
+              <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
+                <label>
+                  Art des Mandats *
+                  <Select
+                    required
+                    value={form.mandate_type}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        mandate_type: e.target.value as Mandate["mandate_type"],
+                      })
+                    }
+                  >
+                    <option value="WEG">WEG-Verwaltung</option>
+                    <option value="MIET">Mietverwaltung</option>
+                    <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
+                  </Select>
+                </label>
+                <label>
+                  Bezeichnung
+                  <input
+                    type="text"
+                    placeholder="z. B. WEG Hauptstr. 5"
+                    value={form.label}
+                    onChange={(e) => setForm({ ...form, label: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Beginn *
+                  <DateField
+                    required
+                    value={form.start_date}
+                    onChange={(e) =>
+                      setForm({ ...form, start_date: e.target.value || todayIso() })
+                    }
+                  />
+                </label>
+                <label>
+                  Ende (optional)
+                  <DateField
+                    value={form.end_date ?? ""}
+                    onChange={(e) =>
+                      setForm({ ...form, end_date: e.target.value || null })
+                    }
+                  />
+                </label>
+                {formError && <div className="form-full-width"><Notice tone="error" inView>{formError}</Notice></div>}
+                <div className="actions form-full-width">
+                  <Button type="submit" disabled={saving}>
+                    {saving ? "Speichern…" : "Mandat anlegen"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowForm(false)}
+                  >
+                    Abbrechen
+                  </Button>
+                </div>
+              </form>
+            </div>
           </CardContent>
         </Card>
       )}

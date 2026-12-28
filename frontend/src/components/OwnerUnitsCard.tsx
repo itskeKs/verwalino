@@ -97,7 +97,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
           <label>
             Einheit *
             <Select aria-label="Einheit *" required value={unitId} onChange={event => setUnitId(event.target.value)}>
-              <option value="">-- wählen --</option>
+              <option value="">Einheit wählen</option>
               {groups.map(({ property, units }) => (
                 <optgroup key={property.id} label={property.name}>
                   {units.map(unit => (

@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { Notice } from "./ui/notice";
 import type { Person, PersonCreate } from "../api/types";
 
 /**
  * The form of a person: „Neue Person anlegen“ and „Person bearbeiten“, one set of fields and refusals for the person list
- * and the person's own page. The page owns the request, its errors and the confirmation; this form owns the entries.
+ * and the person's own page. The page owns the request, its errors and the confirmation; this form owns the entries
+ * and shows the refusal of the save where it was pressed.
  * Mount it with a new `key` per opening, so that every opening starts from the saved values.
  */
 interface PersonFormData {
@@ -51,10 +53,12 @@ function formOf(p: Person | null): PersonFormData {
   };
 }
 
-export function PersonForm({ person, saving, onSubmit, onCancel }: {
+export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
   /** The person to edit, or `null` for a new one. */
   person: Person | null;
   saving: boolean;
+  /** Why the last save was refused. */
+  error: string | null;
   onSubmit: (body: PersonCreate) => void;
   onCancel: () => void;
 }) {
@@ -175,6 +179,7 @@ export function PersonForm({ person, saving, onSubmit, onCancel }: {
           />
         </label>
 
+        {error && <div className="form-full-width"><Notice tone="error" inView>{error}</Notice></div>}
         <div className="actions form-full-width">
           <button type="submit" className="btn btn--primary" disabled={saving}>
             {saving ? "Speichern…" : "Speichern"}

@@ -17,7 +17,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getProperty, getPropertyKnowledge, listUnits, createUnit, updateUnit, confirmMeaScale, deleteProperty } from "../api/endpoints";
 import type { Property, PropertyKnowledgeOverview, Unit, UnitCreate, UnitUpdate, UsageType } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MeterPanel } from "../components/MeterPanel";
@@ -25,6 +25,7 @@ import { WegDunningFees } from "../components/WegDunningFees";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { useFormOpener } from "../components/openForm";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -78,6 +79,9 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   const [unitNumberError, setUnitNumberError] = useState<string | null>(null);
   const [unitAreaError, setUnitAreaError] = useState<{ field: "area" | "heated_area"; message: string } | null>(null);
   const [unitMeaError, setUnitMeaError] = useState<string | null>(null);
+  const [unitFormError, setUnitFormError] = useState<string | null>(null);
+  const [meaScaleError, setMeaScaleError] = useState<string | null>(null);
+  const { formRef: unitFormRef, press: pressUnit } = useFormOpener(showUnitForm);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [knowledge, setKnowledge] = useState<PropertyKnowledgeOverview | null>(null);
@@ -108,7 +112,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         } else if (err instanceof ApiError && err.status === 404) {
           setError("Objekt nicht gefunden.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
@@ -123,10 +127,11 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     setSuccess(null);
     setConfirmingMea(true);
     setError(null);
+    setMeaScaleError(null);
     try {
       const denominator = Number(meaDenominator);
       if (!Number.isSafeInteger(denominator) || denominator < 1) {
-        setError("Nenner muss eine positive ganze Zahl sein.");
+        setMeaScaleError("Nenner muss eine positive ganze Zahl sein.");
         return;
       }
       await confirmMeaScale(propertyId, denominator);
@@ -134,29 +139,29 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       setMeaDenominator("");
       reload();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setMeaScaleError(errorMessage(err));
     } finally {
       setConfirmingMea(false);
     }
   }
 
-  function openCreateUnit() {
+  function openCreateUnit(button: HTMLElement) {
+    if (pressUnit(button, showUnitForm && !editingUnit)) return;
     setUnitNumberError(null);
     setUnitAreaError(null);
     setUnitMeaError(null);
+    setUnitFormError(null);
     setEditingUnit(null);
     setUnitForm(EMPTY_UNIT_FORM);
     setShowUnitForm(true);
   }
 
-  function openEditUnit(u: Unit) {
+  function openEditUnit(u: Unit, button: HTMLElement) {
+    if (pressUnit(button, showUnitForm && editingUnit?.id === u.id)) return;
     setUnitNumberError(null);
     setUnitAreaError(null);
     setUnitMeaError(null);
+    setUnitFormError(null);
     setEditingUnit(u);
     setUnitForm({
       number: u.number,
@@ -179,6 +184,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     setUnitNumberError(null);
     setUnitAreaError(null);
     setUnitMeaError(null);
+    setUnitFormError(null);
     try {
       if (editingUnit) {
         const body: UnitUpdate = {
@@ -220,10 +226,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         setUnitAreaError({ field: err.code === "invalid_unit_area" ? "area" : "heated_area", message: err.message });
       } else if (err instanceof ApiError && err.status === 422 && (err.code === "unit_mea_thousands_dot" || err.code === "MEA_MUST_BE_INTEGER")) {
         setUnitMeaError(err.message);
-      } else if (err instanceof ApiError) {
-        setError(err.message);
       } else {
-        setError(String(err));
+        setUnitFormError(errorMessage(err));
       }
     } finally {
       setSaving(false);
@@ -238,7 +242,14 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   };
 
   if (loading && !property) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!property) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!property) return (
+    <div className="grid gap-6">
+      <p><ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink></p>
+      <h1>Objekt</h1>
+      <ListState flush loading={false} error={error ?? "Objekt nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
   const documentCount = knowledge?.documents.length ?? 0;
@@ -253,8 +264,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <h1><BreakableText>{property.name}</BreakableText></h1>
         <div className="actions">
           <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
-          {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
           {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+          {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
         </div>
       </div>
 
@@ -269,7 +280,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
             <tr><th scope="row">Straße</th><td><BreakableText>{property.street || "—"}</BreakableText></td></tr>
             <tr><th scope="row">PLZ / Stadt</th><td><BreakableText>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</BreakableText></td></tr>
             <tr><th scope="row">Baujahr</th><td>{property.construction_year ?? "—"}</td></tr>
-            <tr><th scope="row">Gesamtfläche (m²)</th><td>{formatDecimal(property.total_area)}</td></tr>
+            <tr><th scope="row">Gesamtfläche</th><td>{property.total_area ? `${formatDecimal(property.total_area)}\u00a0m²` : "—"}</td></tr>
             <tr><th scope="row">Beginn des Abrechnungszeitraums</th><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
           </tbody>
         </DataTable>
@@ -286,6 +297,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
             Bisheriger Status: <span className="badge badge--warning">Skala noch nicht bestätigt</span>.
             Bitte geben Sie den Nenner der MEA-Skala ein (z. B. 1000 für 1000 Gesamteinheiten).
           </p>
+          {meaScaleError && <Notice tone="error" inView>{meaScaleError}</Notice>}
           <form onSubmit={handleConfirmMeaScale} className="form-grid">
             <label>
               Nenner *
@@ -328,14 +340,14 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           <Link className="btn max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>
             Nachtrag oder Teilungserklärung einlesen
           </Link>
-          <button className="btn btn--primary" onClick={openCreateUnit}>
+          <button className="btn btn--primary" onClick={event => openCreateUnit(event.currentTarget)}>
             + Neue Einheit
           </button>
         </div>}
       </div>
 
       {isWrite && showUnitForm && (
-        <div className="card grid gap-4 [&>*]:!my-0">
+        <div ref={unitFormRef} className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingUnit ? "Einheit bearbeiten" : "Neue Einheit anlegen"}</h2>
           <form onSubmit={handleUnitSubmit} className="select-caption-grid form-grid">
             <div>
@@ -344,6 +356,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <input
                   type="text"
                   required
+                  maxLength={50}
                   aria-invalid={unitNumberError !== null}
                   aria-describedby={unitNumberError ? "unit-number-error" : undefined}
                   value={unitForm.number}
@@ -359,6 +372,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
               Lage
               <input
                 type="text"
+                maxLength={255}
                 value={unitForm.location}
                 onChange={(e) => setUnitForm({ ...unitForm, location: e.target.value })}
               />
@@ -418,10 +432,12 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
               Gebäudeteil
               <input
                 type="text"
+                maxLength={255}
                 value={unitForm.building_part}
                 onChange={(e) => setUnitForm({ ...unitForm, building_part: e.target.value })}
               />
             </label>
+            {unitFormError && <div className="form-full-width"><Notice tone="error" inView>{unitFormError}</Notice></div>}
             <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>
                 {saving ? "Speichern…" : "Speichern"}
@@ -461,12 +477,12 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   </td>
                   <td><BreakableText>{u.location || "—"}</BreakableText></td>
                   <td>{usageLabel(u.usage_type)}</td>
-                  <td className="numeric">{formatDecimal(u.area)}</td>
-                  <td className="numeric">{formatDecimal(u.heated_area)}</td>
+                  <td className="numeric">{u.area ? `${formatDecimal(u.area)}\u00a0m²` : "—"}</td>
+                  <td className="numeric">{u.heated_area ? `${formatDecimal(u.heated_area)}\u00a0m²` : "—"}</td>
                   <td><BreakableText>{u.building_part || "—"}</BreakableText></td>
                   <td className="numeric">{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <div className="actions">
-                    <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
+                  <td>{isWrite && <div className="actions justify-end">
+                    <button className="btn btn--small" onClick={event => openEditUnit(u, event.currentTarget)}>Bearbeiten</button>
                     {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} state={listReturnState} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
                   </div>}</td>
                 </tr>

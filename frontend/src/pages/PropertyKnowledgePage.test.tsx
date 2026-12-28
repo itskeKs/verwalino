@@ -282,3 +282,23 @@ describe("Dokumente & Wissen", () => {
     expect(await screen.findByRole("heading", { name: "Klärung erforderlich" })).toBeVisible();
   });
 });
+
+describe("property knowledge page around its states", () => {
+  it("keeps the way back and the title when the knowledge cannot be loaded", async () => {
+    const get = vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockRejectedValue(new ApiError(500, "Interner Fehler"));
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1, name: "Dokumente & Wissen" })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Zum Objekt/ })).toHaveAttribute("href", "/objekte/property-1");
+    expect(screen.getByRole("alert")).toHaveTextContent("Interner Fehler");
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it("names a kind of document it does not know in words", async () => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({ ...overview, documents: [{ ...overview.documents[0], doc_type: "PLAN_SET" as never }] });
+    renderPage();
+    const list = await screen.findByRole("region", { name: "Dokumente" });
+    expect(within(list).getByText("Unbekannt")).toBeInTheDocument();
+    expect(list).not.toHaveTextContent("PLAN_SET");
+  });
+});

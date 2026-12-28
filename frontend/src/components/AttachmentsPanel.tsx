@@ -192,12 +192,14 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
         setTitle(e.target.value); setUploadError(null); setStatus(null);
       }} /></label>
       {uploadError && <Notice tone="error">{uploadError}</Notice>}
-      <button type="submit" className="btn btn--primary" disabled={pending || (!propertyId && (propertiesLoading || !!propertiesError || properties.length === 0))}>Dokument hochladen</button>
+      <div className="actions form-full-width">
+        <button type="submit" className="btn btn--primary" disabled={pending || (!propertyId && (propertiesLoading || !!propertiesError || properties.length === 0))}>Dokument hochladen</button>
+      </div>
     </form>}
-    <label><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
+    <label className="choice-hang"><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
       if (mutationLock.current) return;
       setIncludeArchived(e.target.checked); setStatus(null);
-    }} /> Archivierte anzeigen</label>
+    }} /> <span>Archivierte anzeigen</span></label>
     <ListState flush loading={loading} error={listError} retry={() => { if (!pending) void load(); }}
       empty={items.length ? null : "Keine Dokumente vorhanden."} />
     {items.length > 0 && <ul aria-label="Dokumentenliste" className="grid gap-4">

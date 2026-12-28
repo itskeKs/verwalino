@@ -8,8 +8,11 @@ Feature: Master data and declaration imports
     And two documents are attached to the property, the unit and the person
     And declaration imports are configured for the design records
     When the foundation is opened at <width> pixels
-    Then the router paths of the "master data" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue dates pagebox"
+    Then the router paths of the "master data" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm keyvalue dates pagebox amounts direction"
     And the master data rows remain visible while scrolling
+    And a refused unit save shows its reason in view above the buttons
+    And a second press and a taken unit number keep what they ask for in view
+    And the boxes of the page choices share the left edge of the fields
 
     Examples:
       | width |

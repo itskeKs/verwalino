@@ -15,7 +15,7 @@ import { Select } from "../components/ui/select";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { formatDate, formatDateTime, formatFileSize } from "../lib/format";
 import { useParams, Link } from "react-router-dom";
-import { ArrowLeft, Upload, Download, Trash2, FileText } from "lucide-react";
+import { Upload, Download, Trash2, FileText } from "lucide-react";
 import {
   getMandate,
   updateMandate,
@@ -28,7 +28,10 @@ import {
 import type { Mandate, MandateDocument, MandateDocType } from "../api/types";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { SearchChoice } from "../components/SearchChoice";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
+import { ListBackLink } from "../components/ListBackLink";
+import { useFormOpener } from "../components/openForm";
+import { managementLabel } from "../lib/domainLabels";
 import { useAuth } from "../auth/useAuth";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -84,6 +87,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
   const [archiveDoc, setArchiveDoc] = useState<string | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
   const [archiving, setArchiving] = useState(false);
+  const { formRef: archiveFormRef, press: pressArchive } = useFormOpener<HTMLFormElement>(archiveDoc !== null);
   const requestVersion = useRef<symbol | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +111,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         setMandate(m);
         setDocs(d);
       })
-      .catch((err) => { if (version === requestVersion.current) setError(err instanceof ApiError ? err.message : String(err)); })
+      .catch((err) => { if (version === requestVersion.current) setError(errorMessage(err)); })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
   }, [mandateId, includeArchived]);
 
@@ -136,7 +140,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
       clearFileInput(input);
       reload();
     } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : String(err));
+      setUploadError(errorMessage(err));
     } finally {
       setUploading(false);
     }
@@ -152,7 +156,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
       await deleteMandateDocument(mandateId, docId);
       reload();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -163,17 +167,22 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
     try {
       await archiveMandateDocument(mandateId, archiveDoc, archiveReason.trim());
       setArchiveDoc(null); setArchiveReason(""); reload();
-    } catch (err) { setError(String(err)); } finally { setArchiving(false); }
+    } catch (err) { setError(errorMessage(err)); } finally { setArchiving(false); }
   }
 
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (!mandate) return <ListState loading={false} error={error ?? "Mandat nicht gefunden."} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!mandate) return (
+    <div className="grid gap-6">
+      <p><ListBackLink to="/mandate" className="link">&larr; Alle Mandate</ListBackLink></p>
+      <h1>Mandat</h1>
+      <ListState flush loading={false} error={error ?? "Mandat nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   return (
     <div className="grid gap-6">
-      <Link to="/mandate" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-        <ArrowLeft className="h-4 w-4" /> Alle Mandate
-      </Link>
+      <p><ListBackLink to="/mandate" className="link">&larr; Alle Mandate</ListBackLink></p>
 
       <div className="flex flex-wrap items-center gap-4 [&>*]:!my-0">
         <h1><BreakableText>{mandate.label || "Mandat"}</BreakableText></h1>
@@ -212,8 +221,8 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         </CardHeader>
         <CardContent className="grid gap-4 [&>*]:!my-0">
           <p>Diese Liste enthält nur Unterlagen mit Ihren aktuellen Leserechten und ist keine vollständige Mandatsakte. Alte Unterlagen ohne geprüfte Bereichszuordnung bleiben in Quarantäne und sind hier nicht zugänglich.</p>
-          <label><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)} /> Archivierte Unterlagen anzeigen</label>
-          <Button type="button" onClick={reload}>Unterlagen neu laden</Button>
+          <label className="choice-hang"><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)} /> <span>Archivierte Unterlagen anzeigen</span></label>
+          <div className="actions"><Button type="button" onClick={reload}>Unterlagen neu laden</Button></div>
           {isWrite && (
             <form onSubmit={handleUpload} className="rounded-md border border-border bg-secondary/40 p-4">
               <p className="text-sm font-medium">Dokument hochladen</p>
@@ -223,7 +232,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                 <SearchChoice<DocumentScope> endpoint={`/api/accounting-scopes/page?management_mandate_id=${mandateId}&capability=prepare`}
                   value={scope} onChange={setScope} required label="Bereich für neuen Upload *"
                   none={<>Für dieses Mandat steht kein Bereich zur Auswahl, in den Sie hochladen dürfen. Ein Administrator legt ihn unter <Link to="/berechtigungen/teamrechte" className="link underline">Teamrechte</Link> mit „Bereich anlegen“ an (dort das Mandat wählen) und erteilt Ihnen das Recht „Vorbereiten“.</>}
-                  display={item => `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />
+                  display={item => `${item.label} · ${managementLabel(item.scope_type)} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />
                 {scope && <label>Begründung der Bereichszuordnung<input required maxLength={2000} value={scopeReason} onChange={e => setScopeReason(e.target.value)} /></label>}
                 {scope && <p className="form-full-width">Prüfen Sie, dass der gesamte Dateiinhalt für diesen Bereich bestimmt ist. Die Zuordnung und das Original werden unveränderlich gespeichert.</p>}
                 <label>
@@ -264,7 +273,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
             </form>
           )}
 
-          {archiveDoc && <form onSubmit={handleArchive}>
+          {archiveDoc && <form ref={archiveFormRef} onSubmit={handleArchive}>
             <label>Begründung der Archivierung<input required maxLength={2000} disabled={archiving} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} /></label>
             <div className="actions">
               <Button type="submit" disabled={archiving || !archiveReason.trim()}>Archivierung speichern</Button>
@@ -316,7 +325,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                           >
                             <Download className="h-3.5 w-3.5" /> Öffnen
                           </a>
-                          {isWrite && d.accounting_scope_id && !d.archived_at && <Button type="button" onClick={() => { setArchiveDoc(d.id); setArchiveReason(""); }}>Archivieren</Button>}
+                          {isWrite && d.accounting_scope_id && !d.archived_at && <Button type="button" onClick={event => { if (pressArchive(event.currentTarget, archiveDoc === d.id)) return; setArchiveDoc(d.id); setArchiveReason(""); }}>Archivieren</Button>}
                           {isWrite && !d.accounting_scope_id && (
                             <button
                               className="btn btn--small btn--danger"

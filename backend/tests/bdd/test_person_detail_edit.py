@@ -82,6 +82,9 @@ async def change_street(browser_world, request, street):
     await expect(field(page, "Straße")).to_have_value(STREET)
     await shoot(browser_world, request, "form")
     await passes_design_checks(page)
+    # A low window (a phone, a small laptop): the top of the page alone does not reach down to the saved row.
+    width = page.viewport_size["width"]
+    await page.set_viewport_size({"width": width, "height": 780 if width < 900 else 640})
     await field(page, "Straße").fill(street)
     async with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith(f"/api/persons/{browser_world.world.data['person']['id']}")) as sent:
         await button(page, "Speichern").click()
@@ -95,10 +98,18 @@ async def street_saved(browser_world, request, street, close):
     confirmation = page.get_by_role("status").filter(has_text="Person gespeichert.")
     await expect(confirmation).to_be_visible()
     await expect(button(confirmation, close)).to_be_visible()
-    await expect(value_cell(page, street)).to_be_visible()
     await expect(page.get_by_role("heading", name="Person bearbeiten", exact=True)).to_have_count(0)
-    # The form was tall: the page is back at its top, so the sticky confirmation covers no saved row.
-    await expect(page.get_by_role("heading", name=browser_world.world.data["person_name"], exact=True)).to_be_in_viewport()
+    # The form was tall: the page is back at the saved values, and the sticky confirmation covers no saved row.
+    row = value_cell(page, street)
+    await expect(row).to_be_in_viewport(ratio=1)
+    assert await row.evaluate("""cell => {
+        const r = cell.getBoundingClientRect();
+        return [[r.left + 2, r.top + 2], [r.right - 2, r.bottom - 2]].every(([x, y]) => cell.contains(document.elementFromPoint(x, y)));
+    }"""), "the confirmation covers the saved street"
+    # The whole card of the saved values starts below the confirmation that stays at the top.
+    card = page.get_by_role("heading", name="Kontaktdaten", exact=True).locator("xpath=..")
+    await page.wait_for_function("([card, message]) => card.getBoundingClientRect().top >= message.getBoundingClientRect().bottom",
+                                 arg=[await card.element_handle(), await confirmation.element_handle()])
     await passes_design_checks(page)
     await shoot(browser_world, request, "saved")
 

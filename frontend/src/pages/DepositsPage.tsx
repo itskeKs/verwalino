@@ -3,6 +3,7 @@ import { DataTable } from "../components/ui/table";
 import { ListState } from "../components/ui/list-state";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { errorMessage } from "../api/client";
 import { listDeposits, listLeases } from "../api/endpoints";
 import type { DepositAccount, LeaseRecord } from "../api/types";
 import { useAuth } from "../auth/useAuth";
@@ -36,7 +37,7 @@ export function DepositsPage() {
         const [leases, accounts] = await Promise.all([listLeases(), listDeposits(scopeId || undefined)]);
         if (current) setResult({ leases, accounts });
       } catch (err) {
-        if (current) setError(err instanceof Error ? err.message : String(err));
+        if (current) setError(errorMessage(err));
       } finally {
         if (current) setLoading(false);
       }
