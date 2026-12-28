@@ -229,6 +229,7 @@ def pytest_collection_modifyitems(config, items):
                     "second_factor.feature": "the audit-log assertion reads the database directly",
                     "cost_table_browser.feature": "needs an isolated organization seeded through the local database fixture",
                     "unit_ownership_entry.feature": "needs an isolated organization seeded through the local database fixture",
+                    "account_settings.feature": "needs the read-only user of the local database fixture",
                 }.get(Path(template.feature.filename).name)
                 if reason:
                     item.add_marker(pytest.mark.skip(reason=reason))
@@ -252,9 +253,8 @@ from tests.bdd.steps.organization import *  # noqa: E402,F401,F403
 from tests.bdd.steps.password import *  # noqa: E402,F401,F403
 from tests.bdd.steps.sign_out import *  # noqa: E402,F401,F403
 from tests.bdd.steps.second_factor import *  # noqa: E402,F401,F403
-from tests.bdd.steps.personal_design import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_design_audit import *  # noqa: E402,F401,F403
-from tests.bdd.steps.browser_personal_design import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_account_settings import *  # noqa: E402,F401,F403
 from tests.bdd.steps.bank_import import *  # noqa: E402,F401,F403
 from tests.bdd.steps.reports import *  # noqa: E402,F401,F403
 from tests.bdd.steps.inbox import *  # noqa: E402,F401,F403

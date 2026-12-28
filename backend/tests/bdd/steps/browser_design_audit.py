@@ -1,5 +1,4 @@
 """Named, independent rendered-design checks for the screen journeys."""
-import json
 import os
 from datetime import date
 from pathlib import Path
@@ -12,11 +11,7 @@ from tests.bdd.steps.browser_common import browser_step
 
 CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 
-DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/designExceptions.json"
-PREVIEW = json.loads(DEBT.read_text())["preview"]
-
 AUDIT = r"""names => {
-  const preview = PREVIEW_DEBT;
   const failures = [], debt = [];
   const rect = e => e.getBoundingClientRect();
   const style = e => getComputedStyle(e);
@@ -41,7 +36,6 @@ AUDIT = r"""names => {
   const palette = /^(?:[\w-]+:)*(?:bg|text|border|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+/;
   let name;
   function fail(e, property, value) {
-    if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
     const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
     const own = e && ((name === 'stretch' && property === 'width' && [...e.classList].some(c => c.startsWith('w-'))) ||
       (name !== 'height' && name !== 'stretch' && name !== 'textsize' && e.style[property]) ||
@@ -498,8 +492,8 @@ AUDIT = r"""names => {
           fail(caption, 'table caption ' + caption.innerText.slice(0,40), [rect(caption).width, rect(table).width]);
       }
       // Every choice label, in a form or outside it: the box keeps 8 px to its text, the text is centred on the box, every line of it
-      // starts at one x, and the label is a 44 px target. The two design previews of the settings page draw their own.
-      for (const label of all('label:has(> input:is([type=checkbox],[type=radio])):not(.theme-option)')) {
+      // starts at one x, and the label is a 44 px target.
+      for (const label of all('label:has(> input:is([type=checkbox],[type=radio]))')) {
         const field = label.querySelector(':scope > input:is([type=checkbox],[type=radio])');
         if (!visible(field)) continue;
         const who = label.innerText.slice(0,40), box = rect(field), lines = textLines(label);
@@ -665,8 +659,7 @@ AUDIT = r"""names => {
       const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
       const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
-      // `.theme-option`: the two design previews of the settings page keep their own drawing until step R retires them.
-      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date,.theme-option';
+      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
       // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
       const occupies = e => e.checkVisibility() && !e.closest('.sr-only, [hidden], script, style, option');
       // The resolved tracks of a grid container as [start, end] pairs in viewport pixels, or null.
@@ -981,7 +974,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
+}"""
 
 
 async def audit(page, names):

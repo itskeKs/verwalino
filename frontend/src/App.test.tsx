@@ -73,8 +73,6 @@ afterEach(() => {
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens personal settings for %s", async role => {
   await renderRoutes("/einstellungen", role);
   expect(await screen.findByRole("heading", { name: "Einstellungen" })).toBeVisible();
-  expect(screen.getByRole("radio", { name: /Klar/ })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: /Warm/ })).toBeInTheDocument();
 });
 
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens the Meldungen for %s", async role => {

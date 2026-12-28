@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import postcss from "postcss";
+import styles from "../index.css?raw";
 import { SecondFactorEnrolment } from "./SecondFactorEnrolment";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
@@ -31,6 +33,27 @@ it("keeps the recovery codes visible until the user presses Fertig", async () =>
 
   fireEvent.click(screen.getByRole("button", { name: "Fertig" }));
   expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+it("leaves the two buttons of the recovery codes off the printout", async () => {
+  vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "SECRETKEY", otpauth_uri: "otpauth://totp/x" });
+  vi.spyOn(endpoints, "confirmSecondFactorEnrolment").mockResolvedValue({ recovery_codes: codes });
+  render(<SecondFactorEnrolment />);
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
+  fireEvent.change(await screen.findByLabelText("Aktueller 6-stelliger Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor bestätigen" }));
+  const buttons = [await screen.findByRole("button", { name: "Wiederherstellungscodes drucken" }), screen.getByRole("button", { name: "Fertig" })];
+  for (const item of buttons) expect(item).toBeVisible();
+  // jsdom never matches `print`: the printed rules of the application are applied as they are.
+  const sheet = document.createElement("style");
+  postcss.parse(styles).walkAtRules("media", media => { if (media.params === "print") sheet.textContent += media.nodes!.join(""); });
+  document.head.append(sheet);
+  try {
+    for (const item of buttons) expect(item).not.toBeVisible();
+    expect(screen.getByText("AAAA-1111")).toBeVisible();
+  } finally {
+    sheet.remove();
+  }
 });
 
 it("spaces label, field and button like the other forms, also outside the public card", async () => {

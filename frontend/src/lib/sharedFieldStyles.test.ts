@@ -20,8 +20,6 @@ const exceptions: Record<string, string> = {
   '../components/ui/date-field.css | .ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger': 'Compact month and year controls.',
   '../index.css | :where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))': 'Stack the caption above its control.',
   '../index.css | :where(.btn, button, .app-topbar a, input:not([type=checkbox],[type=radio],[type=hidden]), textarea):focus-visible': 'Button includes the select trigger. Its hidden carrier never receives keyboard focus.',
-  '../index.css | .theme-option:has(input:checked)': 'The card containing the chosen radio.',
-  '../index.css | :where(.theme-option-caption input)': 'Theme radio dimensions.',
   '../components/ui/select.css | .ui-select > .ui-select-carrier': 'Hidden carrier measures the widest option at selected-row weight.',
   '../components/ui/select.css | .ui-select-trigger': 'Trigger grid and flex mechanics.',
   '../components/ui/select.css | .ui-select-trigger[aria-expanded="true"] .ui-select-arrow': 'Open chevron rotates.',

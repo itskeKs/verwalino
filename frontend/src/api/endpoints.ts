@@ -11,14 +11,6 @@ export function saveAiSettings(organizationId: string, body: OrganizationAiSetti
 export function listAiModels(organizationId: string, apiKey?: string, provider?: OrganizationAiSettings['provider'], baseUrl?: string | null): Promise<{ models: AiModel[] }> {
   return api.post(`${aiSettingsPath(organizationId)}/models`, { ...(apiKey ? { api_key:apiKey } : {}), ...(provider ? { provider, base_url:baseUrl ?? null } : {}) });
 }
-import type { DesignTheme, UserPreferences } from "./types";
-
-export function getPreferences(signal?: AbortSignal): Promise<UserPreferences> {
-  return api.get("/api/auth/preferences", { signal });
-}
-export function updatePreferences(designTheme: DesignTheme, signal?: AbortSignal): Promise<UserPreferences> {
-  return api.patch("/api/auth/preferences", { design_theme: designTheme }, { signal });
-}
 import type { ReserveLedger, ReserveOverride } from './types';
 
 export function getReserveLedger(runId: string): Promise<ReserveLedger> {

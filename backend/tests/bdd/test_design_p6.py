@@ -590,10 +590,6 @@ async def refusals_in_view(browser_world):
         await in_view("no model listed", page.locator(".ui-notice").filter(has_text="keine Modelle zurückgegeben"))
         await page.unroute("**/ai-settings/models")
 
-        await opened("/einstellungen", button(page, "Design speichern"))
-        await page.locator('input[name="design-theme"]:not(:checked)').check()
-        await lost("Design speichern", button(page, "Design speichern"), "Design konnte nicht gespeichert werden.")
-
         # The second factor: the wrong code is refused below the QR code and the key.
         await page.route("**/api/auth/second-factor", answered({"enrolled": False}))
         await page.route("**/api/auth/second-factor/enrolment", answered({

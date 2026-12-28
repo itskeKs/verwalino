@@ -419,9 +419,6 @@ const resetByPreflight: Record<string, RegExp> = {
   color: /^(?:a|button|input|select|textarea)$/,
   "text-decoration": /^a$/,
 };
-// The theme preview of the settings page draws its own miniature; its rules are kept as they are.
-const preflightExceptions = [":where(.theme-option-caption input)", ":where(.theme-option-caption p)"];
-
 function subjectTags(selector: Selector): string[] {
   const tags: string[] = [];
   for (const node of [...selector.nodes].reverse()) {
@@ -438,7 +435,7 @@ function lostToPreflight(css: string) {
     for (const selector of rule.selectors) {
       const parsed = parser().astSync(selector).first;
       const zero = parsed.nodes.every(node => node.type === "pseudo" && node.value === ":where");
-      if (!zero || preflightExceptions.includes(selector)) continue;
+      if (!zero) continue;
       const tags = subjectTags(parsed);
       rule.walkDecls(({ prop }) => {
         const property = Object.keys(resetByPreflight).find(name => prop === name || prop.startsWith(name + "-"));

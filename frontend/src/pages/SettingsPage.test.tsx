@@ -7,12 +7,11 @@ import { api } from '../api/client';
 
 const auth = vi.hoisted(() => ({ session: { user_id:'admin', organization_id:'org-a', role:'OWNER_ADMIN' } }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
-vi.mock('../design/useDesignTheme', () => ({ useDesignTheme: () => ({ theme:'klar', loaded:true, loading:false, saving:false, error:null, save:vi.fn(), reload:vi.fn() }) }));
 const initial = { provider:'openai', base_url:null, key_set:false, model:null, import_enabled:false, qa_enabled:false, monthly_limit_usd:null, price_known:false, invoice_processing_enabled:true, inbox_processing_enabled:true };
 const byUrl = (value: object) => vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url.includes('/legal-assents') ? [] : value) as never);
 function renderSettings() { return render(<MemoryRouter><SettingsPage /></MemoryRouter>); }
 beforeEach(() => {
-  vi.restoreAllMocks(); auth.session.role = 'OWNER_ADMIN';
+  vi.restoreAllMocks(); auth.session.role = 'OWNER_ADMIN'; auth.session.user_id = 'admin';
   byUrl(initial);
 });
 
@@ -57,7 +56,7 @@ it('retains a typed key and chosen model after a failed save', async () => {
 it.each(['CLERK', 'READ_ONLY'])('keeps personal settings and hides organization actions from %s', async role => {
   auth.session.role = role;
   renderSettings();
-  expect(screen.getByRole('heading',{name:'Persönliches Design'})).toBeVisible();
+  expect(screen.getByRole('heading',{name:'Zweiter Faktor'})).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Organisationsdaten exportieren' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('API-Schlüssel')).not.toBeInTheDocument();
   await waitFor(() => expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/ai-settings')));
@@ -105,4 +104,17 @@ it('words the recovery hint in German and gives the second-factor card the gap o
   expect(card.parentElement).toHaveClass('grid', 'gap-6');
   expect(neighbour.parentElement).toBe(card.parentElement);
   for (const name of ['mt-6', 'p-5', 'mt-4']) expect(card).not.toHaveClass(name);
+});
+
+it('starts every card afresh when another account takes over the page', async () => {
+  const page = () => <MemoryRouter><SettingsPage /></MemoryRouter>;
+  const reads = (path: string) => vi.mocked(api.get).mock.calls.filter(([url]) => url === path).length;
+  const { rerender } = render(page());
+  fireEvent.change(await screen.findByLabelText('API-Schlüssel'), { target: { value: 'synthetic-typed-key' } });
+  // Another account of the same organization: nothing but the page's own key tells the cards apart.
+  auth.session.user_id = 'second-admin';
+  rerender(page());
+  expect(await screen.findByLabelText('API-Schlüssel')).toHaveValue('');
+  expect(reads('/api/organizations/legal-assents')).toBe(2);
+  expect(reads('/api/auth/second-factor')).toBe(2);
 });

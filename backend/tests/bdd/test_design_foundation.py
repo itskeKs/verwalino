@@ -196,9 +196,7 @@ async def probe(page, name, markup):
         body {margin:0; font:16px 'Source Sans 3'}
         dialog {position:fixed; top:8px; margin:0; border-top:3px solid #234535; border-radius:0}
         button {height:44px; width:44px; border-radius:0; font:inherit}
-        .theme-mini {color:#2156ca; border-radius:6px; font-size:8px}
-        </style><div class="theme-option"><div class="theme-mini" aria-hidden="true">Preview</div></div>
-        <header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>
+        </style><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>
         <main class="app-main"><div class="actions" style="display:flex;gap:8px">
           <button style="width:fit-content">First</button><button style="width:fit-content">Second</button>
         </div></main>
