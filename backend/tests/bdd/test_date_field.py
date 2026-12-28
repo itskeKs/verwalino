@@ -160,6 +160,9 @@ async def calendar_below_header(browser_world, width):
     page = browser_world.page
     await resize_window(page, width, 640)
     await browser_world.visit("/zahlungen")
+    # The total of the list stands above the form and appears with the loaded list. Arriving later, it pushes the field down,
+    # out of the window, and the calendar closes.
+    await expect(page.get_by_label("Listensaldo", exact=True)).to_be_visible()
     await button(page, "+ Neue Zahlung").click()
     due = field(page, "Wertstellungsdatum *")
     await due.wait_for()
