@@ -57,6 +57,22 @@ async function anlageVPanel() {
 }
 
 describe("Objekt-Jahresübersicht", () => {
+  it("starts with the current year and lists the expenses without their category codes", async () => {
+    render(<ReportsPage />);
+    expect(screen.getByLabelText("Jahr *")).toHaveValue(new Date().getFullYear());
+    await load();
+    const expenses = screen.getByRole("table", { name: "Ausgaben" });
+    expect(within(expenses).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Kategorie", "Umlagefähigkeit", "Betrag (EUR)"]);
+    expect(within(expenses).queryByText("REPARATUR")).toBeNull();
+  });
+  it("says that the server cannot be reached, never the browser's own words, for a lost report", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    vi.mocked(endpoints.getPropertyYearReport).mockImplementationOnce(() => api.post("/api/reports/property-year", {}));
+    render(<ReportsPage />);
+    const user = await choose();
+    await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  });
   it("lets the name of a property break in the heading of the overview", async () => {
     const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
     vi.spyOn(endpoints, "getPropertyYearReport").mockResolvedValue({ ...report, property_name: name });

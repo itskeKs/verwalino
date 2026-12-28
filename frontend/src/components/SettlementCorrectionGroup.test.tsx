@@ -324,3 +324,10 @@ it("keeps a nonblank rejected amount visible alongside another blank field", asy
   expect(inputs[1]).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByText(`b · Manueller Betrag · Gartenpflege: ${missingAmount}`)).toBeVisible();
 });
+
+it("counts one finalized correction in the singular and lets a long name break", () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  render(<MemoryRouter><CorrectionGroupSuccess runs={[run]} label={() => name} /></MemoryRouter>);
+  expect(screen.getByText("1 Korrektur finalisiert.")).toBeVisible();
+  expect(screen.getByText(name, { selector: ".breakable-token" })).toBeVisible();
+});

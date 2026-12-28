@@ -333,7 +333,7 @@ export function WorkOverview({
     <div ref={workRoot} className="today grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
       {!showingDossier && <>
         <div className="today-context">
-          {organizationName && <span className="today-org">{organizationName}</span>}
+          {organizationName && <span className="today-org"><BreakableText>{organizationName}</BreakableText></span>}
           <label className="select-caption-stack today-property">
             Objekt
             <Select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
@@ -418,10 +418,11 @@ export function WorkOverview({
                             disabled={pending}
                           />
                           <div className="today-record-fields" aria-hidden="true">
-                            <span className={row.overdue ? "today-overdue" : undefined}>{row.dueDate ? <time dateTime={row.dueDate}>{formatDate(row.dueDate)}</time> : "—"}</span>
-                            <strong><BreakableText>{row.propertyName ?? "—"}</BreakableText></strong>
+                            {/* A field without a value is left out of the stacked row, where no column heading says what „—“ stands for. */}
+                            <span className={[row.overdue && "today-overdue", !row.dueDate && "today-empty"].filter(Boolean).join(" ") || undefined}>{row.dueDate ? <time dateTime={row.dueDate}>{formatDate(row.dueDate)}</time> : "—"}</span>
+                            <strong className={row.propertyName ? undefined : "today-empty"}><BreakableText>{row.propertyName ?? "—"}</BreakableText></strong>
                             <span><strong><BreakableText>{row.title}</BreakableText></strong>{row.task?.unit_number && <small><BreakableText>{row.task.unit_number}</BreakableText></small>}</span>
-                            <span className="today-row-assignee">{row.task?.assigned_user_name ? <><span>Zuständig: </span><BreakableText>{row.task.assigned_user_name}</BreakableText></> : "—"}</span>
+                            <span className={row.task?.assigned_user_name ? "today-row-assignee" : "today-row-assignee today-empty"}>{row.task?.assigned_user_name ? <><span>Zuständig: </span><BreakableText>{row.task.assigned_user_name}</BreakableText></> : "—"}</span>
                             <span className="today-row-arrow"><ArrowRight size={17} aria-hidden="true" /></span>
                           </div>
                         </li>

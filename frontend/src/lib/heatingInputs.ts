@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorMessage } from "../api/client";
 import { getHeatingConsumption } from "../api/endpoints";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate, HeatingSlice } from "../api/types";
 import { ANY_DECIMALS, parseGermanQuantity, quantityInputValue, quantityMessage } from "./germanAmount";
@@ -33,7 +34,7 @@ export function useHeatingCandidates(runId: string, configs: HeatingConfig[], en
       getHeatingConsumption(id, costId, meterType, baseKey).then(rows => {
         if (active) setSources(previous => ({ ...previous, [key]: { rows, error: null, loading: false } }));
       }).catch((error: unknown) => {
-        if (active) setSources(previous => ({ ...previous, [key]: { rows: [], error: error instanceof Error ? error.message : String(error), loading: false } }));
+        if (active) setSources(previous => ({ ...previous, [key]: { rows: [], error: errorMessage(error), loading: false } }));
       });
     }
     return () => { active = false; };

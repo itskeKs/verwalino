@@ -180,10 +180,11 @@ function TasksContent() {
       {showNext && <button className="btn" disabled={pending || loading} onClick={() => { if (page?.next_offset != null) changePage(page.next_offset, "next"); }}>Weiter</button>}
     </div>}
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !lock.current) setEditing(null); }}>
-      <DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }} className="max-h-[90vh] overflow-y-auto">
+      <DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }}>
         <DialogTitle>{editing === "new" ? "Aufgabe anlegen" : "Aufgabe bearbeiten"}</DialogTitle>
-        <DialogDescription>{hasContext ? `Fester Kontext: ${contextText}. Bitte vor dem Speichern prüfen.` : "Aufgaben können auch ohne Objektbindung angelegt werden."}</DialogDescription>
-        <form onSubmit={submit} className="min-w-0"><fieldset disabled={pending} className="min-w-0 grid gap-4 [&>*]:!my-0">
+        <DialogDescription>{hasContext ? <BreakableText>{`Fester Kontext: ${contextText}. Bitte vor dem Speichern prüfen.`}</BreakableText>
+          : editing === "new" ? "Aufgaben können auch ohne Objektbindung angelegt werden." : "Änderungen gelten erst nach dem Speichern."}</DialogDescription>
+        <form id="task-editor" onSubmit={submit} className="min-w-0"><fieldset disabled={pending} className="min-w-0 grid gap-4 [&>*]:!my-0">
           <label className="select-caption-stack min-w-0 [&>*]:w-full">Titel *<input required maxLength={255} value={form.title} onChange={e => field("title", e.target.value)} /></label>
           <label className="select-caption-stack min-w-0 [&>*]:w-full">Notiz<textarea maxLength={10000} value={form.note} onChange={e => field("note", e.target.value)} /></label>
           <label className="select-caption-stack min-w-0 [&>*]:w-full">Fällig am<DateField value={form.due} onChange={e => field("due", e.target.value)} /></label>
@@ -191,9 +192,9 @@ function TasksContent() {
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Objekt<Select aria-label="Objekt" disabled={hasContext} value={form.property} onChange={e => setForm(f => ({ ...f, property: e.target.value, unit: "", lease: "" }))}><option value="">Ohne Objektbindung</option>{choices?.properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Einheit<Select aria-label="Einheit" disabled={!!(fixedUnit || fixedLease)} value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value, lease: "" }))}><option value="">Keine Einheit</option>{choices?.units.filter(u => u.property_id === form.property).map(u => <option key={u.id} value={u.id}>Einheit {u.number}{u.location ? ` · ${u.location}` : ""}</option>)}</Select></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Mietvertrag<Select aria-label="Mietvertrag" disabled={!!fixedLease} value={form.lease} onChange={e => field("lease", e.target.value)}><option value="">Kein Mietvertrag</option>{choices?.leases.filter(l => l.unit_id === form.unit).map(l => <option key={l.id} value={l.id}>Mietvertrag ab {formatDate(l.valid_from)}{l.valid_to ? ` bis ${formatDate(l.valid_to)}` : " (offen)"}</option>)}</Select></label>
-          {mutationError && <Notice tone="error">{mutationError}</Notice>}
-          <div className="actions"><button className="btn btn--primary" type="submit">Speichern</button><button className="btn" type="button" onClick={() => { if (!lock.current) setEditing(null); }}>Abbrechen</button></div>
+          {mutationError && <Notice tone="error" inView>{mutationError}</Notice>}
         </fieldset></form>
+        <DialogFooter><button className="btn btn--primary" type="submit" form="task-editor" disabled={pending}>Speichern</button><button className="btn" type="button" disabled={pending} onClick={() => { if (!lock.current) setEditing(null); }}>Abbrechen</button></DialogFooter>
       </DialogContent>
     </Dialog>
     {/* A failed delete keeps this dialog open with the refusal inside it; „Abbrechen“ comes first, as on every destructive question. */}

@@ -42,7 +42,7 @@ import type {
   Person,
 } from "../api/types";
 import { ApiError, errorMessage } from "../api/client";
-import { formatDate } from "../lib/format";
+import { countOf, formatDate } from "../lib/format";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { parseGermanAmount } from "../lib/germanAmount";
@@ -232,7 +232,7 @@ export function SettlementsPage() {
       reload();
     } catch (err) {
       if (!mounted.current || generation !== batchGeneration.current) return;
-      setBatchError(err instanceof Error ? err.message : String(err));
+      setBatchError(errorMessage(err));
     } finally {
       batchLock.current = false;
       if (mounted.current) setBatchSaving(false);
@@ -263,11 +263,7 @@ export function SettlementsPage() {
       setShowForm(false);
       navigate(`/abrechnungen/${created.id}`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setCreateError(err.message);
-      } else {
-        setCreateError(String(err));
-      }
+      setCreateError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -351,9 +347,9 @@ export function SettlementsPage() {
             </fieldset>
           </form>
           {batchError && <Notice tone="error">{batchError}</Notice>}
-          {batchResult && <Notice tone="success" sticky onClose={() => setBatchResult(null)}>{batchResult.created.length} Entwürfe angelegt · {batchResult.skipped.length} bereits vorhanden</Notice>}
+          {batchResult && <Notice tone="success" sticky onClose={() => setBatchResult(null)}>{countOf(batchResult.created.length, "Entwurf angelegt", "Entwürfe angelegt")} · {batchResult.skipped.length} bereits vorhanden</Notice>}
           {batchResult?.errors?.map(item => <Notice tone="error" key={item.lease_agreement_id}>
-            {getLeaseLabel(item.lease_agreement_id)}: {item.error}
+            <BreakableText>{`${getLeaseLabel(item.lease_agreement_id)}: ${item.error}`}</BreakableText>
           </Notice>)}
         </section>
       )}

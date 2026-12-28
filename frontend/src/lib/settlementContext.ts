@@ -9,16 +9,20 @@ interface ContextRecords {
   persons: Person[];
 }
 
-const RESULT_WORDS = { positive: "Nachzahlung", negative: "Guthaben", zero: "Saldo" };
+const RESULT_WORDS = { positive: "Nachzahlung", negative: "Guthaben", zero: "" };
+/** The row label of a result without a direction: zero or not yet computed. */
+const ZERO_LABEL = "Ergebnis";
 
 /**
  * The result of a statement as its list and its detail show it: the direction as a word and the amount without a sign
- * (`Guthaben 144,60 €`). One reading for every place, so a credit never reads „-144,60 €“ in one and „Guthaben“ in another.
+ * (`Guthaben 144,60 €`); zero has no direction and reads „0,00 €“. `word` labels a row, `text` fills a cell that has its label
+ * already. One reading for every place, so a credit never reads „-144,60 €“ in one and „Guthaben“ in another.
  */
 export function settlementResult(balance: string | null): { word: string; amount: string; text: string } {
-  if (balance == null) return { word: RESULT_WORDS.zero, amount: "—", text: "—" };
+  if (balance == null) return { word: ZERO_LABEL, amount: "—", text: "—" };
   const cents = centsFromDecimal(balance);
-  return { ...directedMoney(cents, RESULT_WORDS), text: formatDirectedMoney(cents, RESULT_WORDS) };
+  const directed = directedMoney(cents, RESULT_WORDS);
+  return { word: directed.word || ZERO_LABEL, amount: directed.amount, text: formatDirectedMoney(cents, RESULT_WORDS) };
 }
 
 /**
@@ -27,7 +31,7 @@ export function settlementResult(balance: string | null): { word: string; amount
  * direction and reads „0,00 €“, a missing figure „—“.
  */
 export function settlementDirected(amount: string | null): string {
-  return amount == null ? "—" : formatDirectedMoney(centsFromDecimal(amount), { ...RESULT_WORDS, zero: "" });
+  return amount == null ? "—" : formatDirectedMoney(centsFromDecimal(amount), RESULT_WORDS);
 }
 
 export function settlementUnitLabel(unit: Pick<Unit, "number" | "location">): string {

@@ -7,12 +7,14 @@ import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadDatevCsv, getDatevSources, previewDatev, type DatevConfig, type DatevPreview, type DatevSources } from "../api/datev";
 import type { Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { BreakableText } from "./ui/BreakableText";
 
+const EXPORT_FAILED = "DATEV-Export fehlgeschlagen. Bitte erneut versuchen.";
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : "DATEV-Export fehlgeschlagen. Bitte erneut versuchen.";
+  return error instanceof Error ? errorMessage(error, EXPORT_FAILED) : EXPORT_FAILED;
 }
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
@@ -141,35 +143,37 @@ export function DatevExport({ properties }: { properties: Property[] }) {
       <div className="actions">
         <button className="btn" type="button" disabled={!validSelection || !!busy} onClick={() => void loadSources()}>{busy === "sources" ? "DATEV-Quellen werden geladen…" : "DATEV-Quellen laden"}</button>
       </div>
-      <div className="form-grid">
-        <div className="select-caption-stack"><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
-          invalidate(false, true); setChart(event.target.value as "" | DatevConfig["chart"]);
-        }}><option value="">Bitte ausdrücklich wählen</option><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></Select></div>
-        <div className="select-caption-stack"><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><DateField id="datev-fiscal" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
-        <div className="select-caption-stack"><label htmlFor="datev-advisor">Beraternummer *</label><input id="datev-advisor" inputMode="numeric" required value={advisor} onChange={event => { invalidate(); setAdvisor(event.target.value); }} /></div>
-        <div className="select-caption-stack"><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
-        <div className="select-caption-stack"><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>
-      </div>
-      <p>Konten mit 4 bis 8 Stellen eingeben. Ein Wechsel des Kontenrahmens löscht Zuordnungen und Bestätigung.</p>
-      {sources && <fieldset className="grid gap-4 [&>:not(legend)]:!my-0"><legend>Kontenzuordnungen für die geladenen Quellen</legend>
-        <p>Zahlungen: {formatMoney(centsFromDecimal(sources.payment_total))} · Kosten: {formatMoney(centsFromDecimal(sources.cost_total))}</p>
-        {sources.banks.map(bank => <div className="select-caption-stack" key={bank.id}><label htmlFor={`datev-bank-${bank.id}`}>Bankkonto {bank.label} *</label><input id={`datev-bank-${bank.id}`} required inputMode="numeric" value={banks[bank.id] ?? ""} onChange={event => {
-          invalidate(); setReviewed(false); setBanks({ ...banks, [bank.id]: event.target.value });
-        }} /></div>)}
-        {sources.payment_types.map(type => <div className="select-caption-stack" key={type}><label htmlFor={`datev-payment-${type}`}>Zahlungstyp {BANK_PAYMENT_TYPE_LABELS[type] ?? "Sonstige Zahlung"} *</label><input id={`datev-payment-${type}`} required inputMode="numeric" value={payments[type] ?? ""} onChange={event => {
-          invalidate(); setReviewed(false); setPayments({ ...payments, [type]: event.target.value });
-        }} /></div>)}
-        {sources.categories.map(category => <fieldset className="form-grid" key={category.id}><legend>{category.label}</legend>
-          {(["account", "counter_account"] as const).map(field => <div className="select-caption-stack" key={field}><label htmlFor={`datev-category-${category.id}-${field}`}>Kategorie {category.label} {field === "account" ? "Konto" : "Gegenkonto"} *</label><input id={`datev-category-${category.id}-${field}`} required inputMode="numeric" value={categories[category.id]?.[field] ?? ""} onChange={event => {
-            invalidate(); setReviewed(false); setCategories({ ...categories, [category.id]: { account: categories[category.id]?.account ?? "", counter_account: categories[category.id]?.counter_account ?? "", [field]: event.target.value } });
+      {sources && <>
+        <div className="form-grid">
+          <div className="select-caption-stack"><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
+            invalidate(false, true); setChart(event.target.value as "" | DatevConfig["chart"]);
+          }}><option value="">Bitte ausdrücklich wählen</option><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></Select></div>
+          <div className="select-caption-stack"><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><DateField id="datev-fiscal" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
+          <div className="select-caption-stack"><label htmlFor="datev-advisor">Beraternummer *</label><input id="datev-advisor" inputMode="numeric" required value={advisor} onChange={event => { invalidate(); setAdvisor(event.target.value); }} /></div>
+          <div className="select-caption-stack"><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
+          <div className="select-caption-stack"><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>
+        </div>
+        <p>Konten mit 4 bis 8 Stellen eingeben. Ein Wechsel des Kontenrahmens löscht Zuordnungen und Bestätigung.</p>
+        <fieldset className="grid gap-4 [&>:not(legend)]:!my-0"><legend>Kontenzuordnungen für die geladenen Quellen</legend>
+          <p>Zahlungen: {formatMoney(centsFromDecimal(sources.payment_total))} · Kosten: {formatMoney(centsFromDecimal(sources.cost_total))}</p>
+          {sources.banks.map(bank => <div className="select-caption-stack" key={bank.id}><label htmlFor={`datev-bank-${bank.id}`}>Bankkonto <BreakableText>{bank.label}</BreakableText> *</label><input id={`datev-bank-${bank.id}`} required inputMode="numeric" value={banks[bank.id] ?? ""} onChange={event => {
+            invalidate(); setReviewed(false); setBanks({ ...banks, [bank.id]: event.target.value });
           }} /></div>)}
-        </fieldset>)}
-        {sources.banks.length === 0 && sources.categories.length === 0 && sources.payment_types.length === 0 && <ListState flush loading={false} error={null} empty="Keine Quellen vorhanden." />}
-      </fieldset>}
-      <div><label className="flex items-start gap-2"><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} /> <span>Ich habe alle Zuordnungen und Verrechnungskonten geprüft und bestätige Bruttobuchungen ohne Steuerautomatik, Umsatzsteueraufteilung oder BU-Schlüssel.</span></label></div>
-      <div className="actions">
-        <button className="btn btn--primary" type="submit" disabled={!validConfig || !!busy}>{busy === "preview" ? "DATEV-Vorschau wird erstellt…" : "DATEV-Vorschau erstellen"}</button>
-      </div>
+          {sources.payment_types.map(type => <div className="select-caption-stack" key={type}><label htmlFor={`datev-payment-${type}`}>Zahlungstyp {BANK_PAYMENT_TYPE_LABELS[type] ?? "Sonstige Zahlung"} *</label><input id={`datev-payment-${type}`} required inputMode="numeric" value={payments[type] ?? ""} onChange={event => {
+            invalidate(); setReviewed(false); setPayments({ ...payments, [type]: event.target.value });
+          }} /></div>)}
+          {sources.categories.map(category => <fieldset className="form-grid" key={category.id}><legend>{category.label}</legend>
+            {(["account", "counter_account"] as const).map(field => <div className="select-caption-stack" key={field}><label htmlFor={`datev-category-${category.id}-${field}`}>Kategorie {category.label} {field === "account" ? "Konto" : "Gegenkonto"} *</label><input id={`datev-category-${category.id}-${field}`} required inputMode="numeric" value={categories[category.id]?.[field] ?? ""} onChange={event => {
+              invalidate(); setReviewed(false); setCategories({ ...categories, [category.id]: { account: categories[category.id]?.account ?? "", counter_account: categories[category.id]?.counter_account ?? "", [field]: event.target.value } });
+            }} /></div>)}
+          </fieldset>)}
+          {sources.banks.length === 0 && sources.categories.length === 0 && sources.payment_types.length === 0 && <ListState flush loading={false} error={null} empty="Keine Quellen vorhanden." />}
+        </fieldset>
+        <div><label><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} /> <span>Ich habe alle Zuordnungen und Verrechnungskonten geprüft und bestätige Bruttobuchungen ohne Steuerautomatik, Umsatzsteueraufteilung oder BU-Schlüssel.</span></label></div>
+        <div className="actions">
+          <button className="btn btn--primary" type="submit" disabled={!validConfig || !!busy}>{busy === "preview" ? "DATEV-Vorschau wird erstellt…" : "DATEV-Vorschau erstellen"}</button>
+        </div>
+      </>}
     </form>
     <ListState flush loading={busy === "sources" || busy === "preview"} error={error} empty={null} />
     {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Geprüfter DATEV-Buchungsstapel">
@@ -179,7 +183,9 @@ export function DatevExport({ properties }: { properties: Property[] }) {
         {result.preview.rows.map((row, index) => <tr key={`${row.source_type}-${row.source_id}-${index}`}><td>{row.source_type === "payment" ? "Zahlung" : "Kosten"}</td><td>{formatDate(row.day)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td><td>{row.side === "S" ? "Soll" : "Haben"}</td><td>{row.account}</td><td>{row.counter_account}</td><td>{row.source_type === "payment" ? BANK_PAYMENT_TYPE_LABELS[row.text] ?? "Sonstige Zahlung" : sources?.categories.find(category => category.code === row.text)?.label ?? "Sonstige Kosten"}</td></tr>)}
       </tbody></DataTable>
       {result.preview.rows.length === 0 && <ListState flush loading={false} error={null} empty="Keine Buchungen vorhanden." />}
-      <button className="btn" type="button" disabled={!!busy || !validConfig} onClick={() => void download()}>{busy === "download" ? "DATEV-Datei wird geladen…" : "DATEV-Datei herunterladen"}</button>
+      <div className="actions">
+        <button className="btn" type="button" disabled={!!busy || !validConfig} onClick={() => void download()}>{busy === "download" ? "DATEV-Datei wird geladen…" : "DATEV-Datei herunterladen"}</button>
+      </div>
       <p>UTF-8 mit BOM · EXTF_Buchungsstapel.csv. Vor dem Import prüfen; ein erneuter Import birgt Doppelbuchungsrisiken.</p>
     </section>}
   </section>;
