@@ -330,6 +330,16 @@ describe("T40 filtered list CSV", () => {
     fireEvent.click(csv()); await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   });
 
+  it.each([
+    ["a lost request", new TypeError("Failed to fetch"), "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut."],
+    ["a refusal", new Response(JSON.stringify({ detail: "CSV nicht erlaubt." }), { status: 403 }), "CSV nicht erlaubt. Bitte CSV herunterladen erneut versuchen."],
+  ])("asks once to try again after %s of the CSV", async (_, outcome, sentence) => {
+    open(); await loaded();
+    fetchMock.mockImplementation(async () => { if (outcome instanceof Error) throw outcome; return outcome; });
+    fireEvent.click(csv());
+    expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+  });
+
   it("does not export after a failed list or lookup and offers list retry", async () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
     await screen.findByText("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut."); expect(csv()).toBeDisabled();
@@ -638,6 +648,8 @@ it("offers no ended account for a new payment and names it as ended in the filte
   expect(options("Bankkonto *")).toEqual(["Konto wählen", "Mietkonto (Testhaus)"]);
   expect(options("Bankkontofilter")).toEqual(["Alle Konten", "Mietkonto (Testhaus)", "Altkonto (Testhaus) (beendet)"]);
   expect(screen.queryByText(/Kein aktives Bankkonto/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "SEPA-Lastschrift öffnen" }));
+  expect(options("SEPA-Bankkonto *")).toEqual(["Bitte ausdrücklich wählen", "Mietkonto · Testhaus"]);
 });
 
 it("says that no account is open when every account has ended", async () => {

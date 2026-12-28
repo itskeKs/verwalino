@@ -321,7 +321,9 @@ it("assigns a negative bank debit to one existing cost and shows the remaining c
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
   const picker = await within(dialog).findByLabelText("Kostenposition");
-  expect(within(nativeSelect(picker)).getByRole("option", { hidden: true, name: /Strom Sonnenhof.*60,00.*120,00/ })).toBeInTheDocument();
+  const option = within(nativeSelect(picker)).getByRole("option", { hidden: true, name: /Strom Sonnenhof.*60,00.*120,00/ });
+  // No element holds a sum together inside an option: the space before the sign does not break.
+  expect(option.textContent).toBe("Strom Sonnenhof · offen: 60,00\u00a0€ · gesamt: 120,00\u00a0€");
   for (const excluded of ["Bezahlt", "Entwurf", "Ersetzt", "Fremd"]) expect(within(nativeSelect(picker)).queryByRole("option", { hidden: true, name: new RegExp(excluded) })).not.toBeInTheDocument();
   chooseOption(picker, "cost");
   fireEvent.click(within(dialog).getByRole("button", { name: "Kostenposition zuordnen" }));

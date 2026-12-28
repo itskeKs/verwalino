@@ -237,6 +237,15 @@ it("counts one reminder draft as „Mahnentwurf“", async () => {
   expect(await screen.findByText(/1 Mahnentwurf angelegt\./)).toBeVisible();
 });
 
+it("counts the one draft of an uncertain run as „Mahnentwurf“", async () => {
+  show(); await prepare();
+  vi.mocked(api.post).mockRejectedValueOnce(new Error("Netzwerk unterbrochen"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Person 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Auswahl bestätigen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Mahnentwürfe anlegen" })).getByRole("button", { name: "Mahnentwürfe anlegen" }));
+  expect(await screen.findByText(/^Gespeicherter Auftrag: 1 Mahnentwurf; Zeitraum /)).toBeVisible();
+});
+
 it("names an unreachable server in German when the run is checked", async () => {
   vi.restoreAllMocks();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {

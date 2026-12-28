@@ -144,6 +144,15 @@ it.each([
   expect(screen.getByText(sentence)).toBeVisible();
 });
 
+it("writes the rates of an interest segment as percentages without trailing zeros", async () => {
+  const stored = segmented(9);
+  const [item] = stored.interest_snapshot.items;
+  showNotice({ ...stored, interest_snapshot: { ...stored.interest_snapshot, items: [{ ...item, segments: [{ ...item.segments[0], annual_rate: "10.5000", base_interest_rate: "1.5000" }] }] } });
+  const row = await screen.findByRole("row", { name: /08\.04\.2026 bis 30\.06\.2026/ });
+  expect(within(row).getByRole("cell", { name: "10,5 %" })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "1,5 %" })).toBeVisible();
+});
+
 it.each([5, 9] as const)("names no unit rule on a %i point notice that stored none (issued before, owner notices)", async premium => {
   showNotice(segmented(premium));
   expect(await screen.findByText(`Basiszinssatz + ${premium} Prozentpunkte (§ 288 Abs. ${premium === 9 ? 2 : 1} BGB)`)).toBeVisible();
