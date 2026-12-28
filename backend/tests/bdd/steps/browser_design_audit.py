@@ -1416,6 +1416,9 @@ async def opened_checks(page, pattern, checks):
             actions.append((name, names[:position].count(name)))
         elif name in OTHER_CONTROLS.get(pattern, []) or name in {
             "Abmelden", "Navigation umschalten",
+            # Appends the next page of a long list (components/ListSearch.tsx). It stands on any list that the earlier
+            # scenarios of a run filled beyond one page, and opens nothing.
+            "Weitere laden",
             # The tabs of the permission area (which the legacy routes redirect to) are links to sibling pages, no action.
             "Übersicht", "Teamrechte", "Bestand prüfen", "Offene Prüfungen",
         }:
