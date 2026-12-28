@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { declarationImportDocumentContentUrl } from "../../api/endpoints";
 import type { CandidateEvidence } from "../../api/types";
+import { BreakableText } from "../ui/BreakableText";
 
 interface EvidenceViewerProps {
   importId: string;
@@ -32,10 +33,10 @@ export function EvidenceViewer({ importId, evidence, documentTitles }: EvidenceV
                   onClick={() => setSelected(item)}
                   aria-label={`Quelle auf Seite ${item.pdf_page}: ${title}`}
                 >
-                  {title}, Seite {item.pdf_page}
+                  <BreakableText>{title}</BreakableText>, Seite {item.pdf_page}
                 </button>
               </div>
-              <p>{item.quote}</p>
+              <p><BreakableText>{item.quote}</BreakableText></p>
             </li>
           );
         })}

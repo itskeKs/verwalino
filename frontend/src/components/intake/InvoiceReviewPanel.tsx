@@ -10,6 +10,7 @@ import { ApiError } from '../../api/client';
 import type { AssignmentProposal, ExtractionRevision } from '../../api/intake';
 import { invoiceReviewsApi, type InvoiceReviewCommand, type InvoiceReviewHistory } from '../../api/invoiceReviews';
 import { amountInputValue, amountReader, type AmountReader } from '../../lib/germanAmount';
+import { BreakableText } from "../ui/BreakableText";
 
 type Form = { seller_name: string; document_number: string; document_kind: '' | 'invoice' | 'credit_note'; currency: '' | 'EUR';
   invoice_date: string; service_period_from: string; service_period_to: string; gross_amount: string; vat_amount: string; vat_rate: string };
@@ -96,10 +97,10 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
     {history && <>
       {history.items.map((review, index) => <details key={review.id} open={index === 0} className="min-w-0">
         <summary className="cursor-pointer">Menschlicher Prüfstand · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">
-        <p className="break-words">{review.seller_name} · {review.document_number} · {review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'}</p>
+        <p><BreakableText>{review.seller_name}</BreakableText> · <BreakableText>{review.document_number}</BreakableText> · {review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'}</p>
         <p>Brutto: {formatMoney(centsFromDecimal(review.gross_amount))} · Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate === null ? 'unbekannt' : formatDecimal(review.vat_rate) + ' %'}</p>
         <p>Rechnungsdatum: {formatDate(review.invoice_date)} · Leistungszeitraum: {formatDate(review.service_period_from)} bis {formatDate(review.service_period_to)}</p>
-        <p className="break-words">{review.reason}</p>
+        <p><BreakableText>{review.reason}</BreakableText></p>
         {review.assignment_state === 'blocked' && <p>Der zugrunde liegende Zuordnungsvorschlag bleibt gesperrt.</p>}
         {review.assignment_proposal_id !== proposal?.id && <p>Prüfstand einer früheren Zuordnung; nicht automatisch übernommen.</p>}
       </div></details>)}

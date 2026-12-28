@@ -6,6 +6,7 @@ import type { CandidateReviewResult, DeclarationCandidate } from "../../api/type
 import { CandidateDecision, type DecisionLock } from "./CandidateDecision";
 import { EvidenceViewer } from "./EvidenceViewer";
 import { issuePrefix } from "./issuePrefix";
+import { BreakableText } from "../ui/BreakableText";
 
 interface ReviewGroupProps {
   title: string;
@@ -74,7 +75,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
             <article className="declaration-candidate grid gap-4 [&>*]:!my-0" key={candidate.id}>
               <header>
                 <div>
-                  <h3>{view.heading}</h3>
+                  <h3><BreakableText>{view.heading}</BreakableText></h3>
                   <p aria-label={`Prüfstatus: ${reviewStatusLabels[candidate.review_status]}`}><strong>Aktion:</strong> {operationLabels[candidate.operation]} · <strong>Konfidenz:</strong> {formatDecimal(candidate.confidence)} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {reviewStatusLabels[candidate.review_status]}</p>
                 </div>
                 {selectable && (
@@ -85,15 +86,15 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
                 )}
               </header>
               {view.single ? <div className="declaration-value-grid">
-                <section><h4>Alter Wert</h4><p>{view.previous}</p></section>
-                <section><h4>Vorschlag</h4><p>{view.proposed}</p></section>
+                <section><h4>Alter Wert</h4><p><BreakableText>{view.previous}</BreakableText></p></section>
+                <section><h4>Vorschlag</h4><p><BreakableText>{view.proposed}</BreakableText></p></section>
               </div> : <div className="declaration-value-grid">
                 <section><h4>Vorschlag</h4>{view.rows.length > 0
-                  ? <dl className="declaration-rule-details">{view.rows.map((row, index) => <div key={index}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
+                  ? <dl className="declaration-rule-details">{view.rows.map((row, index) => <div key={index}><dt><BreakableText>{row.label}</BreakableText></dt><dd><BreakableText>{row.value}</BreakableText></dd></div>)}</dl>
                   : <p>—</p>}</section>
               </div>}
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
-              {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>}
+              {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
               <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>

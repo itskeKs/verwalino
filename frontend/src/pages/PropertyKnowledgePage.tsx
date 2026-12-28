@@ -13,6 +13,7 @@ import { PropertyDocuments } from "../components/knowledge/PropertyDocuments";
 import { RuleCard } from "../components/knowledge/RuleCard";
 import { KnowledgeSearch } from "../components/knowledge/KnowledgeSearch";
 import { KnowledgeAnswer } from "../components/knowledge/KnowledgeAnswer";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function PropertyKnowledgePage() {
   const { propertyId } = useParams<{ propertyId: string }>();
@@ -87,7 +88,7 @@ export function PropertyKnowledgePage() {
       <div className={headerRow}><h2 id="knowledge-rules-heading">Geltende Regeln</h2><button type="button" className="btn btn--small" aria-pressed={showHistory} onClick={() => setShowHistory((value) => !value)}>{showHistory ? "Verlauf ausblenden" : "Verlauf anzeigen"}</button></div>
       <ListState flush loading={false} error={null} retry={load} empty={shownTopics.length ? null : "Keine freigegebenen Regeln vorhanden."} />
       {shownTopics.map(([label, topicRules], index) => <section key={label} className="knowledge-topic" aria-labelledby={`knowledge-topic-${index}`}>
-        <h3 id={`knowledge-topic-${index}`}>{label}</h3>
+        <h3 id={`knowledge-topic-${index}`}><BreakableText>{label}</BreakableText></h3>
         {topicRules.map((rule) => <RuleCard key={rule.id} rule={rule} onSource={openSource} />)}
       </section>)}
     </section>
@@ -108,9 +109,9 @@ export function PropertyKnowledgePage() {
     {selectedSource && <Dialog open onOpenChange={open => { if (!open) setSelectedSource(null); }}>
       <DialogContent aria-label={`Originalquelle: ${selectedSource.document_title}`}
         onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement).querySelector<HTMLButtonElement>(".dialog-close")?.focus(); }}>
-        <DialogTitle>Originalquelle: {selectedSource.document_title}</DialogTitle>
-        <DialogDescription>{selectedSource.section} {selectedSource.printed_page ? ` · gedruckte Seite ${selectedSource.printed_page}` : ""}</DialogDescription>
-        <p>{selectedSource.quote}</p>
+        <DialogTitle>Originalquelle: <BreakableText>{selectedSource.document_title}</BreakableText></DialogTitle>
+        <DialogDescription><BreakableText>{`${selectedSource.section ?? ""} ${selectedSource.printed_page ? ` · gedruckte Seite ${selectedSource.printed_page}` : ""}`}</BreakableText></DialogDescription>
+        <p><BreakableText>{selectedSource.quote}</BreakableText></p>
         {viewerError && <Notice tone="error">Das PDF konnte nicht geladen werden. Die Quellenangaben bleiben verfügbar.</Notice>}
         <DialogFooter><button type="button" className="btn btn--primary" onClick={() => { setViewerError(false); setViewerKey((value) => value + 1); }}>PDF neu laden</button><a className="btn" href={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} target="_blank" rel="noreferrer">PDF separat öffnen</a></DialogFooter>
         <iframe key={viewerKey} title={`Originalquelle: ${selectedSource.document_title}`} src={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} onError={() => setViewerError(true)} onErrorCapture={() => setViewerError(true)} />

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Circle, LoaderCircle } from "lucide-react";
 import { formatElapsed } from "../../lib/format";
 import type { DeclarationImportStep } from "../../api/types";
+import { BreakableText } from "../ui/BreakableText";
 
 const STATE_WORDS: Record<DeclarationImportStep["state"], string> = {
   DONE: "Erledigt",
@@ -43,13 +44,13 @@ export function DeclarationImportProgress({ steps, receivedAt }: { steps: Declar
             {step.state === "WAITING" && <Circle className="h-4 w-4" />}
           </span>
           <span className="grid min-w-0 gap-[6px]">
-            <span className={`block text-sm break-words ${step.state === "WAITING" ? "text-muted-foreground" : "font-semibold"}`}>
-              {step.label}
+            <span className={`block text-sm ${step.state === "WAITING" ? "text-muted-foreground" : "font-semibold"}`}>
+              <BreakableText>{step.label}</BreakableText>
             </span>
-            <span className="block text-sm text-muted-foreground break-words">
+            <span className="block text-sm text-muted-foreground">
               {STATE_WORDS[step.state]}
               {step.state === "RUNNING" && step.elapsed_seconds !== null && <> seit <RunningTime seconds={step.elapsed_seconds} receivedAt={receivedAt} /></>}
-              {step.detail && <> · {step.detail}</>}
+              {step.detail && <> · <BreakableText>{step.detail}</BreakableText></>}
             </span>
           </span>
         </li>

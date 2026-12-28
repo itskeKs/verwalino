@@ -140,7 +140,8 @@ and hyphens. Keep each word intact even inside free text that allows emergency
 wrapping. An unlayered rule sets `overflow-wrap: normal`, `word-break: normal` and
 `hyphens: manual` with `!important` directly on these targets so inherited wrapping and
 ordinary component rules cannot split a word. Stack the group or let its cell grow to fit a long word.
-A button that carries a record's own text (`btn btn--data`, the unit buttons of the WEG statement review) is the one
+A button that carries a record's own text (`btn btn--data`, the unit buttons of the WEG statement review and the buttons
+of the document review that name a scope, a document number or an identifier) is the one
 exception: it also breaks a token that fits on no line (`overflow-wrap: anywhere !important`, which wins over the rule
 above by specificity), so that the label wraps, the button grows and nothing leaves the button or the screen at 360 px.
 The `words` check accepts a split there only when the token in one piece is wider than the line the button can offer.
@@ -1421,7 +1422,9 @@ refused on submit takes focus and shows a 3 px current-colour ring at −3 px of
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
 more room there, leaving 8 px above the caption or the unlabelled field.
-The list stays closed when neither side has room for the tallest initially visible choice,
+A choice taller than the list itself (a label of a dozen lines on a phone) does not count
+for this and never keeps the list shut: it scrolls inside the list, and a chosen one shows from its start.
+The list stays closed when neither side has room for the tallest other initially visible choice,
 including the selected choice scrolled into view, and the list border and padding. In this case,
 Arrow Up and Down, Page Up and Down, Home and End, and type-ahead select directly
 and announce the selected value. A mouse press, touch tap, Enter or Space retries
@@ -2455,11 +2458,10 @@ A select in a filter row takes a column of the form grid as well: the filter car
 („WEG-Objekt“, „Abrechnungskreis“, „Aktualisieren“) and its form „Sonderumlage anlegen“ are form grids whose
 title, notices and buttons span the row.
 
-A free-text value (a name, a place, an e-mail address) in a cell of a `wide` table sits in `.cell-name`
-(`ui/table.css`): it wraps anywhere, from 1024 px in a column of at most 10 rem. Running text (a resolution's wording, a
-note, a position label of a statement) goes through `BreakableText` like all free text: its words stay whole, a string of
-more than 30 characters breaks after any character, in the width its column gets. The tables of the meetings, the resolution register, the plans, the WEG statements, the dispatch history and
-the owner statements follow it; the other tables of group P5 are not `wide` and wrap anywhere on their own.
+Free text in these tables follows the one rule for all tables („Tables“ under „Recurring composites“ below). The names and places in the
+lists of the meetings, the resolution register, the plans and the WEG statements and in the dispatch history have not moved to it yet: they
+sit in `.cell-name` (`ui/table.css`, from 1024 px a column of at most 10 rem), a class no other cell takes. The tables of group P5 that are not
+`wide` wrap anywhere on their own.
 The P5 design scenario seeds one 76-character word without a space (a unit number: 50) for every kind of free text
 (property, owner, e-mail address, unit, meeting place, agenda item, wording and note of a resolution) and measures the
 pages at 1280, 1024 and 360 px; `tablefit` refuses a table wider than its card. No cell of those tables carries
@@ -2694,15 +2696,21 @@ imports and on a design token nothing reads.
   target without growing its cell. A cell with a blank heading holds the row's actions, and each
   button fills the row. An empty cell without a label disappears. Headings and button labels
   never break inside a word; values may. A table whose columns do not fit before 1024 px
-  (`<DataTable wide>`: the reminder and unit lists, the lease table of a unit and the rent history nested in
-  its rows, which stack together) stacks below 1024 px instead of 900 px. A table with several columns of names, whose
-  words stay whole (`<DataTable wide="xl">`: the payment, reminder and bank account lists, the statement import preview and
-  the reminder run), stacks below 1280 px (`ui/table-xl.css`, kept equal to the stacked rules by `ui/table.test.ts`).
+  (`<DataTable wide>`: the property, unit and deposit lists, the ownership table of a unit, the rent history nested in
+  the lease table) stacks below 1024 px instead of 900 px. A table with several columns of names, whose
+  words stay whole (`<DataTable wide="xl">`: the lists of the persons, the mandates and the users, the lease table of a unit, the payment, reminder
+  and bank account lists, the statement import preview and the reminder run), stacks below 1280 px (`ui/table-xl.css`, kept equal to the stacked rules by `ui/table.test.ts`).
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
-  Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters
-  never breaks inside the word; a longer unbreakable string may break after any character. Columns
-  carry no width cap for text.
+  **Free text, one rule for all tables.** Free text (whatever a user typed or a document said: a name, a place, an e-mail
+  address, a number, a note, a file name) in a table cell, a list row or a line of a card goes through `BreakableText`: a word of up to 30 characters
+  never breaks inside the word; a longer unbreakable string may break after any character. It stays one text node (`.breakable-token`), never
+  an element between its characters, so a screen reader reads a long name as a name and does not spell it. Columns
+  carry no width cap for text. A date or an amount beside it stays on one line: `.numeric` for an amount, a
+  `whitespace-nowrap` span for a date in a table that is not `wide`. A button that names a record carries `btn--data` instead („Spacing, radius, elevation“). The
+  `words`, `tablefit`, `amounts` and `dates` checks measure it; `lib/intakeFreeText.test.ts` fails for a plain string on the inbox pages.
+  The hidden heading row of a stacked table is positioned against its `.table-wrap`, not against the body, where it would make the
+  document taller than the app shell and let a phone scroll past the end of the page (the `pagebox` check).
   Master data, deposits and the CSV preview use the same stacked layout. A row header
   names the value in each key-value row, including privacy and mandate details.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
@@ -2915,9 +2923,16 @@ alternatives lists every alternative as its own block of rows („Fassung 1 · Z
 „Fassung 2 · Klärungsbedarf“, …) under a heading that names the number of readings.
 The row lists of a rule (`.declaration-rule-details`, `.knowledge-rule-details`) wrap: a label
 keeps its 180 px column and never breaks inside a word, and a value that does not fit beside
-it drops below the label. A tenant name in the lease table of a unit (`.cell-name`) stays
-whole from 1024 px up (at most 10 rem wide, wrapping between words) and breaks only a word
-that is wider than its card.
+it drops below the label. All free text of the master data and declaration pages (properties, units, persons, mandates,
+deposits, attachments, meters, the knowledge page and the review of a declaration import) follows the one rule of „Tables“
+above. `features/design/p1.feature` seeds one unbreakable
+value (40 to 100 characters, a property name of 95) per kind of free text, some of them ending in an ordinary long word („Mietkautionskonto“,
+„Schwarzenberger“, „Wohngebäudeversicherungsprämie“), and measures the lists and details of the properties, units, persons, mandates and
+deposits, the import and review of a declaration with the knowledge page (its API answers are replaced by long texts) and the
+ownership table of a WEG unit with the page of its owner at 1280, 1024 and 360 px. The scenarios switch the browser's hyphenation dictionary off, so the
+result does not depend on the machine, and the `words` check has no `.cell-name` exemption on these pages (and on the
+cost, receipt and inbox pages). The lists of the persons and of the mandates and the lease table of a unit hold several
+columns of such words and are `wide="xl"` tables: they stack below 1280 px, and the buttons of a lease row keep their label on one line.
 The knowledge page titles each rule topic through `ruleTopicLabel` (an unknown topic reads
 „Weitere Regelungen“), lists rules of topics that read alike under one heading and states
 a rule's scope as a sentence (`lib/ruleDisplay.ts`). Its source viewer footer holds the
@@ -3667,15 +3682,15 @@ like the line under the title of the inbox pages. The link to the documents of a
 und Vorschläge ansehen“), its download, upload and retry are one `.actions` row, not two containers. The confirmation of a
 revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice` with „Schließen“ like „Speicherung bestätigt“.
 
-Free text wraps wherever it is shown. A cell of a `wide` list holds a name in `.cell-name` (a name wider than 10 rem wraps inside
-the cell, so a name without a break point no longer widens the table past its card between 1024 and 1150 px): the file names
-of the receipt list and of the linked receipts, the property of the cost list (a 95-character name made that table 1328 px wide
-in a 1208 px card) and the property of the property list (`/objekte`, a link inside `.cell-name`, which the scenario „The property list
+Free text wraps wherever it is shown, by the one rule of „Tables“ under „Recurring composites“: the file names of the receipt list and of the linked receipts (`FileName` breaks the beginning of a
+name and keeps its end in one piece), the property of the cost list (a 95-character name made that table 1328 px wide
+in a 1208 px card) and the property of the property list (`/objekte`, which the scenario „The property list
 holds the long name of a property“ measures at 1280, 1024 and 360 px). The other cells of the group's tables are dates, amounts, badges, hashes and the fixed vocabulary of the cost
 plan (category, distribution key), which cannot grow; the key/value tables are not `wide` and break any token
 (`overflow-wrap: anywhere`), as do the headings, labels and cards of the group. `features/design/p3.feature` measures the lists and
 details with a 61-character file name, a 95-character property, an 80-character cost number and a 90-character supplier of an
-extraction proposal at 1280, 1024 and 360 px; its `tablefit` check also holds the day grid of an open calendar to its popover (only
+extraction proposal at 1280, 1024 and 360 px, and the review of an adopted document and the form of a new batch with 95-character scopes,
+properties, document numbers, reasons and quotations; its `tablefit` check also holds the day grid of an open calendar to its popover (only
 the walk up to a scrolling ancestor stops at `.ui-date-calendar`).
 
 A file name is shown through `FileName` (`components/ui/file-name.tsx`), in headings, cells and sentences alike: the last three

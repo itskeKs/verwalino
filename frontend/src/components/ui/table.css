@@ -35,7 +35,9 @@
   .data-table { font-size: 14px; }
 }
 
-.table-wrap { min-width: 0; max-width: 100%; }
+/* Positioned: the hidden heading row of a stacked table is placed against its table, inside the page's scroller. Against the body it
+   would make the document taller than the app shell, and a phone would scroll past the end of the page. */
+.table-wrap { position: relative; min-width: 0; max-width: 100%; }
 .table-wrap > .data-table { width: 100%; overflow-wrap: anywhere; }
 .table-wrap .numeric { text-align: right; }
 .table-wrap td.numeric { white-space: nowrap; }

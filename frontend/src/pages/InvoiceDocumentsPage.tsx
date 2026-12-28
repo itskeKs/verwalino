@@ -128,7 +128,7 @@ export function InvoiceDocumentsPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname"><span className="cell-name"><FileName name={doc.original_filename ?? "—"} /></span></td>
+                  <td data-label="Dateiname"><FileName name={doc.original_filename ?? "—"} /></td>
                   <td data-label="Version">v{doc.version}</td>
                   <td data-label="Größe">{formatFileSize(doc.content_byte_size)}</td>
                   <td data-label="Typ">{fileTypeLabel(doc.mime_type)}</td>

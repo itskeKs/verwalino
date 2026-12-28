@@ -7,6 +7,7 @@ import { visualExtractApi, type VisualExtract } from '../../api/visualExtracts';
 import { visualDisclosureApi, type DisclosurePublish, type DisclosureScope, type DisclosureTarget, type VisualDisclosure } from '../../api/visualDisclosures';
 import { SearchChoice } from '../SearchChoice';
 import { VisualDisclosureList } from '../VisualDisclosureList';
+import { BreakableText } from "../ui/BreakableText";
 
 type Pending = { artifact: string; body: DisclosurePublish; expected: string | null; key: string };
 export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGeneration, onPendingChange }: {
@@ -64,7 +65,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
     {canRead ? <>
       <fieldset disabled={sending || !!pending || withdrawPending || !canPublish} className="grid gap-4">
         <SearchChoice endpoint="/api/accounting-scopes/page?capability=approve" value={scope} onChange={value => { setScope(value); setError(null); setReason(''); setAck(false); setOpened(false); }} label="Zielbereich der Freigabe" display={item => `${item.label} · ${managementLabel(item.scope_type)}`} />
-        {scope && <p className="break-words">{scope.label} · {managementLabel(scope.scope_type)}</p>}
+        {scope && <p><BreakableText>{scope.label}</BreakableText> · {managementLabel(scope.scope_type)}</p>}
         {scope && target && <a className="link" href={visualExtractApi.content(artifact.id)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>Genau diesen Auszug für den Zielbereich öffnen</a>}
         <label className="block">Begründung der Offenlegung<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} disabled={!opened || !target} onChange={event => setAck(event.target.checked)} />Alle sichtbaren Inhalte dieses Auszugs für den ausgewählten Zielbereich geprüft und zur Offenlegung freigegeben.</label>
