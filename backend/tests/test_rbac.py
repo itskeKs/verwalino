@@ -351,7 +351,7 @@ async def test_t57_late_audit_failure_rolls_back_password_and_revocation(rent_wo
         before = (await admin.get(f"/api/users/{row['id']}")).json()
 
         async def fail_audit(self, event):
-            raise HTTPException(422, 'Injected late audit failure')
+            raise HTTPException(422, 'Im Test abgelehnt.')
 
         with monkeypatch.context() as patch:
             patch.setattr(AuditRepository, 'create', fail_audit)

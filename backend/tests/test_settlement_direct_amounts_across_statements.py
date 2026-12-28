@@ -1118,7 +1118,7 @@ async def test_failed_second_finalization_rolls_back_both_members(client_a_admin
         if event.action == "settlement.finalized":
             count += 1
             if count == 2:
-                raise HTTPException(422, "Test write failure")
+                raise HTTPException(422, "Im Test abgelehnt.")
         return await real_create(self, event)
 
     monkeypatch.setattr(AuditRepository, "create", fail_second)

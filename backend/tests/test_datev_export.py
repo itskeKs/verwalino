@@ -222,7 +222,7 @@ async def test_datev_export_authority_rechecked_after_render(migrator_session, s
         nonlocal denied
         if rendered and guard == 'scope' and capability == ScopeCapability.EXPORT:
             denied = True
-            raise HTTPException(404, 'Export revoked')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original_require(self, scope_id, capability)
 
     monkeypatch.setattr(reports, 'render_datev', render)

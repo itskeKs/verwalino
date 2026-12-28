@@ -42,12 +42,43 @@ The same links preserve existing URL filters on payments, cost entries, meetings
 dunning notices, settlements and the bank account list. A detail opened directly
 or in a new tab has no list address and links back to the unfiltered list.
 
+## What a search finds
+
+Every paged list and picker searches alike. The typed text has to stand somewhere inside one of the searched
+fields: first, last or company name of a person; name, street or city of a property; number, location or
+building part of a unit; last or first name of an owner; name or e-mail address of a user; the label of a
+mandate, an accounting scope or a data domain; the reason of a grant.
+
+The search is generous with German spelling:
+
+- capitals do not matter: „ÄRMEL“ finds „Ärmel“;
+- ä, ö, ü and accented letters count as the plain letter: „armel“ finds „Ärmel“, „andre“ finds „André“,
+  and a typed „müller“ also finds „Muller“;
+- ß counts as ss, both ways: „strasse“ finds „Oswaldstraße“, „straße“ finds „Strasse“;
+- umlauts are also read as ae, oe and ue, in the field and in the typed text: „aermel“ and „mueller“ find
+  „Ärmel“ and „Müller“, and „müller“ finds „Mueller“;
+- a pair of letters is never read as one: „muller“ does not find „Mueller“, „baue“ does not find „Baum“;
+- `%`, `_` and `\` are ordinary characters;
+- a typed text of nothing but accents finds nothing.
+
+The order of a list and its continuation cursors do not depend on this. There is no index and no database
+extension for it: each search compares every row the list may show, so its time grows with their number. For
+3,000 people one page of the person search took 45 ms with short names and up to 84 ms with three long fields
+full of umlauts, against about 30 ms for a plain `ILIKE` (PostgreSQL 16 on a development machine, as the
+application role under row security, median of 7).
+
+`matches()` in `backend/app/repositories/search_fold.py` does both sides, the typed text and the column.
+`backend/tests/test_search_fold_guard.py` fails on a `like`, `ilike` or comparable comparison written beside
+it. Two searches live in database functions and stay as they were: „Originale suchen“ under the source
+admission review finds a title only as written (ignoring capitals), and „Nach Dokument-ID suchen“ under the
+source classification finds an ID, which has no umlauts.
+
 ## Bounded master-data selectors
 
 `GET /api/properties/page`, `/api/persons/page`, `/api/users/page` and
 `/api/units/page` return `{items, next_cursor}`. `limit` defaults to 50 and must be
-1–200. `q` is a literal, case-insensitive search string (maximum 100 characters);
-SQL wildcard characters remain literal. Units optionally filter by `property_id`.
+1–200. `q` is a search string of at most 100 characters
+([What a search finds](#what-a-search-finds)). Units optionally filter by `property_id`.
 Pages sort by the display key in German alphabetical order (DIN 5007-1).
 For example, Adler, Ärmel, Oswald, Özdemir and Zimmermann appear in that order.
 Case breaks ties after letters and accents, with lowercase first. Equal keys

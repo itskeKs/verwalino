@@ -127,6 +127,39 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText("6-stelliger Code")).toHaveValue("123456");
   });
 
+  it("shows the whole refusal sentence for a failure it cannot name", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
+      .mockResolvedValueOnce(new Response("<html></html>", { status: 200 }))
+      .mockResolvedValueOnce(jsonResponse({ second_factor_required: true, pending_token: "pending-token" }))
+      .mockResolvedValueOnce(new Response("<html></html>", { status: 200 })));
+    const refusal = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.";
+    const user = userEvent.setup();
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+    await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    await user.type(await screen.findByLabelText("6-stelliger Code"), "123456");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+  });
+
+  // A proxy in front of a stopped app answers without a sentence of the server; HTTP/2 has no status text either.
+  it.each(["Bad Gateway", ""])("never shows the status text „%s“ of an answer without a sentence of the server", async statusText => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401))
+      .mockResolvedValueOnce(new Response("<html></html>", { status: 502, statusText })));
+    const user = userEvent.setup();
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+    await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.");
+  });
+
   it("offers the one-time recovery code when the authenticator app is not at hand", async () => {
     vi.stubGlobal(
       "fetch",

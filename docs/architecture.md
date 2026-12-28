@@ -365,7 +365,12 @@ knowledge providers from the phase of the request and never from message text, w
 the same test as `ProviderFailure.not_sent`) is finalized at zero, so repeated
 questions at an unreachable provider do not use up the limit; the ledger row still
 records the failed question as `PROVIDER_UNAVAILABLE`. A timeout and every failure
-after the request may have been written keep the reservation. Work crossing a month
+after the request may have been written keep the reservation. Missing usage is no
+excess: an unreachable provider, a late answer and every answer without readable
+usage end with 503 `QA_TEMPORARILY_UNAVAILABLE`. An answer that cannot be used but
+reported its usage, also one whose usage disagrees with the ledger, is shown as
+unverified. The Q&A budget refusal is kept for the limits and for whatever can be
+read above the reservation. Work crossing a month
 boundary is included. Abandoned reservations from earlier months with expired
 leases do not consume the new month's allowance. The cap is the organization's optional
 monthly limit (`require_organization_ai_budget` in `services/ai_settings_service.py`);
@@ -602,6 +607,13 @@ unchanged. The existing API-client error message includes the header ID for 5xx.
 Starlette's server-error handler restores the request context and adds the ID
 header after the request middleware unwinds. Unhandled exceptions still propagate
 to the server or test transport after Starlette produces the error response.
+
+The `detail` of a refusal is a German sentence, or an object whose `message` is one, written where the refusal is raised;
+there is no catalogue of texts (#643). A code without a sentence is sent only where the client words it
+(`financial_inputs_incomplete`). The list of a request validation (422) stays the framework's, because the client shows its
+own sentence for it, and a page that does not exist answers the framework's `Not Found` or `Method Not Allowed`.
+`backend/tests/test_copy_hygiene.py` reads the refusals in the source, `backend/tests/german_answers.py` the whole body of
+those the app sends to a backend test; an English one fails the test.
 
 Explicit diagnostics use `app.diagnostics.build_bundle`: six fixed tar members with
 allowlisted metadata, configuration shapes, RLS-visible numeric counts and scrubbed

@@ -115,10 +115,10 @@ async def test_delayed_call_finalizes_conservatively_before_overlap_can_reclaim_
         with pytest.raises(module.KnowledgeQueryBudgetExceeded): await query()
         await asyncio.sleep(.14)
         with pytest.raises(module.KnowledgeQueryBudgetExceeded): await query()
-        with pytest.raises(module.KnowledgeQueryBudgetExceeded): await first
+        with pytest.raises(module.KnowledgeQueryUnavailable): await first
         assert provider.calls==1 and provider.cancelled
         assert rows[0].status=='FINALIZED' and rows[0].cost==rows[0].reserved_cost_usd
-        assert rows[0].outcome=='PROVIDER_USAGE_EXCEEDED_RESERVATION'
+        assert rows[0].outcome=='PROVIDER_TIMEOUT'
     finally:
         if not first.done(): first.cancel()
         await asyncio.gather(first,return_exceptions=True)

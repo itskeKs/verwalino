@@ -1084,7 +1084,7 @@ async def test_invitation_rechecks_source_after_render(client_a_admin, invitatio
 
     async def check(self, *args):
         if rendered:
-            raise HTTPException(404, 'Revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await real_check(self, *args)
 
     monkeypatch.setattr(module, 'render_invitation_pdf', render)
@@ -1110,7 +1110,7 @@ async def test_invitation_rechecks_contact_export_after_render(client_a_admin, i
 
     async def recipients(self, meeting):
         if rendered:
-            raise HTTPException(404, 'Contact export revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await real_recipients(self, meeting)
 
     monkeypatch.setattr(module, 'render_invitation_pdf', render)

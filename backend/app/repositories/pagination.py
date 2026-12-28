@@ -8,9 +8,10 @@ from typing import Generic, TypeVar
 from fastapi import HTTPException, Query
 from itsdangerous import BadData, URLSafeTimedSerializer
 from pydantic import BaseModel
-from sqlalchemy import collate, func, or_, select, tuple_
+from sqlalchemy import collate, func, select, tuple_
 
 from app.core.config import settings
+from app.repositories.search_fold import matches
 
 T = TypeVar("T")
 GERMAN_COLLATION = "de-DE-x-icu"
@@ -48,9 +49,7 @@ async def page_rows(session, auth, model, sort_column, search_columns, query: Pa
     for target, condition in joins:
         statement = statement.join(target, condition)
     if query.q:
-        # Escape SQL wildcards: a user's % or _ is literal search input.
-        escaped = query.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(or_(*(column.ilike(f"%{escaped}%", escape="\\") for column in search_columns)))
+        statement = statement.where(matches(search_columns, query.q))
     if query.cursor:
         try:
             payload = signer.loads(query.cursor, max_age=86400)

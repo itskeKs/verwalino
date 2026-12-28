@@ -401,7 +401,7 @@ async def test_patch_uses_financial_lock_before_parent_lock_and_ambient_rollback
         await original_flush(db, *args, **kwargs)
         if any(isinstance(entity, OwnershipHistory)
                for entity in db.identity_map.values()):
-            raise HTTPException(409, "Synthetic failure after flush")
+            raise HTTPException(409, "Im Test abgelehnt.")
 
     with monkeypatch.context() as patch:
         patch.setattr(FinancialScopeService, "lock_inputs", inputs)

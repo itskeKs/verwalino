@@ -698,24 +698,27 @@ def _usage_for_reservation(
     reservation: KnowledgeQueryReservation,
     price_provider: str = "openai",
 ) -> tuple[ProviderUsage | None, Decimal, str | None]:
-    """Validate opaque SDK metering before accepting either cost or model prose."""
+    """Validate opaque SDK metering before accepting either cost or model prose.
+
+    The label says why the metering is not accepted. Only usage above the reservation is a matter of the budget.
+    Metering that is absent or disagrees with the ledger makes an answer unusable, and nothing more: unknown is never
+    zero, so at least the reservation stays booked. The first value is None when no usage can be read at all.
+    """
     input_tokens = getattr(usage, "input_tokens", None)
     output_tokens = getattr(usage, "output_tokens", None)
     attempt_count = getattr(usage, "attempt_count", None)
     cost_usd = getattr(usage, "cost_usd", None)
-    valid_numbers = (
-        not isinstance(input_tokens, bool)
-        and not isinstance(output_tokens, bool)
-        and isinstance(input_tokens, int)
-        and isinstance(output_tokens, int)
-        and input_tokens >= 0
-        and output_tokens >= 0
-        and isinstance(cost_usd, Decimal)
-        and cost_usd.is_finite()
-        and cost_usd >= 0
+    counted_input, counted_output = (
+        isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0 for tokens in (input_tokens, output_tokens)
     )
-    if not valid_numbers:
-        return None, reservation.reserved_cost_usd, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+    priced = isinstance(cost_usd, Decimal) and cost_usd.is_finite() and cost_usd >= 0
+    if not (counted_input and counted_output and priced):
+        excess = (
+            (counted_input and input_tokens > reservation.reserved_input_tokens)
+            or (counted_output and output_tokens > reservation.max_output_tokens)
+            or (priced and cost_usd > reservation.reserved_cost_usd)
+        )
+        return None, reservation.reserved_cost_usd, "PROVIDER_USAGE_EXCEEDED_RESERVATION" if excess else ProviderInvalidOutput.code
     sanitized_attempt_count = (
         attempt_count
         if isinstance(attempt_count, int) and not isinstance(attempt_count, bool) and attempt_count >= 0
@@ -726,9 +729,7 @@ def _usage_for_reservation(
     if (
         input_tokens > reservation.reserved_input_tokens
         or output_tokens > reservation.max_output_tokens
-        or attempt_count != 1
-        or cost_usd != expected_cost
-        or _stored_cost(expected_cost) > reservation.reserved_cost_usd
+        or _stored_cost(max(expected_cost, cost_usd)) > reservation.reserved_cost_usd
     ):
         conservative_cost = max(
             reservation.reserved_cost_usd,
@@ -736,6 +737,8 @@ def _usage_for_reservation(
             _stored_cost(cost_usd),
         )
         return sanitized, conservative_cost, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+    if attempt_count != 1 or cost_usd != expected_cost:
+        return sanitized, reservation.reserved_cost_usd, ProviderInvalidOutput.code
     return sanitized, _stored_cost(expected_cost), None
 
 
@@ -872,8 +875,11 @@ async def query_property_knowledge(
             usage, finalized_cost, mismatch = None, Decimal("0"), None
         else:
             usage, finalized_cost, mismatch = _usage_for_reservation(raw_usage, reservation, getattr(provider, "_price_provider", "openai"))
-            if provider_error is not None and raw_usage is None:
-                finalized_cost = reservation.reserved_cost_usd
+            if mismatch == ProviderInvalidOutput.code:
+                # No excess: a failure is answered as what it is, and an answer that came with such metering is not shown.
+                mismatch = None
+                if provider_error is None:
+                    provider_error, provider_result = ProviderInvalidOutput(), None
         outcome = mismatch or (
             getattr(provider_error, "code", None) if provider_error is not None else "SUCCESS"
         )
@@ -919,6 +925,9 @@ async def query_property_knowledge(
         if isinstance(provider_error, ProviderBudgetExceeded):
             raise KnowledgeQueryBudgetExceeded("QA_BUDGET_EXCEEDED")
         if isinstance(provider_error, (ProviderInvalidCitation, ProviderInvalidOutput)):
+            # Without reported usage nothing vouches for an answer to call unverified: it is unavailable.
+            if usage is None:
+                raise KnowledgeQueryUnavailable("QA_TEMPORARILY_UNAVAILABLE")
             return PropertyKnowledgeService._unverified_answer()
         if isinstance(provider_error, (ProviderTimeout, ProviderUnavailable)):
             raise KnowledgeQueryUnavailable("QA_TEMPORARILY_UNAVAILABLE")

@@ -1,4 +1,6 @@
 """A property question whose provider connection never opened costs nothing; one that was sent keeps its reservation (issue #835).
+A failure without reported usage is answered as the failure it is, never as an exhausted budget, and an unusable answer
+without reported usage is never shown as an unverified one (issue #643).
 
 The same fact the invoice path and the declaration import read (``ProviderFailure.not_sent``, issue #833) is carried by
 the knowledge providers on ``ProviderUnavailable.not_sent``: the name did not resolve, the endpoint guard refused the
@@ -26,7 +28,11 @@ from app.core.config import settings
 from app.core.db import get_tenant_session
 from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
 from app.declarations.knowledge_provider import (
+    KnowledgeProviderError,
     KnowledgeProviderRequest,
+    KnowledgeProviderResult,
+    ProviderBudgetExceeded,
+    ProviderInvalidCitation,
     ProviderInvalidOutput,
     ProviderTimeout,
     ProviderUnavailable,
@@ -64,6 +70,16 @@ PRICED_KINDS = ("openai", "anthropic")
 
 UNAVAILABLE = {"code": "QA_TEMPORARILY_UNAVAILABLE",
                "message": "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut."}
+BUDGET = {"code": "QA_BUDGET_EXCEEDED", "message": (
+    "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. "
+    "Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.")}
+UNVERIFIED = "Die automatisierte Antwort konnte nicht verifiziert werden."
+UNUSABLE, EXCESS = "PROVIDER_INVALID_OUTPUT", "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+
+
+def reported(input_tokens=17, output_tokens=11, cost="0.0000166", attempts=1) -> ProviderUsage:
+    """The metering a provider reports; by default the one that matches the fake's reservation and price."""
+    return ProviderUsage(input_tokens, output_tokens, None if cost is None else Decimal(cost), attempts)
 
 
 def knowledge_provider_for(kind: str, base_url: str, *, timeout: int | None = None):
@@ -84,6 +100,11 @@ async def failure_of(kind: str, base_url: str, *, timeout: int | None = None) ->
         return raised.value
     finally:
         await provider._client.close()
+
+
+def said(answer) -> tuple:
+    """The status and what the person reads: the refusal's detail, or the answer's text."""
+    return answer.status_code, answer.json().get("detail") or answer.json()["answer"]
 
 
 @pytest.fixture(params=KINDS)
@@ -331,14 +352,17 @@ async def test_repeated_questions_at_an_unpriced_compatible_endpoint_are_answere
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", PRICED_KINDS)
-@pytest.mark.parametrize("handler, timeout", [(close_after_request, None), (never_answer, 1)], ids=["reset after the request", "no answer in time"])
-async def test_a_question_that_was_sent_and_failed_keeps_its_reservation(kind, handler, timeout, question, monkeypatch):
+@pytest.mark.parametrize("handler, timeout, code", [
+    (close_after_request, None, "PROVIDER_UNAVAILABLE"), (never_answer, 1, "PROVIDER_TIMEOUT"),
+], ids=["reset after the request", "no answer in time"])
+async def test_a_question_that_was_sent_and_failed_keeps_its_reservation(kind, handler, timeout, code, question, monkeypatch):
     await sized_for_the_limit(kind, monkeypatch)
     prior = await question.limit_to_two_cents_above_the_usage()
     async with listening(handler) as port:
         first = await question.ask(knowledge_provider_for(kind, f"http://127.0.0.1:{port}/v1", timeout=timeout))
-    assert first.status_code in {429, 503}, first.text
+    assert said(first) == (503, UNAVAILABLE)
     [row] = await ledger_rows(question.graph)
+    assert (row.outcome, row.error_code) == (code, code)
     assert row.status == "FINALIZED" and row.estimated_cost_usd == row.reserved_cost_usd
     assert Decimal("0.015") < row.reserved_cost_usd <= Decimal("0.02")
     assert await monthly_usage(question.graph, question.actor) == prior + row.reserved_cost_usd
@@ -360,21 +384,104 @@ class RaisingProvider(FakeKnowledgeProvider):
         raise self.error
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("error, booked", [
-    (ProviderUnavailable(not_sent=True), "zero"),
-    (ProviderUnavailable(), "reserved"),
-    (ProviderTimeout(), "reserved"),
-    (ProviderInvalidOutput(), "reserved"),
-    (RuntimeError("an adapter error that names no phase"), "reserved"),
+# A failure of each kind, what it books and what the person reads.
+FAILURES = [
+    ("not sent", ProviderUnavailable(not_sent=True), "zero", (503, UNAVAILABLE)),
+    ("unknown", ProviderUnavailable(), "reserved", (503, UNAVAILABLE)),
+    ("timeout", ProviderTimeout(), "reserved", (503, UNAVAILABLE)),
+    # An unusable answer is called unverified only when its usage was reported; without usage it is unavailable.
+    ("invalid output", ProviderInvalidOutput(), "reserved", (503, UNAVAILABLE)),
+    ("invalid citation", ProviderInvalidCitation(), "reserved", (503, UNAVAILABLE)),
+    ("invalid output with usage", ProviderInvalidOutput(usage=reported()), "usage", (200, UNVERIFIED)),
+    ("invalid citation with usage", ProviderInvalidCitation(usage=reported()), "usage", (200, UNVERIFIED)),
+    ("budget", ProviderBudgetExceeded(), "reserved", (429, BUDGET)),
+    ("unexpected", RuntimeError("an adapter error that names no phase"), "reserved", (503, UNAVAILABLE)),
     # Reported usage always wins: a failure that carries usage is booked by it, whatever else it claims.
-    (ProviderUnavailable(not_sent=True, usage=ProviderUsage(17, 11, Decimal("0.0000166"), 1)), "usage"),
-], ids=["not sent", "unknown", "timeout", "invalid output", "unexpected", "usage excludes not sent"])
-async def test_the_service_books_zero_only_for_a_request_that_never_left(error, booked, question):
+    ("usage excludes not sent", ProviderUnavailable(not_sent=True, usage=reported()), "usage", (503, UNAVAILABLE)),
+]
+
+
+@pytest.mark.no_db
+def test_every_kind_of_provider_failure_states_its_answer():
+    assert set(KnowledgeProviderError.__subclasses__()) <= {type(error) for _, error, _, _ in FAILURES}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, booked, answered", [case[1:] for case in FAILURES], ids=[case[0] for case in FAILURES])
+async def test_the_service_books_zero_only_for_a_request_that_never_left(error, booked, answered, question):
     answer = await question.ask(RaisingProvider(error))
-    assert answer.status_code in {200, 429, 503}, answer.text
+    assert said(answer) == answered
     [row] = await ledger_rows(question.graph)
     expected = {"zero": Decimal("0"), "reserved": row.reserved_cost_usd, "usage": Decimal("0.000017")}[booked]
     assert (row.status, row.estimated_cost_usd) == ("FINALIZED", expected)
-    if booked == "zero":
-        assert (answer.status_code, answer.json()["detail"]) == (503, UNAVAILABLE)
+    # The ledger names the failure, not an excess that nobody reported.
+    code = getattr(error, "code", "PROVIDER_UNAVAILABLE")
+    assert (row.outcome, row.error_code) == (code, code)
+
+
+class MeteredProvider(FakeKnowledgeProvider):
+    """The fake's answer with a usage of the test's choosing."""
+
+    def __init__(self, metering):
+        super().__init__()
+        self.metering = metering
+
+    async def answer(self, request, *, max_output_tokens):
+        result = await super().answer(request, max_output_tokens=max_output_tokens)
+        return KnowledgeProviderResult(output=result.output, usage=self.metering)
+
+
+# The metering of an answer, what the person reads instead of it, what is booked and what the ledger names.
+REFUSED_METERINGS = [
+    ("no usage", None, (503, UNAVAILABLE), "reserved", UNUSABLE),
+    ("no cost", reported(cost=None), (503, UNAVAILABLE), "reserved", UNUSABLE),
+    ("a cost that is no number", reported(cost="NaN"), (503, UNAVAILABLE), "reserved", UNUSABLE),
+    ("a negative cost", reported(cost="-1"), (503, UNAVAILABLE), "reserved", UNUSABLE),
+    ("two attempts", reported(attempts=2), (200, UNVERIFIED), "reserved", UNUSABLE),
+    ("another price", reported(cost="0.000001"), (200, UNVERIFIED), "reserved", UNUSABLE),
+    ("input above the reservation", reported(input_tokens=18), (429, BUDGET), "reserved", EXCESS),
+    ("cost above the reservation", reported(cost="0.5"), (429, BUDGET), "0.500000", EXCESS),
+    # What can still be read above the reservation is an excess, also when the rest cannot be read.
+    ("input above the reservation, no cost", reported(input_tokens=18, cost=None), (429, BUDGET), "reserved", EXCESS),
+    ("output above the reservation, a cost that is no number", reported(output_tokens=10**6, cost="NaN"),
+     (429, BUDGET), "reserved", EXCESS),
+    ("input above the reservation, a negative cost", reported(input_tokens=18, cost="-1"), (429, BUDGET), "reserved", EXCESS),
+    ("cost above the reservation, no token count", reported(input_tokens=None, cost="0.5"), (429, BUDGET), "reserved", EXCESS),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("metering, answered, booked, label", [case[1:] for case in REFUSED_METERINGS],
+                         ids=[case[0] for case in REFUSED_METERINGS])
+async def test_an_answer_whose_usage_cannot_be_accepted_is_never_shown(metering, answered, booked, label, question):
+    answer = await question.ask(MeteredProvider(metering))
+    assert said(answer) == answered
+    [row] = await ledger_rows(question.graph)
+    expected = row.reserved_cost_usd if booked == "reserved" else Decimal(booked)
+    assert (row.status, row.estimated_cost_usd) == ("FINALIZED", expected)
+    assert (row.outcome, row.error_code) == (label, label)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_with_accepted_usage_is_shown_and_booked_at_its_price(question):
+    answer = await question.ask(MeteredProvider(reported()))
+    assert answer.status_code == 200 and answer.json()["answer"] != UNVERIFIED, answer.text
+    [row] = await ledger_rows(question.graph)
+    assert (row.status, row.estimated_cost_usd) == ("FINALIZED", Decimal("0.000017"))
+    assert (row.outcome, row.error_code) == ("SUCCESS", None)
+
+
+class NoResultProvider(FakeKnowledgeProvider):
+    """An adapter that returns something that is no result and reports nothing."""
+
+    async def answer(self, request, *, max_output_tokens):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_an_adapter_without_a_result_is_unavailable_and_keeps_the_reservation(question):
+    answer = await question.ask(NoResultProvider())
+    assert said(answer) == (503, UNAVAILABLE)
+    [row] = await ledger_rows(question.graph)
+    assert (row.status, row.estimated_cost_usd) == ("FINALIZED", row.reserved_cost_usd)
+    assert (row.outcome, row.error_code) == (UNUSABLE, UNUSABLE)

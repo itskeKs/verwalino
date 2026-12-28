@@ -66,7 +66,7 @@ async def test_correction_inherits_root_and_failed_transaction_leaves_no_members
         original_call = AllocationAdoptionService.call
         async def interrupted(self, sql, **params):
             result = await original_call(self, sql, **params)
-            if sql.startswith('SELECT correct_allocation('): raise HTTPException(503,'Injected post-write rollback')
+            if sql.startswith('SELECT correct_allocation('): raise HTTPException(503,'Im Test abgelehnt.')
             return result
         preview = (await api.get(preview_url(old,review))).json()
         body = correction_command(old,review,preview)

@@ -336,7 +336,7 @@ async def test_visual_proofs_cannot_cross_transactions(migrator_session,scope_se
     async def interrupted(self,sql,**params):
         if sql.startswith('SELECT adopt_visual_allocation('):
             captured.update(sql=sql,params=params)
-            raise HTTPException(503,'Injected interruption after trusted byte verification')
+            raise HTTPException(503,'Im Test abgelehnt.')
         return await original_call(self,sql,**params)
     ids=await fixture(migrator_session,scope_seed)
     async with client(ids) as api:
