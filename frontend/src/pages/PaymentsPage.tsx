@@ -9,6 +9,7 @@ import { BreakableText } from "../components/ui/BreakableText";
 import { DateField } from "../components/ui/date-field";
 import { MonthSelect } from "../components/ui/month-select";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Payments list page -- Zahlungen with filters, creation form, and navigation
  * to detail view.
@@ -240,10 +241,7 @@ export function PaymentsPage() {
   }
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
+    return personName(persons.find((p) => p.id === personId));
   }
 
   function getCounterpartyName(payment: Payment): string {
@@ -495,17 +493,7 @@ export function PaymentsPage() {
                   }
                 >
                   <option value="">Mieter wählen</option>
-                  {tenantProfiles.map((tp) => {
-                    const person = persons.find((p) => p.id === tp.person_id);
-                    const name = person
-                      ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                      : "—";
-                    return (
-                      <option key={tp.id} value={tp.id}>
-                        {name}
-                      </option>
-                    );
-                  })}
+                  {tenantProfiles.map((tp) => <option key={tp.id} value={tp.id}>{getPersonName(tp.person_id)}</option>)}
                 </Select>
               </label>
             ) : (
@@ -525,17 +513,7 @@ export function PaymentsPage() {
                   }
                 >
                   <option value="">Eigentümer wählen</option>
-                  {ownerProfiles.map((op) => {
-                    const person = persons.find((p) => p.id === op.person_id);
-                    const name = person
-                      ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                      : "—";
-                    return (
-                      <option key={op.id} value={op.id}>
-                        {name}
-                      </option>
-                    );
-                  })}
+                  {ownerProfiles.map((op) => <option key={op.id} value={op.id}>{getPersonName(op.person_id)}</option>)}
                 </Select>
               </label>
             )}
@@ -559,15 +537,9 @@ export function PaymentsPage() {
                   <option value="">{form.payment_type === "KAUTION" ? "Mietvertrag wählen" : "(kein)"}</option>
                   {leases.map((l) => {
                     const tp = tenantProfiles.find((t) => t.id === l.tenant_profile_id);
-                    const person = tp
-                      ? persons.find((p) => p.id === tp.person_id)
-                      : null;
-                    const tenantName = person
-                      ? [person.first_name, person.last_name].filter(Boolean).join(" ")
-                      : "";
                     return (
                       <option key={l.id} value={l.id}>
-                        {tenantName} ab {formatDate(l.valid_from)}
+                        {tp ? getPersonName(tp.person_id) : "—"} ab {formatDate(l.valid_from)}
                         {l.valid_to ? ` bis ${formatDate(l.valid_to)}` : " (laufend)"}
                       </option>
                     );

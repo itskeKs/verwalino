@@ -6,6 +6,7 @@ import { categoryLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
  *
@@ -97,16 +98,16 @@ function makeEmptyForm(): CostEntryCreate {
   };
 }
 
-/** Each vendor by the company or full name and the town of its person, sorted by name. A vendor whose person cannot be read is
- *  numbered in a stable order, never named by its id. */
+/** Each vendor by the name and the town of its person, in the order the server lists them, which is by that name. A vendor
+ *  whose person cannot be read is numbered in this order, never named by its id. */
 function vendorChoices(vendors: Vendor[], persons: Person[]) {
   let unnamed = 0;
-  return [...vendors].sort((a, b) => a.id.localeCompare(b.id)).map((vendor) => {
+  return vendors.map((vendor) => {
     const person = persons.find((item) => item.id === vendor.person_id);
-    const name = person && (person.company_name || [person.first_name, person.last_name].filter(Boolean).join(" "));
-    const parts = name ? [name, person.city] : [`Dienstleister ${++unnamed}`, vendor.vat_id && `USt-IdNr. ${vendor.vat_id}`];
+    const name = personName(person, "");
+    const parts = name ? [name, person?.city] : [`Dienstleister ${++unnamed}`, vendor.vat_id && `USt-IdNr. ${vendor.vat_id}`];
     return { id: vendor.id, label: parts.filter(Boolean).join(" · ") };
-  }).sort((a, b) => a.label.localeCompare(b.label, "de", { numeric: true }));
+  });
 }
 
 export function CostEntriesPage() {

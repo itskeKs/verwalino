@@ -516,8 +516,9 @@ def build_fristenmonitor(
     """Assemble the full Fristenmonitor from all input groups (deterministic).
 
     Order: by status urgency (OVERDUE -> DUE -> UPCOMING -> INFO -> OK), then by
-    due_date (None last), then by kind, then by reference -- so the same inputs
-    always produce the same monitor (prueffest, testable).
+    due_date (None last), then by kind; items that tie keep the order the caller
+    passes them in -- so the same inputs in the same order always produce the same
+    monitor (prueffest, testable).
     """
     items: list[DeadlineItem] = []
     items += evaluate_bk_obligations(fiscal_obligations, reference_date)
@@ -534,9 +535,9 @@ def build_fristenmonitor(
             _STATUS_RANK.get(it.status, 99),
             it.due_date or date.max,
             it.kind,
-            it.reference,
         )
 
+    # Stable: items that tie keep the order the caller passes them in (properties in German order).
     return sorted(items, key=_key)
 
 

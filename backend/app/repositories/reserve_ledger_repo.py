@@ -16,6 +16,8 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.person_repo import person_name
+from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
@@ -41,10 +43,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 model.organization_id == self._org_id, model.id.in_(identifiers))) if identifiers else []
             fields[reference] = (display, {str(identifier): value for identifier, value in values})
         owners = {row['owner_profile_id'] for row in entries if row.get('owner_profile_id') not in (None, 'None')}
-        people = await self._session.execute(select(OwnerProfile.id, Person.first_name, Person.last_name, Person.company_name)
+        people = await self._session.execute(select(OwnerProfile.id, person_name(Person).label)
             .join(Person, (Person.organization_id == OwnerProfile.organization_id) & (Person.id == OwnerProfile.person_id))
             .where(OwnerProfile.organization_id == self._org_id, OwnerProfile.id.in_(owners))) if owners else []
-        names = {str(identifier): company or f'{first} {last}'.strip() for identifier, first, last, company in people}
+        names = {str(identifier): label for identifier, label in people}
         return [{**row, 'owner_name': names.get(row.get('owner_profile_id')),
                  **{display: values.get(row.get(reference)) for reference, (display, values) in fields.items()
                     if reference != 'unit_id' or row.get(reference)}}
@@ -360,7 +362,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
     async def contribution_options(self, run):
         rows = await self._session.execute(select(Unit.id, Unit.number,
             text('reserve_contribution_headroom(unit.organization_id,:run,unit.id)')).where(
-                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(Unit.number, Unit.id),
+                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(unit_number_order(), Unit.id),
             {'run': run.id})
         return [{'unit_id': str(unit), 'unit_number': number, 'remaining': format(max(Decimal('0'), remaining), '.2f')}
                 for unit, number, remaining in rows]

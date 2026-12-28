@@ -97,7 +97,7 @@ async def list_property_rules(
     rules = [rule for topic_rules in overview.rules_by_topic.values() for rule in topic_rules]
     if status is not None:
         rules = [rule for rule in rules if rule.status in status]
-    return sorted(rules, key=lambda rule: (rule.topic, rule.title, rule.id))
+    return rules
 
 
 @router.get("/{property_id}/knowledge", response_model=PropertyKnowledgeOverview)

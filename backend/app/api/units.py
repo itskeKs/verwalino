@@ -18,7 +18,7 @@ from app.core.tenant import (
     get_current_user,
     require_write_dep,
 )
-from app.repositories.unit_repo import UnitRepository
+from app.repositories.unit_repo import UnitRepository, unit_number_order
 from app.models.unit import UNIT_NUMBER_MAX_LENGTH, Unit
 from app.services.unit_household_service import UnitHouseholdService
 
@@ -94,7 +94,7 @@ async def list_units(
     if property_id:
         items = await repo.list_by_property(property_id)
     else:
-        items = await repo.list_all()
+        items = await repo.list_all(unit_number_order())
     return [_to_out(u) for u in items]
 
 

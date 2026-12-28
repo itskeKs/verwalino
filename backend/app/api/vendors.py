@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_name_order
 from app.services.financial_scope_service import FinancialScopeService
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,7 +63,7 @@ async def list_vendors(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = VendorRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(person_name_order(Vendor.person_id))
     if person_id:
         items = [i for i in items if i.person_id == person_id]
     return [_to_out(v) for v in items]

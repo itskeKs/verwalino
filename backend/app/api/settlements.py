@@ -451,7 +451,7 @@ async def list_settlements(
     if property_id:
         runs = await runs_repo.list_by_property(property_id)
     else:
-        runs = await runs_repo.list_all()
+        runs = await runs_repo.list_all(SettlementRun.created_at)
     # List view omits lines for brevity.
     return [_run_out(r, []) for r in runs]
 

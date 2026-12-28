@@ -1,5 +1,6 @@
 import type { LeaseRecord, Person, Property, TenantProfile, Unit } from "../api/types";
 import { centsFromDecimal, directedMoney, formatDate, formatDirectedMoney } from "../lib/format";
+import { personName } from "./personName";
 
 interface ContextRecords {
   properties: Property[];
@@ -54,7 +55,7 @@ export function settlementContext(selection: {
   return {
     property: property?.name ?? "—",
     unit: unit ? settlementUnitLabel(unit) : "—",
-    tenant: person ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "—" : "—",
+    tenant: personName(person),
     occupancy: lease ? `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}` : "—",
     period: selection.period_start && selection.period_end ? `${formatDate(selection.period_start)} bis ${formatDate(selection.period_end)}` : "—",
   };

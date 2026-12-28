@@ -62,5 +62,6 @@ def candidate_matches(scopes,meters,signals,payload,hint=None):
     conflicting=len({row['property_id'] for row in rows})>1
     # Rank deterministic evidence types, never numerical model confidence.
     weights={'property_id':0,'meter_number':1,'service_address':2}
-    rows.sort(key=lambda row:(min(weights[item['kind']] for item in row['evidence']),row['scope_label'],row['scope_id']))
+    # Stable: scopes with the same evidence keep the order the caller reads them in (label, German).
+    rows.sort(key=lambda row:min(weights[item['kind']] for item in row['evidence']))
     return rows,conflicting

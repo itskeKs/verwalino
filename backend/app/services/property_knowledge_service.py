@@ -222,7 +222,7 @@ class PropertyKnowledgeService:
                 for relation in document_relations
             ],
             rules_by_topic=dict(grouped),
-            open_rule_topics=sorted({rule.topic for rule in rules if rule.status == "NEEDS_CLARIFICATION"}),
+            open_rule_topics=list(dict.fromkeys(rule.topic for rule in rules if rule.status == "NEEDS_CLARIFICATION")),
         )
 
     async def search(

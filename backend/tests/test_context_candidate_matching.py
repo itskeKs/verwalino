@@ -44,3 +44,10 @@ def test_duplicate_meter_numbers_and_conflicting_property_uuid_preserve_all_alte
     rows,conflict=candidate_matches([SCOPE,second],[{'property_id':PROPERTY,'meter_number':'X-001'},{'property_id':'second','meter_number':'X-001'}],result,PERIOD)
     assert len(rows)==2 and conflict and len(rows[0]['evidence'])==2 and len(rows[1]['evidence'])==1
     assert all(row['requires_manual_review'] and row['meter_period_unverified'] for row in rows)
+
+
+def test_scopes_with_the_same_evidence_keep_the_order_the_caller_reads_them_in():
+    # The service reads scopes by label in German order; code points would put "Zoo" before "Ärger".
+    scopes=[{**SCOPE,'id':'2','label':'Ärger'},{**SCOPE,'id':'1','label':'Zoo'}]
+    rows,_=candidate_matches(scopes,[],signals(f'Objekt-ID: {PROPERTY}'),PERIOD)
+    assert [row['scope_label'] for row in rows]==['Ärger','Zoo']

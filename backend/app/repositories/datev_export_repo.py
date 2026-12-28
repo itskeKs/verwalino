@@ -7,6 +7,7 @@ from app.models.cost_entry import CostEntry
 from app.models.payment import Payment
 from app.repositories.base import TenantRepository
 from app.repositories.cost_chain import countable
+from app.repositories.pagination import german_order
 
 
 class DatevExportRepository:
@@ -28,7 +29,7 @@ class DatevExportRepository:
             CostEntry.invoice_date.between(start, end)).order_by(CostEntry.invoice_date, CostEntry.id))).all()
         banks = (await self.session.execute(select(BankAccount.id, BankAccount.label).where(
             BankAccount.organization_id == self.org_id,
-            BankAccount.id.in_({p.bank_account_id for p in payment_rows})).order_by(BankAccount.id))).all()
+            BankAccount.id.in_({p.bank_account_id for p in payment_rows})).order_by(german_order(BankAccount.label), BankAccount.id))).all()
         categories = (await self.session.execute(select(CostCategory.id, CostCategory.code, CostCategory.label).where(
-            CostCategory.id.in_({c.cost_category_id for c in cost_rows})).order_by(CostCategory.id))).all()
+            CostCategory.id.in_({c.cost_category_id for c in cost_rows})).order_by(CostCategory.sort_order, CostCategory.id))).all()
         return payment_rows, cost_rows, banks, categories

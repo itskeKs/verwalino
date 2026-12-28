@@ -1,5 +1,6 @@
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { personName } from "../lib/personName";
 /**
  * Persons list page -- shows all Personen with inline creation/editing.
  */
@@ -117,7 +118,6 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Firma</th>
                 <th>E-Mail</th>
                 <th>Telefon</th>
                 <th>Ort</th>
@@ -129,10 +129,9 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                 <tr key={p.id}>
                   <td>
                     <Link to={`/personen/${p.id}`} state={listReturnState} className="link">
-                      <BreakableText>{`${p.first_name} ${p.last_name}`}</BreakableText>
+                      <BreakableText>{personName(p)}</BreakableText>
                     </Link>
                   </td>
-                  <td><BreakableText>{p.company_name ?? "—"}</BreakableText></td>
                   <td><BreakableText>{p.email ?? "—"}</BreakableText></td>
                   <td><BreakableText>{p.phone ?? "—"}</BreakableText></td>
                   <td><BreakableText>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</BreakableText></td>

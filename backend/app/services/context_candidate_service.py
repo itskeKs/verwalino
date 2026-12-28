@@ -19,7 +19,7 @@ class ContextCandidateService(IntakeService):
           WHERE s.organization_id=:org AND has_scope_capability(s.organization_id,s.id,'read') AND has_scope_capability(s.organization_id,s.id,'prepare')
           AND property_master_access(s.organization_id,s.property_id,'read')
           AND (NULLIF(current_setting('app.current_scope_id',true),'') IS NULL OR s.id=NULLIF(current_setting('app.current_scope_id',true),'')::uuid)
-          ORDER BY s.id LIMIT :take'''),{'org':self.auth.organization_id,'take':MAX_SCOPES+1})).mappings().all()
+          ORDER BY s.label COLLATE "de-DE-x-icu",s.id LIMIT :take'''),{'org':self.auth.organization_id,'take':MAX_SCOPES+1})).mappings().all()
         if len(scopes)>MAX_SCOPES:return {**response,'status':'comparison_limit'}
         meters=[]
         if any(signal['kind']=='meter_number' for signal in signals) and scopes:

@@ -4,6 +4,7 @@ import { usageLabel } from "../lib/domainLabels";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Unit detail page -- shows ownership history and lease agreements.
  * Overlap errors from DB EXCLUDE constraints are displayed as user-friendly messages.
@@ -168,22 +169,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const [invalidLeaseAmount, setInvalidLeaseAmount] = useState<string | null>(null);
   const { formRef: leaseFormRef, press: pressLease } = useFormOpener(showLeaseForm);
 
-  const personName = useCallback((profilePersonId: string) => {
-    const p = persons.find((pe) => pe.id === profilePersonId);
-    return p ? `${p.first_name} ${p.last_name}`.trim() : UNKNOWN_NAME;
-  }, [persons]);
-
-  const ownerProfileLabel = useCallback((profileId: string) => {
-    const profile = ownerProfiles.find((op) => op.id === profileId);
-    if (!profile) return UNKNOWN_NAME;
-    return personName(profile.person_id);
-  }, [ownerProfiles, personName]);
-
-  const tenantProfileLabel = useCallback((profileId: string) => {
-    const profile = tenantProfiles.find((tp) => tp.id === profileId);
-    if (!profile) return UNKNOWN_NAME;
-    return personName(profile.person_id);
-  }, [tenantProfiles, personName]);
+  const profileLabel = (profile?: OwnerProfile | TenantProfile) =>
+    personName(persons.find((person) => person.id === profile?.person_id), UNKNOWN_NAME);
+  const ownerProfileLabel = (profileId: string) => profileLabel(ownerProfiles.find((op) => op.id === profileId));
+  const tenantProfileLabel = (profileId: string) => profileLabel(tenantProfiles.find((tp) => tp.id === profileId));
 
   const reload = useCallback(() => {
     if (!unitId || !propertyId) return;
@@ -435,7 +424,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               >
                 <option value="">Eigentümer wählen</option>
                 {ownerProfiles.map((op) => (
-                  <option key={op.id} value={op.id}>{personName(op.person_id)}</option>
+                  <option key={op.id} value={op.id}>{profileLabel(op)}</option>
                 ))}
               </Select>
             </label>
@@ -576,7 +565,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               >
                 <option value="">Mieter wählen</option>
                 {tenantProfiles.map((tp) => (
-                  <option key={tp.id} value={tp.id}>{personName(tp.person_id)}</option>
+                  <option key={tp.id} value={tp.id}>{profileLabel(tp)}</option>
                 ))}
               </Select>
             </label>

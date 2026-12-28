@@ -448,7 +448,8 @@ READ is required and current READ_ONLY members cannot exercise PREPARE.
 
 The stored domain label is generated from the contact UUID and carries no name; it stays that way in the database and
 in the organization export. The page and the API show the current name of the contact instead (`CONTACT_LABEL` in
-`person_data_domain_service.py`: the company, else first and last name), read with the reader's own right to the contact.
+`person_data_domain_service.py`: the name every list gives the contact, a company with its contact after it), read with
+the reader's own right to the contact.
 Who may see the domain but not the contact, such as an administrator without a contact grant while source protection is active,
 reads „Kontakt ohne Leserecht“; the search finds a domain by the name shown. Select a controlled reason
 code; do not put personal data in administration metadata. Contact selection uses

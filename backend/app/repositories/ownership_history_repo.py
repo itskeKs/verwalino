@@ -54,6 +54,6 @@ class OwnershipHistoryRepository(TenantRepository[OwnershipHistory]):
                     OwnershipHistory.valid_to > target_date,
                 ),
             )
-        )
+        ).order_by(OwnershipHistory.valid_from, OwnershipHistory.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()

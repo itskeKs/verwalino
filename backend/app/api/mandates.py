@@ -27,7 +27,7 @@ from app.models.management_mandate import ManagementMandate
 from app.models.mandate_document import MandateDocument
 from app.services.mandate_document_service import MandateDocumentService
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 router = APIRouter(prefix="/api/mandates", tags=["mandates"])
 
@@ -70,7 +70,7 @@ async def list_mandates(
     db: AsyncSession = Depends(get_db),
 ):
     repo = MandateRepository(db, auth.organization_id)
-    mandates = await repo.list_all()
+    mandates = await repo.list_all(german_order(ManagementMandate.label))
     return [
         MandateOut(
             id=str(m.id),

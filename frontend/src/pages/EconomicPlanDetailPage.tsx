@@ -8,6 +8,7 @@ import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { HausgeldBooking } from "../components/HausgeldBooking";
+import { personName } from "../lib/personName";
 /**
  * Wirtschaftsplan detail (M4): planned-cost editor, compute (per-owner monthly
  * Hausgeld), finalize, PDF, correction.
@@ -161,9 +162,7 @@ export function EconomicPlanDetailPage() {
   function ownerName(opId: string | null): string {
     if (!opId) return "—";
     const op = ownerProfiles.find((o) => o.id === opId);
-    const per = op ? persons.find((p) => p.id === op.person_id) : undefined;
-    if (!per) return "—";
-    return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
+    return personName(persons.find((p) => p.id === op?.person_id));
   }
   function unitLabel(unitId: string | null): string {
     if (!unitId) return "Einheit nicht zugeordnet";
@@ -403,7 +402,7 @@ export function EconomicPlanDetailPage() {
         </div>
       )}
 
-      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} ownerLabel={ownerName} unitLabel={unitLabel} />}
+      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} owners={ownerProfiles} ownerLabel={ownerName} unitLabel={unitLabel} />}
 
       {!needsRecompute && ownerLines.length > 0 && (
         <div className="card grid gap-4 [&>*]:!my-0">

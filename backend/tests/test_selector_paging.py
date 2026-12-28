@@ -1,4 +1,5 @@
 """Bounded keyset selectors retain duplicate names and reject cursor misuse."""
+import random
 import uuid
 
 import pytest
@@ -77,6 +78,76 @@ async def test_person_page_rejects_a_cursor_signed_for_the_previous_order(client
         "id": str(uuid.uuid4()),
     })
     response = await client_a_admin.get("/api/persons/page", params={"cursor": cursor})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu."
+
+
+async def _pages(client, path, search, limit):
+    """The rows of every page of `path` matching `search`, followed by their cursors to the end."""
+    rows, cursor = [], None
+    while True:
+        response = await client.get(path, params={
+            "q": search, "limit": limit, **({"cursor": cursor} if cursor else {})})
+        assert response.status_code == 200, response.text
+        page = response.json()
+        rows.extend(page["items"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            return rows
+
+
+@pytest.mark.parametrize("path", ["/api/persons/page", "/api/owner-profiles/page"])
+@pytest.mark.parametrize("limit", [1, 2, 3])
+async def test_pages_of_people_put_a_company_under_its_name(client_a_admin, path, limit):
+    search = uuid.uuid4().hex
+    created = {}
+    # Two contacts of one company: they follow each other by the contact's name. A company name of blanks is none.
+    for company, first, last in [("Müller Hausbau GmbH", "Zacharias", "Zimmer"), (None, "Anna", "Müller"),
+                                 (None, "Bernd", "Adler"), ("adler & söhne KG", "Yvonne", "Young"),
+                                 ("Müller Hausbau GmbH", "Berta", "Busch"), (" \u00a0 ", "Berta", "Ohm")]:
+        response = await client_a_admin.post("/api/persons", json={
+            "first_name": f"{first} {search}", "last_name": last, "company_name": company})
+        assert response.status_code == 201, response.text
+        person = response.json()["id"]
+        if path == "/api/owner-profiles/page":
+            response = await client_a_admin.post("/api/owner-profiles", json={"person_id": person})
+            assert response.status_code == 201, response.text
+        created[response.json()["id"]] = (company, last)
+
+    rows = await _pages(client_a_admin, path, search, limit)
+
+    # Every person once: no page repeats or loses one.
+    assert sorted(row["id"] for row in rows) == sorted(created)
+    assert [created[row["id"]] for row in rows] == [
+        (None, "Adler"), ("adler & söhne KG", "Young"), (None, "Müller"), ("Müller Hausbau GmbH", "Busch"),
+        ("Müller Hausbau GmbH", "Zimmer"), (" \u00a0 ", "Ohm")]
+
+
+async def test_the_cursor_of_the_longest_names_is_accepted(client_a_admin):
+    search = uuid.uuid4().hex
+    letters = random.Random(1538)
+    ids = []
+    for _ in range(2):
+        # Letters in no pattern: a cursor is compressed, and one letter 255 times would say nothing about its length.
+        first, last, company = ("".join(letters.choices("abcdefghijklmnopqrstuvwxyzÄÖÜäöüß", k=255)) for _ in range(3))
+        response = await client_a_admin.post("/api/persons", json={
+            "first_name": search + first[len(search):], "last_name": last, "company_name": company})
+        assert response.status_code == 201, response.text
+        ids.append(response.json()["id"])
+
+    assert sorted(row["id"] for row in await _pages(client_a_admin, "/api/persons/page", search, 1)) == sorted(ids)
+
+
+@pytest.mark.parametrize("path, table", [("/api/persons/page", "person"), ("/api/owner-profiles/page", "owner_profile")])
+async def test_a_page_of_people_rejects_a_cursor_signed_before_companies_stood_under_their_name(
+        client_a_admin, seed_data, path, table):
+    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v2")
+    cursor = signer.dumps({
+        "scope": [str(seed_data["org_a_id"]), str(seed_data["user_a_admin_id"]), table, "", ""],
+        "order": "Oswald",
+        "id": str(uuid.uuid4()),
+    })
+    response = await client_a_admin.get(path, params={"cursor": cursor})
     assert response.status_code == 422
     assert response.json()["detail"] == "Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu."
 

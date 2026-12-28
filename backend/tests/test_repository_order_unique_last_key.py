@@ -97,6 +97,12 @@ EXEMPT: dict[str, str] = {
         "the outer join to accounting_scope_binding matches at most one row per settlement run (partial unique index "
         "uq_binding_settlement_run of migration 0032, which the model metadata does not carry), so the rows are one "
         "per settlement run",
+    "base.py::TenantRepository.list_all#1":
+        "the last key is self.model.id, the primary key of the one entity _base_query selects; the scan cannot "
+        "follow the class attribute",
+    "dsgvo_repo.py::DsgvoRepository.retention_bindings#1":
+        "person_retention_view returns SELECT DISTINCT (kind, entity_type, entity, until_date) and the sort covers "
+        "all four columns, so no two rows tie",
 }
 
 DIRECTION = {"desc", "asc", "nulls_first", "nulls_last"}

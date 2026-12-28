@@ -1,6 +1,7 @@
 import { Notice } from "../components/ui/notice";
 import { ListState } from "../components/ui/list-state";
 import { DataTable } from "../components/ui/table";
+import { personName } from "../lib/personName";
 /**
  * Person detail page -- shows contact info, bank data, and role profiles.
  * A person can be designated as owner, tenant, or vendor (Dienstleister).
@@ -202,10 +203,10 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <div className={headerRow}>
-        <h1><BreakableText>{`${person.first_name} ${person.last_name}`}</BreakableText></h1>
+        <h1><BreakableText>{personName(person)}</BreakableText></h1>
         {isWrite && person.can_prepare && <div className="actions">
           <button type="button" className="btn" onClick={event => { setSuccess(null); if (!pressOpener(event.currentTarget, editOpening > 0)) { setSaveError(null); setEditOpening(n => n + 1); } }}>Bearbeiten</button>
-          <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
+          <MasterDataDelete entityId={person.id} title="Person löschen" entityName={personName(person)} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
         </div>}
       </div>
 

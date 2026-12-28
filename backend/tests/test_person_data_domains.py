@@ -210,7 +210,7 @@ async def test_the_domain_shows_the_name_of_its_contact_to_who_may_read_it(clien
         return response.json()
     person=await prepare(first_name='Mira',last_name=f'Zander {mark}')
     company=await prepare(first_name='',last_name='Anders',company_name=f'Ärztehaus {mark} GmbH')
-    assert (person['label'],company['label'])==(f'Mira Zander {mark}',f'Ärztehaus {mark} GmbH')
+    assert (person['label'],company['label'])==(f'Mira Zander {mark}',f'Ärztehaus {mark} GmbH (Anders)')
 
     async def listed(api,q=mark):
         response=await api.get('/api/person-data-domains/page',params={'q':q})

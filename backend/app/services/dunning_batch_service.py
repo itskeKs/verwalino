@@ -12,7 +12,10 @@ from app.core.rbac import ScopeCapability
 from app.engine.dunning import DEFAULT_DUE_DAYS, MAX_LEVEL
 from app.models.dunning_batch import DunningBatch
 from app.models.dunning_notice import DunningNotice
+from app.models.lease_agreement import LeaseAgreement
+from app.repositories.lease_agreement_repo import tenant_name_order
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.person_repo import person_name
 from app.services.dunning_scope_service import DunningScopeService
 from app.services.dunning_service import DunningService
 
@@ -45,9 +48,9 @@ class DunningBatchService:
             body.period_start, body.period_end)
         # Same full lease/statement path as /payments/open-items. The complete
         # report-source check above precedes RLS enumeration; denials aren't skips.
-        leases = await self.dunning._leases.list_all()
+        leases = await self.dunning._leases.list_all(tenant_name_order(), LeaseAgreement.valid_from)
         candidates, sources = [], []
-        for lease in sorted(leases, key=lambda item: str(item.id)):
+        for lease in leases:
             if sphere is not None and not await self.session.scalar(text(
                     "SELECT unit_in_financial_context(:org,:unit)"),
                     {'org': self.org_id, 'unit': lease.unit_id}):
@@ -72,8 +75,7 @@ class DunningBatchService:
                 continue
             candidates.append({
                 'lease_agreement_id': str(lease.id), 'tenant_profile_id': str(tenant.id),
-                'person_name': person.company_name or ' '.join(part for part in
-                    (person.first_name, person.last_name) if part),
+                'person_name': person_name(person).label,
                 'unit_number': unit.number, 'property_name': prop.name,
                 'principal_amount': str(assembled.principal_amount),
                 'fee_amount': str(assembled.fee_amount),

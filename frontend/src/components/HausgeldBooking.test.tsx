@@ -15,6 +15,7 @@ const NAMES: Record<string, string> = {
 };
 const UNITS: Record<string, string> = { u1: "Einheit 1", u2: "Einheit 2", u3: "Einheit 3" };
 const ownerLabel = (id: string) => NAMES[id] ?? id;
+const owners = Object.keys(NAMES).map(id => ({ id }));
 const unitLabel = (id: string) => UNITS[id] ?? id;
 
 // The months `from` to `to` of one unit, owed by `debtors` (null: unknown), one row per unit and month.
@@ -43,7 +44,7 @@ function mocks(rows: HausgeldBookingRow[] = offered) {
 }
 
 function show() {
-  return render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={unitLabel} /></MemoryRouter></ConfirmProvider>);
+  return render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} owners={owners} ownerLabel={ownerLabel} unitLabel={unitLabel} /></MemoryRouter></ConfirmProvider>);
 }
 
 // Opens the form and chooses the unit and, where given, the payer.
@@ -132,6 +133,14 @@ it("lists the owners of a unit as payer and offers only the months the chosen pa
   chooseOption(screen.getByLabelText("Zahler"), "karl");
   expect(dataRows()).toHaveLength(6);
   expect(within(dataRows()[0]).getByText("Januar 2026")).toBeVisible();
+});
+
+it("offers the payers in the order of the owners' names, not of their first names", async () => {
+  mocks(brandt);
+  const names: Record<string, string> = { bernd: "Bernd Zander", carla: "Carla Adler" };
+  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} owners={[{ id: "carla" }, { id: "bernd" }]} ownerLabel={id => names[id]} unitLabel={unitLabel} /></MemoryRouter></ConfirmProvider>);
+  await openFor("u2");
+  expect(Array.from(nativeSelect(screen.getByLabelText("Zahler")).options).slice(1).map(option => option.text)).toEqual(["Carla Adler", "Bernd Zander"]);
 });
 
 it("offers a co-owned unit once a month with the full amount, paid by either co-owner", async () => {
@@ -497,7 +506,7 @@ it("keeps twelve rows with long owner and unit names usable", async () => {
   const long = "Anna-Katharina Freifrau von Hohenzollern-Sigmaringen";
   const longUnit = "Einheit 12 – Dachgeschoss rechts mit Galerie und Dachterrasse";
   vi.spyOn(api, "get").mockImplementation(async path => (path.startsWith("/api/bank-accounts") ? accounts : months("u1", ["anna"], 1, 12, "1234.56")) as never);
-  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter></ConfirmProvider>);
+  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} owners={owners} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter></ConfirmProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue(`${longUnit} – 12 offen`));
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue(long));
@@ -508,7 +517,7 @@ it("handles many units: twenty units of twelve months are listed once each", asy
   const rows = Array.from({ length: 20 }, (_, index) => months(`unit-${index + 1}`, ["anna"], 1, 12, "50.00")).flat();
   mocks(rows);
   vi.spyOn(api, "post").mockResolvedValue([] as never);
-  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter></ConfirmProvider>);
+  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} owners={owners} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter></ConfirmProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const units = within(nativeSelect(await screen.findByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
   expect(units).toHaveLength(21);

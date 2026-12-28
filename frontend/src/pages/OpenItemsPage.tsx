@@ -5,6 +5,7 @@ import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import { BreakableText } from "../components/ui/BreakableText";
 import { DateField } from "../components/ui/date-field";
+import { personName } from "../lib/personName";
 /**
  * Open items page -- overview of offene Posten across all leases.
  *
@@ -120,10 +121,7 @@ export function OpenItemsPage() {
   }, [loadLookups]);
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
+    return personName(persons.find((p) => p.id === personId));
   }
 
   function getTenantName(tenantProfileId: string): string {

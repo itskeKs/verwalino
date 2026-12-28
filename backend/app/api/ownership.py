@@ -73,7 +73,7 @@ async def list_ownership(
     elif unit_id:
         items = await repo.list_by_unit(unit_id)
     else:
-        items = await repo.list_all()
+        items = await repo.list_all(OwnershipHistory.valid_from)
     names = await _correctors(db, auth.organization_id, items)
     return [_to_out(o, names.get(o.corrected_by)) for o in items]
 

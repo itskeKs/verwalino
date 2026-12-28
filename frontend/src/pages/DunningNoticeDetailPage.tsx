@@ -7,6 +7,7 @@ import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 import { BreakableText } from "../components/ui/BreakableText";
 import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
  * download PDF (issued only). GoBD-compliant: issued notices are immutable.
@@ -201,10 +202,7 @@ export function DunningNoticeDetailPage() {
   }, [actionError]);
 
   function getPersonName(personId: string): string {
-    const person = persons.find((p) => p.id === personId);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
+    return personName(persons.find((p) => p.id === personId));
   }
 
   function getRecipientLabel(): string {

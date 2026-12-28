@@ -20,7 +20,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.repositories.dunning_notice_repo import DunningNoticeRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_addressee, person_name
 from app.repositories.owners_meeting_repo import OwnersMeetingRepository
 from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from app.repositories.unit_repo import UnitRepository
@@ -121,11 +121,13 @@ class DocumentMailService:
                 for history in await OwnershipHistoryRepository(self.db, self.org).owners_at_date(unit.id, source.meeting_date):
                     owner_ids.add(history.owner_profile_id)
             people = [await self._person("owner_profile", owner) for owner in sorted(owner_ids)]
-        return MailDocument(source, list({p.id: p for p in people}.values()), blocker)
+        # The ids above are the order of the row locks; the picker lists the recipients by name.
+        people = await PersonRepository(self.db, self.org).in_name_order(list({p.id: p for p in people}.values()))
+        return MailDocument(source, people, blocker)
 
     @staticmethod
     def recipient(person):
-        return {"person_id": str(person.id), "name": person.company_name or " ".join(filter(None, [person.first_name, person.last_name])),
+        return {"person_id": str(person.id), "name": person_name(person).label,
                 "email": person.email}
 
     async def require_retained_contact(self, payload):
@@ -166,7 +168,7 @@ class DocumentMailService:
         svc = MeetingService(self.db, self.org, self.auth.user_id)
         agenda = await AgendaItemRepository(self.db, self.org).list_for_meeting(source.id)
         name, address = await svc.resolve_property_display(source.property_id)
-        recipient = (self.recipient(person)["name"], person.street, f"{person.zip_code} {person.city}")
+        recipient = (person_addressee(person), person.street, f"{person.zip_code} {person.city}")
         try:
             return render_invitation_pdf(source, list(agenda), [recipient], MeetingDisplayNames(name, address),
                                          invitation_short_notice(source.meeting_date))

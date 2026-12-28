@@ -343,9 +343,10 @@ describe("T40 filtered list CSV", () => {
     await loaded(); expect(csv()).toBeEnabled();
   });
 
+  // In the order the server lists them, by the names of their persons.
   const vendors = [
-    { id: "9f3a1c2e-0000-4000-8000-000000000001", person_id: "p-zander", tax_id: null, vat_id: "DE999999999", notes: "" },
     { id: "0b7d4e5f-0000-4000-8000-000000000002", person_id: "p-adler", tax_id: null, vat_id: null, notes: "" },
+    { id: "9f3a1c2e-0000-4000-8000-000000000001", person_id: "p-zander", tax_id: null, vat_id: "DE999999999", notes: "" },
   ];
   const persons = [
     { id: "p-zander", first_name: "", last_name: "Zander", company_name: "Zander Haustechnik GmbH", city: "Potsdam" },
@@ -363,8 +364,8 @@ describe("T40 filtered list CSV", () => {
     return Array.from(nativeSelect(screen.getByRole("combobox", { name: "Dienstleister" })).options, option => option.text);
   }
 
-  it("offers each vendor by company or person name and town, sorted by name", async () => {
-    expect(await vendorOptions(() => response(persons))).toEqual(["Kein Dienstleister", "Ada Adler · Berlin", "Zander Haustechnik GmbH · Potsdam"]);
+  it("offers each vendor by the person's name and town", async () => {
+    expect(await vendorOptions(() => response(persons))).toEqual(["Kein Dienstleister", "Ada Adler · Berlin", "Zander Haustechnik GmbH (Zander) · Potsdam"]);
   });
 
   it("numbers the vendors, never showing an id, when the persons cannot be read", async () => {

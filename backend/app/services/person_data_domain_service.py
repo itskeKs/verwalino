@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from app.models.person import Person
 from app.models.person_data_domain import PersonDataDomain, PersonDataGrant
+from app.repositories.person_repo import person_name
 from app.schemas.person_data_domain import DomainCreate, DomainOut, DataGrantCreate
 from app.services.authorization_service import AuthorizationService
 
@@ -12,8 +13,7 @@ from app.services.authorization_service import AuthorizationService
 # database and in the export. Who may see the domain but not the contact reads this instead:
 UNREADABLE_CONTACT = 'Kontakt ohne Leserecht'
 CONTACT_LABEL = func.coalesce(
-    select(func.coalesce(func.nullif(func.trim(Person.company_name), ''),
-                         func.nullif(func.trim(func.concat(Person.first_name, ' ', Person.last_name)), '')))
+    select(func.nullif(person_name(Person).label, ''))
     .where(Person.organization_id == PersonDataDomain.organization_id, Person.id == PersonDataDomain.person_id)
     .correlate(PersonDataDomain).scalar_subquery(), UNREADABLE_CONTACT)
 

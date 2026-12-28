@@ -16,6 +16,7 @@ from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.repositories.base import TenantRepository
 from app.repositories.cost_chain import countable, counted_statement, members_statement, predecessor_for_update
+from app.repositories.pagination import german_order
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,7 @@ class CostEntryRepository(TenantRepository[CostEntry]):
                 CostEntry.tenant_apportionable.label('tenant_apportionability'),
                 func.sum(CostEntry.gross_amount).label('amount'))
             .group_by(CostCategory.id, CostCategory.code, CostCategory.label, CostEntry.tenant_apportionable)
-            .order_by(CostCategory.code, CostCategory.id, CostEntry.tenant_apportionable))
+            .order_by(german_order(CostCategory.label), CostCategory.id, CostEntry.tenant_apportionable))
         return (await self._session.execute(stmt)).all()
 
     async def update(self, entity: CostEntry) -> CostEntry:
