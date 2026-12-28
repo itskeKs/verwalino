@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button
+from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_inbox import _open_source
 from tests.bdd.steps.browser_receipt import _receipt_with_cost, confirmed_cost_with_receipt, rejected_cost_with_receipt
@@ -27,10 +27,11 @@ LONG_NAME = "VERSICHERUNGSBEITRAGSRECHNUNGGEBAEUDEHAFTPFLICHT20262027X.PDF"
 assert len(LONG_NAME) == 61
 
 # Free text without a place to break, as long as a careless name gets: the name of a property (95 characters), the number a cost
-# item carries as its purpose (80), and the supplier an extraction proposes (90). No cell of a table may grow with them.
-LONG_PROPERTY = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
-LONG_PURPOSE = "VERWENDUNGSZWECKGRUNDSTEUERBESCHEIDERSTESHALBJAHR2026ZAHLUNGSAUFFORDERUNGMITLANGERKENNUNG"[:80]
-LONG_SUPPLIER = "STADTWERKEBEISPIELSTADTVERSORGUNGSUNDENTSORGUNGSBETRIEBEGESELLSCHAFTMITBESCHRAENKTERHAFTUNGUNDCOKG"[:90]
+# item carries as its purpose (80), and the supplier an extraction proposes (90). No cell of a table may grow with them. Each ends in an
+# ordinary long word, which no column may take apart (`BreakableText` keeps a word of up to 30 characters whole).
+LONG_PROPERTY = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:77] + " Mietkautionskonto"
+LONG_PURPOSE = "VERWENDUNGSZWECKGRUNDSTEUERBESCHEIDERSTESHALBJAHR2026ZAHLUNGSAUFFORDERUNGMITLANGERKENNUNG"[:64] + " Schwarzenberger"
+LONG_SUPPLIER = "STADTWERKEBEISPIELSTADTVERSORGUNGSUNDENTSORGUNGSBETRIEBEGESELLSCHAFTMITBESCHRAENKTERHAFTUNGUNDCOKG"[:64] + " Betriebskostennachzahlung"
 assert (len(LONG_PROPERTY), len(LONG_PURPOSE), len(LONG_SUPPLIER)) == (95, 80, 90)
 
 # What an extraction attempt proposes for a receipt: every row of the card „Extrahierte Felder“, one of them not recognised.
@@ -147,6 +148,7 @@ def review_records(world, monkeypatch):
     upload(["Stadtwerke Test GmbH", "Objekt-ID: " + data["property"]["id"]])
     confirm_invoice(world, "119.00")
     adoption = data["adoption"]
+    data["adopted_ref"], data["adopted_review"] = data["ref"], data["review"]
     option, = get(world, f"/api/allocation-sets/{adoption['id']}/mapping-options")["options"]
     data["mapping"] = post(world, "/api/context-mappings", activation(adoption, option, valid_to="2026-12-31"))
 
@@ -351,7 +353,7 @@ async def file_name_end(browser_world):
     page = browser_world.page
     receipt = browser_world.world.data["receipt"]["id"]
     end = LONG_NAME[-7:]
-    for path, selector in (("/belege", ".cell-name"), (f"/belege/{receipt}", "h1")):
+    for path, selector in (("/belege", 'td[data-label="Dateiname"]'), (f"/belege/{receipt}", "h1")):
         await browser_world.visit(path)
         await expect(page.locator(".app-main " + selector).first).to_be_visible()
         await page.wait_for_load_state("networkidle")
@@ -362,3 +364,78 @@ async def file_name_end(browser_world):
             await page.set_viewport_size({"width": width, "height": 900})
             lines = await page.evaluate(END_LINES, [".app-main " + selector, end])
             assert lines == 1, (path, width, lines)
+
+
+# The free text of the inbox pages by its field, 95 characters without a place to break.
+LONG_TOKEN = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
+FREE_TEXT = ("scope_label", "property_name", "seller_name", "document_number", "reason", "quotation", "comparison_note", "documentary_basis",
+             "description", "street", "city", "name")
+
+
+def lengthened(value):
+    """An answer of the server as it reads after careless entries: every free text is long, everything else is untouched."""
+    if isinstance(value, list):
+        return [lengthened(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    changed = {key: LONG_TOKEN if key in FREE_TEXT and isinstance(item, str) else lengthened(item) for key, item in value.items()}
+    # The label of a scope and the identifier of a saved mapping are free text; the label of a cost category is not.
+    for key, kind in (("label", "scope_type"), ("value", "quotation")):
+        if kind in value and isinstance(value.get(key), str) and "field_name" not in value:
+            changed[key] = LONG_TOKEN
+    return changed
+
+
+@then(parsers.parse('the long texts of the inbox pages pass the design checks "{names}"'))
+@browser_step
+async def long_inbox_texts(browser_world, names):
+    """The review of a document with an adopted invoice, every folded section open, and the form of a new batch with its scope hint."""
+    page = browser_world.page
+    data = browser_world.world.data
+    review = data["adopted_review"]
+    failures = []
+
+    async def lengthen(route):
+        if route.request.method != "GET":
+            return await route.fallback()
+        response = await route.fetch()
+        if "json" not in response.headers.get("content-type", ""):
+            return await route.fulfill(response=response)
+        await route.fulfill(response=response, json=lengthened(await response.json()))
+
+    async def candidates(route):
+        place = {"content_sha256": "0" * 64, "page_start": 1, "page_end": 1}
+        await route.fulfill(json={"scope_id": data["scope"]["id"], "next_cursor": None, "financial_state": "evidence_only", "items": [{
+            "review_id": str(uuid.uuid4()), "logical_document_id": str(uuid.uuid4()), "document_ref_id": str(uuid.uuid4()),
+            "seller_name": LONG_TOKEN, "document_number": LONG_TOKEN, "document_kind": "invoice", "gross_amount": "119.00", "currency": "EUR",
+            "can_compare": True, "latest_comparison": None, "evidence": {
+                "normalization_version": "1", "match_reasons": ["same_reviewed_identity"], "kind_conflict": False, "subject": place,
+                "reference": place, "field_disagreements": []}}]})
+
+    async def check(where):
+        await page.wait_for_load_state("networkidle")
+        failures.extend(f"{where}: {item}" for item in await audit(page, names))
+
+    api = re.compile(r"/api/(?!auth/)")
+    duplicates = re.compile(rf"/api/invoice-reviews/{review['id']}/duplicate-candidates")
+    await page.route(api, lengthen)
+    await page.route(duplicates, candidates)
+    try:
+        await browser_world.visit(f"/posteingang/belege/{data['adopted_ref']['id']}")
+        # The buttons that name a record, each at the end of its panel's loading.
+        for label in ("Als manuelle Auswahl übernehmen", "Belege gegenüberstellen", "Kennung auswählen"):
+            await expect(page.get_by_role("button", name=re.compile(label)).first).to_contain_text(LONG_TOKEN)
+        await page.locator(".app-main details").evaluate_all("nodes => nodes.forEach(node => { node.open = true })")
+        treatment = page.get_by_role("region", name="Behandlung der Kosten prüfen", exact=True)
+        await expect(treatment.locator("li", has_text=LONG_TOKEN).first).to_be_visible()
+        await check("/posteingang/belege/:documentRefId")
+
+        await browser_world.visit("/posteingang")
+        form = page.get_by_role("region", name="Neuer Eingang", exact=True)
+        await choose(form.get_by_role("combobox", name="Abrechnungskreis als Hinweis (optional)", exact=True), data["scope"]["id"])
+        await expect(form.locator("p", has_text=LONG_TOKEN)).to_be_visible()
+        await check("/posteingang")
+    finally:
+        await page.unroute(api, lengthen)
+        await page.unroute(duplicates, candidates)
+    assert not failures, "\n".join(failures)

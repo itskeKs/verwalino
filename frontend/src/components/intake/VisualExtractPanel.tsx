@@ -7,6 +7,7 @@ import { ApiError } from '../../api/client';
 import type { LogicalDocument } from '../../api/intake';
 import { visualExtractApi, type ExtractCommand, type VisualExtract } from '../../api/visualExtracts';
 import { VisualDisclosurePanel } from './VisualDisclosurePanel';
+import { BreakableText } from "../ui/BreakableText";
 
 type Props = { documents: LogicalDocument[]; partitionId: string | null; memberIds: string[];
   canRead: boolean; canGenerate: boolean; disabled: boolean; parentGeneration: number };
@@ -92,9 +93,9 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
         <button className="btn" disabled={blocked || loading} onClick={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}>Auszüge neu laden</button></div>
       <ListState flush loading={loading} error={error} retry={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}
         empty={items.length === 0 || accessDenied ? "Keine Auszüge auf dieser Ergebnisseite." : null} />
-      {!loading && items.length > 0 && !accessDenied && <ul className="grid gap-2">{items.map(item => <li key={item.id} className="break-words grid gap-2">
+      {!loading && items.length > 0 && !accessDenied && <ul className="grid gap-2">{items.map(item => <li key={item.id} className="grid gap-2">
         <a className="link" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>
-        <p>{formatDateTime(item.created_at)} · {item.reason}
+        <p>{formatDateTime(item.created_at)} · <BreakableText>{item.reason}</BreakableText>
         {item.partition_revision_id !== partitionId && ' · frühere Aufteilung'}</p>
         <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
       </li>)}</ul>}

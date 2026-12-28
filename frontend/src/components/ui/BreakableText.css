@@ -1,0 +1,5 @@
+/* A string of more than 30 characters without a space (`BreakableText`) breaks after any character when its line is full, whatever its
+   cell, heading or button says about words. The browser adds no hyphen: it would be no part of a reference.
+   The element has no box of its own: in a flex container (a link of a stacked table, a button, the label of a checkbox) the string stays
+   in one line of text with the words beside it instead of becoming a column. */
+.breakable-token { display: contents; overflow-wrap: anywhere; hyphens: manual; }

@@ -26,6 +26,7 @@ import type {
   DeclarationImportMode,
   DeclarationImportStatus as ImportStatus,
 } from "../api/types";
+import { BreakableText } from "../components/ui/BreakableText";
 
 // An import that finishes while its page shows the steps stays on that page this long, so that the user sees every
 // step done, and then continues to the review.
@@ -447,7 +448,7 @@ export function DeclarationImportPage() {
           <FileField aria-label="PDF-Dateien auswählen" id="declaration-files" accept="application/pdf,.pdf" multiple onChange={selectFiles} heldStatus={heldStatus} />
           <p className="empty-hint">Erlaubt sind PDFs bis maximal {formatUploadLimit(maxUploadBytes)} pro Datei. Die serverseitige Prüfung bleibt maßgeblich.</p>
         </fieldset>
-        {selectionError && <Notice tone="error">{selectionError}</Notice>}
+        {selectionError && <Notice tone="error"><BreakableText>{selectionError}</BreakableText></Notice>}
 
         {documents.length > 0 && (
           <div className="declaration-document-list !gap-4" aria-label="Ausgewählte Dokumente">
@@ -478,7 +479,7 @@ export function DeclarationImportPage() {
                     </Select>
                   </label>
                 </div>
-                <p className="empty-hint empty-hint--flush" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
+                <p className="empty-hint empty-hint--flush" aria-live="polite"><BreakableText>{`${uploadStatusLabel(document.status)}${document.error ? `: ${document.error}` : ""}`}</BreakableText></p>
                 <div className="actions">
                   {document.status === "ready" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.filter((candidate) => candidate.localId !== document.localId))}>Vor Upload entfernen</button>}
                   {document.status === "error" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.map((candidate) => candidate.localId === document.localId ? { ...candidate, status: "ready", error: undefined } : candidate))}>Upload erneut vorbereiten</button>}

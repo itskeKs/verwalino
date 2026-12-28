@@ -16,6 +16,7 @@ import { PersonForm } from "../components/PersonForm";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function PersonsPage() {
   const page = useHistoryPagedList<Person>("/api/persons/page", { keepOnReload: true });
@@ -113,7 +114,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
       {success && !page.error && !error && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
       {persons.length > 0 && (
         <div className="card grid gap-4 [&>*]:!my-0 paged-table">
-          <DataTable>
+          <DataTable wide="xl">
             <thead>
               <tr>
                 <th>Name</th>
@@ -129,13 +130,13 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                 <tr key={p.id}>
                   <td>
                     <Link to={`/personen/${p.id}`} state={listReturnState} className="link">
-                      {p.first_name} {p.last_name}
+                      <BreakableText>{`${p.first_name} ${p.last_name}`}</BreakableText>
                     </Link>
                   </td>
-                  <td>{p.company_name ?? "—"}</td>
-                  <td>{p.email ?? "—"}</td>
-                  <td>{p.phone ?? "—"}</td>
-                  <td>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</td>
+                  <td><BreakableText>{p.company_name ?? "—"}</BreakableText></td>
+                  <td><BreakableText>{p.email ?? "—"}</BreakableText></td>
+                  <td><BreakableText>{p.phone ?? "—"}</BreakableText></td>
+                  <td><BreakableText>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</BreakableText></td>
                   <td>
                     {canWrite && <button className="btn btn--small" disabled={!p.can_prepare} onClick={() => openEdit(p)}>
                       Bearbeiten

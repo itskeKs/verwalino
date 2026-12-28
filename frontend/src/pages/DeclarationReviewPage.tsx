@@ -21,6 +21,7 @@ import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
 import { factText } from "../lib/candidateDisplay";
 import { keyName } from "../lib/ruleDisplay";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const GROUPS = [
   ["Stammdaten", "master"],
@@ -52,7 +53,7 @@ function ApprovalBlockers({ pendingCount, hints }: { pendingCount: number; hints
     : hints.length > 0 ? "Es gibt gesperrte Hinweise:" : "Es gibt gesperrte Hinweise.";
   return <>
     <p>Die Freigabe ist noch nicht möglich: {lead}</p>
-    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => <li key={issue.id}>{issue.message}</li>)}</ul>}
+    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => <li key={issue.id}><BreakableText>{issue.message}</BreakableText></li>)}</ul>}
   </>;
 }
 
@@ -261,7 +262,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           {importHints.length > 0 && (
             <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-import-hints-heading">
               <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
-              <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>
+              <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>
             </section>
           )}
           {GROUPS.map(([title, key]) => grouped[key].length > 0 && preview && (

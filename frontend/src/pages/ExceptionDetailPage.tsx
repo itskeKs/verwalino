@@ -11,6 +11,7 @@ import { ApiError } from '../api/client';
 import { exceptionApi, exceptionActions, exceptionCauses, type DuplicateExceptionDependency, type ExceptionAction, type ExceptionCase, type ExceptionCommand, type ExceptionDependency, type ExceptionEvent, type RevisionPage } from '../api/exceptions';
 import { ExceptionCompletionPanel } from '../components/intake/ExceptionCompletionPanel';
 import { useAuth } from '../auth/useAuth';
+import { BreakableText } from "../components/ui/BreakableText";
 
 type View = { item: ExceptionCase; events: RevisionPage<ExceptionEvent>; dependencies: RevisionPage<ExceptionDependency>; duplicates: RevisionPage<DuplicateExceptionDependency> };
 type Draft = { expected: string; action: ExceptionAction; reason: string; until: string };
@@ -99,7 +100,7 @@ function ExceptionDetail({ id }: { id: string }) {
     {view && <>
       <section className="card min-w-0 grid gap-4" aria-label="Fallgrundlage">
         <h2>{exceptionCauses[view.item.cause] ?? 'Klärung erforderlich'}</h2>
-        <p className="break-words">{view.item.scope_label} · {managementLabel(view.item.scope_type)}</p>
+        <p><BreakableText>{view.item.scope_label}</BreakableText> · {managementLabel(view.item.scope_type)}</p>
         <p>{view.item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(view.item.snoozed_until!)}` : view.item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'} · Version {view.item.revision_number}</p>
         <p>{ownClaim ? 'Von Ihnen beansprucht' : view.item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'}</p>
         {view.item.dependency_count > 0 && <p>{countOf(view.item.dependency_count, 'verknüpfter Zuordnungsvorschlag', 'verknüpfte Zuordnungsvorschläge')}. Frühere Vorschläge bleiben als Belege erhalten.</p>}
@@ -133,7 +134,7 @@ function ExceptionDetail({ id }: { id: string }) {
         <ol className="record-list">{view.events.items.map(event => <li key={event.id} className="min-w-0 grid gap-2">
           <h3>{exceptionActions[event.action]} · Version {event.revision_number}</h3>
           <p>{formatDateTime(event.created_at)} · {event.actor_id === null ? event.action.startsWith('duplicate_') ? 'Automatisch verknüpft; Zeitpunkt der Erfassung' : 'Automatisch aus Vorschlag' : event.actor_id === session?.user_id ? 'Von Ihnen' : 'Manuelle Bearbeitung'}</p>
-          {event.actor_id !== null && <p className="break-words">{event.reason}</p>}
+          {event.actor_id !== null && <p><BreakableText>{event.reason}</BreakableText></p>}
           {event.action === 'completion_recorded' && event.completion_id && <button className="btn" disabled={blocked} onClick={() => setSelectedCompletion(event.completion_id!)}>Diesen Abschlussbeleg anzeigen</button>}
           {event.snoozed_until && <p>Damals zurückgestellt bis {formatDateTime(event.snoozed_until)}</p>}
         </li>)}</ol>
@@ -143,21 +144,21 @@ function ExceptionDetail({ id }: { id: string }) {
         <p>Hinweise und Vergleiche beziehen sich auf die damals erfassten Prüfstände. Neue oder nicht mehr übereinstimmende Feldwerte lösen den Fall nicht automatisch.</p>
         <ul className="record-list">{view.duplicates.items.map(dependency => <li key={dependency.id} className="grid gap-2 min-w-0">
           <h3>Dublettenhinweis · Fallversion {dependency.revision_number}</h3>
-          <div className="grid gap-4 md:grid-cols-2"><div className="min-w-0"><p className="break-words">Beleg A: {dependency.anchor_seller_name} · {dependency.anchor_document_number}</p>
+          <div className="grid gap-4 md:grid-cols-2"><div className="min-w-0"><p>Beleg A: <BreakableText>{dependency.anchor_seller_name}</BreakableText> · <BreakableText>{dependency.anchor_document_number}</BreakableText></p>
             <Link className="link" to={`/posteingang/belege/${dependency.anchor_document_ref_id}?logical_document_id=${encodeURIComponent(dependency.anchor_logical_id)}&extraction_revision_id=${encodeURIComponent(dependency.anchor_extraction_id)}`}>Beleg A am Original prüfen</Link></div>
-            <div className="min-w-0"><p className="break-words">Beleg B: {dependency.reference_seller_name} · {dependency.reference_document_number}</p>
+            <div className="min-w-0"><p>Beleg B: <BreakableText>{dependency.reference_seller_name}</BreakableText> · <BreakableText>{dependency.reference_document_number}</BreakableText></p>
             <Link className="link" to={`/posteingang/belege/${dependency.reference_document_ref_id}?logical_document_id=${encodeURIComponent(dependency.reference_logical_id)}&extraction_revision_id=${encodeURIComponent(dependency.reference_extraction_id)}`}>Beleg B am Original prüfen</Link></div></div>
           <p>{dependency.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale.'}</p>
           {dependency.evidence.kind_conflict && <p>Widersprüchliche Belegart: Rechnung und Gutschrift. Feldprüfungen korrigieren.</p>}
           {dependency.latest_exact_comparison ? <div className="grid gap-2">
             <p>Letzter Vergleich dieser Prüfstände: {dependency.latest_exact_comparison.verdict === 'same_document' ? 'Derselbe Beleg' : dependency.latest_exact_comparison.verdict === 'distinct_documents' ? 'Verschiedene Belege' : dependency.latest_exact_comparison.subject_review_id === dependency.anchor_review_id ? 'Beleg A soll Beleg B ersetzen' : 'Beleg B soll Beleg A ersetzen'}.</p>
-            <p className="break-words">{dependency.latest_exact_comparison.reason}</p><p>Historischer Prüfvermerk; keine Kostenfreigabe und kein Abschluss des Falls.</p>
+            <p><BreakableText>{dependency.latest_exact_comparison.reason}</BreakableText></p><p>Historischer Prüfvermerk; keine Kostenfreigabe und kein Abschluss des Falls.</p>
           </div> : <p>Für diese Prüfstände ist noch kein menschlicher Vergleich verknüpft.</p>}
         </li>)}</ul>
         {view.duplicates.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('duplicates')}>Ältere Dublettenhinweise</button>}
       </section>}
       {view.item.dependency_count > 0 && <section className="card min-w-0 grid gap-4" aria-label="Verknüpfte Vorschläge"><h2>Verknüpfte Vorschläge</h2>
-        <ul className="grid gap-4">{view.dependencies.items.map(dependency => <li key={dependency.id} className="grid gap-2"><h3>Zuordnungsvorschlag {dependency.proposal_revision_number}</h3><p className="break-words">{dependency.proposal_reason}</p><p>Erfasst mit Fallversion {dependency.revision_number} · {formatDateTime(dependency.created_at)}</p></li>)}</ul>
+        <ul className="grid gap-4">{view.dependencies.items.map(dependency => <li key={dependency.id} className="grid gap-2"><h3>Zuordnungsvorschlag {dependency.proposal_revision_number}</h3><p><BreakableText>{dependency.proposal_reason}</BreakableText></p><p>Erfasst mit Fallversion {dependency.revision_number} · {formatDateTime(dependency.created_at)}</p></li>)}</ul>
         {view.dependencies.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('dependencies')}>Ältere Verknüpfungen</button>}
       </section>}
     </>}

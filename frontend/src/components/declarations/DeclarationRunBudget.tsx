@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { DeclarationRunBudget as Run, DeclarationRunStage } from '../../api/types';
 import { keyTerm, keyValue } from '../../lib/utils';
+import { BreakableText } from "../ui/BreakableText";
 
 export type Usage = Pick<Run, 'usage_status' | 'reported_input_tokens' | 'reported_output_tokens' | 'input_tokens' | 'output_tokens' | 'estimated_cost_usd'>;
 
@@ -45,7 +46,7 @@ export function UsageRows({ usage, runtime, inFlight = false }: { usage: Usage; 
 export function Block({ id, title, model, children }: { id: string; title: string; model?: string; children: ReactNode }) {
   return <div role="group" aria-labelledby={id} className="min-w-0 grid gap-2 [&>*]:!my-0">
     <h4 id={id} className="text-sm font-semibold">{title}</h4>
-    {model && <p className="text-sm break-words">{model}</p>}
+    {model && <p className="text-sm"><BreakableText>{model}</BreakableText></p>}
     {children}
   </div>;
 }
@@ -57,7 +58,7 @@ export function DeclarationRunBudget({ runs }: { runs: Run[] }) {
     <p className="text-sm text-muted-foreground">Anbieterangaben und vorsorglich reservierte Token werden getrennt ausgewiesen. Das Einlesen der Seiten und das Extrahieren der Informationen sind je Lauf getrennt aufgeführt. Die Laufzeit stammt aus dem jeweiligen Lauf. Bekannte Kosten sind Schätzungen in USD; die Abrechnung erfolgt beim Anbieter.</p>
     {runs.map((run, index) => <div key={run.id} className="border-t pt-4 min-w-0 grid gap-4 [&>*]:!my-0">
       <h3>Lauf {index + 1}</h3>
-      {run.stages.length === 0 && <p className="text-sm break-words">{run.model}</p>}
+      {run.stages.length === 0 && <p className="text-sm"><BreakableText>{run.model}</BreakableText></p>}
       {run.stages.map(stage => <Block key={stage.stage} id={`${run.id}-${stage.stage}`} title={STAGE_TITLES[stage.stage]} model={stage.model}>
         <UsageRows usage={stage} />
       </Block>)}

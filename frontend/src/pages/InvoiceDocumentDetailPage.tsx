@@ -50,6 +50,7 @@ import { INVOICE_RETRY_FAILED, INVOICE_RETRY_REFUSED } from "../lib/invoiceProce
 import { Badge } from "../components/ui/badge";
 import { formatDate, formatDateTime, formatDecimalMoney, formatFileSize, formatIban, shown } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { BreakableText } from "../components/ui/BreakableText";
 
 /** Human-readable short label for source_format values from the e-invoice parser. */
 const FORMAT_LABELS: Record<string, string> = {
@@ -426,7 +427,7 @@ export function InvoiceDocumentDetailPage() {
       {backLink}
       <div className="grid gap-2">
         <h1 className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 break-words">Beleg: <FileName name={doc.original_filename ?? "Ohne Name"} /></span>
+          <span className="min-w-0">Beleg: <FileName name={doc.original_filename ?? "Ohne Name"} /></span>
           <span
             className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
           >
@@ -894,7 +895,7 @@ function ExtractionRow({
     <tr>
       <th scope="row">{label}</th>
       <td>
-        {value ?? (
+        {value != null ? <BreakableText>{value}</BreakableText> : (
           <span className="muted italic">
             nicht erkannt
           </span>
