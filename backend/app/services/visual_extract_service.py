@@ -49,7 +49,8 @@ class VisualExtractService(IntakeService):
         rendered = await run_in_threadpool(run_isolated_visual_extract, data, prepared['source_sha256'],
             prepared['page_start'], prepared['page_end'], prepared['verified_page_count'])
         if rendered.status != 'succeeded':
-            raise HTTPException(422, {'code': 'VISUAL_EXTRACT_UNAVAILABLE', 'reason': rendered.error_code})
+            raise HTTPException(422, {'code': 'VISUAL_EXTRACT_UNAVAILABLE', 'reason': rendered.error_code,
+                'message': 'Aus den Seiten dieses Belegs konnte kein Auszug erzeugt werden. Es wurde kein Auszug gespeichert.'})
         try:
             stored = await put_document(self.db, self.auth.organization_id, rendered.pdf_bytes,
                                         content_type='application/pdf', store=store)

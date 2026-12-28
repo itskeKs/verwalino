@@ -13,6 +13,9 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Notice } from "../components/ui/notice";
 
+// The sentence of the server's own refusal, shown for a failure that cannot be named.
+const LOGIN_FAILED = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.";
+
 export function LoginPage({ signupEnabled = false, mailAvailable = false }: { signupEnabled?: boolean; mailAvailable?: boolean }) {
   const { login, completeSecondFactor, reloadSession, sessionEnded } = useAuth();
   const [email, setEmail] = useState("");
@@ -39,7 +42,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
         setRecoveryCodesRemaining(null);
       }
     } catch (err) {
-      setError(refusalMessage(err, "Anmeldung fehlgeschlagen"));
+      setError(refusalMessage(err, LOGIN_FAILED));
     } finally {
       setLoading(false);
     }
@@ -57,7 +60,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       setRecoveryCodesRemaining(answer.recovery_codes_remaining ?? null);
     } catch (err) {
       // A wrong code or recovery code is refused exactly like a wrong password.
-      setError(refusalMessage(err, "Anmeldung fehlgeschlagen"));
+      setError(refusalMessage(err, LOGIN_FAILED));
     } finally {
       setLoading(false);
     }

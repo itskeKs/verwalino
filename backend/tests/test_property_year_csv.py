@@ -231,7 +231,7 @@ async def test_export_rechecked_after_rendering(migrator_session, scope_seed, mo
 
     async def changed_authority(self, scope_id, capability):
         if rendered and capability == ScopeCapability.EXPORT:
-            raise HTTPException(404, 'Export revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original_require(self, scope_id, capability)
 
     # Patch the standard writer, not a private implementation helper.
@@ -445,7 +445,7 @@ async def test_anlage_v_csv_rechecks_all_export_guards_after_rendering(migrator_
 
     async def require(self, scope_id, capability):
         if rendered and guard == 'scope' and capability == ScopeCapability.EXPORT:
-            raise HTTPException(404, 'Export revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original_require(self, scope_id, capability)
 
     monkeypatch.setattr(reports.csv, 'writer', writer)

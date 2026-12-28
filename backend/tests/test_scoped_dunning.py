@@ -78,7 +78,7 @@ async def test_failed_creation_rolls_back_flushed_draft(creation_case, monkeypat
 
     async def refuse_after_flush(service, **values):
         await original(service, **values)
-        raise HTTPException(422, 'Synthetic late validation refusal')
+        raise HTTPException(422, 'Im Test abgelehnt.')
 
     monkeypatch.setattr(DunningService, method, refuse_after_flush)
     async with client(ids) as api:

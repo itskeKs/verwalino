@@ -412,7 +412,8 @@ async def public_states(browser_world, names):
 
     try:
         # Login: a wrong password, and a server that cannot be reached.
-        await signed_out("/login", ("**/api/auth/login", 401, {"detail": "Invalid credentials"}))
+        await signed_out("/login", ("**/api/auth/login", 401, {
+            "detail": "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."}))
         await page.get_by_label("E-Mail", exact=True).fill("kollegin@example.test")
         await page.get_by_label("Passwort", exact=True).fill("synthetic-design-walk-pass")
         await page.get_by_role("button", name="Anmelden", exact=True).click()

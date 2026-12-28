@@ -191,7 +191,7 @@ async def test_recheck_after_render(migrator_session, scope_seed, monkeypatch, p
         return result
     async def require(self, scope, capability):
         if rendered and capability == ScopeCapability.EXPORT:
-            raise HTTPException(404, 'Expired after render')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original(self, scope, capability)
     monkeypatch.setattr(module, name, render)
     monkeypatch.setattr(AuthorizationService, 'require', require)

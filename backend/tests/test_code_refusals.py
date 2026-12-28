@@ -18,7 +18,7 @@ from app.api.property_knowledge import _QUESTION_REFUSALS
 from app.core import live_principal
 from app.core.config import settings
 from app.declarations.review_schemas import BulkCandidateReviewRequest
-from app.services import ai_settings_service, declaration_import_service, declaration_review_service, property_knowledge_service
+from app.services import ai_settings_service, declaration_import_service, declaration_review_service, property_knowledge_service, visual_extract_service
 from app.services.declaration_approval_service import _conflict
 from app.services.declaration_import_service import DeclarationImportService, _BLOCKER_MESSAGES
 from app.services.declaration_review_service import DeclarationReviewService
@@ -58,6 +58,23 @@ async def test_a_review_without_its_runtime(monkeypatch):
     assert refusal(caught.value) == expected(
         503, "REVIEW_RUNTIME_UNAVAILABLE",
         "Die Prüfung ist derzeit nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.")
+
+
+# --- visual extract ----------------------------------------------------------------------------------------------
+
+async def test_a_visual_extract_that_cannot_be_rendered(monkeypatch):
+    failed = SimpleNamespace(status="timeout", error_code="render_timeout")
+    monkeypatch.setattr(visual_extract_service, "get_store", MagicMock())
+    monkeypatch.setattr(visual_extract_service, "verified_bytes", MagicMock(return_value=b"%PDF"))
+    monkeypatch.setattr(visual_extract_service, "run_isolated_visual_extract", MagicMock(return_value=failed))
+    service = visual_extract_service.VisualExtractService(MagicMock(), MagicMock())
+    service.require_parents = AsyncMock()
+    service.call = AsyncMock(return_value={"replay": None, "source_sha256": "", "page_start": 1, "page_end": 2, "verified_page_count": 2})
+    with pytest.raises(HTTPException) as caught:
+        await service.create(uuid.uuid4(), SimpleNamespace(partition_revision_id=uuid.uuid4(), reason="Prüfung"), uuid.uuid4())
+    assert refusal(caught.value) == (422, {
+        "code": "VISUAL_EXTRACT_UNAVAILABLE", "reason": "render_timeout",
+        "message": "Aus den Seiten dieses Belegs konnte kein Auszug erzeugt werden. Es wurde kein Auszug gespeichert."})
 
 
 # --- declaration import ------------------------------------------------------------------------------------------

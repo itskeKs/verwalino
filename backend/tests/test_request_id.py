@@ -24,9 +24,9 @@ def error_routes(monkeypatch):
         if kind == "crash":
             raise RuntimeError("private failure")
         if kind == "http":
-            raise HTTPException(503, "Unavailable", headers={"Retry-After": "10"})
+            raise HTTPException(503, "Derzeit nicht verfügbar.", headers={"Retry-After": "10"})
         if kind == "client":
-            raise HTTPException(409, "Conflict")
+            raise HTTPException(409, "Im Test abgelehnt.")
         await asyncio.sleep(0)
         return {"request_id": request.state.request_id}
 
@@ -71,7 +71,7 @@ async def test_error_responses_keep_the_correlation_header(path, status, error_r
     else:
         assert "request_id" not in response.json()
     if status == 503:
-        assert response.json()["detail"] == "Unavailable"
+        assert response.json()["detail"] == "Derzeit nicht verfügbar."
         assert response.headers["Retry-After"] == "10"
 
 

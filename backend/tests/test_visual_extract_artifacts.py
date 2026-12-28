@@ -76,7 +76,7 @@ async def test_hosted_visual_extract_proof_retains_bytes_after_request_rollback(
 
     async def fail_completion(self, sql, **params):
         if sql.startswith('SELECT complete_visual_extract('):
-            raise HTTPException(409, 'Synthetic failure after independently committed proof')
+            raise HTTPException(409, 'Im Test abgelehnt.')
         return await original_call(self, sql, **params)
 
     async with client(ids) as api:
@@ -219,7 +219,7 @@ async def test_completion_rollback_and_cross_transaction_proof_rejection(migrato
     async def fail_completion(self, sql, **params):
         if sql.startswith('SELECT complete_visual_extract('):
             captured.update(params)
-            raise HTTPException(503, 'Injected completion interruption')
+            raise HTTPException(503, 'Im Test abgelehnt.')
         return await original_call(self, sql, **params)
     async with client(ids) as api:
         _, _, first, _, body = await basis(api, ids)

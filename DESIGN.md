@@ -2835,6 +2835,9 @@ the offline people search) are taken once at the full walk of #1401, not per cha
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
 The shared errorMessage helper displays „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
+The sign-in page uses `refusalMessage`: the server's refusal as sent, the sentence above for a lost reply, and for any other failure,
+also an answer without a text of the server (a gateway's error page), „Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder
+versuchen Sie es später erneut.“ The other public forms use the same helper with their own sentence; an HTTP status text is never shown there.
 Cancellation passes through unchanged.
 
 
@@ -2969,8 +2972,12 @@ the affected file.
   "Hochladen", "Löschen", "Schließen", "Erneut laden". Cancel is always "Abbrechen". "Archivieren" means
   keep-and-hide, "Löschen" means remove; copy says which.
 - A refusal of the server is German, written where the backend raises it, and a missing and a foreign
-  record answer with the same sentence. `backend/tests/test_copy_hygiene.py` counts the English refusals
-  left per file (#643): a new one fails it.
+  record answer with the same sentence. `backend/tests/test_copy_hygiene.py` reads the refusals written
+  in the source (HTTP errors, `message` texts and the `detail` of a `JSONResponse` or `json.dumps` whose content is a dict in the
+  same file) and fails on an English one, or on a detail without a sentence that the client does not word (#643).
+  `backend/tests/german_answers.py` judges by the same rule the JSON refusals the app answers to a backend test, and every other
+  text of their body that reads as an English sentence. Values are no words there (quoted text, addresses, identifiers,
+  numbers); it does not see the browser scenarios or the list of a request validation.
 - Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
   with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
   three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).
