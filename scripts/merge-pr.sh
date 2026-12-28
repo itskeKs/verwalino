@@ -14,7 +14,8 @@
 #      of main, which an earlier run of this script left behind) and that no other open PR is based on its branch;
 #   3. merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push the PR
 #      branch when that produced a commit; that is the only push, and never to main;
-#   4. wait for CI on that commit: every check passed or skipped, one bounded wait (CI_WAIT_SECONDS);
+#   4. wait for CI on that commit: every check passed or skipped, and the job FULL_RUN of the workflow CI_WORKFLOW
+#      passed, which only a full run on exactly this tree reports; one bounded wait (CI_WAIT_SECONDS);
 #   5. post the note file as a comment on the PR;
 #   6. merge with a merge commit (never squash, never an admin override) pinned to that commit, and delete the branch;
 #   7. tick the acceptance boxes of the issues the PR closes, and close those that are still open;
@@ -40,6 +41,9 @@ CI_POLL_SECONDS=30
 FETCH_RETRY_SECONDS=2
 
 REPO=itskeKs/verwalino
+# The job that proves a full run on the tree of the head, and its workflow (.github/workflows/tests-on-pr.yaml).
+FULL_RUN="Full run"
+CI_WORKFLOW="Tests on PR"
 REMOTE=origin
 MAIN=main
 ISSUE_WORKTREE=verwalino-issue-
@@ -114,9 +118,12 @@ ci_snapshot() { # JSON of `gh pr view` on stdin: state, the commit the checks be
 import json, sys
 sys.stdin.reconfigure(encoding="utf-8")
 sys.stdout.reconfigure(encoding="utf-8")
+full_run, workflow = sys.argv[1:]
 data = json.load(sys.stdin)
 checks = data.get("statusCheckRollup") or []
 pending, failed = [], []
+proofs = [check.get("conclusion") for check in checks if check.get("__typename") == "CheckRun"
+          and check.get("name") == full_run and check.get("workflowName") == workflow]
 for check in checks:
     if check.get("__typename") == "StatusContext":
         name, outcome = check.get("context"), check.get("state")
@@ -135,9 +142,13 @@ elif pending:
     print("ci=pending %d of %d checks still running" % (len(pending), len(checks)))
 elif not checks:
     print("ci=none no checks reported yet")
-else:
+elif "SUCCESS" in proofs:
     print("ci=green %d checks" % len(checks))
-'
+elif proofs:
+    print("ci=failed %s: %s, so this run is no proof for the head; close and reopen the PR for a fresh run" % (full_run, proofs[0]))
+else:
+    print("ci=pending the job %s of %s has not reported" % (full_run, workflow))
+' "$FULL_RUN" "$CI_WORKFLOW"
 }
 
 tick_acceptance() { # JSON of `gh issue view` on stdin: "changed" and the body with its acceptance boxes ticked, or "unchanged"
