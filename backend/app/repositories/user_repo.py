@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,13 +11,6 @@ from app.repositories.base import TenantRepository
 
 class UserRepository(TenantRepository[User]):
     model = User
-
-    async def set_design_theme(self, user_id: uuid.UUID, design_theme: str) -> User | None:
-        user = await self.get_by_id_for_update(user_id)
-        if user is not None:
-            user.design_theme = design_theme
-            await self._session.flush()
-        return user
 
     async def get_by_email(self, email: str) -> User | None:
         canonical_email = func.pg_catalog.lower(func.pg_catalog.btrim(User.email))

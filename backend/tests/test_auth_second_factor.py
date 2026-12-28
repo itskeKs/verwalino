@@ -18,6 +18,8 @@ from tests.conftest import MIGRATOR_SYNC_URL, _api_test_client
 from tests.test_auth_hardening import temporary_auth_rows
 
 PASSWORD = "testpass1234"
+# The write every account may make to itself; the gates treat it like any other write.
+OWN_PASSWORD_CHANGE = {"old_password": PASSWORD, "new_password": "another-testpass-1234"}
 ENROLMENT_REQUIRED = {"code": "second_factor_enrolment_required", "message": "Bitte richten Sie zuerst den zweiten Faktor ein."}
 WRONG_ENROLMENT_CODE = "Der Code ist ungültig. Bitte geben Sie den aktuellen Code aus Ihrer Authenticator-App ein."
 
@@ -208,8 +210,8 @@ async def test_unenrolled_selfhost_login_stays_unrestricted(second_factor_identi
     assert login.status_code == 200, login.text
     assert login.json()["second_factor_required"] is False
     assert login.json()["second_factor_enrolment_required"] is False
-    preferences = await client.get("/api/auth/preferences")
-    assert preferences.status_code == 200, preferences.text
+    organization = await client.get("/api/organizations/me")
+    assert organization.status_code == 200, organization.text
 
 
 @pytest.mark.anyio
@@ -244,8 +246,8 @@ async def test_selfhost_admin_reset_keeps_sessions_valid(second_factor_identity)
     await _enrol(client)
     reset = await client.post(f"/api/users/{identity['user_id']}/reset-second-factor")
     assert reset.status_code == 204, reset.text
-    preferences = await client.get("/api/auth/preferences")
-    assert preferences.status_code == 200, preferences.text
+    organization = await client.get("/api/organizations/me")
+    assert organization.status_code == 200, organization.text
 
 
 @pytest.mark.anyio
@@ -259,7 +261,7 @@ async def test_hosted_login_without_factor_is_restricted_until_enrolment(
     assert login.status_code == 200, login.text
     assert login.json()["second_factor_enrolment_required"] is True
 
-    blocked = await client.get("/api/auth/preferences")
+    blocked = await client.get("/api/organizations/me")
     assert blocked.status_code == 403, blocked.text
     assert blocked.json()["detail"] == ENROLMENT_REQUIRED
 
@@ -271,7 +273,7 @@ async def test_hosted_login_without_factor_is_restricted_until_enrolment(
     )
     assert confirm.status_code == 200, confirm.text
 
-    allowed = await client.get("/api/auth/preferences")
+    allowed = await client.get("/api/organizations/me")
     assert allowed.status_code == 200, allowed.text
 
 
@@ -388,7 +390,7 @@ async def test_hosted_gate_holds_for_any_session_cookie(second_factor_identity, 
     # sign-up confirmation issues one — must not open the application either.
     foreign_issued = create_session_token(identity["user_id"], identity["organization_id"])
     async with _api_test_client(cookies={settings.session_cookie_name: foreign_issued}) as other:
-        blocked = await other.get("/api/auth/preferences")
+        blocked = await other.get("/api/organizations/me")
         assert blocked.status_code == 403, blocked.text
         assert blocked.json()["detail"] == ENROLMENT_REQUIRED
         enrol = await other.post("/api/auth/second-factor/enrolment")
@@ -742,11 +744,11 @@ async def test_hosted_cooling_off_leaves_an_account_without_a_factor_only_its_en
         assert login.status_code == 200, login.text
         assert login.json()["second_factor_enrolment_required"] is True
 
-        # Nothing but the enrolment is writable: the records, the preferences
+        # Nothing but the enrolment is writable: the records, the own password
         # and another account's factor stay refused by the cooling-off gate.
         refused_writes = [
             ("POST", "/api/persons", {"json": {"last_name": "Blocked"}}),
-            ("PATCH", "/api/auth/preferences", {"json": {"design_theme": "warm"}}),
+            ("POST", "/api/auth/password", {"json": OWN_PASSWORD_CHANGE}),
             ("POST", f"/api/users/{identity['user_id']}/reset-second-factor", {}),
         ]
         for method, path, options in refused_writes:
@@ -757,7 +759,7 @@ async def test_hosted_cooling_off_leaves_an_account_without_a_factor_only_its_en
         # Every other request still needs the factor, as outside cooling-off:
         # the export and the cancellation are not reachable without one.
         for method, path in (
-            ("GET", "/api/auth/preferences"),
+            ("GET", "/api/organizations/me"),
             ("POST", "/api/organizations/export"),
             ("POST", "/api/organizations/deletion/cancel"),
         ):
@@ -785,8 +787,8 @@ async def test_hosted_cooling_off_leaves_an_account_without_a_factor_only_its_en
         assert status.json() == {"enrolled": True}
         assert (await client.post("/api/persons", json={"last_name": "Blocked"})).status_code == 409
         assert (await client.post("/api/organizations/deletion/cancel")).status_code == 200
-        allowed = await client.patch("/api/auth/preferences", json={"design_theme": "warm"})
-        assert allowed.status_code == 200, allowed.text
+        allowed = await client.post("/api/auth/password", json=OWN_PASSWORD_CHANGE)
+        assert allowed.status_code == 204, allowed.text
 
 
 @pytest.mark.anyio
@@ -800,8 +802,8 @@ async def test_selfhost_cooling_off_cancels_without_a_factor_and_keeps_records_r
         assert refused.status_code == 409, refused.text
         assert READ_ONLY_DURING_COOLING_OFF in refused.text
         assert (await client.post("/api/organizations/deletion/cancel")).status_code == 200
-        allowed = await client.patch("/api/auth/preferences", json={"design_theme": "warm"})
-        assert allowed.status_code == 200, allowed.text
+        allowed = await client.post("/api/auth/password", json=OWN_PASSWORD_CHANGE)
+        assert allowed.status_code == 204, allowed.text
 
 
 @pytest.mark.anyio
@@ -997,18 +999,18 @@ async def test_operator_reset_ends_open_sessions_and_the_account_signs_in_again(
     login = await _login(client, identity["email"])
     assert login.status_code == 200, login.text
     assert login.json()["second_factor_required"] is False
-    preferences = await client.get("/api/auth/preferences")
+    organization = await client.get("/api/organizations/me")
     if mode == "hosted":
         # The hosted account must enrol again before it reaches the application.
         assert login.json()["second_factor_enrolment_required"] is True
-        assert preferences.status_code == 403, preferences.text
-        assert preferences.json()["detail"] == ENROLMENT_REQUIRED
+        assert organization.status_code == 403, organization.text
+        assert organization.json()["detail"] == ENROLMENT_REQUIRED
         await _enrol(client)
-        assert (await client.get("/api/auth/preferences")).status_code == 200
+        assert (await client.get("/api/organizations/me")).status_code == 200
     else:
         # Self-hosted, the password alone is enough.
         assert login.json()["second_factor_enrolment_required"] is False
-        assert preferences.status_code == 200, preferences.text
+        assert organization.status_code == 200, organization.text
 
 
 @pytest.mark.anyio

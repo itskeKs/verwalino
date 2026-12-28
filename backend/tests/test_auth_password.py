@@ -35,6 +35,17 @@ async def test_password_identity_preserves_local_api_routing(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_login_answers_exactly_these_fields(password_identity):
+    client, email = password_identity
+    login = await client.post("/api/auth/login", json={"email": email, "password": "testpass1234"})
+    assert set(login.json()) == {"user_id", "organization_id", "role", "second_factor_required",
+                                 "second_factor_enrolment_required", "pending_token"}
+    assert login.json()["second_factor_required"] is False
+    assert login.json()["second_factor_enrolment_required"] is False
+    assert login.json()["pending_token"] is None
+
+
+@pytest.mark.anyio
 async def test_change_password_success(password_identity):
     """Existing password must be verified, new password hashed and stored."""
     client_a_admin, email = password_identity

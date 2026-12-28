@@ -193,8 +193,6 @@ PROBES: dict[str, Probe] = {
     "POST /api/attachments/{attachment_id}/archive": Probe(row("attachment", attachment_id="id")),
     # app/api/auth.py
     "GET /api/auth/session": Probe(),
-    "GET /api/auth/preferences": Probe(),
-    "PATCH /api/auth/preferences": Probe(body={"design_theme": "klar"}),
     # app/api/auth.py second factor (issue #208)
     "GET /api/auth/second-factor": Probe(),
     "POST /api/auth/second-factor/enrolment": Probe(),

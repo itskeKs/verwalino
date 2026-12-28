@@ -495,6 +495,34 @@ async def test_import_supports_v1_and_refuses_newer_schema(rent_world, import_ta
         assert response.status_code == 200, response.text
 
 
+@pytest.mark.parametrize('schema_head,status', [
+    ('0181', 200), ('0222', 200), ('0237', 200),  # the heads of v0.4.0, v0.5.1 and v0.6.0
+    ('0252', 200), ('0253', 422),
+])
+async def test_the_retired_personal_design_is_dropped_only_from_older_archives(
+    rent_world, import_target, rent_db, export_store, schema_head, status,
+):
+    """Releases up to v0.6.0 write `user.design_theme`, the column that revision 0253 dropped (#1577)."""
+    files = unpack(await exported(rent_world))
+    manifest = json.loads(files['manifest.json'])
+    manifest['schema_head'] = schema_head
+    files['manifest.json'] = json.dumps(manifest).encode()
+    users = [json.loads(line) for line in files['entities/user.jsonl'].splitlines()]
+    assert users and all('design_theme' not in row for row in users)
+    files['entities/user.jsonl'] = b''.join(json.dumps({**row, 'design_theme': 'warm'}).encode() + b'\n' for row in users)
+    async with api_client(import_target) as api:
+        response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
+    assert response.status_code == status, response.text
+    accounts = await rent_db.scalar(text('SELECT count(*) FROM "user" WHERE organization_id=:org'), import_target)
+    if status == 200:
+        assert accounts > 1
+    else:
+        assert response.json()['detail']['message'] == 'Das Archiv enthält unzulässige Spalten.'
+        assert response.json()['detail']['entity'] == 'user'
+        assert accounts == 1
+    await rent_db.rollback()
+
+
 async def test_import_keeps_collision_free_entity_ids(rent_world, import_target, export_store):
     from app.services.organization_import_service import remap
     files = unpack(await exported(rent_world))

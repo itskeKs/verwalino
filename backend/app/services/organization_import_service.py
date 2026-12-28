@@ -302,6 +302,18 @@ def backfill_legacy_register_dates(entities, schema_head, source_org):
         entry['resolution_date'] = meeting['meeting_date']
 
 
+def drop_retired_user_design(entities, schema_head):
+    """Ignore `user.design_theme`, which releases up to v0.6.0 archive and revision 0253 dropped."""
+    rows = [row for row in entities.get('user', []) if 'design_theme' in row]
+    if not rows:
+        return
+    graph = ScriptDirectory(str(Path(__file__).resolve().parents[2] / 'migrations'))
+    if schema_head not in {r.revision for r in graph.iterate_revisions('0252', 'base')}:
+        return  # A newer archive cannot carry it; the column check refuses it.
+    for row in rows:
+        del row['design_theme']
+
+
 def payment_reversal_pairs(rows):
     """Archived Storno links as {Storno id: original id}; anything but whole pairs is refused.
 
@@ -600,6 +612,7 @@ async def import_organization(db, auth, source):
         source_org = manifest['organization']['id']
         if entities['organization'][0]['id'] != source_org:
             refuse('Die Organisationskennung im Archiv stimmt nicht.')
+        drop_retired_user_design(entities, manifest['schema_head'])
         for name, rows in entities.items():
             if name not in specs or name == 'organization_deletion':
                 if rows:

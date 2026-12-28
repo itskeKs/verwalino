@@ -1914,9 +1914,6 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     command.downgrade(cfg, "0176")
                     connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
                     project_legacy_advance_modes(connection)
-                    # Historical dunning schemas cannot retain appearance preferences.
-                    connection.execute(text("""UPDATE public."user"
-                        SET design_theme='klar' WHERE design_theme<>'klar'"""))
                     # Isolate the one default-policy notice from other test evidence.
                     connection.execute(text("CREATE TEMP TABLE default_policy_notice AS SELECT * FROM dunning_notice WHERE id=:id"), params)
                     connection.execute(text("TRUNCATE public.dunning_settings, public.dunning_notice CASCADE"))
@@ -1925,7 +1922,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0252"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0253"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
