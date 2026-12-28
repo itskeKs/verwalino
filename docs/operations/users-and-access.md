@@ -4,11 +4,10 @@ Sign-in, registration, password changes, user administration and session invalid
 
 ## Signing in and registering
 
-The public pages share Verwalino branding, labelled form fields and the Klar design.
+The public pages share Verwalino branding, labelled form fields and the application design.
 Sign in with your email address and password. During the request the fields are
 disabled and the button reads “Anmeldung läuft …”. A failed request keeps the email
 and password for correction; the error receives focus and scrolls into view.
-Your personal design loads after you sign in.
 
 Hosted login offers “Konto erstellen”. Enter the organization, your name and email,
 then choose and repeat a password with 12–128 characters. Mismatching passwords
@@ -21,23 +20,6 @@ The confirmation page asks for the password chosen during registration. A mistyp
 password keeps the link available for another attempt. Invalid links require a
 new registration request. Self-hosted login has no “Konto erstellen” action. “Passwort vergessen?” appears
 when mail is available.
-
-## Choosing your personal design
-
-Open “Einstellungen” from the top bar or the navigation's “Persönlich” group.
-Every signed-in role, including read-only, can choose **Klar** or **Warm**.
-Both choices now have the same appearance. The preview images show the previous
-designs. The preference remains available until its retirement.
-
-Choose a preview and press “Design speichern”. Until the server confirms, the
-choice is marked “Noch nicht gespeichert.” and the previous preference remains stored.
-Failed saves retain the choice for another attempt. A failed initial load offers
-“Erneut laden” and does not overwrite an existing saved preference. A successful
-save updates the preference without clearing work on the current page.
-
-The choice belongs to your user account, survives reloads and future logins, and
-does not change a colleague's settings. The choice has no effect on functions or
-permissions. No additional appearance options or browser-local preferences exist.
 
 ## Recovering a forgotten password
 

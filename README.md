@@ -51,9 +51,8 @@ Screenshots show synthetic demo data.
 - **Access and organization:** login with a second factor (TOTP; optional when
   self-hosted), user administration with invitations and password recovery by e-mail
   (both need SMTP), admin/clerk/read-only roles, password changes and session revocation,
-  personal Klar/Warm design settings, management mandates, export, import and deletion
-  of an organization, and a work overview with due tasks, deadlines, dossiers, and
-  monthly rent figures.
+  management mandates, export, import and deletion of an organization, and a work
+  overview with due tasks, deadlines, dossiers, and monthly rent figures.
 - **Properties and units:** rental, WEG, SEV, and mixed properties; unit areas and
   co-ownership shares (MEA); meters and readings; CSV master-data import;
   AI-assisted declaration-of-division import and property knowledge with sources

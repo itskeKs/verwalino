@@ -10,28 +10,7 @@ Source files: `frontend/tailwind.config.cjs` (token mapping), `frontend/src/inde
 classes), `frontend/src/components/ui/` (UI kit), `frontend/src/components/AppShell.tsx`,
 `Sidebar.tsx`, `Topbar.tsx` (shell). Copy and format rules also appear in the
 [frontend rule](.claude/rules/frontend-ui.md). The current theme is light; dark mode is outside this
-contract. All screens use one light design.
-
-### Personal design contract
-
-Every authenticated role can still store “Klar” or “Warm” at `/einstellungen`.
-Both choices render the same frame and palette. Their schematic previews describe the
-former designs and remain until the retirement issue removes the choice.
-Only the hidden decorative miniature inside each option retains its historical colours,
-rounding and small text. The surrounding label is square with a 14 px caption.
-Older Klar/Warm comparisons below document captures from their respective issues.
-`GET /api/auth/preferences` reads `user.design_theme`. A PATCH stores `klar` or `warm`.
-The frame exposes the saved preference through `data-design-theme` for compatibility.
-Stylesheets never read it. Account changes discard stale reads and saves.
-
-Choosing a radio is a draft. “Noch nicht gespeichert.” remains until explicit
-“Design speichern” succeeds. “Wird gespeichert …” disables repeat submission;
-failure retains the choice and the last saved preference. A failed save announces
-the error as `role="alert"` in the same row as “Design speichern”
-(`.theme-save-row`), visible at 360 px without scrolling; only the
-initial-read failure keeps its message and “Erneut laden” above the selection.
-A failed initial read shows “Design konnte nicht geladen werden.” and “Erneut laden”, with saving
-disabled. Success says “Design für Ihr Benutzerkonto gespeichert.” No appearance preference is stored in browser storage.
+contract. All screens use one light design; there is no appearance choice.
 
 `make screenshots` runs the foundation scenarios against synthetic records on the shared
 test database. With `VERWALINO_CAPTURE_DESIGN=1` the browser steps write the 1280 and
@@ -114,8 +93,7 @@ exceptions in `lib/designExceptions.json`.
 `--sans` starts with self-hosted Source Sans 3 Variable, followed by Source Sans 3,
 system-ui and sans-serif. The root is 15 px with 1.5 line height. Labels, buttons,
 cells and headers use 1 rem. Hints, counts and tags use 14 px.
-The shared text floor is 14 px, including calendar weekdays and the design save status.
-Only the decorative „Einstellungen“ theme miniatures are exempt. The source guard in
+The shared text floor is 14 px, including calendar weekdays. The source guard in
 `designFoundation.test.ts` checks CSS sizes and font shorthands, inline TypeScript and JSX
 styles, the Tailwind `text-xs` mapping and arbitrary text sizes. It uses the app's 15 px
 root for rem and a 14 px parent for relative sizes. The browser audit checks computed
@@ -1348,7 +1326,7 @@ control. In payment reconciliation, Hausgeld booking and the dunning batch the l
 (`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
 and starts its box at the 12 px inset of the header and cell text.
 In a stacked row the label lies under the cell's heading „Auswahl“, where the cell has one (the cells of the dunning batch and of Hausgeld booking carry `data-label=""` and show none), and keeps the width of the cell, so heading and box never overlap; the `touching` check of the browser audit fails an element inside a cell that reaches into its heading.
-The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
+Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
 draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
@@ -1402,7 +1380,6 @@ by its type, and „Mietvertrag *“ of a deposit, read „Bitte wählen Sie ein
 | „Meine ausgehenden Freigaben“ | [Desktop](docs/assets/design/own-controls/radio-selected-1280.png) | [Phone](docs/assets/design/own-controls/radio-selected-360.png) |
 | Bank filter beside the property selector | [Desktop](docs/assets/design/own-controls/accounts-1280.png) | [Phone](docs/assets/design/own-controls/accounts-360.png) |
 | Disclosure inset | [Desktop](docs/assets/design/own-controls/disclosure-1280.png) | [Phone](docs/assets/design/own-controls/disclosure-360.png) |
-| Focus on the selected theme | [Desktop](docs/assets/design/own-controls/theme-focus-1280.png) | [Phone](docs/assets/design/own-controls/theme-focus-360.png) |
 | „Dokumente“ in the inbox | [Desktop](docs/assets/design/own-controls/inbox-1280.png) | [Phone](docs/assets/design/own-controls/inbox-360.png) |
 | „Kontoauszug“ with a file | [Desktop](docs/assets/design/own-controls/selected-1280.png) | [Phone](docs/assets/design/own-controls/selected-360.png) |
 | Expanded meeting text | [Desktop](docs/assets/design/own-controls/grown-1280.png) | [Phone](docs/assets/design/own-controls/grown-360.png) |
@@ -2023,7 +2000,7 @@ before the models are loaded and „Bitte wählen“ (required) or „Kein Model
 The refusal of a page that only the owner and the administrators may use is one warning notice
 (`components/AdminOnlyNotice.tsx`, „Zugriff nur für Inhaber/Admin.“) on the users page, the permission pages, the data-domain
 pages and the quarantine lists, under the page title; a page without tabs (the data-domain pages) keeps its `h1` above the notice. A failed list or lookup is an error notice with „Erneut laden“ (`ListState`); a saved
-setting is a save confirmation with „Schließen“. The failed „Design speichern“ keeps its notice inside `.theme-save-row`. The footer of the deletion dialog puts the primary „Abbrechen“ before the destructive „Löschung bestätigen“, like every destructive decision, and the dialog keeps the 8 px inset of the others on a phone.
+setting is a save confirmation with „Schließen“. The footer of the deletion dialog puts the primary „Abbrechen“ before the destructive „Löschung bestätigen“, like every destructive decision, and the dialog keeps the 8 px inset of the others on a phone.
 The tabs of the permission area (**Übersicht**, **Teamrechte**, **Bestand prüfen**, **Offene Prüfungen**) are links with the
 button look, 44 px high, and wrap at 360 px. The scope lists and headings, and the visual-disclosure list and its page, show the
 management word („WEG“, „Mietobjekt“, „SEV“) of `managementLabel`, never the raw scope code.
@@ -2035,9 +2012,6 @@ other failure), and a refused request reads the server's German text. „Failed 
 scan in `lib/groupButtons.test.ts` fails when a file of the group renders a caught error's `.message`, `String(error)` or `${error}`.
 The USD limit of the budget table is a decimal with a comma (`formatDecimal`, „0,05 USD“); the `decimals` check of the walk reads
 a dot decimal before „USD“ as it does one before „€“, „%“ and „m²“.
-
-The „Klar“ and „Warm“ choices of the personal design stay as they are: their retirement is a later step (R). Only their
-spacing follows the scale, and the decorative previews are exempt from the `rhythm` check (`.theme-option`).
 
 A refusal stands where the action was pressed, inside the screen without scrolling: directly above the button of a long
 form („Benutzer anlegen“, „Einladung senden“, „Modelle laden“, „KI-Einstellungen speichern“, the second-factor steps), at
@@ -3899,7 +3873,7 @@ synthetic browser-intercepted API responses, without starting a backend or acces
 | Bank transaction review | `/bankkonten/:id/umsaetze` | [desktop](docs/assets/design/bank-transaction-review/after-1440.png) | [phone](docs/assets/design/bank-transaction-review/after-360.png) |
 | Dashboard rent KPI selector | `/`, long property option | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
 | Hosted dashboard quota | `/`, free plan at 90% | [`dashboard-quota-1280.png`](docs/assets/design/dashboard-quota-1280.png) | [`dashboard-quota-360.png`](docs/assets/design/dashboard-quota-360.png) |
-| List (Klar) | `/objekte` | [desktop](docs/assets/design/themes-klar-properties-1280.png) | [phone](docs/assets/design/themes-klar-properties-360.png) |
+| List | `/objekte` | [desktop](docs/assets/design/themes-klar-properties-1280.png) | [phone](docs/assets/design/themes-klar-properties-360.png) |
 | Detail | `/objekte/:id` | [`detail-objekt-desktop.png`](docs/assets/design/detail-objekt-desktop.png) | [`detail-objekt-360.png`](docs/assets/design/detail-objekt-360.png) |
 | Detail upload | `/objekte/:id`, documents card | [`detail-upload-desktop.png`](docs/assets/design/detail-upload-desktop.png) | [`detail-upload-360.png`](docs/assets/design/detail-upload-360.png) |
 | Public login | `/login` | [Desktop](docs/assets/design/login-desktop.png) | [Phone](docs/assets/design/login-360.png) |
@@ -5296,8 +5270,7 @@ Synthetic Gartenstraße 5, Anna/Karl/Lena paid 7200/2400/2400 EUR; Lena's amount
 
 ### Organization AI settings
 
-Einstellungen retains personal design selection for every role. An `OWNER_ADMIN`
-additionally sees „KI für Ihre Organisation“ in a separate existing card. Visible
+In Einstellungen an `OWNER_ADMIN` sees the card „KI für Ihre Organisation“. Visible
 labels identify the provider (OpenAI, OpenAI-compatible API, Anthropic), for a compatible API
 „Adresse des Anbieters“, the password-only write-only API-key field, the model list,
 two model selectors („Dokumente einlesen“, „Informationen extrahieren“), import/Q&A switches and optional monthly USD limit. The key status explains preserve,
@@ -5345,8 +5318,7 @@ müssen Sie dafür nicht erneut eingeben.“ (`<missing>` and `<still covered>` 
 Posteingang“ that this installation sends and the confirmation does not, or does, name; „Teilungserklärungen“ are always covered). Removing the
 key ends the instruction; the record of earlier confirmations stays. The form
 uses existing Button, Input, Label, card, spacing and error/status styles; it stays
-usable at 360 px with long model names. Personal settings screenshots above include
-the administrator's organization card after this change.
+usable at 360 px with long model names.
 
 
 | Organization AI settings | Desktop | 360 px |
@@ -5355,8 +5327,6 @@ the administrator's organization card after this change.
 | Provider confirmation checkbox | [view](docs/assets/design/ai-settings/ai-confirmation-checkbox-1280.png) | [view](docs/assets/design/ai-settings/ai-confirmation-checkbox-360.png) |
 | Confirmation refused | [view](docs/assets/design/ai-settings/ai-confirmation-refused-1280.png) | [view](docs/assets/design/ai-settings/ai-confirmation-refused-360.png) |
 | Confirmed state | [view](docs/assets/design/ai-settings/ai-confirmation-confirmed-1280.png) | [view](docs/assets/design/ai-settings/ai-confirmation-confirmed-360.png) |
-| Klar (card theme) | [AI card](docs/assets/design/ai-settings/settings-after-klar-1280.png) | [AI card](docs/assets/design/ai-settings/settings-after-klar-360.png) |
-| Warm (card theme) | [AI card](docs/assets/design/ai-settings/settings-after-warm-1280.png) | [AI card](docs/assets/design/ai-settings/settings-after-warm-360.png) |
 | Model roles before (one „Modell“ selector) | [view](docs/assets/design/ai-settings/models-before-1280.png) | [view](docs/assets/design/ai-settings/models-before-360.png) |
 | Model roles after („Dokumente einlesen“, „Informationen extrahieren“) | [view](docs/assets/design/ai-settings/models-after-1280.png) | [view](docs/assets/design/ai-settings/models-after-360.png) |
 | Import on, reading model not chosen | [view](docs/assets/design/ai-settings/models-missing-reading-model-1280.png) | [view](docs/assets/design/ai-settings/models-missing-reading-model-360.png) |
@@ -5860,7 +5830,6 @@ which has no entry):
 | Meldungen: waiting, failed, waiting for review, running | none | [view](docs/assets/design/meldungen/list-after-1280.png) | none | [view](docs/assets/design/meldungen/list-after-360.png) |
 | Meldungen without any | none | [view](docs/assets/design/meldungen/list-empty-after-1280.png) | none | [view](docs/assets/design/meldungen/list-empty-after-360.png) |
 | Status page of the running import, with the way back | [view](docs/assets/design/meldungen/status-before-1280.png) | [view](docs/assets/design/meldungen/status-after-1280.png) | [view](docs/assets/design/meldungen/status-before-360.png) | [view](docs/assets/design/meldungen/status-after-360.png) |
-| Warm topbar below 768 px with the count 4 | none | none | none | [view](docs/assets/design/meldungen/frame-warm-after-360.png) |
 
 Posteingang batches (#872): the same synthetic organization with one import waiting for review and four batches, uploaded and
 processed on the test database (before = the same data with no source for batches, which is what `main` answers):
@@ -5956,24 +5925,6 @@ table above (one owner chosen, one row per owner and month):
 
 „Mietkonto“, “Einheit (Hausgeld)”, unit 2 of „Wohnanlage Brandt“, 01.01.–31.03.2026 after the booking: Soll gesamt 120,00 €, Ist gesamt
 120,00 €, Saldo 0,00 €, each month “ausgeglichen” ([view](docs/assets/design/hausgeld-booking/unit-mietkonto-unit2-1280.png)).
-
-### Personal-design save error placement (#375)
-
-A failed “Design speichern” announces “Design konnte nicht gespeichert werden. Bitte erneut
-versuchen.” (or the server message) as `role="alert"` inside `.theme-save-row`, directly at the
-save action, so the feedback stays visible at 360 px without scrolling. The
-previously saved design stays active and the unsaved radio choice remains checked; a successful
-retry applies the choice. Only the initial-read failure keeps its message and “Erneut laden”
-above the selection, with saving disabled.
-
-Synthetic records on the shared test database, failed save with the save row in view:
-
-| | Desktop | 360 px |
-| --- | --- | --- |
-| Before (Klar active) | [view](docs/assets/design/issue-375-save-error/before-klar-1280.png) | [view](docs/assets/design/issue-375-save-error/before-klar-360.png) |
-| Before (Warm active) | | [view](docs/assets/design/issue-375-save-error/before-warm-360.png) |
-| After (Klar active) | [view](docs/assets/design/issue-375-save-error/after-klar-1280.png) | [view](docs/assets/design/issue-375-save-error/after-klar-360.png) |
-| After (Warm active) | | [view](docs/assets/design/issue-375-save-error/after-warm-360.png) |
 
 ### Organization deletion: who can act and what each number counts (#778)
 
