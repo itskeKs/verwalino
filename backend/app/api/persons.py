@@ -18,7 +18,7 @@ from app.core.tenant import (
     get_current_user,
     require_write_dep,
 )
-from app.repositories.person_repo import PersonRepository, person_name_order
+from app.repositories.person_repo import PersonRepository, person_name_key, person_name_order
 from app.models.person import Person
 
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
@@ -77,7 +77,9 @@ async def page_persons(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_live_member_db),
 ):
-    items, cursor = await page_rows(db, auth, Person, Person.last_name, [Person.first_name, Person.last_name, Person.company_name], query)
+    # A cursor holds the sort key of its last row; `context` turns away one that holds a key of the last name only.
+    items, cursor = await page_rows(db, auth, Person, person_name_key(), [Person.first_name, Person.last_name, Person.company_name],
+                                    query, context="company-name")
     return Page(items=await _outputs(db, items), next_cursor=cursor)
 
 

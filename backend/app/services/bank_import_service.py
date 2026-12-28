@@ -253,7 +253,9 @@ class BankImportService:
                             name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id)))
             if len(targets) > 1:
                 # Several targets of one receipt are a pick list: by name; the engine keeps this order within a confidence.
-                people = await PersonRepository(self._session, self._org_id).in_name_order([person for person, _ in targets])
+                # A suggestion shows the contact's name, so a company stands under it.
+                people = await PersonRepository(self._session, self._org_id).in_name_order(
+                    [person for person, _ in targets], shows_company=False)
                 rank = {person.id: index for index, person in enumerate(people)}
                 targets.sort(key=lambda found: rank[found[0].id])
         # This request holds the source locks while it uses these targets.

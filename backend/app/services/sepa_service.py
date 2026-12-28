@@ -117,7 +117,7 @@ class SepaService:
     async def account(self, bank_id):
         bank=await self._bank(bank_id)
         targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
-            bank.property_id,date.min,date.max,person_name_order())
+            bank.property_id,date.min,date.max,person_name_order(shows_company=False))  # `_name` is the contact's
         tenants={}
         for lease,person in targets:
             allowed=_processing(person)
@@ -222,7 +222,7 @@ class SepaService:
         except ValueError as error:
             raise HTTPException(422,str(error)) from error
         targets=await LeaseAgreementRepository(self.db,self.org).matching_targets(
-            bank.property_id,body.period_start,body.period_end,person_name_order())
+            bank.property_id,body.period_start,body.period_end,person_name_order(shows_company=False))
         totals={}
         with localcontext() as context:
             context.prec=40

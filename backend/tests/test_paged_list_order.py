@@ -17,7 +17,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 # Each function has exactly one call. The route and key document the scope of the sweep.
 PAGES = {
     ("api/properties.py", "page_properties"): ("/api/properties/page", "Property.name"),
-    ("api/persons.py", "page_persons"): ("/api/persons/page", "Person.last_name"),
+    ("api/persons.py", "page_persons"): ("/api/persons/page", "person_name_key()"),
     ("api/units.py", "page_units"): ("/api/units/page", "Unit.number"),
     ("api/users.py", "page_users"): ("/api/users/page", "User.display_name"),
     ("api/mandates.py", "page_mandates"): ("/api/mandates/page", "ManagementMandate.label"),

@@ -904,14 +904,19 @@ def test_a_route_that_calls_an_exempted_repository_function_says_why():
 
 
 NAME_SQL = "coalesce(person.last_name, '') || '\ufffe' || coalesce(person.first_name, '')"
+# A company stands under its company name where the list shows it.
+SHOWN_SQL = f"coalesce(nullif(person.company_name, '') || '\ufffe', '') || {NAME_SQL}"
+TENANT_SQL = ("AS anon_1 FROM person WHERE person.id = (SELECT tenant_profile.person_id "
+              "FROM tenant_profile, lease_agreement WHERE tenant_profile.id = lease_agreement.tenant_profile_id)")
 
 
 @pytest.mark.parametrize("key, text", [
     (german_order(Person.city), "person.city"),
-    (person_name_order(), NAME_SQL),
-    (person_name_order(Vendor.person_id), f"(SELECT {NAME_SQL} AS anon_1 FROM person, vendor WHERE person.id = vendor.person_id)"),
-    (tenant_name_order(), f"(SELECT {NAME_SQL} AS anon_1 FROM person WHERE person.id = (SELECT tenant_profile.person_id "
-     "FROM tenant_profile, lease_agreement WHERE tenant_profile.id = lease_agreement.tenant_profile_id))"),
+    (person_name_order(), SHOWN_SQL),
+    (person_name_order(shows_company=False), NAME_SQL),
+    (person_name_order(Vendor.person_id), f"(SELECT {SHOWN_SQL} AS anon_1 FROM person, vendor WHERE person.id = vendor.person_id)"),
+    (tenant_name_order(), f"(SELECT {SHOWN_SQL} {TENANT_SQL})"),
+    (tenant_name_order(shows_company=False), f"(SELECT {NAME_SQL} {TENANT_SQL})"),
 ])
 def test_the_name_keys_are_one_german_expression(key, text):
     """The other checks trust these helpers by name (`GERMAN_KEYS`), so their SQL is pinned here."""

@@ -329,9 +329,10 @@ async def test_document_relations_come_by_the_title_of_their_document_and_then_o
 ) -> None:
     """„Dokumentbeziehung: Nachtrag 2“ stands before „… Nachtrag 10“, whatever ids the documents have (#1538)."""
     item = review_import.item
-    # The ids run against the order of the titles; the stable key of a relation holds them.
-    ids = {title: uuid.UUID(int=number) for number, title in enumerate(
-        ("Nachtrag 10", "Nachtrag 2", "Nachtrag 1", "Änderung", "Anlage 10", "Anlage 2"), start=1)}
+    # The ids run against the order of the titles; the stable key of a relation holds them. They are random because a
+    # committed document is a registered original, which stays until the guarded session reset.
+    titles = ("Nachtrag 10", "Nachtrag 2", "Nachtrag 1", "Änderung", "Anlage 10", "Anlage 2")
+    ids = dict(zip(titles, sorted(uuid.uuid4() for _ in titles)))
     review_session.add_all([
         PropertyDocument(id=document_id, organization_id=item.organization_id, doc_type="DECLARATION", title=title,
                          mime_type="application/pdf", content_byte_size=10, content_sha256=f"{document_id.int:064x}",

@@ -16,11 +16,12 @@ from app.repositories.base import TenantRepository
 from app.repositories.person_repo import person_name_order
 
 
-def tenant_name_order():
+def tenant_name_order(*, shows_company=True):
     """ORDER BY key for leases: the name of the tenant's person (`person_name_order`)."""
     # One lookup inside the other: a join of the two tables scans both per lease while their statistics are outdated.
     return person_name_order(select(TenantProfile.person_id).where(
-        TenantProfile.id == LeaseAgreement.tenant_profile_id).correlate(LeaseAgreement).scalar_subquery())
+        TenantProfile.id == LeaseAgreement.tenant_profile_id).correlate(LeaseAgreement).scalar_subquery(),
+        shows_company=shows_company)
 
 
 class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
