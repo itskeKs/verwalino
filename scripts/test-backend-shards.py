@@ -63,7 +63,7 @@ class BrowserShardWiringTests(unittest.TestCase):
         self.assertEqual(re.search(r"shard: \[(.*)\]", shards)[1], ", ".join(map(str, range(1, count + 1))))
         self.assertIn(f"--splits {count} --group ${{{{ matrix.shard }}}} --splitting-algorithm least_duration", shards)
         result = workflow_job("browser")
-        self.assertIn("needs: [browser-shards]", result)
+        self.assertIn("needs: [plan, browser-shards]", result)
         self.assertIn(f"--expected {count} backend/.test_durations_browser ", result)
 
     def test_the_check_splits_what_the_shards_run(self):
