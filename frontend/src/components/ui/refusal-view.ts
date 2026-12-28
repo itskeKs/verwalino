@@ -5,7 +5,7 @@
  * refused field where one is marked, unless the user has gone on to another control.
  *
  * A message counts as the answer of a press while it comes within ten seconds, before the user does anything else (a key, a pointer
- * press, a wheel or touch scroll, an edit) and before a success is confirmed. What comes later (a list that failed to load, a poll,
+ * press other than on the pressed button again, a wheel or touch scroll, an edit) and before a success is confirmed. What comes later (a list that failed to load, a poll,
  * a field checked while the user types) does not move the page. A message that no press asked for and that appears within that
  * time cannot be told from an answer and does.
  */
@@ -75,6 +75,13 @@ export function installRefusalView() {
     });
   }
 
+  /** A second press on the same action (a double click on a button that is disabled while it saves) is not going on. */
+  function goneOn(event: Event) {
+    const button = event.type === "pointerdown" && event.target instanceof Element ? event.target.closest("button") : null;
+    const again = !!button && !!wait && wait.action.contains(button);
+    if (!again) stop();
+  }
+
   function submitted(event: Event) {
     if (event.target instanceof HTMLFormElement) pressed(event.target, event.target);
   }
@@ -85,11 +92,11 @@ export function installRefusalView() {
   document.addEventListener("submit", submitted, true);
   document.addEventListener("click", clicked, true);
   // The key or the pointer press that makes the next press comes before its click and submit, so it ends only the earlier wait.
-  for (const type of GONE_ON) document.addEventListener(type, stop, true);
+  for (const type of GONE_ON) document.addEventListener(type, goneOn, true);
   return () => {
     document.removeEventListener("submit", submitted, true);
     document.removeEventListener("click", clicked, true);
-    for (const type of GONE_ON) document.removeEventListener(type, stop, true);
+    for (const type of GONE_ON) document.removeEventListener(type, goneOn, true);
     stop();
   };
 }

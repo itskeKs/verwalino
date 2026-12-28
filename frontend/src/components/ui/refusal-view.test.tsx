@@ -156,3 +156,12 @@ it("brings the refusal into view when the form is sent with Enter", async () => 
   await settle();
   expect(scroll.mock.contexts).toEqual([screen.getByRole("alert")]);
 });
+
+it("brings the refusal into view when the button was pressed a second time while the answer was on its way", async () => {
+  render(<Form />);
+  await press("Anlegen");
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Anlegen" }));
+  await act(async () => { answer({ message: "Bitte einen Mieter wählen." }); });
+  await settle();
+  expect(scroll.mock.contexts).toEqual([screen.getByRole("alert")]);
+});
