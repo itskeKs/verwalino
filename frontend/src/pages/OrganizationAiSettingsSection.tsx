@@ -20,8 +20,8 @@ function Field({ children, hint, hintId }: { children: React.ReactNode; hint?: R
 }
 
 // One selector for both model roles, fed from the same provider model list.
-function ModelSelect({ id, label, value, models, hint, onChange }: {
-  id: string; label: string; value: string | null | undefined; models: AiModel[]; hint: string; onChange: (model: AiModel | undefined, id: string | null) => void;
+function ModelSelect({ id, label, value, models, required, hint, onChange }: {
+  id: string; label: string; value: string | null | undefined; models: AiModel[]; required?: boolean; hint: string; onChange: (model: AiModel | undefined, id: string | null) => void;
 }) {
   return <div className="grid gap-2 [&>*]:!my-0">
     <div className="select-caption-stack">
@@ -29,7 +29,7 @@ function ModelSelect({ id, label, value, models, hint, onChange }: {
       <Select id={id} className="w-full select-small" value={value ?? ''} aria-describedby={`${id}-hint`} onChange={event => {
         onChange(models.find(item => item.id === event.target.value), event.target.value || null);
       }}>
-        <option value="">Bitte Modelle laden und auswählen</option>
+        <option value="">{!models.length ? 'Bitte Modelle laden und auswählen' : required ? 'Bitte wählen' : 'Kein Modell'}</option>
         {value && !models.some(item => item.id === value) && <option value={value}>{value}</option>}
         {models.map(model => <option key={model.id} value={model.id}>{model.id}{model.evaluated ? ' · geprüft' : ''}</option>)}
       </Select>
@@ -132,7 +132,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
           </div>
           {settings.provider === 'openai_compatible' && <Field hintId="ai-endpoint-info" hint="Verwenden Sie die API-Adresse einschließlich Pfad, z. B. /v1. Lokale Ziele sind nur im selbst gehosteten Betrieb verfügbar. Auch ein lokaler Dienst benötigt hier einen Schlüsselwert. Prüfen Sie Datenschutz und Speicherregeln des Anbieters.">
             <Label htmlFor="ai-base-url">API-Basis-URL</Label>
-            <Input id="ai-base-url" type="url" value={settings.base_url ?? ''} maxLength={2048} placeholder="http://localhost:11434/v1" onChange={event => {
+            <Input id="ai-base-url" type="url" value={settings.base_url ?? ''} maxLength={2048} placeholder="http://127.0.0.1:11434/v1" onChange={event => {
               setSettings({...settings, base_url:event.target.value, request_timeout_seconds:null, key_set:false, model:null, document_model:null, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false}); setKey(''); setModels([]); setConfirmation(false); setConfirmationError(null); setMessage('');
             }} aria-describedby="ai-endpoint-info" />
           </Field>}
@@ -148,7 +148,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <Label htmlFor="ai-key">API-Schlüssel</Label>
               <Input id="ai-key" type="password" autoComplete="off" spellCheck={false} value={key} maxLength={4096} onChange={event => { setKey(event.target.value); setRemoveKey(false); setConfirmationError(null); setMessage(''); }} aria-describedby="ai-key-status" />
             </Field>
-            {settings.key_set && <label className="flex items-start gap-2"><input type="checkbox" checked={removeKey} onChange={event => {
+            {settings.key_set && <label className="choice-hang"><input type="checkbox" checked={removeKey} onChange={event => {
               setRemoveKey(event.target.checked); setKey(''); setConfirmation(false); setConfirmationError(null); setMessage('');
               if (event.target.checked) setSettings({...settings, import_enabled:false, qa_enabled:false});
             }} />Gespeicherten Schlüssel entfernen und KI-Funktionen ausschalten</label>}
@@ -156,7 +156,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <p className="muted">Bestätigt am {formatDateTime(settings.confirmation.confirmed_at)} von <BreakableText>{settings.confirmation.confirmed_by_name}</BreakableText>.</p> :
               confirmationNeeded && <div className="grid gap-4 [&>*]:!my-0">
                 {earlierConfirmation && settings.confirmation && <p>Die Bestätigung vom {formatDateTime(settings.confirmation.confirmed_at)} von <BreakableText>{settings.confirmation.confirmed_by_name}</BreakableText> galt, bevor {list(missing)} ausgewertet wurden. {list(covered)} sind davon nicht betroffen. {list(missing)} werden erst nach einer neuen Bestätigung an den Anbieter übermittelt; bis dahin bleiben sie in Verwalino und können von Hand erfasst werden. Den Schlüssel müssen Sie dafür nicht erneut eingeben.</p>}
-                <label className="flex items-start gap-2">
+                <label className="choice-hang">
                   <input type="checkbox" checked={confirmation} onChange={event => { setConfirmation(event.target.checked); setConfirmationError(null); setMessage(''); }} />
                   <span>Wir haben den Anbieter selbst gewählt und mit ihm einen Vertrag geschlossen, der die Datenverarbeitung, den Speicherort und den Verzicht auf eine Trainingsnutzung abdeckt. Wir weisen den Betreiber dieser Installation an, {documents} und extrahierte Texte an den gewählten Anbieter zu übermitteln.</span>
                 </label>
@@ -171,14 +171,14 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
             hint="Dieses Modell liest die Seiten Ihrer Dokumente und überträgt, was dort zu sehen ist. Es muss Bilder lesen können."
             onChange={(choice, id) => { setSettings({...settings, document_model:id, document_price_known:choice?.price_known ?? false}); setMessage(''); }} />
           {settings.import_enabled && !settings.document_model && <Notice tone="warning">Für den Import von Teilungserklärungen fehlt noch ein Modell unter „Dokumente einlesen“. Ohne diese Auswahl startet kein Import; bereits hochgeladene Dokumente bleiben erhalten.{sent.length > 0 && ` ${list(sent)}, die gescannt sind oder Seiten ohne Text haben, werden dann ebenfalls nicht ausgewertet; ihre Originale bleiben erhalten.`}</Notice>}
-          <ModelSelect id="ai-model" label="Informationen extrahieren" value={settings.model} models={models}
+          <ModelSelect id="ai-model" label="Informationen extrahieren" value={settings.model} models={models} required={settings.import_enabled || settings.qa_enabled}
             hint="Dieses Modell wertet das Eingelesene aus, schlägt Zuordnungen vor und beantwortet Fragen zum Objektwissen. Alle vom Anbieter gelisteten Modelle sind auswählbar. „geprüft“ kennzeichnet bestandene Verwalino-Evaluationen. Andere Modelle können erforderliche Funktionen ablehnen."
             onChange={(choice, id) => { setSettings({...settings, model:id, price_known:choice?.price_known ?? false}); setMessage(''); }} />
           {sent.length > 0 ? <div className="grid gap-2 [&>*]:!my-0">
-            <label className="flex items-start gap-2"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} aria-describedby="ai-import-info" onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren sowie {list(sent)} auswerten</label>
+            <label className="choice-hang"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} aria-describedby="ai-import-info" onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren sowie {list(sent)} auswerten</label>
             <p id="ai-import-info" className="muted">Ist dieser Schalter an, übermittelt Verwalino hochgeladene Teilungserklärungen sowie {list(sent)} ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans) an den gewählten Anbieter. {invoices ? 'Rechnungen' : 'E-Rechnungen'} im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt. {list(sent)} werden erst übermittelt, wenn Ihre Organisation den aktuellen Bestätigungstext angenommen hat. Jede Anfrage zählt zum monatlichen Limit; was {invoices && inbox ? 'ein Beleg oder ein Dokument im Posteingang' : invoices ? 'ein Beleg' : 'ein Dokument im Posteingang'} verbraucht hat, steht dort.</p>
-          </div> : <label className="flex items-start gap-2"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren</label>}
-          <label className="flex items-start gap-2"><input type="checkbox" checked={settings.qa_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, qa_enabled:event.target.checked}); setMessage(''); }} />Fragen zum Objektwissen</label>
+          </div> : <label className="choice-hang"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren</label>}
+          <label className="choice-hang"><input type="checkbox" checked={settings.qa_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, qa_enabled:event.target.checked}); setMessage(''); }} />Fragen zum Objektwissen</label>
           <div className="grid gap-4 [&>*]:!my-0">
             <div className="form-grid [&>*]:!my-0"><Field hintId="ai-budget-info" hint="Leer lassen für kein monatliches Limit. Das Limit gilt pro Kalendermonat (UTC) für Imports und Fragen zusammen, einschließlich laufender Reservierungen. Die Abrechnung erfolgt durch den gewählten Anbieter.">
               <Label htmlFor="ai-monthly-limit">Monatliches Limit in USD (optional)</Label>

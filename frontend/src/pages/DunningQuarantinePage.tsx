@@ -55,7 +55,7 @@ function ObservationCard({ row }: { row: Observation }) {
               {Object.entries(reasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </Select>
           </label>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          <label className="choice-hang"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             <span>Ich bestätige die weitere Quarantäne. Dies erteilt keine Freigabe und bestätigt keinen historischen Abrechnungskontext.</span>
           </label>
           <div className="actions"><button className="btn" type="submit" disabled={busy || !confirmed}>Quarantäne als geprüft vermerken</button></div>
@@ -67,6 +67,9 @@ function ObservationCard({ row }: { row: Observation }) {
 
 function Inventory() {
   const { pathname } = useLocation();
+  // The list also loads when the page opens: only a failure the button asked for moves the page. The flag is set one task
+  // after the press, when the reload has cleared the old message, so that the press itself does not scroll to it.
+  const [asked, setAsked] = useState(false);
   const page = usePagedList<Observation>("/api/dunning-quarantine/page");
   return <div className="grid gap-6 [&>*]:!my-0">
     <header className="grid gap-2 [&>*]:!my-0"><h2>Alte Mahnungen prüfen</h2><p>Administrative Prüfung alter Mahnungen ohne belegten Abrechnungskontext. Es werden nur Kennungen und Prüfstatus angezeigt.</p></header>
@@ -75,8 +78,9 @@ function Inventory() {
     {pathname !== "/berechtigungen/pruefungen" && <p><Link className="link" to="/berechtigungen/pruefungen">Offene Prüfungen</Link></p>}
     <p>Die Liste enthält auch bereits geprüfte Einträge.</p>
     {!page.error && !page.loading && <p>Mahnungen: {page.items.length.toLocaleString("de-DE")} geladen{page.nextCursor ? " · weitere verfügbar" : ""}</p>}
-    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={page.reload}>Quarantäne neu laden</button></div>
-    <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length === 0 ? "Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung." : null} />
+    <div className="actions"><button className="btn" type="button" disabled={page.loading} onClick={() => { page.reload(); setTimeout(() => setAsked(true)); }}>Quarantäne neu laden</button></div>
+    {asked && page.error && !page.items.length ? <Notice tone="error" inView>{page.error}</Notice>
+      : <ListState flush loading={page.loading} error={page.items.length ? null : page.error} empty={page.items.length === 0 ? "Keine Mahnungen ohne Abrechnungskontext vorhanden. Dies bestätigt keine vollständige Quellenprüfung." : null} />}
     {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(row => <ObservationCard key={row.id} row={row} />)}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
   </div>;

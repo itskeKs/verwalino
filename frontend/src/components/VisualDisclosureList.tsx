@@ -17,6 +17,8 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
   const [reason, setReason] = useState(''), [ack, setAck] = useState(false);
   const [pending, setPending] = useState<Withdrawal | null>(null), [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<VisualDisclosure | null>(null), [error, setError] = useState<string | null>(null);
+  // The list also loads when the page opens: only a failure that a press asked for moves the page.
+  const [asked, setAsked] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { onPendingChange?.(pending !== null); }, [pending, onPendingChange]);
@@ -36,7 +38,7 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
   async function withdraw() {
     if (!enabled || mutationDisabled || sending || (!pending && (!selected?.current.can_withdraw || !reason.trim() || !ack))) return;
     const command = pending ?? { target: selected!.current.id, reason: reason.trim(), key: crypto.randomUUID() };
-    setPending(command); setSending(true); setError(null); setReceipt(null);
+    setPending(command); setSending(true); setAsked(true); setError(null); setReceipt(null);
     try {
       const result = await visualDisclosureApi.withdraw(command.target, command.reason, command.key);
       if (!alive.current) return;
@@ -52,10 +54,10 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
   }
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabeverlauf">
     <div className="actions">
-      <button className="btn" disabled={loading || sending} onClick={() => { setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
+      <button className="btn" disabled={loading || sending} onClick={() => { setAsked(true); setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
     </div>
-    {error && <Notice tone="error" inView>{error}</Notice>}
-    {loading ? <ListState flush loading error={null} empty={null} /> : items.length === 0 ? <ListState flush loading={false} error={null} empty="Keine Freigaben auf dieser Ergebnisseite." /> : <ul className="grid gap-4 [&>*]:!my-0">{items.map(item => <li key={item.receipt.id} className="card grid gap-2 [&>*]:!my-0">
+    {error && <Notice tone="error" inView={asked}>{error}</Notice>}
+    {loading ? <ListState flush loading error={null} empty={null} /> : items.length === 0 ? !error && <ListState flush loading={false} error={null} empty="Keine Freigaben auf dieser Ergebnisseite." /> : <ul className="grid gap-4 [&>*]:!my-0">{items.map(item => <li key={item.receipt.id} className="card grid gap-2 [&>*]:!my-0">
       <p>{item.destination ? <><BreakableText>{item.destination.label}</BreakableText> · {managementLabel(item.destination.scope_type)}</> : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
       <p>{formatDateTime(item.receipt.created_at)} · {item.current.available ? 'Freigegeben' : 'Widerrufen'}</p>
       {item.current.can_download && <div className="actions">
@@ -67,13 +69,13 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
       </div>}
     </li>)}</ul>}
     {next && <div className="actions">
-      <button className="btn" disabled={loading || sending || !!pending} onClick={() => { setSelected(null); setCursor(next); }}>Weitere Freigaben</button>
+      <button className="btn" disabled={loading || sending || !!pending} onClick={() => { setAsked(true); setError(null); setSelected(null); setCursor(next); }}>Weitere Freigaben</button>
     </div>}
     {(selected || pending) && <div className="card grid gap-4 [&>*]:!my-0" role="group" aria-label="Widerruf prüfen">
       <p>Der Widerruf sperrt den weiteren Abruf dieser Freigabe. Bereits heruntergeladene Dateien bleiben bei ihren Empfängern.</p>
       <fieldset disabled={sending || !!pending} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
         <label className="select-caption-stack">Grund des Widerrufs<input maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
-        <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
+        <label className="choice-hang"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
       </fieldset>
       {pending && !sending && <Notice tone="error" inView>Keine bestätigte Antwort erhalten. Denselben Widerruf erneut senden.</Notice>}
       <div className="actions">

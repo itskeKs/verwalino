@@ -23,12 +23,15 @@ export function SignupPage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The same mismatch twice in a row is one batched state change: the count makes it a new message, which takes the focus.
+  const [attempt, setAttempt] = useState(0);
   const inFlight = useRef(false);
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     if (inFlight.current) return;
     setError(null);
+    setAttempt(value => value + 1);
     if (!receipt && password !== repeat) {
       setError("Die Passwörter stimmen nicht überein. Bitte prüfen Sie Ihre Eingabe.");
       return;
@@ -68,7 +71,7 @@ export function SignupPage() {
   if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
   const legalDocuments = deployment.legalDocuments;
   return <PublicAuthLayout title="Konto erstellen" description="Registrieren Sie Ihre Organisation. Bestätigen Sie anschließend Ihre E-Mail-Adresse über den Link in der E-Mail.">
-    {error && <PublicAuthMessage id="signup-error">{error}</PublicAuthMessage>}
+    {error && <PublicAuthMessage key={attempt} id="signup-error">{error}</PublicAuthMessage>}
     {receipt ? <>
       <PublicAuthMessage role="status">{receipt}</PublicAuthMessage>
       <p className="public-auth-note">Bitte prüfen Sie auch Ihren Spam-Ordner. „Erneut senden“ fordert frühestens 10 Minuten nach der letzten E-Mail einen neuen Link an. Auch eine erneute Registrierung mit derselben Adresse sendet in dieser Zeit keine weitere E-Mail.</p>

@@ -86,15 +86,16 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
           <img src={phase.qrDataUrl} width={220} height={220} alt="QR-Code für die Authenticator-App" />
           <div className="grid gap-2 [&>*]:!my-0">
             <p className="section-label">Schlüssel manuell eingeben</p>
-            <p><code className="second-factor-secret">{phase.secret}</code></p>
+            {/* In groups of four, as it is typed; the line breaks between the groups only. */}
+            <p><code className="second-factor-secret !break-normal">{phase.secret.match(/.{1,4}/g)!.join(" ")}</code></p>
           </div>
         </div>
         <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           <div className="select-caption-stack">
             <Label htmlFor="second-factor-confirm-code">Aktueller 6-stelliger Code</Label>
-            <Input id="second-factor-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
+            <Input id="second-factor-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus aria-invalid={error ? true : undefined} aria-describedby={error ? "second-factor-refusal" : undefined} />
           </div>
-          {error && <Notice tone="error" inView>{error}</Notice>}
+          {error && <Notice tone="error" id="second-factor-refusal" inView>{error}</Notice>}
           <div className="actions"><Button type="submit" disabled={busy}>{busy ? "Wird geprüft …" : "Zweiten Faktor bestätigen"}</Button></div>
         </fieldset>
       </form>

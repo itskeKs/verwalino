@@ -83,3 +83,18 @@ it("blocks acceptance while a reload is pending and cannot overwrite a new recei
   await waitFor(()=>expect(accept).not.toBeDisabled());fireEvent.click(accept);
   await screen.findByText(/Annahme gespeichert/);expect(post).toHaveBeenCalledTimes(1);
 });
+
+it("shows the loading line and brings the refusal back into view on every press of the saved proposal", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockRejectedValue(new ApiError(503, "unavailable"));
+    render(panel());
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Gespeicherten Vorschlag laden" }));
+      expect(screen.getByText("Wird geladen …")).toBeVisible();
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});

@@ -103,7 +103,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
       : <p>Zum Aktivieren oder Wiederaufnehmen unten einen aktuellen Prüfstand prüfen, die Altbestandsentscheidung speichern und als Grundlage auswählen.</p>}
       {state?.mode === "PAUSED" && <p>Die Wiederaufnahme benötigt einen neuen Prüfstand nach der letzten Pause.</p>}</>}
     <label className="select-caption-stack">Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
-    <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy || loading || !allowed} onChange={event => setAck(event.target.checked)} /><span>{pause
+    <label className="choice-hang"><input type="checkbox" checked={ack} disabled={busy || loading || !allowed} onChange={event => setAck(event.target.checked)} /><span>{pause
       ? "Ich bestätige die Pause der Aktionen bei weiterhin eingeschränkten Leserechten."
       : "Ich bestätige die Umstellung anhand des ausgewählten Prüfstands und die dauerhafte Durchsetzung der geprüften Zugriffsregeln."}</span></label>
     <div className="actions">

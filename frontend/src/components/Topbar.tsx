@@ -38,13 +38,16 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [mismatch, setMismatch] = useState(false);
 
   const handlePasswordChange = async () => {
     setError(null);
     setSuccess(false);
+    setMismatch(false);
 
     if (newPassword !== confirmPassword) {
       setError("Neue Passwörter stimmen nicht überein.");
+      setMismatch(true);
       return;
     }
 
@@ -82,6 +85,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
     setConfirmPassword("");
     setError(null);
     setSuccess(false);
+    setMismatch(false);
     setPasswordDialogOpen(false);
   };
 
@@ -136,10 +140,6 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
             </DialogDescription>
           </DialogHeader>
 
-          {error ? <Notice tone="error" inView>{error}</Notice> : null}
-
-          {success ? <Notice tone="success">Passwort erfolgreich geändert. Sie werden abgemeldet.</Notice> : null}
-
           <div className="grid gap-4">
             <div className="grid gap-[6px]">
               <Label htmlFor="old-password">Aktuelles Passwort</Label>
@@ -169,9 +169,15 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
+                aria-invalid={mismatch || undefined}
+                aria-describedby={mismatch ? "password-refusal" : undefined}
               />
             </div>
           </div>
+
+          {error ? <Notice tone="error" id="password-refusal" inView>{error}</Notice> : null}
+
+          {success ? <Notice tone="success">Passwort erfolgreich geändert. Sie werden abgemeldet.</Notice> : null}
 
           <DialogFooter>
             <Button onClick={handlePasswordChange} disabled={loading}>

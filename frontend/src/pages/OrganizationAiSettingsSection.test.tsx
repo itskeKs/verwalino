@@ -308,3 +308,26 @@ it("shows the invoice wording again once the settings say that invoices are proc
   expect(await screen.findByLabelText("Teilungserklärungen importieren sowie Rechnungen und Dokumente im Posteingang auswerten")).toBeInTheDocument();
   expect(screen.getByLabelText(/Dokumente \(Teilungserklärungen, Rechnungen und Dokumente im Posteingang\) und extrahierte Texte/)).toBeInTheDocument();
 });
+
+it("asks to load the models only until a list was loaded, then names the empty entry after what saving does with it", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, model: null, document_model: null, qa_enabled: false } as never);
+  vi.spyOn(api, "post").mockResolvedValue(listed as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  const reading = await screen.findByLabelText("Dokumente einlesen");
+  const extraction = screen.getByLabelText("Informationen extrahieren");
+  const empty = (select: HTMLElement) => nativeSelect(select).options[0].textContent;
+  expect([empty(reading), empty(extraction)]).toEqual(["Bitte Modelle laden und auswählen", "Bitte Modelle laden und auswählen"]);
+  fireEvent.click(screen.getByRole("button", { name: "Modelle laden" }));
+  await within(nativeSelect(reading)).findByRole("option", { hidden: true, name: "future-model" });
+  // With every function off the settings save without a model.
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Kein Modell"]);
+  // A switched-on function is refused without the extraction model (write_settings), not without the reading model.
+  fireEvent.click(screen.getByLabelText("Fragen zum Objektwissen"));
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Bitte wählen"]);
+});
+
+it("shows a local address that the server can reach as the example of the base URL", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, provider: "openai_compatible", base_url: null } as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  expect(await screen.findByLabelText("API-Basis-URL")).toHaveAttribute("placeholder", "http://127.0.0.1:11434/v1");
+});

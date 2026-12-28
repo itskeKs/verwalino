@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SecondFactorEnrolment } from "./SecondFactorEnrolment";
 import * as endpoints from "../api/endpoints";
+import { ApiError } from "../api/client";
 
 vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64,qr" } }));
 
@@ -60,4 +61,32 @@ it("says that the server cannot be reached when the confirmation of the code is 
   fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor bestätigen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(screen.getByLabelText("Aktueller 6-stelliger Code")).toHaveValue("123456");
+});
+
+it("prints the secret in groups of four that are not split by the line break", async () => {
+  vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPAB", otpauth_uri: "otpauth://totp/x" });
+  render(<SecondFactorEnrolment />);
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
+  const secret = (await screen.findByText(/^JBSW/)).closest("code")!;
+  expect(secret.textContent).toMatch(/^(\S{4} )*\S{1,4}$/);
+  expect(secret.textContent!.replaceAll(" ", "")).toBe("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPAB");
+  // The class that breaks an ungrouped key anywhere would break the groups as well.
+  expect(secret).toHaveClass("!break-normal");
+});
+
+it("marks the code field and gives it the refusal as its description while the refusal is shown", async () => {
+  vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "SECRETKEY", otpauth_uri: "otpauth://totp/x" });
+  vi.spyOn(endpoints, "confirmSecondFactorEnrolment")
+    .mockRejectedValueOnce(new ApiError(403, "Der Code ist falsch."))
+    .mockResolvedValueOnce({ recovery_codes: codes });
+  render(<SecondFactorEnrolment />);
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
+  const field = await screen.findByLabelText("Aktueller 6-stelliger Code");
+  expect(field).not.toHaveAttribute("aria-invalid");
+  fireEvent.change(field, { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zweiten Faktor bestätigen" }));
+  const refusal = await screen.findByRole("alert");
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(field.getAttribute("aria-describedby")).toBe(refusal.id);
+  expect(field).toHaveAccessibleDescription("Der Code ist falsch.");
 });

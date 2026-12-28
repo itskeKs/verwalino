@@ -70,3 +70,25 @@ it("does not request administrative counts for a clerk", () => {
   expect(screen.getByText("Zugriff nur für Inhaber/Admin.")).toBeVisible();
   expect(get).not.toHaveBeenCalled();
 });
+
+it("brings a failed refresh into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockRejectedValue(new Error("Bestand nicht verfügbar"));
+    show();
+    await screen.findByRole("alert");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Bestand aktualisieren" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});
+
+it("sets the groups beside each other only where their value columns stay readable", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(snapshot);
+  show();
+  const grid = (await screen.findByRole("link", { name: "Altquellen prüfen" })).closest("section")!.parentElement!;
+  expect(grid).toHaveClass("grid-cols-1", "2xl:grid-cols-2");
+  expect(grid).not.toHaveClass("lg:grid-cols-2");
+});

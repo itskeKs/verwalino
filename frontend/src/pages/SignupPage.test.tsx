@@ -207,3 +207,12 @@ it("refuses to submit without both assents and names the documents at the missin
   await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));
   expect(await screen.findByRole("status")).toHaveTextContent(message);
 });
+it("shows a repeated mismatch as a new message that takes the focus again", async () => {
+  open(); await fill("Different-password-123");
+  const button = screen.getByRole("button", { name: "Konto erstellen" });
+  await userEvent.click(button);
+  const first = await screen.findByRole("alert");
+  await userEvent.click(button);
+  expect(screen.getByRole("alert")).not.toBe(first);
+  expect(screen.getByRole("alert")).toHaveFocus();
+});

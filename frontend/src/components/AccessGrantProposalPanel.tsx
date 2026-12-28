@@ -101,13 +101,13 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     </div>
     {loadError && <Notice tone="error" inView={reload > 0}>{loadError}</Notice>}
     <div className="actions">
-      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
+      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setLoadError(null);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
     </div>
     {!loaded && !loadError && <ListState flush loading error={null} empty={null} />}
     {proposal ? <>
       <ul className="grid gap-4 [&>*]:!my-0">{proposal.changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}</li>)}</ul>
       {proposal.acceptance ? <Notice tone="success">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</Notice> : <>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
+        <label><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
         <div className="actions">
           <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
         </div>

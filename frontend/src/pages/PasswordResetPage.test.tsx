@@ -84,3 +84,12 @@ it("shows backend policy errors and retains the token for a corrected Unicode pa
   await userEvent.click(screen.getByRole("button", { name: "Passwort speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Ihr Passwort wurde geändert");
 });
+it("shows a repeated mismatch as a new message that takes the focus again", async () => {
+  open(); fill("different-password-123");
+  const button = screen.getByRole("button", { name: "Passwort speichern" });
+  await userEvent.click(button);
+  const first = await screen.findByRole("alert");
+  await userEvent.click(button);
+  expect(screen.getByRole("alert")).not.toBe(first);
+  expect(screen.getByRole("alert")).toHaveFocus();
+});
