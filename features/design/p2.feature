@@ -81,7 +81,7 @@ Feature: Payments, bank accounts and reminders
     And a rental bank account ready for a statement
     And two ended bank accounts and a reversed rent payment
     When the foundation is opened at <width> pixels
-    Then the badges of the ended accounts and the reversed payment stand 8 px apart
+    Then the badges of the ended accounts, the reversed payment and the reminder stand 8 px apart
 
     Examples:
       | width |

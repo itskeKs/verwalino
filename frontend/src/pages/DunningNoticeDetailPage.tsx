@@ -360,7 +360,8 @@ export function DunningNoticeDetailPage() {
       </p>
 
       <div className={headerRow}>
-        <h1 ref={headingRef} tabIndex={-1}>
+        {/* The gap keeps the badge apart from the level and the centred row holds both on one line. */}
+        <h1 ref={headingRef} tabIndex={-1} className="flex flex-wrap items-center gap-2">
           {dunningLevelLabels[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}

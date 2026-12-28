@@ -103,6 +103,13 @@ def ended_and_reversed(world, request):
         response = world.act("POST", f"/api/payments/{payment['id']}/{action}")
         assert response.status_code == status, world.describe_response()
     data["payment"] = payment
+    # January is open again: a reminder for it stands for the third title with a badge beside it.
+    response = world.act("POST", "/api/dunning/tenant", json={
+        "tenant_profile_id": data["tenants"][0]["id"], "lease_agreement_id": data["leases"][0]["id"], "accounting_scope_id": data["scope"]["id"],
+        "period_start": "2026-01-01", "period_end": "2026-01-31", "reference_date": "2026-03-01", "override_fee": "0.00",
+    })
+    assert response.status_code == 201, world.describe_response()
+    data["notice"] = response.json()
     suffix = hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8]
     # A short name shares its line with the badge; a name of 72 characters leaves the badge the next line.
     for label in ("Altkonto", unbroken("Altkonto", suffix)):
@@ -140,7 +147,7 @@ def apart(badges, expected):
     assert not wrong, f"badges touch or leave the line: {wrong}"
 
 
-@then("the badges of the ended accounts and the reversed payment stand 8 px apart")
+@then("the badges of the ended accounts, the reversed payment and the reminder stand 8 px apart")
 @browser_step
 async def badges_apart(browser_world):
     page = browser_world.page
@@ -155,6 +162,11 @@ async def badges_apart(browser_world):
     await expect(heading).to_be_visible()
     apart(await heading.locator(".badge").evaluate_all(BADGES), ["Gebucht", "Storniert"])
     await capture(page, "p2-reversed-payment")
+    await browser_world.visit("/mahnungen/" + data["notice"]["id"])
+    badge = page.get_by_role("heading", level=1).locator(".badge")
+    await expect(badge).to_have_count(1)
+    apart(await badge.evaluate_all(BADGES), ["Entwurf"])
+    await capture(page, "p2-draft-reminder")
 
 
 # The longest IBAN the field takes (34 characters).
