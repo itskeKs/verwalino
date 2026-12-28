@@ -1,5 +1,5 @@
 import { Select } from "../components/ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
@@ -53,7 +53,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
   return <form className="card grid min-w-0 gap-4 [&>*]:!my-0" onSubmit={submit}>
     <div className="grid gap-2 [&>*]:!my-0">
       <h2>Original {source.document_id.slice(0, 8)}</h2>
-      <p>Zielobjekt: <Link to={`/objekte/${source.property_id}`}><BreakableText>{source.property_name}</BreakableText></Link> · {source.linked_import_count} Importverknüpfung(en)</p>
+      <p>Zielobjekt: <Link to={`/objekte/${source.property_id}`}><BreakableText>{source.property_name}</BreakableText></Link> · {countOf(source.linked_import_count, 'Importverknüpfung', 'Importverknüpfungen')}</p>
       {source.can_preview ? <p><a href={`${endpoint}/originals/${source.document_id}/content`} target="_blank" rel="noreferrer">Eigenes Original prüfen</a></p> : <p>Die Originaldatei ist für diese Prüfung nicht zugänglich.</p>}
       {!source.can_admit && <p>Die Quelle kann nicht freigegeben werden. Sie können sie für die spätere Aktivierung sperren, ohne ihre Herkunft umzuschreiben.</p>}
     </div>

@@ -54,11 +54,11 @@ export function OrganizationDataCard() {
     setImportError(null);
     try {
       const response = await uploadFormData<{ row_counts: Record<string, number> }>("/api/organizations/import", data);
-      const count = Object.values(response.row_counts).reduce((sum, value) => sum + value, 0).toLocaleString("de-DE");
+      const count = Object.values(response.row_counts).reduce((sum, value) => sum + value, 0);
       clearFileInput(fileInput.current);
       setFile(null);
       setResultShown(true);
-      setResult(`Import abgeschlossen: ${count} Datensätze aus dem Archiv verarbeitet.`);
+      setResult(`Import abgeschlossen: ${count === 1 ? "1 Datensatz" : `${count.toLocaleString("de-DE")} Datensätze`} aus dem Archiv verarbeitet.`);
       lifecycleChanged();
     } catch (reason) {
       setImportError(reason instanceof ApiError ? reason : { message: errorMessage(reason) });

@@ -471,13 +471,14 @@ def evaluate_retention_anchors(
     """
     items: list[DeadlineItem] = []
     for a in anchors:
+        documents = f"{a.document_count} {'Beleg' if a.document_count == 1 else 'Belege'}"
         if not a.coverage_complete:
             detail = "Aufbewahrungsübersicht nicht verfügbar; die Belegzuordnung ist noch unvollständig."
         elif a.earliest_retention_until is None or a.document_count == 0:
-            detail = f"{a.document_count} Beleg(e); keine anstehende Aufbewahrungsfrist."
+            detail = f"{documents}; keine anstehende Aufbewahrungsfrist."
         else:
             detail = (
-                f"{a.document_count} Beleg(e); frühester Aufbewahrungsablauf "
+                f"{documents}; frühester Aufbewahrungsablauf "
                 f"{a.earliest_retention_until.isoformat()}."
             )
         items.append(

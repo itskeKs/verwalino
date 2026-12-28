@@ -136,7 +136,7 @@ it.each([
 ])('explains the extraction code %s in German from the one map of reasons', async (code, expected) => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [extracting(code)] }))); page('/posteingang/batch-1');
   expect(await screen.findByText(expected)).toBeInTheDocument();
-  expect(screen.getByText(/^Auswertung · 1 Beleg\(e\)/)).toBeInTheDocument();
+  expect(screen.getByText(/^Auswertung · 1 Beleg, /)).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(new RegExp(code));
 });
 
@@ -195,7 +195,7 @@ it('says that a multipage upload waits for the division, that nothing was sent a
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, counts, items: [waiting] }))); page('/posteingang/batch-1');
   expect(await screen.findByText(/^Das Original hat mehr als eine Seite und wird erst ausgewertet, wenn Sie bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();
   expect(screen.getByText(/Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).toBeInTheDocument();
-  expect(screen.getByText('Aufteilung ausstehend · 3 Beleg(e), 0 zur Sichtung')).toBeInTheDocument();
+  expect(screen.getByText('Aufteilung ausstehend · 3 Belege, 0 zur Sichtung')).toBeInTheDocument();
   expect(tile('Zur Sichtung')).toHaveTextContent('1');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('0');
   expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
@@ -209,10 +209,10 @@ it('identifies batches by their arrival and file count without displaying the in
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/batch-1?') ? json(state) : json({ items: [header], next_cursor: null })));
   page();
   const link = await screen.findByRole('link', { name: 'Stapel öffnen' });
-  expect(link.closest('article')).toHaveTextContent('1 Datei(en)');
+  expect(link.closest('article')).toHaveTextContent('1 Datei');
   expect(document.body).not.toHaveTextContent(header.id);
   fireEvent.click(link);
-  expect(await screen.findByText(/Eingang vom .* · 1 Datei\(en\)/)).toBeVisible();
+  expect(await screen.findByText(/Eingang vom .* · 1 Datei$/)).toBeVisible();
   expect(document.body).not.toHaveTextContent(header.id);
 });
 

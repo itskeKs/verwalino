@@ -3,7 +3,7 @@ import { ShortHash } from "../ShortHash";
 import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
+import { countOf, centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
 import { allocationAdoptionsApi, visualAllocationApi, type VisualAdoptionCommand, type VisualAdoptionPreview } from '../../api/allocationAdoptions';
 import { visualExtractApi, type VisualExtract } from '../../api/visualExtracts';
 import { visualDisclosureApi, type VisualDisclosure } from '../../api/visualDisclosures';
@@ -125,7 +125,7 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
       </div></>}
       {preview && !preview.can_adopt && <p role="status">Übernahme derzeit nicht möglich. Aktuelle Freigabe, vollständige Kostenprüfung und Belegkonflikte prüfen.</p>}
       {preview?.can_adopt && <>
-        <p>Abrechnungskreis: <BreakableText>{preview.scope_label ?? ''}</BreakableText> · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'} · {preview.output_page_count} Belegseiten</p>
+        <p>Abrechnungskreis: <BreakableText>{preview.scope_label ?? ''}</BreakableText> · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'}{preview.output_page_count != null && ` · ${countOf(preview.output_page_count, 'Belegseite', 'Belegseiten')}`}</p>
         <fieldset className="grid gap-4" disabled={blocked}>
           <label className="block">Begründung der Übernahme mit Auszug<textarea className="block w-full min-w-0" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setCosts(false); setRetained(false); }} /></label>
           <label className="choice-hang"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} /><span>Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</span></label>

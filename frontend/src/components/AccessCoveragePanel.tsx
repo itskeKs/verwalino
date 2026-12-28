@@ -1,5 +1,5 @@
 import { Select } from "./ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
@@ -66,7 +66,7 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Gespeicherter Prüfstand">
     <div className="grid gap-2 [&>*]:!my-0">
       <h3>Stand vom {formatDateTime(snapshot.generated_at)}</h3>
-      <p>{snapshot.item_count} Einträge · {snapshot.finding_count} Einträge mit Prüfhilfen oder offenen Punkten</p>
+      <p>{countOf(snapshot.item_count, "Eintrag", "Einträge")} · {countOf(snapshot.finding_count, "Eintrag", "Einträge")} mit Prüfhilfen oder offenen Punkten</p>
       <p>Dieser gespeicherte Stand ändert sich nicht. Freigaben gelten nur entsprechend ihrer aktuellen Gültigkeit. Ein Prüfvermerk löst keine offenen Punkte und aktiviert keine Zugriffsregeln.</p>
     </div>
     <details><summary>Prüfkennung</summary><code className="block break-all">{snapshot.manifest_digest}</code></details>
@@ -137,7 +137,7 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
     {history.error && !history.items.length && <Notice tone="error" inView={asked}>Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</Notice>}
     {history.items.length>0 && <label className="select-caption-stack">Gespeicherten Stand auswählen
       <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
-        <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}
+        <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {countOf(row.item_count, "Eintrag", "Einträge")}{row.review ? " · geprüft" : ""}</option>)}
       </Select></label>}
     <MoreResults available={!!history.nextCursor} loading={history.loading} onMore={()=>void history.loadMore()} error={history.items.length && history.error ? "Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden." : null} />
     {active && <SnapshotDetail key={active.id} snapshot={active} onDecisionSelected={onDecisionSelected} onReviewed={history.reload} />}

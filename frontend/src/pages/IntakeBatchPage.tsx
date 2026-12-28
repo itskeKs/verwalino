@@ -4,7 +4,7 @@ import { FileName } from "../components/ui/file-name";
 import { Notice } from "../components/ui/notice";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { FileField } from "../components/ui/file-field";
-import { formatDateTime, formatFileSize } from "../lib/format";
+import { countOf, formatDateTime, formatFileSize } from "../lib/format";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
@@ -147,11 +147,11 @@ function BatchDetail({ batchId }: { batchId: string }) {
         {(Object.keys(labels) as IntakeStatus[]).map(status => <div className="card min-w-0 grid gap-2 content-start" key={status}><p className="text-2xl font-semibold">{counts[status]}</p><p>{labels[status]}</p></div>)}
       </section>
       <p>Nach der Dateiprüfung werden die Belege vorbereitet und ausgelesen; ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist. „Zur Sichtung“ zeigt ungeprüfte Vorschläge und bestätigt keine Kosten, Zuordnung oder Abrechnung.</p>
-      <p className="intake-context">Eingang vom {formatDateTime(batch.created_at)} · {batch.item_count} Datei(en)</p>
+      <p className="intake-context">Eingang vom {formatDateTime(batch.created_at)} · {countOf(batch.item_count, 'Datei', 'Dateien')}</p>
       <div className="grid gap-4">{batch.items.map(item => <article className="card min-w-0 grid gap-4" key={item.id}>
         <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 max-w-full grid gap-2"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename"><FileName name={item.filename} /></h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
         <p className="text-sm">{formatFileSize(item.content_byte_size)} · {fileTypeLabel(item.mime_type)}</p>
-        {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
+        {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${countOf(item.logical_counts.total, 'Beleg', 'Belege')}, ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <Notice tone={groupOf(item) === 'failed' ? 'error' : 'info'}>{explain(item)}</Notice>}
         <ItemActions key={`${item.id}:${item.fence ?? 'waiting'}`} item={item} batchId={batchId} refresh={refresh} disabled={busy || !!error}
           review={!busy && !error && item.document_ref_id && <Link className="btn" ref={returning?.refId === item.document_ref_id ? returnFocus : undefined} to={`/posteingang/belege/${item.document_ref_id}`} state={sourceContext(item)} onClick={event => {

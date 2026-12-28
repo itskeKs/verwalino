@@ -1,4 +1,4 @@
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { visualDisclosureApi, type VisualDisclosure } from '../api/visualDisclosures';
@@ -58,7 +58,7 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
     </div>
     {error && <Notice tone="error" inView={asked}>{error}</Notice>}
     {loading ? <ListState flush loading error={null} empty={null} /> : items.length === 0 ? !error && <ListState flush loading={false} error={null} empty="Keine Freigaben auf dieser Ergebnisseite." /> : <ul className="grid gap-4 [&>*]:!my-0">{items.map(item => <li key={item.receipt.id} className="card grid gap-2 [&>*]:!my-0">
-      <p>{item.destination ? <><BreakableText>{item.destination.label}</BreakableText> · {managementLabel(item.destination.scope_type)}</> : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
+      <p>{item.destination ? <><BreakableText>{item.destination.label}</BreakableText> · {managementLabel(item.destination.scope_type)}</> : 'Zielbereich derzeit nicht lesbar'} · {countOf(item.receipt.output_page_count, 'Seite', 'Seiten')}</p>
       <p>{formatDateTime(item.receipt.created_at)} · {item.current.available ? 'Freigegeben' : 'Widerrufen'}</p>
       {item.current.can_download && <div className="actions">
         <a className="btn" href={visualDisclosureApi.content(item.receipt.id)} target="_blank" rel="noreferrer">Freigegebenen Auszug öffnen</a>

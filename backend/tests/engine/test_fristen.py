@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -378,7 +379,9 @@ class TestNachrichtlich:
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].kind == KIND_BELEG_AUFBEWAHRUNG
         assert items[0].status == STATUS_INFO
-        assert "2033-12-31" in items[0].detail
+        assert items[0].detail == "5 Belege; frühester Aufbewahrungsablauf 2033-12-31."
+        single = evaluate_retention_anchors([replace(anchors[0], document_count=1)], date(2026, 6, 2))
+        assert single[0].detail.startswith("1 Beleg; ")
 
     def test_retention_anchor_no_documents(self):
         anchors = [
@@ -388,6 +391,7 @@ class TestNachrichtlich:
         ]
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].status == STATUS_INFO
+        assert items[0].detail == "0 Belege; keine anstehende Aufbewahrungsfrist."
 
 
 # ---------------------------------------------------------------------------

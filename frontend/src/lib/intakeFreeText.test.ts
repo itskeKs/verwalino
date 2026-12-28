@@ -14,7 +14,7 @@ const files = [
 ];
 
 // Functions whose answer is a format or a word of the product. A lookup in a table of labels (`labels[key]`) needs no entry.
-const vocabulary = new Set(["formatDate", "formatDateTime", "formatMoney", "formatDecimal", "formatFileSize", "formatUploadLimit", "managementLabel", "distributionLabel", "apportionabilityLabel",
+const vocabulary = new Set(["countOf", "formatDate", "formatDateTime", "formatMoney", "formatDecimal", "formatFileSize", "formatUploadLimit", "managementLabel", "distributionLabel", "apportionabilityLabel",
   "verdictLabel", "processingLabel", "fileTypeLabel", "range", "explain", "mappingNote", "confirmation"]);
 const fixed = new Set([
   "error", "message", "title", "field.label", "draft.origin",

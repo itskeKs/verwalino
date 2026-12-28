@@ -1,4 +1,4 @@
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
@@ -84,7 +84,7 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     </div>
     {(loading || (page.loading && !page.items.length)) && <ListState flush loading error={null} empty={null} />}
     {state && <div className="grid gap-2 [&>*]:!my-0">
-      <p>{state.retained_count} gesperrte Altbestände · {state.team_count} Teamzuordnungen · {state.blocker_count} offene Einträge · {state.active_work_count} laufende Vorgänge</p>
+      <p>{countOf(state.retained_count, "gesperrter Altbestand", "gesperrte Altbestände")} · {countOf(state.team_count, "Teamzuordnung", "Teamzuordnungen")} · {countOf(state.blocker_count, "offener Eintrag", "offene Einträge")} · {countOf(state.active_work_count, "laufender Vorgang", "laufende Vorgänge")}</p>
       {verified && !state.current && <Notice tone="warning">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</Notice>}
       {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
