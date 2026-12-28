@@ -234,19 +234,22 @@ Report cleanup in one line in the status/report, never in a repository file.
 | `make docs-check` | relative links in all Markdown outside `docs/archive/` |
 | `make test-record-finding` | record-finding script contracts (stdlib only; GitHub is faked, no DB) |
 | `make test-review-worktree` | review-worktree script contracts (stdlib only; `gh`, `uv` and `lsof` are faked, git runs on sandbox repositories, no DB) |
+| `make test-ci-plan` | CI plan contracts of `scripts/ci_plan.py`: when a run executes everything, when a push to `main` reuses a proven full run, what counts as proof, and the triggers, job wiring, shard matrices and test commands of the workflow (stdlib only; `gh` is faked, git runs on sandbox repositories, no DB) |
 | `make test-acceptance-handoff` | page-script contracts of `scripts/acceptance/handoff-export-archive.js`: its refusals and a capture → deliver round trip on a fake IndexedDB, URL, DOM and `DataTransfer` (node, no browser, no DB) |
 | `make review-worktree PR=<n>` | first step of a fresh review: detached `../verwalino-review-<n>` on the head of open PR `<n>` with the locked backend environment installed; prints the directory and the line that loads the test environment; refuses an existing directory, a PR that is not open and a PR from a fork; takes no DB lock and runs no tests |
 | `make review-worktree-remove PR=<n>` | last step of a fresh review: removes that worktree when its tree is clean and no process uses it, otherwise says what keeps it |
 | `scripts/acceptance/handoff-export-archive.js` | page script for a blind acceptance of an organization export or import change: `capture("<key>")` before „Daten exportieren“, `stored("<key>")` to check, `deliver("<key>")` on the target's users page before „Daten importieren“; the launching session puts the calls into the tester's brief ([how](docs/acceptance/README.md#handing-an-export-archive-to-the-import-form)) |
 | `make hooks` | enables `.githooks/pre-commit` (ruff and eslint on staged code, docs link check) |
-| `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` | the merge of a reviewed PR: needs the maintainer lock `/tmp/verwalino-maintainer.lock` held by its caller, takes the merge lock itself, merges `main` into the branch, waits for CI on that commit, posts the note, merges with a merge commit, ticks the issue's boxes, removes its worktree; contract test in `make test-installer` |
+| `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` | the merge of a reviewed PR: needs the maintainer lock `/tmp/verwalino-maintainer.lock` held by its caller, takes the merge lock itself, merges `main` into the branch, waits for CI on that commit and accepts it only with a successful job `Full run`, posts the note, merges with a merge commit, ticks the issue's boxes, removes its worktree; contract test in `make test-installer` |
 | `python -m tests.offline_invoice_processing <form>` (from `backend/`, test database settings sourced) | the invoice path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures`, `stub start` / `stub stop`, `process --organization <name> [--fail-extraction]`, `discard`; called by the session that launches the acceptance of an invoice change, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 | `python -m tests.offline_inbox_processing <form>` (from `backend/`, test database settings sourced) | the inbox path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures` (the samples and the page script that hands them to `/posteingang`), `stub start` / `stub stop`, `local --organization <name>`, `process --organization <name> [--fail-extraction]`, `status --organization <name>`, `discard`; called by the session that launches the acceptance of a change to `/posteingang` or the intake workers, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 
 CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. The backend suite and the
 browser scenarios each run as eight shards behind one result job; `Backend checks` fails when a test
-or scenario is in no shard or in two. A red job is fixed, not skipped. Do not bypass the hook to land
-code.
+or scenario is in no shard or in two. The job `Plan` picks the mode and gives the reason in the job
+summary: `full` on every PR, whatever it changes; `reuse` only on a push to `main` whose exact tree
+already passed a full run on its PR (the heavy jobs are skipped, frontend and docs still run). A red
+job is fixed, not skipped. Do not bypass the hook to land code.
 
 Update docs in the same PR under the [documentation contract](.claude/rules/docs.md); a change to the
 look or copy of the frontend updates [DESIGN.md](DESIGN.md).
