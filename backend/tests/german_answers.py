@@ -10,8 +10,10 @@ is judged when it reads as an English sentence; a name, a code or an address is 
 
 A text of ``KEPT_ENGLISH`` that is only kept because it is never sent (``NEVER_SENT``) fails here when it is sent.
 
-Not read: the list of a request validation (the client shows its own sentence for it), and what „…“ encloses and an e-mail
-address, because those are values from the data. A browser scenario calls the app from another process, so it is not read here either.
+Values from the data are no words and are not read: what stands in quotes, an e-mail address, an identifier, a number and
+everything else with a digit in it (``_VALUES``). Nor are read the list of a request validation (the client shows its own
+sentence for it) and a body that says JSON and is none. A browser scenario calls the app from another process, so it is not
+read here either.
 
 The test whose request got the answer fails at its teardown. That holds for a test that asserts nothing about the text.
 An answer to a wider fixture fails the next test, and the message names the one that was running; after the last test it
@@ -28,6 +30,12 @@ import httpx
 import pytest
 
 _english: list[str] = []
+
+# Quoted: „…“ and straight quotes that open and close at the edge of a word, so that an apostrophe opens nothing.
+# A digit or an underscore makes a value of the word around it, hyphens included: a number, „3a“, a UUID, a hex string, a code.
+# A single „a“ letters a house or a unit; an English sentence without another function word has no German word either.
+_VALUES = re.compile(
+    r"""„[^“]*“|(?<!\w)'[^'\n]*'(?!\w)|(?<!\w)"[^"\n]*"(?!\w)|\S+@\S+|(?<![\w-])[\w-]*[\d_][\w-]*|\b[aA]\b""")
 
 
 def refusal_texts(detail) -> list[str]:
@@ -54,15 +62,15 @@ def _sentences(value, spoken: bool = False) -> list[str]:
 
 
 def _reads_english(value: str) -> bool:
-    """A sentence with an English function word; "a" alone also ends a German house number."""
+    """A sentence with an English function word outside its values."""
     # Imported here, not at the top: a plugin that loads a test module at start keeps pytest from rewriting its asserts.
     from tests.test_copy_hygiene import ENGLISH_WORDS
 
-    return " " in value and bool(set(re.findall(r"[^\W\d_]+", _without_values(value).lower())) & (ENGLISH_WORDS - {"a"}))
+    return " " in value and bool(set(re.findall(r"[^\W\d_]+", _without_values(value).lower())) & ENGLISH_WORDS)
 
 
 def _without_values(text: str) -> str:
-    return re.sub(r"\S+@\S+", "", re.sub("„[^“]*“", " ", text))
+    return _VALUES.sub(" ", text)
 
 
 def english_texts(status: int, content_type: str, body: bytes) -> list[str]:
@@ -73,7 +81,10 @@ def english_texts(status: int, content_type: str, body: bytes) -> list[str]:
     # Imported here, not at the top: a plugin that loads a test module at start keeps pytest from rewriting its asserts.
     from tests.test_copy_hygiene import KEPT_ENGLISH, NEVER_SENT, is_german
 
-    content = json.loads(body or b"null")
+    try:
+        content = json.loads(body or b"null")
+    except ValueError:  # it has no text to judge, and raising here would fail the request of the test that asked
+        return []
     if not isinstance(content, dict):
         return []
     texts = refusal_texts(content.get("detail")) + _sentences({key: part for key, part in content.items() if key != "detail"})

@@ -39,6 +39,25 @@ GERMAN = "Einheit nicht gefunden."
     ({"message": GERMAN, "blockers": ["Run is locked"]}, ["Run is locked"]),
     ({"message": GERMAN, "entity": "person_data_domain", "address": "Gartenstraße 5 a", "reason": "linked_plan_not_current"}, []),
     (None, []),
+    # A value is no word: an identifier, a number, a quoted value and the „a“ that letters a house or a unit.
+    ("Für die Einheit 7a3f91bc fehlt der Wert.", []),
+    ("Für Haus 3a fehlt der Wert.", []),
+    ("Für die Gartenstraße 5 a fehlt der Wert.", []),
+    ("Für Haus A fehlt der Wert.", []),
+    ("Für das Objekt 'Haus 3a' ist kein aktives Bankkonto hinterlegt.", []),
+    ('Für den Eintrag "the old house" fehlt der Wert.', []),
+    ("Der Datensatz 3b3f6da5-8495-43b5-9151-08c15be60671 fehlt.", []),
+    ("Für das Feld required_tenant_share fehlt der Wert.", []),
+    ({"message": GERMAN, "source_ids": ["5b80df39-38aa-4081-b6b6-489e00962ae3 / 3b3f6da5-8495-43b5-9151-08c15be60671"]}, []),
+    ({"message": GERMAN, "missing_dependencies": [{"entity": "payment", "count": 1, "source_ids": [
+        "('5b80df39-38aa-4081-b6b6-489e00962ae3', '3b3f6da5-8495-43b5-9151-08c15be60671')"]}]}, []),
+    ({"message": GERMAN, "identifier": "08c15be60671 0x1f a-be-9 BE-01"}, []),
+    # What stands around a value is still read.
+    ("Unit 7a3f91bc is locked", ["Unit 7a3f91bc is locked"]),
+    ("Payment 'Miete' locked", ["Payment 'Miete' locked"]),
+    ("Pick a unit first", ["Pick a unit first"]),
+    ({"hint": "The unit's share can't be read for 3a"}, ["The unit's share can't be read for 3a"]),
+    ("'Record not found'", ["'Record not found'"]),  # a refusal that is nothing but a quoted value is no German one
 ])
 def test_the_english_texts_of_a_refusal_are_found(detail, found):
     assert english_texts(409, "application/json", json.dumps({"detail": detail}).encode()) == found
@@ -59,6 +78,8 @@ def test_the_whole_body_of_a_refusal_is_read(content_type, body):
     (503, "application/json", b'{"status": "unavailable"}'),
     (422, "application/json", b'["Record not found"]'),
     (404, "application/json", b""),
+    (400, "application/json", b'{"detail": "Record not found'),  # says JSON and is none
+    (502, "application/problem+json", b"\xff\xfe<"),
 ])
 def test_an_answer_that_is_no_refusal_text_is_not_judged(status, content_type, body):
     assert english_texts(status, content_type, body) == []
@@ -85,6 +106,16 @@ async def test_an_english_answer_fails_the_test_and_reaches_the_test_unchanged()
     assert (answer.status_code, answer.content, dict(answer.headers)) == (404, body, {"content-type": "application/json", "x-own": "1"})
     with pytest.raises(pytest.fail.Exception):
         require_german_answers()
+
+
+async def test_a_body_that_says_json_and_is_none_does_not_raise_inside_the_request():
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 400, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b"<html>"})
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        answer = await client.get("/record")
+    assert (answer.status_code, answer.content) == (400, b"<html>")
 
 
 def test_an_answer_that_no_test_reported_fails_the_run(capsys):

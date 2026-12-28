@@ -2976,7 +2976,8 @@ the affected file.
   in the source (HTTP errors, `message` texts and the `detail` of a `JSONResponse` or `json.dumps` whose content is a dict in the
   same file) and fails on an English one, or on a detail without a sentence that the client does not word (#643).
   `backend/tests/german_answers.py` judges by the same rule the JSON refusals the app answers to a backend test, and every other
-  text of their body that reads as an English sentence; it does not see the browser scenarios or the list of a request validation.
+  text of their body that reads as an English sentence. Values are no words there (quoted text, addresses, identifiers,
+  numbers); it does not see the browser scenarios or the list of a request validation.
 - Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
   with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
   three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).
