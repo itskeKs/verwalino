@@ -124,7 +124,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
 
   return (
     <PublicAuthLayout title="Anmelden" description="Melden Sie sich mit Ihrem Benutzerkonto an.">
-      {sessionEnded && <Notice tone="info">Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</Notice>}
+      {sessionEnded && <Notice tone="info" live>Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</Notice>}
       <form onSubmit={handleSubmit} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
         {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
         <fieldset disabled={loading} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">

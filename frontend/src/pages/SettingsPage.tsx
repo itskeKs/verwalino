@@ -61,7 +61,7 @@ function PersonalDesign() {
 
 function SecondFactorSettingsSection() {
   const { enrolled, error, reload } = useSecondFactorStatus();
-  return <section className="card second-factor-settings grid min-w-0 gap-4 [&>*]:!my-0" aria-labelledby="second-factor-heading">
+  return <section className="card grid min-w-0 gap-4 [&>*]:!my-0" aria-labelledby="second-factor-heading">
     <div className="grid gap-2 [&>*]:!my-0">
       <h2 id="second-factor-heading">Zweiter Faktor</h2>
       <p className="muted">Code aus einer Authenticator-App zusätzlich zum Passwort. Ohne Telefon melden Sie sich mit einem der zehn Wiederherstellungscodes an.</p>
