@@ -33,6 +33,7 @@ import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function PersonDetailPage() {
   const { personId } = useParams<{ personId: string }>();
@@ -189,7 +190,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <div className={headerRow}>
-        <h1>{person.first_name} {person.last_name}</h1>
+        <h1><BreakableText>{`${person.first_name} ${person.last_name}`}</BreakableText></h1>
         {isWrite && person.can_prepare && <div className="actions">
           <button type="button" className="btn btn--small" onClick={() => { setSuccess(null); setEditOpening(n => n + 1); }}>Bearbeiten</button>
           <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />
@@ -208,13 +209,13 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <h2>Kontaktdaten</h2>
         <DataTable>
           <tbody>
-            <tr><th scope="row">Vorname</th><td>{person.first_name || "—"}</td></tr>
-            <tr><th scope="row">Nachname</th><td>{person.last_name}</td></tr>
-            {person.company_name && <tr><th scope="row">Firma</th><td>{person.company_name}</td></tr>}
-            <tr><th scope="row">E-Mail</th><td>{person.email ?? "—"}</td></tr>
-            <tr><th scope="row">Telefon</th><td>{person.phone ?? "—"}</td></tr>
-            <tr><th scope="row">Straße</th><td>{person.street || "—"}</td></tr>
-            <tr><th scope="row">PLZ / Stadt</th><td>{[person.zip_code, person.city].filter(Boolean).join(" ") || "—"}</td></tr>
+            <tr><th scope="row">Vorname</th><td><BreakableText>{person.first_name || "—"}</BreakableText></td></tr>
+            <tr><th scope="row">Nachname</th><td><BreakableText>{person.last_name}</BreakableText></td></tr>
+            {person.company_name && <tr><th scope="row">Firma</th><td><BreakableText>{person.company_name}</BreakableText></td></tr>}
+            <tr><th scope="row">E-Mail</th><td><BreakableText>{person.email ?? "—"}</BreakableText></td></tr>
+            <tr><th scope="row">Telefon</th><td><BreakableText>{person.phone ?? "—"}</BreakableText></td></tr>
+            <tr><th scope="row">Straße</th><td><BreakableText>{person.street || "—"}</BreakableText></td></tr>
+            <tr><th scope="row">PLZ / Stadt</th><td><BreakableText>{[person.zip_code, person.city].filter(Boolean).join(" ") || "—"}</BreakableText></td></tr>
           </tbody>
         </DataTable>
       </div>
@@ -225,8 +226,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
           <DataTable>
             <tbody>
               <tr><th scope="row">IBAN</th><td>{person.iban ? formatIban(person.iban) : "—"}</td></tr>
-              <tr><th scope="row">BIC</th><td>{person.bic ?? "—"}</td></tr>
-              <tr><th scope="row">Bankname</th><td>{person.bank_name ?? "—"}</td></tr>
+              <tr><th scope="row">BIC</th><td><BreakableText>{person.bic ?? "—"}</BreakableText></td></tr>
+              <tr><th scope="row">Bankname</th><td><BreakableText>{person.bank_name ?? "—"}</BreakableText></td></tr>
             </tbody>
           </DataTable>
         </div>
@@ -312,9 +313,9 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
               active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} /></div>}
             <DataTable>
               <tbody>
-                <tr><th scope="row">Steuer-Nr.</th><td>{v.tax_id ?? "—"}</td></tr>
-                <tr><th scope="row">USt-IdNr.</th><td>{v.vat_id ?? "—"}</td></tr>
-                {v.notes && <tr><th scope="row">Notizen</th><td>{v.notes}</td></tr>}
+                <tr><th scope="row">Steuer-Nr.</th><td><BreakableText>{v.tax_id ?? "—"}</BreakableText></td></tr>
+                <tr><th scope="row">USt-IdNr.</th><td><BreakableText>{v.vat_id ?? "—"}</BreakableText></td></tr>
+                {v.notes && <tr><th scope="row">Notizen</th><td><BreakableText>{v.notes}</BreakableText></td></tr>}
               </tbody>
             </DataTable>
             </section>

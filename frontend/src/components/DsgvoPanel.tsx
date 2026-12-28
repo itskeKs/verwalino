@@ -25,6 +25,7 @@ import type { DsgvoStatus, DsgvoExport, DsgvoBinding } from "../api/types";
 import { ApiError } from "../api/client";
 import { Badge } from "./ui/badge";
 import { formatDate, formatIban } from "../lib/format";
+import { BreakableText } from "./ui/BreakableText";
 
 const BINDING_LABELS: Record<string, string> = {
   COST_ENTRY_VENDOR: "Kostenbeleg (als Dienstleister)",
@@ -154,7 +155,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           {status.bindings.length > 0 && (
             <div className="grid gap-2 [&>*]:!my-0">
               <strong style={{ fontSize: "14px" }}>Aufbewahrungsbindungen</strong>
-              <ul className="text-sm text-muted-foreground">
+              <ul className="grid gap-2 text-sm text-muted-foreground">
                 {status.bindings.map((b: DsgvoBinding, i) => (
                   <li key={i}>
                     {BINDING_LABELS[b.kind] ?? b.kind}
@@ -221,7 +222,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                   {personRows(exportData.person).map(([k, v]) => (
                     <tr key={k}>
                       <th scope="row">{k}</th>
-                      <td>{v}</td>
+                      <td><BreakableText>{v}</BreakableText></td>
                     </tr>
                   ))}
                 </tbody>

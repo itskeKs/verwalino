@@ -22,6 +22,7 @@ import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge, type BadgeTone } from "../components/ui/badge";
 import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const TYPE_LABELS: Record<Mandate["mandate_type"], string> = {
   WEG: "WEG-Verwaltung",
@@ -182,7 +183,7 @@ export function MandatePage() {
       {!loading && !error && mandates.length > 0 && (
         <Card>
           <CardContent className="p-0">
-            <DataTable>
+            <DataTable wide="xl">
                 <thead>
                   <tr>
                     <th>Art</th>
@@ -200,7 +201,7 @@ export function MandatePage() {
                           {TYPE_LABELS[m.mandate_type]}
                         </Badge>
                       </td>
-                      <td>{m.label || "—"}</td>
+                      <td><BreakableText>{m.label || "—"}</BreakableText></td>
                       <td>{formatDate(m.start_date)}</td>
                       <td>
                         {m.end_date ? formatDate(m.end_date) : "laufend"}

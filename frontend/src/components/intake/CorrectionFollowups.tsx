@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client';
 import { correctionFollowupsApi, type CorrectionImpact, type FollowupCommand, type FollowupStatus } from '../../api/allocationAdoptions';
 import { CorrectionImpactList } from './AllocationCorrectionPreview';
 import { correctionDestination } from './correctionLinks';
+import { BreakableText } from "../ui/BreakableText";
 
 type Item = { id: string; snapshot: CorrectionImpact };
 type Pending = { item: Item; body: FollowupCommand; key: string };
@@ -90,7 +91,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
         <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Aktuelle Berechnung, manuelle Eingaben und erforderlichen Abschluss geprüft.</label>
         <button className="btn" disabled={disabled || !reason.trim() || !confirmed || status.source_review_required && !sourceReviewed} onClick={() => void send()}>Folgearbeit verbindlich abschließen</button>
       </fieldset>}
-      {status.history.length > 0 && <details><summary>Bisherige Abschlussnachweise ({status.history.length})</summary><div className="grid min-w-0 gap-4"><ol className="grid gap-2">{status.history.map(receipt => <li key={receipt.id} className="break-words">{formatDateTime(receipt.completed_at)} · {receipt.reason}</li>)}</ol></div></details>}
+      {status.history.length > 0 && <details><summary>Bisherige Abschlussnachweise ({status.history.length})</summary><div className="grid min-w-0 gap-4"><ol className="grid gap-2">{status.history.map(receipt => <li key={receipt.id}>{formatDateTime(receipt.completed_at)} · <BreakableText>{receipt.reason}</BreakableText></li>)}</ol></div></details>}
     </>}
   </li>;
 }

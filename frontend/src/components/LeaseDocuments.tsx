@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input, inputClassName } from './ui/input';
 import { Label } from './ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { BreakableText } from "./ui/BreakableText";
 
 function today() {
   const date = new Date();
@@ -125,7 +126,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
   }
 
   return <Card className="min-w-0 grid gap-4">
-    <CardHeader className="pb-0"><CardTitle className="break-words">Vertragsdokumente · {tenantLabel}</CardTitle></CardHeader>
+    <CardHeader className="pb-0"><CardTitle>Vertragsdokumente · <BreakableText>{tenantLabel}</BreakableText></CardTitle></CardHeader>
     <CardContent><section className="min-w-0 grid gap-4" aria-label="Vertragsdokumente">
     <div className="actions">
       {canWrite && <Button variant="outline" onClick={() => { setError(null); requestId.current = null; setOpen(true); }}>Mietvertrag erstellen</Button>}
@@ -134,8 +135,8 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
     </div>
     <ListState flush loading={loading} error={historyError} retry={() => void loadHistory()}
       empty={historyOpen && !documents.length ? "Keine Vertragsdokumente vorhanden." : null} />
-    {documents.length > 0 && <ul className="grid gap-4 break-words">
-      {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer">{row.subject} · PDF öffnen</a></li>)}
+    {documents.length > 0 && <ul className="grid gap-4">
+      {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer"><BreakableText>{row.subject}</BreakableText> · PDF öffnen</a></li>)}
     </ul>}
     <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -164,7 +165,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
             {meterLoading && <p role="status">Zählerstände werden geladen…</p>}
             {meterError && <div><Notice tone="error">{meterError}</Notice><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div>}
             {!meterLoading && !meterError && meters.length === 0 && <p>Dieser Einheit sind keine Zähler zugeordnet.</p>}
-            {meters.map((meter, index) => <div className="grid gap-2 break-words" key={meter.id}><div className="select-caption-stack"><Label htmlFor={`${leaseId}-${meter.id}`}>Zählerstand {meter.meter_number}</Label><Input id={`${leaseId}-${meter.id}`} aria-describedby={`${leaseId}-${meter.id}-place`} inputMode="decimal" required value={meter.value ?? prefilledValue(meter)?.replace('.', ',') ?? ''} onChange={event => { changed(); setMeters(previous => previous.map((row, i) => i === index ? { ...row, value: event.target.value } : row)); }} /></div><span id={`${leaseId}-${meter.id}-place`} className="text-sm text-muted-foreground">{meterTypeLabel(meter.meter_type)} · {meter.location}</span></div>)}
+            {meters.map((meter, index) => <div className="grid gap-2" key={meter.id}><div className="select-caption-stack"><Label htmlFor={`${leaseId}-${meter.id}`}>Zählerstand <BreakableText>{meter.meter_number}</BreakableText></Label><Input id={`${leaseId}-${meter.id}`} aria-describedby={`${leaseId}-${meter.id}-place`} inputMode="decimal" required value={meter.value ?? prefilledValue(meter)?.replace('.', ',') ?? ''} onChange={event => { changed(); setMeters(previous => previous.map((row, i) => i === index ? { ...row, value: event.target.value } : row)); }} /></div><span id={`${leaseId}-${meter.id}-place`} className="text-sm text-muted-foreground"><BreakableText>{`${meterTypeLabel(meter.meter_type)} · ${meter.location}`}</BreakableText></span></div>)}
             <fieldset className="min-w-0 grid gap-4"><legend className="font-medium">Schlüssel</legend>
               {keys.map((key, index) => <div className="grid gap-2 rounded-md border border-border p-3" key={index}>
                 <Label htmlFor={`${leaseId}-key-${index}`}>Schlüsselart {index + 1}</Label><Input id={`${leaseId}-key-${index}`} required maxLength={100} value={key.type} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, type: event.target.value } : row)); }} />

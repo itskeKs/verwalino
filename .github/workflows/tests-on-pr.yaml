@@ -1,6 +1,8 @@
 # Quality gate for pull requests and main: backend (ruff + pytest against
 # Postgres), frontend (eslint + tsc + vitest), Markdown links and agent rules.
 # Tests use the local Makefile targets; CI selects disjoint backend and browser shards.
+# Every pull request runs everything. A push to main skips the heavy jobs when the merged tree
+# already passed a full run (scripts/ci_plan.py; contracts: make test-ci-plan).
 
 name: Tests on PR
 
@@ -23,8 +25,41 @@ defaults:
     shell: bash
 
 jobs:
+  # Full run or reuse of a proven one, with the reason in the job summary. A job that needs the
+  # plan is skipped when the plan fails, which turns the result jobs red.
+  plan:
+    name: Plan (full run or reuse)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      proof: ${{ steps.plan.outputs.proof }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      # Two commits deep: the merge commit and the trees of its parents.
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Decide the mode
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_plan.py plan
+
   backend-shards:
     name: Backend shard ${{ matrix.shard }}/8
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -104,6 +139,8 @@ jobs:
   # The selection is the one the shard step ran: the same split of tests/bdd with the committed timings.
   backend-hosted:
     name: Backend hosted scenarios ${{ matrix.shard }}/4
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -165,6 +202,8 @@ jobs:
   # before one shard. Collection loads configuration but executes no DB fixtures.
   backend-checks:
     name: Backend checks (ruff, installer, collection)
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -229,36 +268,46 @@ jobs:
 
   # Keep the branch-protection context stable and fail closed on failed,
   # skipped or cancelled dependencies, covering ruff, every pytest shard and every hosted scenario job.
+  # Only a reused run on main expects them skipped (scripts/ci_plan.py verify).
   backend:
     name: Backend (ruff, pytest)
-    needs: [backend-shards, backend-hosted, backend-checks]
+    needs: [plan, backend-shards, backend-hosted, backend-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require all backend shards
-        env:
-          SHARD_RESULT: ${{ needs.backend-shards.result }}
-          HOSTED_RESULT: ${{ needs.backend-hosted.result }}
-          CHECK_RESULT: ${{ needs.backend-checks.result }}
-        run: test "$SHARD_RESULT" = success && test "$HOSTED_RESULT" = success && test "$CHECK_RESULT" = success
-
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Require all backend shards
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          SHARD_RESULT: ${{ needs.backend-shards.result }}
+          HOSTED_RESULT: ${{ needs.backend-hosted.result }}
+          CHECK_RESULT: ${{ needs.backend-checks.result }}
+        run: >-
+          python3 scripts/ci_plan.py verify --event "$EVENT_NAME" --ref "$REF" --mode "$MODE" --plan "$PLAN_RESULT"
+          "$SHARD_RESULT" "$HOSTED_RESULT" "$CHECK_RESULT"
+
       - name: Download shard duration measurements
+        if: needs.plan.outputs.mode != 'reuse'
         uses: actions/download-artifact@v4
         with:
           pattern: backend-test-durations-*
           path: ${{ runner.temp }}/backend-durations
           merge-multiple: true
 
-      # Main runs publish a complete refresh candidate, never write to the
+      # Full runs publish a complete refresh candidate, never write to the
       # repository. A maintainer reviews and commits the downloaded file.
       - name: Merge duration measurements
+        if: needs.plan.outputs.mode != 'reuse'
         run: python3 scripts/backend_test_shards.py merge --expected 8 backend/.test_durations "${{ runner.temp }}"/backend-durations/test-durations-*.json
 
       - name: Upload duration refresh candidate
+        if: needs.plan.outputs.mode != 'reuse'
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-durations
@@ -298,6 +347,8 @@ jobs:
   # (backend/.test_durations_browser), least duration, and one database, API and Vite stack per job.
   browser-shards:
     name: Browser shard ${{ matrix.shard }}/8
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -353,20 +404,27 @@ jobs:
   # One result under the name the single browser job had; fails closed like the backend summary.
   browser:
     name: Browser (Chromium features)
-    needs: [browser-shards]
+    needs: [plan, browser-shards]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require all browser shards
-        env:
-          SHARD_RESULT: ${{ needs.browser-shards.result }}
-        run: test "$SHARD_RESULT" = success
-
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Require all browser shards
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          SHARD_RESULT: ${{ needs.browser-shards.result }}
+        run: >-
+          python3 scripts/ci_plan.py verify --event "$EVENT_NAME" --ref "$REF" --mode "$MODE" --plan "$PLAN_RESULT"
+          "$SHARD_RESULT"
+
       - name: Download shard duration measurements
+        if: needs.plan.outputs.mode != 'reuse'
         uses: actions/download-artifact@v4
         with:
           pattern: browser-test-durations-*
@@ -375,9 +433,11 @@ jobs:
 
       # A complete refresh candidate, never written to the repository (CONTRIBUTING.md).
       - name: Merge duration measurements
+        if: needs.plan.outputs.mode != 'reuse'
         run: python3 scripts/backend_test_shards.py merge --expected 8 backend/.test_durations_browser "${{ runner.temp }}"/browser-durations/test-durations-browser-*.json
 
       - name: Upload duration refresh candidate
+        if: needs.plan.outputs.mode != 'reuse'
         uses: actions/upload-artifact@v4
         with:
           name: browser-test-durations
@@ -409,6 +469,9 @@ jobs:
       - name: Review-worktree contracts
         run: make test-review-worktree
 
+      - name: CI plan contracts
+        run: make test-ci-plan
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -416,3 +479,18 @@ jobs:
 
       - name: Acceptance hand-off script contracts
         run: make test-acceptance-handoff
+
+  # The proof that scripts/merge-pr.sh and a later push to main ask for: every job of a run that
+  # tested exactly the tree of the pull request's head succeeded. No status function in the
+  # condition, so a failed, cancelled or skipped job it needs skips the marker.
+  full-run:
+    name: Full run
+    needs: [plan, backend, frontend, browser, docs]
+    if: needs.plan.outputs.proof == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Name the proven tree
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
+        run: echo "Every job passed on tree $TREE"

@@ -6,6 +6,7 @@ import { formatDate } from '../lib/format';
 import { useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { contextMappingsApi, type ContextMapping, type MappingStatus } from '../api/contextMappings';
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function ContextMappingPage() {
   const { versionId } = useParams<{ versionId: string }>();
@@ -51,7 +52,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
     {view && <section className="card min-w-0 grid gap-4">
       <h2>Aktueller Zustand: {view.current.state === 'active' ? 'aktiv' : 'widerrufen'}</h2>
       <p>Version {view.current.revision_number}{view.receipt.id !== view.current.id ? ` · geöffneter Nachweis: Version ${view.receipt.revision_number}` : ''}</p>
-      <p className="break-words">{view.current.identifier_kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'}: {view.current.identifier_value}</p>
+      <p>{view.current.identifier_kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'}: <BreakableText>{view.current.identifier_value}</BreakableText></p>
       <p>Leistungszeitraum: {formatDate(view.current.valid_from)} bis {formatDate(view.current.valid_to)}</p>
       <p><a className="link underline" href={`/objekte/${view.current.property_id}`}>Objekt öffnen</a> · <a className="link underline" href={`/berechtigungen/teamrechte/${view.current.scope_id}`}>Abrechnungskreis öffnen</a></p>
       {view.current.state === 'active' && !view.master_current && <p>Die aktuellen Stammdaten unterstützen die Wiederverwendung nicht mehr.</p>}

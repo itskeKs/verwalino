@@ -72,22 +72,6 @@ def long_records(world):
     create(world, "/api/letters/issue", {"request_id": str(uuid4()), "as_of": "2026-03-01", "property_id": property_id, "template_id": words_template["id"]})
 
 
-@given("the browser has no hyphenation dictionary")
-@browser_step
-async def without_dictionary(browser_world):
-    """Free text breaks because the page lets it, not because the browser can guess a place.
-
-    A Chromium on macOS hyphenates even a token of capitals under `hyphens: auto` (headings), so a long name in a heading
-    passes there and widens the page on the Linux Chromium of CI, which ships no dictionary. Switch hyphenation off on every
-    machine: the checks then see what CI sees.
-    """
-    await browser_world.page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
-      const style = document.createElement('style');
-      style.textContent = '*, *::before, *::after { hyphens: manual !important }';
-      document.head.append(style);
-    })""")
-
-
 @then("the P4 confirmations pass the dialog and footer checks")
 @browser_step
 async def check_confirmations(browser_world):

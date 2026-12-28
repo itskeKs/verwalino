@@ -95,6 +95,22 @@ Feature: Costs, receipts and inbox review at desktop and phone widths
       | 1280  |
       | 360   |
 
+  # Without `rhythm`: the review of an adopted document shows findings about its spacing that have nothing to do with the length of a text.
+  Scenario Outline: Long free text on the inbox pages
+    Given an isolated inbox administrator with two accounting scopes
+    And the organization has enabled the AI import with its own key and both models
+    And a saved mapping and an assignment with a conflicting scope hint
+    And the browser has no hyphenation dictionary
+    When the inbox administrator signs in to the browser
+    And the foundation is opened at <width> pixels
+    Then the long texts of the inbox pages pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals keyvalue lastrule cardinset linkline dates pagebox"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
+      | 360   |
+
   Scenario Outline: Lists distinguish loading, failure and an empty retry
     Given an administrator of "Verwaltung Alpha" is signed in
     When the foundation is opened at <width> pixels
