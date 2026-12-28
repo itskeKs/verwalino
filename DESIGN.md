@@ -1390,7 +1390,8 @@ A refusal is in view after the press, on every page: `ui/refusal-view.ts` listen
 of that action and scrolls the nearest amount that shows it; after a submit the focus goes to the refused field. The message stands at the
 field it names, or directly above the buttons of the form when it names none (the payment form), never only at the top of a long form.
 It is found by `role="alert"`, which every `Notice tone="error"` has and every other red text (`.error-text`) carries itself
-(`lib/refusals.test.ts`). A missing choice is named and marked at its field: „Mieter *“ or „Eigentümer *“ of a new payment, by its type,
+(`lib/refusals.test.ts`). One refusal is one alert: where the error notice of the page states the sentence that also stands at its field
+(„Vorwegabzug Gewerbe“ of a statement), the text at the field is its description (`aria-describedby`) without the role. A missing choice is named and marked at its field: „Mieter *“ or „Eigentümer *“ of a new payment, by its type,
 and „Mietvertrag *“ of a deposit, read „Bitte wählen Sie einen Eintrag aus.“.
 
 | Synthetic control state | 1280 px | 360 px |

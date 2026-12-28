@@ -446,9 +446,9 @@ describe('commercial preallocation inputs', () => {
     fireEvent.change(screen.getByLabelText('Gewerbeanteil (%)', { exact: true }), { target: { value: '50,00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     const field = screen.getByLabelText('Begründung', { exact: true });
-    await waitFor(() => expect(field).toHaveAccessibleDescription(/Begründung/));
-    // The message at the field is announced itself, so the press brings the field into view and not only the summary.
-    expect(screen.getAllByRole('alert').map(alert => alert.id)).toContain(field.getAttribute('aria-describedby'));
+    await waitFor(() => expect(field).toHaveAccessibleDescription('Vorwegabzug Gewerbe: Bitte geben Sie eine Begründung an.'));
+    // One refusal is one alert: the page's notice. The text at the field is its description and no second announcement.
+    expect(screen.getByRole('alert')).toHaveTextContent('Vorwegabzug Gewerbe: Bitte geben Sie eine Begründung an.');
     expect(api.computeSettlement).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: reason } });
     vi.mocked(api.computeSettlement).mockRejectedValueOnce(new ApiError(409, 'Regel bereits finalisiert'));

@@ -7,8 +7,9 @@ import main from "../main.tsx?raw";
 // stay where it is, unread (DESIGN.md "Choices, disclosures and field feedback").
 const sources = import.meta.glob<string>(["../**/*.tsx", "!../**/*.test.tsx"], { query: "?raw", import: "default", eager: true });
 
-/** Red texts that are no refusal of a press, each with its reason. */
+/** Red texts without the role, each with its reason: no refusal of a press, or one whose alert stands elsewhere on the page. */
 const plain = {
+  "../components/CommercialPreallocationInputs.tsx | error.message": "the text at the field: the page's error notice states it for the same press",
   "../pages/BankTransactionsPage.tsx | Bankkonto fehlt.": "the whole page: the address names no account",
   "../pages/InvoiceDocumentDetailPage.tsx | card.hint": "the hint of a card, whose role the same table sets",
 };
