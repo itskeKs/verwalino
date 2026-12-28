@@ -91,7 +91,7 @@ async def ordinary_labels_whole(browser_world):
 
 
 @given("two ended bank accounts and a reversed rent payment")
-def ended_and_reversed(world):
+def ended_and_reversed(world, request):
     data = world.data
     payment = create(world, "/api/payments", {
         "accounting_scope_id": data["scope"]["id"], "bank_account_id": data["account"]["id"],
@@ -111,6 +111,8 @@ def ended_and_reversed(world):
             "account_type": "LAUFEND", "label": label, "iban": "DE75512108001245126199"})
         response = world.act("PATCH", f"/api/bank-accounts/{account['id']}", json={"is_active": False})
         assert response.status_code == 200, world.describe_response()
+        # The accounts of a run stay in the list: the design checks of the other routes meet no ended one.
+        request.addfinalizer(lambda url=f"/api/bank-accounts/{account['id']}": world.act("PATCH", url, json={"is_active": True}))
 
 
 # For every badge of the selection: its distance from the element or text before it, on the same line or on the line below.
