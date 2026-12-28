@@ -37,7 +37,7 @@ export function SettlementCostEvidence({ entryId, line, context, onClose }: { en
     {evidence && <>
       <h4>Verknüpfte Belege</h4>
       {evidence.documents.length === 0 ? <ListState loading={false} error={null} empty="Keine Belege verknüpft." /> : <ul className="grid gap-2">{evidence.documents.map(doc => <li key={doc.id}>
-        <a className="link" href={`/belege/${doc.id}`} target="_blank" rel="noreferrer"><FileName name={doc.original_filename ?? "Beleg"} /></a> · Version {doc.version}
+        <a className="link" href={`/belege/${doc.id}`} target="_blank" rel="noreferrer" aria-label={doc.original_filename ?? "Beleg"}><FileName name={doc.original_filename ?? "Beleg"} /></a> · Version {doc.version}
       </li>)}</ul>}
       <a className="link" href={`/kosten/${entryId}`} target="_blank" rel="noreferrer">Kostenposition öffnen (neuer Tab)</a>
     </>}

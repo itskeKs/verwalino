@@ -319,8 +319,7 @@ async def long_texts_fit(browser_world, names):
         await browser_world.visit(f"/abrechnungen/{run_id}")
         await page.get_by_role("button", name="Kostenposition und Beleg ansehen", exact=True).first.click()
         await expect(page.get_by_role("region", name="Kostenposition und Beleg", exact=True)).to_be_visible()
-        # A file name keeps its end together in an element of its own (`FileName`), so the link is found by its whole text.
-        await expect(page.get_by_role("region", name="Kostenposition und Beleg", exact=True).locator("a").filter(has_text=LONG["file"])).to_be_visible()
+        await expect(page.get_by_role("link", name=LONG["file"], exact=True)).to_be_visible()
         await check("/abrechnungen/:runId")
     finally:
         for pattern, handler in patterns.items():

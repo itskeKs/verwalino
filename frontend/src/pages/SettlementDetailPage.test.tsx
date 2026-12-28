@@ -1160,7 +1160,10 @@ it("keeps the departing tenant's saved share and evidence together and returns f
   const trigger = within(saved).getByRole("button", { name: "Kostenposition und Beleg ansehen" });
   fireEvent.click(trigger);
   const evidence = await screen.findByRole("region", { name: "Kostenposition und Beleg" });
-  expect(await within(evidence).findByRole("link", { name: "Versicherung-2025.pdf" })).toBeVisible();
+  const receipt = await within(evidence).findByRole("link", { name: "Versicherung-2025.pdf" });
+  expect(receipt).toBeVisible();
+  // `FileName` splits the name into two elements, between which Chromium puts a space into the link's name.
+  expect(receipt).toHaveAttribute("aria-label", "Versicherung-2025.pdf");
   expect(evidence).toHaveTextContent("3.650,00 €"); expect(evidence).toHaveTextContent("273 / 365 Tage");
   const back = within(evidence).getByRole("button", { name: "Zurück zur Kostenaufstellung" });
   fireEvent.click(back); expect(trigger).toHaveFocus();
