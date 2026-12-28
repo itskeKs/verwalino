@@ -44,9 +44,9 @@ it("puts both actions in action groups, so that they fill the row of a phone lik
 });
 
 it.each([
-  ["Der Mailserver ist nicht erreichbar", "HTTP 502: Der Mailserver ist nicht erreichbar."],
-  ["Der Mailserver ist nicht erreichbar.", "HTTP 502: Der Mailserver ist nicht erreichbar."],
-  ["Der Mailserver ist nicht erreichbar!", "HTTP 502: Der Mailserver ist nicht erreichbar!"],
+  ["Der Mailserver ist nicht erreichbar", "Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar.", "Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar!", "Der Mailserver ist nicht erreichbar!"],
 ])("ends the text of the server with a full stop before the advice: %s", async (detail, shown) => {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, options?: RequestInit) => options?.method === "POST" ? json({ detail }, 502) : json({ recipients, attempts: [] })));
   render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select(); fireEvent.click(send()); await confirmInApp("E-Mail versenden");
@@ -106,7 +106,7 @@ it("preserves request_id on an explicit network retry and locks double submits",
   vi.stubGlobal("fetch", fetch); render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select();
   const button = send(); fireEvent.click(button); fireEvent.click(button); await confirmInApp("E-Mail versenden"); expect(posts).toBe(1);
   await act(async () => reject(new TypeError("Netz getrennt")));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Netz getrennt");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Versandversuch: Der Server ist nicht erreichbar.");
   await waitFor(() => expect(screen.getByRole("button", { name: "Denselben Versandversuch wiederholen" })).toBeEnabled());
   expect(fetch.mock.calls.filter(([, options]) => !options?.method).length).toBe(2);
   fireEvent.click(screen.getByRole("button", { name: "Denselben Versandversuch wiederholen" }));
@@ -166,7 +166,7 @@ it("blocks stale history after a refresh failure until a successful explicit rel
     .mockResolvedValueOnce(json({ recipients, attempts: [] }));
   vi.stubGlobal("fetch", fetch); render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select();
   fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503: Historie nicht verfügbar");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: Historie nicht verfügbar");
   expect(screen.getByText(/möglicherweise veraltet/)).toBeVisible(); expect(send()).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(send()).toBeEnabled()); expect(screen.queryByRole("alert")).toBeNull();
@@ -253,7 +253,7 @@ it("keeps the error line for a real load failure of an invitation history", asyn
   vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Interner Fehler" }, 500)));
   render(inRouter());
   expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeEnabled();
-  expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: HTTP 500: Interner Fehler");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: Interner Fehler");
   expect(screen.queryByRole("note")).toBeNull();
 });
 
@@ -266,4 +266,20 @@ it("labels every settlement history cell and uses a dash for an unavailable reci
   expect(within(table).getByRole("cell", { name: "—" })).toBeVisible();
   expect(within(table).getByRole("cell", { name: "Anna Beispiel" })).toBeVisible();
   expect(table).not.toHaveTextContent("former-recipient-id");
+});
+
+it("says in German that the server could not be reached and breaks a long name and address without spelling them out", async () => {
+  const name = "N".repeat(70), email = `${"e".repeat(60)}@example.invalid`;
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(json({ recipients: [{ person_id: "p", name, email }], attempts: [{ ...attempt, person_id: "p", email }] }))
+    .mockRejectedValue(new TypeError("Failed to fetch")));
+  const view_ = render(view());
+  await screen.findByLabelText("E-Mail-Empfänger");
+  const cells = Array.from(view_.container.querySelectorAll("tbody td")).slice(0, 2);
+  for (const cell of cells) expect(cell.querySelector(".breakable-token")).not.toBeNull();
+  expect(view_.container.querySelector(".cell-name")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(alert).not.toHaveTextContent("Failed to fetch");
 });

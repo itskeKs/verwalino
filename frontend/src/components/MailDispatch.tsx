@@ -1,12 +1,13 @@
 import { Notice } from "./ui/notice";
 import { ListState } from "./ui/list-state";
 import { useConfirm } from "./ui/useConfirm";
+import { BreakableText } from "./ui/BreakableText";
 import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatDateTime } from "../lib/format";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
 import { getMailDispatch, sendMailDispatch } from "../api/mail";
 import type { MailAttempt, MailBlocker, MailDispatchHistory, MailKind } from "../api/mail";
 import { useAuth } from "../auth/useAuth";
@@ -19,9 +20,6 @@ const labels: Record<MailAttempt["status"], string> = {
   unknown: "Ausgang unklar – vor erneutem Versand prüfen",
   prepared: "Ausgang unklar – vor erneutem Versand prüfen (vorbereitet)",
 };
-function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? `HTTP ${error.status}: ${error.message}` : String(error);
-}
 /** The text of the server stands in front of a sentence of our own and ends with a full stop, unless it has its own mark. */
 function sentence(text: string): string {
   const trimmed = text.trim();
@@ -34,7 +32,7 @@ function BlockerNote({ blocker }: { blocker: MailBlocker }) {
   return <Notice tone="warning"><div className="grid gap-2 [&>*]:!my-0">
     <p>Für die Einladung fehlt die Postanschrift von:</p>
     <ul className="grid list-none gap-2 p-0 [&>*]:!my-0">{blocker.owners.map(owner => <li key={owner.person_id}>
-      <Link to={`/personen/${owner.person_id}`} className="link underline">{owner.name || "Person ohne Namen"}</Link>
+      <Link to={`/personen/${owner.person_id}`} className="link underline"><BreakableText>{owner.name || "Person ohne Namen"}</BreakableText></Link>
     </li>)}</ul></div></Notice>;
 }
 function unresolved(attempt: MailAttempt) {
@@ -146,7 +144,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
           {data.recipients.map(item => <option key={item.person_id} value={item.person_id}>{item.name}</option>)}
         </Select>
       </div>
-      {recipient && <p className="w-full">E-Mail: {recipient.email || "Keine E-Mail-Adresse hinterlegt – Versand nicht möglich."}</p>}
+      {recipient && <p className="w-full">E-Mail: <BreakableText>{recipient.email || "Keine E-Mail-Adresse hinterlegt – Versand nicht möglich."}</BreakableText></p>}
       {!data.recipients.length && <p className="w-full">Keine Empfänger für dieses Dokument vorhanden.</p>}
       {blocked && <p className="w-full">Ausgang unklar – vor erneutem Versand prüfen</p>}
       <div className="actions">
@@ -161,8 +159,8 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {!!data?.attempts.length && <DataTable wide>
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>
-        <td data-label="Person"><span className="cell-name">{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? "—"}</span></td>
-        <td data-label="E-Mail"><span className="cell-name">{attempt.email}</span></td><td data-label="Status">{labels[attempt.status]}</td><td data-label="Vorbereitet am">{formatDateTime(attempt.created_at)}</td><td data-label="Abgeschlossen am">{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
+        <td data-label="Person"><BreakableText>{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? "—"}</BreakableText></td>
+        <td data-label="E-Mail"><BreakableText>{attempt.email}</BreakableText></td><td data-label="Status">{labels[attempt.status]}</td><td data-label="Vorbereitet am">{formatDateTime(attempt.created_at)}</td><td data-label="Abgeschlossen am">{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
         <td data-label="Versand-PDF"><a className="link" href={`/api/mail/${kind}/${encodeURIComponent(documentId)}/${encodeURIComponent(attempt.id)}/pdf`} target="_blank" rel="noopener">Versand-PDF öffnen</a></td>
       </tr>)}</tbody>
     </DataTable>}

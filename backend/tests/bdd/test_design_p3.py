@@ -8,7 +8,10 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from app.declarations.schemas import EvidencePayload, RuleEffect, RuleExtractionOutput, RulePayload, RuleScope
+from tests import offline_declaration_import
 from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose
+from tests.bdd.steps.browser_declaration import extract_declaration
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_inbox import _open_source
 from tests.bdd.steps.browser_receipt import _receipt_with_cost, confirmed_cost_with_receipt, rejected_cost_with_receipt
@@ -366,6 +369,45 @@ async def file_name_end(browser_world):
             assert lines == 1, (path, width, lines)
 
 
+# A choice is one row: the box, 8 px, the text, at least 44 px high; a text of several lines starts each line at the same place. Among
+# the text of a card its box starts where that text starts (`choice-hang` takes the label's padding back); only a form, a dialog, a
+# table and a row of actions keep the padding. Returns every visible choice that breaks this.
+CHOICE_LABELS = r"""() => {
+  const off = [];
+  for (const label of document.querySelectorAll('label')) {
+    const box = label.querySelector(':scope > input[type=checkbox], :scope > input[type=radio]');
+    if (!box || !box.getClientRects().length) continue;
+    const lines = new Map(), walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      for (const rect of range.getClientRects()) {
+        const line = Math.round((rect.top + rect.bottom) / 16);
+        lines.set(line, Math.min(rect.left, lines.get(line) ?? Infinity));
+      }
+    }
+    if (!lines.size) continue;
+    const lefts = [...lines.values()], gap = Math.min(...lefts) - box.getBoundingClientRect().right;
+    const height = label.getBoundingClientRect().height;
+    const name = `choice "${label.textContent.trim().slice(0, 60)}"`;
+    if (height < 43.5 || Math.abs(gap - 8) > 0.5 || Math.max(...lefts) - Math.min(...lefts) > 1)
+      off.push(`${name}: height ${height}, gap ${gap}, line starts ${lefts.map(Math.round)}`);
+    if (label.closest('form, dialog, [role=dialog], table, .actions')) continue;
+    const holder = label.parentElement, inner = getComputedStyle(holder);
+    const edge = holder.getBoundingClientRect().left + parseFloat(inner.borderLeftWidth) + parseFloat(inner.paddingLeft);
+    const inset = box.getBoundingClientRect().left - edge;
+    if (Math.abs(inset) > 0.5) off.push(`${name}: its box stands ${inset} px off the text edge`);
+  }
+  return off;
+}"""
+
+
+async def own_checks(page):
+    """The checks of this package beside the shared audit."""
+    return await page.evaluate(CHOICE_LABELS)
+
+
 # The free text of the inbox pages by its field, 95 characters without a place to break.
 LONG_TOKEN = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
 FREE_TEXT = ("scope_label", "property_name", "seller_name", "document_number", "reason", "quotation", "comparison_note", "documentary_basis",
@@ -415,6 +457,7 @@ async def long_inbox_texts(browser_world, names):
     async def check(where):
         await page.wait_for_load_state("networkidle")
         failures.extend(f"{where}: {item}" for item in await audit(page, names))
+        failures.extend(f"{where}: {item}" for item in await own_checks(page))
 
     api = re.compile(r"/api/(?!auth/)")
     duplicates = re.compile(rf"/api/invoice-reviews/{review['id']}/duplicate-candidates")
@@ -439,3 +482,84 @@ async def long_inbox_texts(browser_world, names):
         await page.unroute(api, lengthen)
         await page.unroute(duplicates, candidates)
     assert not failures, "\n".join(failures)
+
+
+async def one_main(page):
+    """The app shell owns the one `<main>` landmark; a page inside it renders none."""
+    assert await page.evaluate("document.querySelectorAll('main').length") == 1, page.url
+
+
+@then("the new declaration import page has one main landmark")
+@browser_step
+async def new_import_landmark(browser_world):
+    page = browser_world.page
+    await browser_world.visit("/teilungserklaerung/import")
+    await expect(page.get_by_role("heading", name="Teilungserklärung einlesen", exact=True)).to_be_visible()
+    await one_main(page)
+
+
+@then("the declaration review has one main landmark and a decision keeps the focus on its card")
+@browser_step
+async def decision_focus(browser_world):
+    """The decided button turns disabled, so the browser drops the focus to the body; the card's heading of the decision takes it,
+    with a ring for the keyboard and none for the pointer."""
+    page = browser_world.page
+    await expect(page.get_by_role("heading", name="Teilungserklärung prüfen", exact=True)).to_be_visible(timeout=30_000)
+    await one_main(page)
+    pending = page.locator("article.declaration-candidate").filter(has=page.locator('[aria-label="Prüfstatus: Offen"]'))
+    await expect(pending.first).to_be_visible()
+    focused = """() => {
+        const active = document.activeElement;
+        return {tag: active.tagName, text: active.textContent, card: active.closest('article')?.querySelector('h3')?.textContent ?? null,
+            ring: getComputedStyle(active).outlineStyle !== 'none' && parseFloat(getComputedStyle(active).outlineWidth) > 0};
+    }"""
+    for how in ("keyboard", "pointer"):
+        card = pending.first
+        title = await card.locator("h3").first.text_content()
+        accept = card.get_by_role("button", name="Akzeptieren", exact=True)
+        count = await pending.count()
+        if how == "keyboard":
+            await accept.focus()
+            await page.keyboard.press("Enter")
+        else:
+            await accept.click()
+        await expect(pending).to_have_count(count - 1)
+        await expect(page.locator("legend:focus")).to_have_text("Entscheidung")
+        state = await page.evaluate(focused)
+        assert (state["tag"], state["card"]) == ("LEGEND", title), (how, title, state)
+        assert state["ring"] == (how == "keyboard"), (how, state)
+
+
+@when("the offline worker finishes processing the scan, which leaves one rule unclear")
+def extract_unclear_rule(world, browser_storage, monkeypatch):
+    provider_of = offline_declaration_import.fictional_provider
+
+    def with_unclear_rule(document_id, *args):
+        provider = provider_of(document_id, *args)
+        rules = [RulePayload(subject_key="rule:pets", title="Tierhaltung", topic="Nutzung", summary="Die Tierhaltung ist unklar geregelt.",
+                             scope=RuleScope(all_units=True), effect=RuleEffect(), proposed_status="NEEDS_CLARIFICATION",
+                             evidence=[EvidencePayload(document_key=document_id, pdf_page=1, quote="WEG Lindenallee 12")],
+                             confidence=.9, clarification_needed=True)]
+        provider._rules_output = RuleExtractionOutput(rules=rules)
+        provider._reconciliation_output = provider._reconciliation_output.model_copy(update={"rules": rules})
+        return provider
+
+    monkeypatch.setattr(offline_declaration_import, "fictional_provider", with_unclear_rule)
+    extract_declaration(world, browser_storage)
+
+
+@then("the approval names the unclear rule once while it is open and no longer after its rejection")
+@browser_step
+async def unclear_rule(browser_world):
+    """The server sends two warnings for an unclear rule: the preview's own one, which closes the approval, and the one the reading
+    stored, which stays open for good. Only the first is a reason why the approval is closed."""
+    page = browser_world.page
+    reasons = page.get_by_role("region", name="Übernahme", exact=True).get_by_role("listitem")
+    closing = "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden."
+    await expect(reasons).to_have_text([closing])
+    card = page.locator("article.declaration-candidate", has=page.get_by_role("heading", name="Tierhaltung"))
+    await card.get_by_label("Kommentar", exact=True).fill("Nicht übernehmen.")
+    await card.get_by_role("button", name="Ablehnen", exact=True).click()
+    await expect(card.locator('[aria-label="Prüfstatus: Abgelehnt"]')).to_be_visible()
+    await expect(reasons).to_have_count(0)
+

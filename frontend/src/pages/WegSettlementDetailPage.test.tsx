@@ -1579,3 +1579,45 @@ it("explains how to retry a failed resolution load", async () => {
   show();
   expect(await screen.findByRole("alert")).toHaveTextContent("Beschlüsse konnten nicht geladen werden. Bitte erneut laden. Bitte laden Sie die Abrechnung erneut.");
 });
+
+it("breaks an owner's or property's name of 70 characters in the unit list, headings, balance rows and overview", async () => {
+  const long = "N".repeat(70);
+  const run = { ...draft(), status: "finalized" as const, lines: [frozenLine("seller", seller, "100.00")],
+    owner_results: [{ owner_profile_id: seller, owner_cost_total: "100.00", plan_soll: "0.00", paid: "0.00", abrechnungsspitze: "100.00",
+      account_balance: "0.00", payment_amount: "100.00", ownership_periods: [{ unit_number: "1", valid_from: "2026-01-01", valid_to: "2026-12-31" }] }] };
+  const fetchMock = install([run]);
+  const answer = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/persons" ? json(people.map(person => ({ ...person, first_name: long, last_name: "" })))
+    : url === "/api/properties" ? json([{ ...property, name: long }]) : answer(url, init));
+  const view = show();
+  const unit = await screen.findByRole("button", { name: `Einheit 1 · ${long}` });
+  const list = screen.getByRole("region", { name: "Einzelabrechnungen" });
+  expect(list.querySelector(".breakable-token")).toHaveTextContent(long);
+  expect(view.container.querySelector(".btn--data, .break-words")).toBeNull();
+  expect(screen.getByRole("heading", { level: 3 }).querySelector(".breakable-token")).toHaveTextContent(long);
+  expect(view.container.querySelector(".weg-overview .breakable-token")).toHaveTextContent(long);
+  fireEvent.click(unit);
+  const terms = Array.from(view.container.querySelectorAll(".weg-owner-balance dt"));
+  expect(terms.length).toBeGreaterThan(0);
+  for (const term of terms) expect(term.querySelector(".breakable-token")).toHaveTextContent(long);
+});
+
+it("asks for the accepted resolution without dashes", async () => {
+  install([{ ...draft(), status: "finalized" as const, lines: [frozenLine("seller", seller, "100.00")] }]);
+  show();
+  expect(nativeSelect(await screen.findByRole("combobox", { name: /Beschluss einmalig zuordnen/ })).options[0].text).toBe("Angenommenen Beschluss wählen");
+});
+
+it("breaks a long invoice number of an unpaid cost in the question and in the captions of its fields", async () => {
+  const number = "R".repeat(60);
+  const fetchMock = install(); const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => url.endsWith("/compute") && init?.method === "POST"
+    ? json({ detail: { code: "financial_inputs_incomplete", blockers: [{ ...unpaidGarden, document_number: number }], message: "Keine Zahlung." } }, 422)
+    : url.startsWith("/api/bank-accounts") ? json([]) : original(url, init));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  const card = await screen.findByRole("region", { name: "Zahlung der Kosten klären" });
+  chooseOption(within(card).getByRole("combobox", { name: new RegExp(`^Zahlung · Gartenpflege · Rechnung ${number}`) }), "paid");
+  for (const holder of [card.querySelector("legend")!, ...card.querySelectorAll("label")])
+    expect(holder.querySelector(".breakable-token")).toHaveTextContent(number);
+});

@@ -5,7 +5,7 @@ import { categoryLabel, apportionabilityLabel, distributionLabel } from "../lib/
 import { Select } from "./ui/select";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 import { createPreviousPlan, normalizePlanAmount, previewPreviousPlan, sumPlanAmounts } from "../api/previousPlan";
 import type { PreviousPlanInput, PreviousPlanPreview } from "../api/previousPlan";
 import { AuthCtx } from "../auth/useAuth";
@@ -84,7 +84,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       if (controller.signal.aborted) return;
       if (typeof result.requires_accounting_scope !== "boolean") throw new Error("Berechtigungskontext ungültig.");
       setPolicy({ key: sessionKey, required: result.requires_accounting_scope });
-    }).catch(failure => { if (!controller.signal.aborted) setPolicyError(failure instanceof Error ? failure.message : String(failure)); });
+    }).catch(failure => { if (!controller.signal.aborted) setPolicyError(errorMessage(failure)); });
     return () => controller.abort();
   }, [open, canWrite, sessionKey, policyRevision]);
 
@@ -116,7 +116,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       checkProposal(data, planYear);
       setProposal({ key, input, data }); setAmounts(data.planned_costs.map(row => amountInputValue(row.planned_amount))); setReserve(amountInputValue(data.reserve_contribution_total));
     } catch (failure) {
-      if (live.current && !controller.signal.aborted && revision === generation.current) setError(failure instanceof ApiError ? `HTTP ${failure.status}: ${failure.message}` : String(failure));
+      if (live.current && !controller.signal.aborted && revision === generation.current) setError(errorMessage(failure));
     } finally { busyRef.current = false; if (live.current) setBusy(false); }
   }
   async function create() {
@@ -137,19 +137,20 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       if (!live.current || activeSession.current !== submittedSession || activeContext.current !== submittedContext || generation.current !== revision) return;
       const definitive = failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && failure.status !== 408;
       if (definitive) { setUncertain(false); setProposal(null); }
-      setError(`${failure instanceof ApiError ? `HTTP ${failure.status}: ${failure.message}` : String(failure)} ${definitive
+      setError(`${errorMessage(failure)} ${definitive
         ? "Bitte Eingaben und Berechtigungen prüfen und Vorjahres-Ist erneut prüfen."
         : "Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die Planliste prüfen. Dieser Auftrag wird nicht wiederholt."}`);
     } finally { busyRef.current = false; if (live.current) { setBusy(false); setCreating(false); } }
   }
   if (!canWrite) return null;
   return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Plan aus Vorjahres-Ist">
-    <button type="button" className="btn" aria-expanded={open} disabled={creating || uncertain} onClick={() => { invalidate(); setOpen(!open); }}>Plan aus Vorjahres-Ist</button>
+    <div className="actions"><button type="button" className="btn" aria-expanded={open} disabled={creating || uncertain} onClick={() => { invalidate(); setOpen(!open); }}>Plan aus Vorjahres-Ist</button></div>
     {open && <div className="grid gap-4 [&>*]:!my-0">
       <h2>Plan aus Vorjahres-Ist vorbereiten</h2>
       <p>Nur ein Vorschlag: keine Berechnung, Bestätigung der Datengrundlage, Beschlussfassung oder Finalisierung. Rücklagenzuführung separat prüfen; sie ist keine Kostenposition.</p>
-      {policyError && <Notice tone="error">Berechtigungskontext nicht verfügbar: {policyError} <button className="btn" disabled={uncertain || busy} onClick={() => { invalidate(); setPolicyRevision(value => value + 1); }}>Berechtigung erneut prüfen</button></Notice>}
-      {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
+      {policyError && <Notice tone="error"><p>Berechtigungskontext nicht verfügbar: {policyError}</p>
+        <div className="actions mt-2"><button type="button" className="btn" disabled={uncertain || busy} onClick={() => { invalidate(); setPolicyRevision(value => value + 1); }}>Berechtigung erneut prüfen</button></div></Notice>}
+      {!policy && !policyError && <p role="status">Berechtigungskontext wird geprüft…</p>}
       {policy?.required && <p>Vorjahres-Lesekreis und neuer Vorbereitungskreis sind ausdrücklich und unabhängig auszuwählen.</p>}
       <fieldset disabled={creating || uncertain} className="grid gap-4 [&>*]:!my-0" style={{ border: 0, padding: 0 }}>
         <div className="form-grid select-caption-grid">
@@ -160,9 +161,9 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
         {propertyId && <>
           <fieldset><legend>Vorjahres-Ist (Lesekreis)</legend><AccountingScopeSelector key={`read-${propertyId}-${sessionKey}`} propertyId={propertyId} kind="WEG" capability="read" value={sourceScope} onChange={id => { invalidate(); setSourceScope(id); }} onValidityChange={setSourceValid} /></fieldset>
           <fieldset><legend>Neuer Plan (Vorbereitungskreis)</legend><AccountingScopeSelector key={`prepare-${propertyId}-${sessionKey}`} propertyId={propertyId} kind="WEG" capability="prepare" value={targetScope} onChange={id => { invalidate(); setTargetScope(id); }} onValidityChange={setTargetValid} /></fieldset>
+          {policy && !policy.required && <p>Für dieses Objekt ist kein Abrechnungskreis nötig. Ob Sie den Plan anlegen dürfen, wird beim Prüfen festgestellt.</p>}
         </>}
-        {policy && !policy.required && <p>Ohne Kreis nur im Legacy-Kontext; die Berechtigungsprüfung auf dem Server bleibt maßgeblich.</p>}
-        <button type="button" className="btn" disabled={!inputValid || busy || uncertain} onClick={() => void preview()}>Vorjahres-Ist prüfen</button>
+        <div className="actions"><button type="button" className="btn" disabled={!inputValid || busy || uncertain} onClick={() => void preview()}>Vorjahres-Ist prüfen</button></div>
       </fieldset>
       {busy && <p role="status">{creating ? "Plan wird angelegt…" : "Vorjahres-Ist wird geprüft…"}</p>}
       {current && <section className="grid gap-4 [&>*]:!my-0" aria-label="Vorjahresvorschlag">
@@ -178,7 +179,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
           </div>
           {read.refusal && <Notice tone="error">{read.refusal.message}</Notice>}
           {moneyValid && costTotal !== null && total !== null && <><p>Kosten ohne Rücklage: {formatMoney(centsFromDecimal(costTotal))}</p><p>Kosten und Rücklage: {formatMoney(centsFromDecimal(total))}</p></>}
-          <button type="button" className="btn btn--primary" disabled={!inputValid || !moneyValid || busy || uncertain} onClick={() => setConfirming(true)}>Plan aus Vorjahr anlegen</button>
+          <div className="actions"><button type="button" className="btn btn--primary" disabled={!inputValid || !moneyValid || busy || uncertain} onClick={() => setConfirming(true)}>Plan aus Vorjahr anlegen</button></div>
         </fieldset>
       </section>}
       {confirming && current && total !== null && <Dialog open onOpenChange={setConfirming}>

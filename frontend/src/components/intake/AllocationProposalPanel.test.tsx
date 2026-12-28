@@ -122,6 +122,7 @@ it('retains stale lines until the current context is explicitly adopted', async 
   render(<AllocationProposalPanel {...props} />); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Aufteilungsvorschlag speichern' }));
   await screen.findByText(/Die Aufteilung oder ihre Grundlage wurde geändert/);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Neue Aufteilungsgrundlage übernehmen' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Neue Aufteilungsgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   expect(screen.getByLabelText('Beschreibung · Zeile 1')).toHaveValue('Human reviewed service');
   fireEvent.click(screen.getByRole('button', { name: 'Neue Aufteilungsgrundlage übernehmen' }));
   expect(screen.getByLabelText('Beschreibung · Zeile 1')).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();

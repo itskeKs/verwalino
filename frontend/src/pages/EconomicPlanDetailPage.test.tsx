@@ -1,5 +1,6 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
+import { nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -275,7 +276,7 @@ it("shows the frozen plan addressee and the plan-start date", async () => {
 it.each([
   [new ApiError(404, "Wirtschaftsplan nicht gefunden."), "Wirtschaftsplan nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new Error("Synthetic network failure"), "Synthetic network failure"],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -388,4 +389,39 @@ it("keeps the stored result visible when the failed request left it on the serve
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
   expect(await screen.findByText(/Fehler:/)).toBeVisible();
   expect(screen.getByRole("cell", { name: "600,00 €" })).toBeVisible();
+});
+
+it("keeps the title and the way back around a lost read and names the unreachable server", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(screen.getByRole("heading", { level: 1, name: "Wirtschaftsplan" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "← Alle Wirtschaftspläne" })).toHaveAttribute("href", "/wirtschaftsplaene");
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("asks for the category without dashes, breaks long names and names an unknown status in German", async () => {
+  const long = "P".repeat(60);
+  const line = { id: "advance", owner_profile_id: "op", unit_id: "unit", planned_amount: "12.00", monthly_amount: "1.00" };
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return { ...draft, draft_inputs: null, lines: [line], status: "archived" } as never;
+    if (path === "/api/properties") return [{ id: "p", name: long }] as never;
+    if (path === "/api/owner-profiles") return [{ id: "op", person_id: "person" }] as never;
+    if (path === "/api/persons") return [{ id: "person", first_name: "Ada", last_name: long }] as never;
+    if (path.startsWith("/api/units")) return [{ id: "unit", number: long }] as never;
+    return [] as never;
+  });
+  const view = show();
+  await screen.findByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" });
+  expect(Array.from(view.container.querySelectorAll(".breakable-token"), token => token.textContent)).toEqual([long, long, long]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Unbekannter Status");
+  view.unmount();
+  mocks({ ...draft, draft_inputs: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Position" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Kategorie 1" })).options[0].text).toBe("Kategorie wählen");
 });

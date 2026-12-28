@@ -69,6 +69,7 @@ it('requires fresh reason and acknowledgement after a changed exact basis', asyn
   const rendered = render(panel()); await fill(); current = { ...preview, preview_digest: 'new' };
   rendered.rerender(panel({ parentGeneration: 1 })); await refreshed();
   expect(screen.getByRole('button', { name: 'Geprüften Fall abschließen' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Aktuelle Abschlussgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Abschlussgrundlage übernehmen' }));
   expect(screen.getByLabelText('Begründung des Abschlusses')).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();
 });

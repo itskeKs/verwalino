@@ -25,7 +25,8 @@ import type {
   MeetingCreate,
   Property,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { formatDate } from "../lib/format";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
@@ -93,7 +94,7 @@ export function MeetingsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setLoadError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setLoadError(String(err));
+          setLoadError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -139,11 +140,7 @@ export function MeetingsPage() {
       setShowForm(false);
       navigate(`/versammlungen/${created.id}`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -202,7 +199,7 @@ export function MeetingsPage() {
                   setForm({ ...form, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {wegProperties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -297,14 +294,14 @@ export function MeetingsPage() {
                 {meetings.map((m) => (
                   <tr key={m.id}>
                     <td>{formatDate(m.meeting_date)}</td>
-                    <td><span className="cell-name">{getPropertyName(m.property_id)}</span></td>
+                    <td><BreakableText>{getPropertyName(m.property_id)}</BreakableText></td>
                     <td>
-                      {MEETING_TYPE_LABELS[m.meeting_type] ?? m.meeting_type}
+                      {MEETING_TYPE_LABELS[m.meeting_type] ?? "Unbekannter Typ"}
                     </td>
-                    <td><span className="cell-name">{m.location || "—"}</span></td>
+                    <td><BreakableText>{m.location || "—"}</BreakableText></td>
                     <td>
                       <span className={`badge ${STATUS_CSS[m.status] ?? ""}`}>
-                        {STATUS_LABELS[m.status] ?? m.status}
+                        {STATUS_LABELS[m.status] ?? "Unbekannter Status"}
                       </span>
                     </td>
                     <td>

@@ -19,6 +19,7 @@ it('requires explicit identifier, blank dates and unchecked consent before separ
   const requests: RequestInit[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json(saved, 201); } return json(options); }));
   render(<ContextMappingPanel {...props} />); await screen.findByText(/Seite 1/); expect(requests).toHaveLength(0);
+  expect(screen.getByRole('button', { name: 'Kennung auswählen: property' }).parentElement).toHaveClass('actions');
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Kennung auswählen: property' }));
   expect(await screen.findByLabelText('Leistungszeitraum gültig ab')).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();

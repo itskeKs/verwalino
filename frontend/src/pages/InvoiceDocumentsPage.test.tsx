@@ -63,3 +63,22 @@ it("offers a retry with the server message when the list fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByText("Keine Belege vorhanden.")).toBeVisible();
 });
+
+it.each(["listInvoiceDocuments", "uploadInvoiceDocument"] as const)("says in German that the server could not be reached by %s", async name => {
+  const actual = await vi.importActual<typeof import("../api/endpoints")>("../api/endpoints");
+  const mocked = { listInvoiceDocuments, uploadInvoiceDocument }[name];
+  vi.mocked(mocked).mockImplementationOnce(actual[name] as never);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
+    if (name === "uploadInvoiceDocument") {
+      await screen.findByText("Keine Belege vorhanden.");
+      fireEvent.change(screen.getByLabelText("Belegdatei", { exact: true }), { target: { files: [new File(["%PDF-1.4\n"], "r.pdf", { type: "application/pdf" })] } });
+      fireEvent.click(screen.getByRole("button", { name: /^Hochladen$/ }));
+    }
+    expect(await screen.findByText(/Der Server ist nicht erreichbar\./)).toBeVisible();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

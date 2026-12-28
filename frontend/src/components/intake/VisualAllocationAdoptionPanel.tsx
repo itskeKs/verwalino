@@ -128,8 +128,8 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
         <p>Abrechnungskreis: <BreakableText>{preview.scope_label ?? ''}</BreakableText> · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'} · {preview.output_page_count} Belegseiten</p>
         <fieldset className="grid gap-4" disabled={blocked}>
           <label className="block">Begründung der Übernahme mit Auszug<textarea className="block w-full min-w-0" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setCosts(false); setRetained(false); }} /></label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={retained} onChange={event => setRetained(event.target.checked)} />Genau diesen Auszug geöffnet und geprüft; dauerhafte Aufbewahrung als Finanzbeleg für diesen Abrechnungskreis bestätigen.</label>
+          <label className="choice-hang"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} /><span>Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</span></label>
+          <label className="choice-hang"><input type="checkbox" checked={retained} onChange={event => setRetained(event.target.checked)} /><span>Genau diesen Auszug geöffnet und geprüft; dauerhafte Aufbewahrung als Finanzbeleg für diesen Abrechnungskreis bestätigen.</span></label>
         </fieldset>
         <div className="actions">
           <button className="btn" disabled={blocked || !costs || !retained || !reason.trim()} onClick={() => void save()}>Teilkosten bestätigen und Auszug aufbewahren</button>

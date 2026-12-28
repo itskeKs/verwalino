@@ -5,6 +5,7 @@ import * as declarationApi from "../api/endpoints";
 import { api, ApiError } from "../api/client";
 import type { ApprovalPreview, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { DeclarationReviewPage } from "./DeclarationReviewPage";
+import { issuePrefix } from "../components/declarations/issuePrefix";
 import * as auth from "../auth/useAuth";
 
 const documents: DeclarationDocument[] = [{
@@ -505,6 +506,62 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByText(/0 Vorschläge/)).toBeNull();
   });
 
+  // The preview of the server holds two rows for an unclear rule: its own one per rule, which closes the approval, and the
+  // warning the reading stored, which stays open after the rule is decided and closes nothing.
+  const ownRuleRow = { id: "preview-rule-needs-clarification:candidate-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
+    message: "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.", resolution_status: "OPEN", candidate_id: "candidate-1" };
+  const storedRuleRow = { ...ownRuleRow, id: "9f0c0d2e-0000-4000-8000-000000000001", message: "Die Regel benötigt eine fachliche Klärung." };
+  const approvalSection = async () => (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+  const hints = (section: HTMLElement) => within(section).queryAllByRole("listitem").map(item => item.textContent);
+
+  it("lists an unclear rule once as what closes the approval, without calling its warning a blocking hint", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich:")).toBeVisible();
+    expect(hints(approval)).toEqual([ownRuleRow.message]);
+  });
+
+  it("names the undecided proposals before the unclear rules and no blocking hint", async () => {
+    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual([ownRuleRow.message]);
+  });
+
+  it("does not list the stored warning of a rule that is already decided", async () => {
+    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual([]);
+  });
+
+  it("lists a blocking hint beside an unclear rule", async () => {
+    const blocker = { id: "i2", code: "CONFLICT", severity: "BLOCKER", message: "Die Miteigentumsanteile ergeben nicht 1000.",
+      resolution_status: "OPEN", candidate_id: null };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [blocker, storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
+    expect(hints(approval)).toEqual([blocker.message, ownRuleRow.message]);
+  });
+
+  it("says in German that the server could not be reached", async () => {
+    vi.restoreAllMocks();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    renderReview();
+
+    expect(await screen.findByText("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+    vi.unstubAllGlobals();
+  });
+
   it("shows a refused rejection without a comment at the comment field and focuses it", async () => {
     mockReviewData([candidate()]);
     vi.spyOn(declarationApi, "reviewDeclarationCandidate")
@@ -631,4 +688,8 @@ describe("Teilungserklärung review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Übernahme vorbereiten" }));
     expect(randomUUID).toHaveBeenCalledTimes(2);
   });
+});
+
+it("names an issue severity the page does not know in German", () => {
+  expect(["INFO", "BLOCKER", "NEW_CODE"].map(issuePrefix)).toEqual(["Hinweis", "Freigabe gesperrt", "Unbekannt"]);
 });

@@ -328,7 +328,7 @@ describe("T40 filtered list CSV", () => {
 
   it("does not export after a failed list or lookup and offers list retry", async () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
-    await screen.findByText(/Liste fehlgeschlagen/); expect(csv()).toBeDisabled();
+    await screen.findByText(/Liste nicht verfügbar\. Der Server ist nicht erreichbar\./); expect(csv()).toBeDisabled();
     expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
     expect(exportCalls()).toHaveLength(0);
@@ -341,6 +341,45 @@ describe("T40 filtered list CSV", () => {
     open(); await act(async () => {}); expect(csv()).toBeDisabled();
     await act(async () => pending.resolve(response([{ id: "property", name: "Haus" }])));
     await loaded(); expect(csv()).toBeEnabled();
+  });
+
+  const vendors = [
+    { id: "9f3a1c2e-0000-4000-8000-000000000001", person_id: "p-zander", tax_id: null, vat_id: "DE999999999", notes: "" },
+    { id: "0b7d4e5f-0000-4000-8000-000000000002", person_id: "p-adler", tax_id: null, vat_id: null, notes: "" },
+  ];
+  const persons = [
+    { id: "p-zander", first_name: "", last_name: "Zander", company_name: "Zander Haustechnik GmbH", city: "Potsdam" },
+    { id: "p-adler", first_name: "Ada", last_name: "Adler", company_name: null, city: "Berlin" },
+  ];
+  async function vendorOptions(personAnswer: () => Response) {
+    const handler = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string, options?: RequestInit) => {
+      if (input === "/api/vendors") return response(vendors);
+      if (input === "/api/persons") return personAnswer();
+      return handler(input, options);
+    });
+    open(); await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Kostenposition" }));
+    return Array.from(nativeSelect(screen.getByRole("combobox", { name: "Dienstleister" })).options, option => option.text);
+  }
+
+  it("offers each vendor by company or person name and town, sorted by name", async () => {
+    expect(await vendorOptions(() => response(persons))).toEqual(["Kein Dienstleister", "Ada Adler · Berlin", "Zander Haustechnik GmbH · Potsdam"]);
+  });
+
+  it("numbers the vendors, never showing an id, when the persons cannot be read", async () => {
+    expect(await vendorOptions(() => new Response("{}", { status: 403 }))).toEqual(["Kein Dienstleister", "Dienstleister 1", "Dienstleister 2 · USt-IdNr. DE999999999"]);
+    expect(screen.getByRole("status", { name: outputName })).toHaveTextContent("125,00 €");
+  });
+
+  it("asks for a property and a category without dashes and never names a property by its id", async () => {
+    rows = [{ ...row("in", "700.00"), property_id: "3c9a7f10-1111-4000-8000-000000000003" }];
+    open(); await loaded();
+    expect(screen.getByRole("cell", { name: "Objekt nicht verfügbar" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Brutto" })).toHaveClass("numeric");
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Kostenposition" }));
+    for (const [field, placeholder] of [["Objekt *", "Objekt wählen"], ["Kategorie *", "Kategorie wählen"]])
+      expect(nativeSelect(screen.getByRole("combobox", { name: field })).options[0].text).toBe(placeholder);
   });
 
   it.each(["resolve", "reject"])("ignores stale list %s, including sums and export query", async outcome => {
@@ -388,7 +427,7 @@ describe("T40 filtered list CSV", () => {
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementationOnce(async () => { throw new Error("Aktuelle Liste fehlgeschlagen"); });
     chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
-    await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
+    await screen.findByText(/Liste nicht verfügbar\. Der Server ist nicht erreichbar\./);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
     fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));

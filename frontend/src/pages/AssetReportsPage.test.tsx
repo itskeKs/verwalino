@@ -68,3 +68,25 @@ it("shows the server error and stays on the page when creating fails", async () 
   expect(screen.getByRole("button", { name: "Anlegen" })).toBeEnabled();
   expect(screen.queryByText("Detailseite")).not.toBeInTheDocument();
 });
+
+it("says in German that the server could not be reached", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("asks for the property without dashes, breaks a long name and names an unknown status in German", async () => {
+  const name = "W".repeat(60);
+  mockLoad([{ ...run, status: "archived" }], [{ ...wegProperty, name }]);
+  const view = renderPage();
+  await screen.findByRole("link", { name: "Details" });
+  expect(view.container.querySelector("td[data-label=Objekt] .breakable-token")).toHaveTextContent(name);
+  expect(view.container.querySelector("td[data-label=Status]")).toHaveTextContent("Unbekannter Status");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neuer Vermögensbericht" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: "WEG-Objekt *" })).options[0].text).toBe("Objekt wählen");
+});

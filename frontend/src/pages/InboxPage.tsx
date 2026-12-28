@@ -74,9 +74,11 @@ function NewIntake() {
     {progress && <p role="status"><BreakableText>{progress}</BreakableText></p>}
     {error && <p role="alert" className="error-text"><BreakableText>{error}</BreakableText></p>}
     {batch && <p><Link className="link" to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
-    <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
-      {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
-    </button>
+    <div className="actions">
+      <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
+        {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
+      </button>
+    </div>
   </section>;
 }
 

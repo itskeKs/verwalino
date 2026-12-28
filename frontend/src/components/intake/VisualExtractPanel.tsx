@@ -84,8 +84,10 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
     {logical && !memberIds.includes(logical) && <p>Dieser Beleg gehört nicht zur aktuellen geprüften Aufteilung. Vorhandene Auszüge bleiben im Verlauf.</p>}
     {logical && !supported && <p>Ein Auszug kann höchstens 20 PDF-Seiten umfassen.</p>}
     {!canGenerate && <p>Für die Erstellung sind Bearbeitungs- und Exportrechte auf das Original erforderlich.</p>}
-    {canGenerate && <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
-      {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>}
+    {canGenerate && <div className="actions">
+      <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
+        {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>
+    </div>}
     {error && !logical && <p role="alert" className="error-text">{error}</p>}
     {saved && canRead && !accessDenied && <Notice tone="success" sticky onClose={() => setSaved(null)}>Auszug gespeichert. <a className="link underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></Notice>}
     {logical && canRead && <div className="grid gap-2">
@@ -97,9 +99,11 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
         <a className="link" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>
         <p>{formatDateTime(item.created_at)} · <BreakableText>{item.reason}</BreakableText>
         {item.partition_revision_id !== partitionId && ' · frühere Aufteilung'}</p>
-        <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
+        </div>
       </li>)}</ul>}
-      {next && <button className="btn" disabled={blocked || loading} onClick={() => setCursor(next)}>Ältere Auszüge</button>}
+      {next && <div className="actions"><button className="btn" disabled={blocked || loading} onClick={() => setCursor(next)}>Ältere Auszüge</button></div>}
     </div>}
     {disclosure && <VisualDisclosurePanel key={disclosure.id} artifact={disclosure} canRead={canRead && !accessDenied}
       canPublish={canGenerate} parentGeneration={parentGeneration} onPendingChange={setDisclosurePending} />}

@@ -1,6 +1,6 @@
 import { Notice } from "../ui/notice";
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "../../api/client";
+import { ApiError, errorMessage } from "../../api/client";
 import { reviewDeclarationCandidate } from "../../api/endpoints";
 import type { CandidateReviewResult, DeclarationCandidate, NonNullJsonValue } from "../../api/types";
 
@@ -8,6 +8,11 @@ import type { CandidateReviewResult, DeclarationCandidate, NonNullJsonValue } fr
 export interface DecisionLock {
   pending: boolean;
   acquire: () => (() => void) | null;
+  /** Keeps the proposal whose decision is running and how it was pressed: its card takes the focus back, also where the reload
+   *  moved it to another group. */
+  keepFocus: (id: string, pointer: boolean) => void;
+  /** The kept press of this proposal, once; null for every other proposal. */
+  takeFocus: (id: string) => { pointer: boolean } | null;
 }
 
 interface CandidateDecisionProps {
@@ -44,9 +49,21 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
   const [commentError, setCommentError] = useState<string | null>(null);
   const commentField = useRef<HTMLTextAreaElement>(null);
   const reviewRequest = useRef<{ fingerprint: string; key: string } | null>(null);
+  const legend = useRef<HTMLLegendElement>(null);
+  const byPointer = useRef(false);
   useEffect(() => {
     if (commentError && !pending) commentField.current?.focus();
   }, [commentError, pending]);
+  // The decided button turns disabled and the browser drops the focus to the body: it comes back to this decision.
+  useEffect(() => {
+    if (decisionLock.pending) return;
+    const returning = decisionLock.takeFocus(candidate.id);
+    if (!returning) return;
+    if (document.activeElement !== document.body || !legend.current) return;
+    // The browser shows the ring on a focus it did not get from a click; after a press with the pointer the mark leaves it out.
+    legend.current.toggleAttribute("data-pointer", returning.pointer);
+    legend.current.focus({ preventScroll: true });
+  }, [decisionLock, candidate.id]);
 
   // The decision on record stays as it is until the comment (or, for a correction, the corrected value) changes.
   const unchanged = comment.trim() === (candidate.review_comment ?? "").trim();
@@ -74,6 +91,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
 
     const release = decisionLock.acquire();
     if (!release) return;
+    decisionLock.keepFocus(candidate.id, byPointer.current);
     setPending(true);
     try {
       const body = decision === "CORRECTED"
@@ -95,7 +113,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
       } else if (caught instanceof ApiError && caught.status === 422 && caught.code === "COMMENT_REQUIRED") {
         setCommentError(decision === "REJECTED" ? "Bitte begründen Sie die Ablehnung im Kommentarfeld." : "Bitte begründen Sie den Klärungsbedarf.");
       } else {
-        setError(caught instanceof Error ? caught.message : "Die Entscheidung konnte nicht gespeichert werden.");
+        setError(caught instanceof Error ? errorMessage(caught) : "Die Entscheidung konnte nicht gespeichert werden.");
       }
     } finally {
       setPending(false);
@@ -104,8 +122,9 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
   };
 
   return (
-    <fieldset className="candidate-decision !pt-4 !gap-4 [&>*]:!my-0" disabled={pending}>
-      <legend>Entscheidung</legend>
+    <fieldset className="candidate-decision !pt-4 !gap-4 [&>*]:!my-0" disabled={pending}
+      onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }}>
+      <legend ref={legend} tabIndex={-1} className="data-[pointer]:!outline-0" onBlur={(event) => event.currentTarget.removeAttribute("data-pointer")}>Entscheidung</legend>
       <p><strong>Risiko:</strong> {riskText(candidate)}</p>
       {candidate.requires_individual_review && <p>Dieser Vorschlag kann nicht gesammelt freigegeben werden.</p>}
       <div className="grid gap-[6px] [&>label]:!my-0"><label htmlFor={`candidate-correction-${candidate.id}`}>Korrigierter JSON-Wert</label>

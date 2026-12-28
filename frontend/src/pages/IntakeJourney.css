@@ -23,6 +23,7 @@
   background: hsl(var(--muted));
 }
 .intake-journey .btn[hidden] { display: none; }
+.intake-journey .actions[hidden] { display: none; }
 .intake-journey summary {
   align-content: center;
 }

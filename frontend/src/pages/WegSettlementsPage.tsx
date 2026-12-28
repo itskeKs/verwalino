@@ -1,3 +1,4 @@
+import { BreakableText } from "../components/ui/BreakableText";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { headerRow } from "../lib/utils";
@@ -46,6 +47,8 @@ function WegList({ session }: { session: LoginResponse | null }) {
   const [form, setForm] = useState<WegRunCreate>(emptyForm());
   const [saving, setSaving] = useState(false);
 
+  // The creation form shows what is chosen: the object, and the period once a plan sets it.
+  const { property: chosenProperty, period: chosenPeriod } = wegSettlementContext(form, properties);
   const wegProps = properties.filter((p) => p.management_type === "WEG" || p.management_type === "MISCH");
   const plansForProperty = plans.filter((p) => p.property_id === form.property_id);
 
@@ -98,7 +101,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
       {showForm && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue WEG-Jahresabrechnung anlegen</h2>
-          {form.property_id && <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />}
+          {form.property_id && <WegSettlementContext context={{ property: chosenProperty, period: form.economic_plan_id ? chosenPeriod : undefined }} status="Entwurf" />}
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
             <p className="empty-hint empty-hint--flush">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
@@ -107,7 +110,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
             <label>
               WEG-Objekt *
               <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>)}
               </Select>
             </label>
@@ -117,7 +120,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 const plan = plansForProperty.find(p => p.id === e.target.value);
                 setForm({ ...form, economic_plan_id: e.target.value, period_start: plan?.period_start ?? "", period_end: plan?.period_end ?? "" });
               }}>
-                <option value="">-- Wirtschaftsplan wählen --</option>
+                <option value="">Wirtschaftsplan wählen</option>
                 {(form.property_id ? plansForProperty : []).map((p) => <option key={p.id} value={p.id}>{planLabel(p)}</option>)}
               </Select>
             </label>
@@ -149,7 +152,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 return (
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
-                  <td data-label="Objekt"><span className="cell-name">{context.property}</span></td>
+                  <td data-label="Objekt"><BreakableText>{context.property}</BreakableText></td>
                   <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
                   <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>

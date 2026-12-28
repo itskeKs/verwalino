@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
+import { countOf } from "../lib/format";
+import { BreakableText } from "./ui/BreakableText";
+import { FileName } from "./ui/file-name";
 import { ListState } from "./ui/list-state";
 import { Notice } from "./ui/notice";
 
@@ -51,7 +54,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
         values, reason, confirmed_complete: true, source_document_ids: selectedSources });
       setSavedValues(fingerprint);
       onSaved?.();
-    } catch (err) { setError(formatError ? formatError(err, "Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.") : err instanceof ApiError ? err.message : String(err)); }
+    } catch (err) { setError(formatError ? formatError(err, "Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.") : errorMessage(err)); }
     finally { setBusy(false); }
   }
   return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Datengrundlage bestätigen">
@@ -63,19 +66,19 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
         <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources()}>Freigegebene Belege auswählen</button>
       </div>
       {loadingSources && <ListState loading error={null} empty={null} />}
-      {sourcesLoaded && <fieldset disabled={busy || loadingSources} className="grid min-w-0 gap-4 [&>*]:!my-0"><legend>Geprüfte Belege im Nachweis</legend>
+      {sourcesLoaded && <fieldset disabled={busy || loadingSources} className="grid min-w-0 gap-4 [&>*]:!my-0 [&>legend]:!mb-2"><legend>Geprüfte Belege im Nachweis</legend>
         {sources.length === 0 && <p>Keine freigegebenen Belege für diesen Vorgang verfügbar.</p>}
         {sources.map(source => <div key={source.id} className="financial-source-row flex min-w-0 items-start gap-2">
-          <label className="choice-hang flex min-w-0 items-center gap-2 break-words"><input type="checkbox" checked={selectedSources.includes(source.id)} onChange={event => setSelectedSources(previous => event.target.checked ? [...previous, source.id] : previous.filter(id => id !== source.id))} /><span className="min-w-0 break-words">{source.document_number || source.original_filename || 'Freigegebener Beleg'} · Version {source.version}</span></label>
-          <a className="inline-flex min-h-11 shrink-0 items-center underline" href={`/belege/${source.id}`} target="_blank" rel="noreferrer">Beleg öffnen</a>
+          <label className="choice-hang"><input type="checkbox" aria-label={`${source.document_number || source.original_filename || 'Freigegebener Beleg'} · Version ${source.version}`} checked={selectedSources.includes(source.id)} onChange={event => setSelectedSources(previous => event.target.checked ? [...previous, source.id] : previous.filter(id => id !== source.id))} /><span className="min-w-0">{source.document_number ? <BreakableText>{source.document_number}</BreakableText> : source.original_filename ? <FileName name={source.original_filename} /> : 'Freigegebener Beleg'} · Version {source.version}</span></label>
+          <a className="link inline-flex min-h-11 shrink-0 items-center" href={`/belege/${source.id}`} target="_blank" rel="noreferrer">Beleg öffnen</a>
         </div>)}
       </fieldset>}
       {cursor && <div className="actions">
         <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources(cursor)}>Weitere Belege laden</button>
       </div>}
-      {selectedSources.length > 0 && <p>{selectedSources.length} Belegnachweise ausgewählt.</p>}
+      {selectedSources.length > 0 && <p>{countOf(selectedSources.length, "Belegnachweis", "Belegnachweise")} ausgewählt.</p>}
     </div>
-    <label className="choice-hang flex items-center gap-2"><input type="checkbox" checked={complete} onChange={(e) => setConfirmedValues(e.target.checked ? fingerprint : null)} />Alle angezeigten Beträge und Listen sind vollständig geprüft, einschließlich bestätigter Nullbeträge.</label>
+    <label className="choice-hang"><input type="checkbox" checked={complete} onChange={(e) => setConfirmedValues(e.target.checked ? fingerprint : null)} /><span>Alle angezeigten Beträge und Listen sind vollständig geprüft, einschließlich bestätigter Nullbeträge.</span></label>
     <div className="actions">
       <button className="btn" disabled={busy || loadingSources || !complete || !reason.trim()} onClick={save}>Datengrundlage speichern</button>
     </div>

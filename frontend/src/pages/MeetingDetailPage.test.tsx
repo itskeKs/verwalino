@@ -1,7 +1,8 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
+import { nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MeetingDetailPage } from "./MeetingDetailPage";
 import { AuthCtx } from "../auth/useAuth";
@@ -172,4 +173,90 @@ it("puts the MEA toggle of the resolution form in a group of its own, so the but
   fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss (ohne TOP)" }));
   const toggle = await screen.findByRole("button", { name: "MEA-Stimmen anzeigen (optional)" });
   expect(toggle.parentElement).toHaveClass("actions");
+});
+
+const answers = (overrides: { meeting?: object; property?: string; agenda?: object[]; resolutions?: object[] } = {}, write?: (url: string, init: RequestInit) => Response | Promise<Response>) =>
+  vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") return write!(url, init);
+    if (url === "/api/properties") return json([{ id: "property-1", name: overrides.property ?? "WEG" }]);
+    if (url.endsWith("/agenda")) return json(overrides.agenda ?? []);
+    if (url.endsWith("/resolutions")) return json(overrides.resolutions ?? []);
+    if (url.startsWith("/api/mail/")) return json({ recipients: [], attempts: [] });
+    return json({ ...meeting, ...overrides.meeting });
+  });
+
+it("keeps the title and the way back around a lost read and names the unreachable server", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(screen.getByRole("heading", { level: 1, name: "Versammlung" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Versammlungen" })).toHaveAttribute("href", "/versammlungen");
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+});
+
+it("says in German that a save could not reach the server", async () => {
+  vi.stubGlobal("fetch", answers({}, () => Promise.reject(new TypeError("Failed to fetch"))));
+  mount();
+  fireEvent.click((await screen.findAllByRole("button", { name: "Bearbeiten" }))[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+});
+
+it("reads MEA votes with a decimal comma and refuses a number with an ambiguous dot", async () => {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", answers({}, (_url, init) => { sent.push(JSON.parse(init.body as string)); return json(resolution(1)); }));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss (ohne TOP)" }));
+  fireEvent.click(screen.getByRole("button", { name: "MEA-Stimmen anzeigen (optional)" }));
+  expect(["MEA Ja", "MEA Nein", "MEA Enthaltung"].map(name => screen.getByLabelText(name).getAttribute("placeholder"))).toEqual(["z. B. 520", "z. B. 180", "z. B. 300"]);
+  fireEvent.change(screen.getByLabelText(/Beschlusswortlaut/), { target: { value: "Dach" } });
+  fireEvent.change(screen.getByLabelText("MEA Ja"), { target: { value: "520,5" } });
+  fireEvent.change(screen.getByLabelText("MEA Nein"), { target: { value: "1.234" } });
+  fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("MEA Nein: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("MEA Nein")).toHaveAttribute("aria-invalid", "true");
+  // The refusal stands directly under its field, which carries the red border.
+  expect(screen.getByLabelText("MEA Nein").closest("div")).toContainElement(screen.getByRole("alert"));
+  expect(screen.getByLabelText("MEA Ja").closest("div")).not.toContainElement(screen.getByRole("alert"));
+  expect(screen.getByLabelText("MEA Nein")).toHaveAttribute("data-refusal");
+  expect(screen.getByLabelText("MEA Nein")).toHaveFocus();
+  // Also from a submit button that has the focus, and when the refusal has to show the hidden fields first.
+  fireEvent.click(screen.getByRole("button", { name: "MEA-Stimmen ausblenden" }));
+  screen.getByRole("button", { name: "Beschluss erfassen" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
+  expect(screen.getByLabelText("MEA Nein")).toHaveFocus();
+  expect(sent).toEqual([]);
+  fireEvent.change(screen.getByLabelText("MEA Nein"), { target: { value: "1.234,0" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ votes_yes_mea: "520.5", votes_no_mea: "1234.0", votes_abstain_mea: null });
+});
+
+it("breaks long free text without spelling out ordinary words and names unknown codes in German", async () => {
+  const long = "L".repeat(60);
+  vi.stubGlobal("fetch", answers({
+    property: long, meeting: { location: long, invitation_text: long, protocol_text: long, status: "CANCELLED", meeting_type: "VIRTUAL" },
+    agenda: [{ id: "top-1", meeting_id: "meeting-1", item_number: 1, title: long, description: long }],
+    resolutions: [{ ...resolution(1), agenda_item_id: "top-1", wording: long, majority_type: long, result: "VERTAGT" }, { ...resolution(2), wording: long }],
+  }));
+  mount();
+  await screen.findByText("Übersicht");
+  expect(document.querySelectorAll(".breakable-token")).toHaveLength(9);
+  expect(document.querySelector(".break-words")).toBeNull();
+  expect(screen.getAllByText("Unbekannter Status")).toHaveLength(2);
+  expect(screen.getByText("Unbekannter Typ")).toBeVisible();
+  expect(screen.getByText("Unbekanntes Ergebnis")).toBeVisible();
+});
+
+it("offers a resolution outside the agenda as „Ohne TOP“", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties" || url.endsWith("/agenda") || url.endsWith("/resolutions")) return json([]);
+    return json(meeting);
+  }));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss (ohne TOP)" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: /TOP/ })).options[0].text).toBe("Ohne TOP");
 });

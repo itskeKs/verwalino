@@ -864,3 +864,36 @@ it.each(guardCases.map((guard) => [nameOf(guard), guard] as const))("offers a fo
   expect(requested.filter((url) => url.startsWith("/api/cost-entries/"))).toEqual(items.map((item) => `/api/cost-entries/${item.id}`));
   expect(requested.filter((url) => url.startsWith("/api/invoice-documents?"))).toEqual(shape.length > 1 && shape[shape.length - 1] === "open" ? [`/api/invoice-documents?cost_entry_id=${endId}`] : []);
 });
+
+const openStoredReceipt = () => render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes><Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} /></Routes></MemoryRouter>);
+const storedReceipt = { id: "doc-1", chain_root_id: "doc-1", status: "active", released_at: null, cost_entry_id: null, version: 1, content_byte_size: 100,
+  content_sha256: "a".repeat(64), extraction_payload: { suggested_category_code: null } };
+
+it("says in German that the server could not be reached on the receipt and by its actions", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  const view = openStoredReceipt();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  view.unmount();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/verify")) throw new TypeError("Failed to fetch");
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    return json(storedReceipt);
+  }));
+  openStoredReceipt();
+  fireEvent.click(await screen.findByRole("button", { name: "Integrität prüfen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});
+
+it("asks for property and category without dashes", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    return json(storedReceipt);
+  }));
+  openStoredReceipt();
+  fireEvent.click(await screen.findByText("Kostenposition erstellen"));
+  for (const [name, placeholder] of [["Objekt *", "Objekt wählen"], ["Kategorie *", "Kategorie wählen"]])
+    expect(nativeSelect(screen.getByLabelText(name)).options[0].text).toBe(placeholder);
+});

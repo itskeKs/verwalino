@@ -109,7 +109,9 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
       {!canReview && <p>Die Feldprüfung ist derzeit nur lesbar.</p>}
       {canReview && draft && <>
         {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
-          <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
+          <div className="actions">
+            <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button>
+          </div></div>}
         <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
         <fieldset disabled={blocked || submitted || !ready} className="min-w-0 grid gap-4">
           <div className="select-caption-grid grid min-w-0 gap-4 md:grid-cols-2">
@@ -120,9 +122,11 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
                 : <input id={`review-${field.key}`} className={inputClass} type="text" maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />}</div>)}
           </div>
           <div className="select-caption-stack"><label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</label>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
+        </div>
       </>}
     </>}
   </section><DuplicateComparisonPanel reviewId={history?.items[0]?.id ?? null} ready={ready && history?.items[0]?.assignment_proposal_id === proposal?.id}
