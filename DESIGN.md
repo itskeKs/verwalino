@@ -5253,7 +5253,8 @@ Synthetic Gartenstraße 5, Anna/Karl/Lena paid 7200/2400/2400 EUR; Lena's amount
 
 Einstellungen retains personal design selection for every role. An `OWNER_ADMIN`
 additionally sees „KI für Ihre Organisation“ in a separate existing card. Visible
-labels identify the provider (OpenAI, OpenAI-compatible API, Anthropic), compatible API base URL, the password-only write-only API-key field, the model list,
+labels identify the provider (OpenAI, OpenAI-compatible API, Anthropic), for a compatible API
+„Adresse des Anbieters“, the password-only write-only API-key field, the model list,
 two model selectors („Dokumente einlesen“, „Informationen extrahieren“), import/Q&A switches and optional monthly USD limit. The key status explains preserve,
 replace and remove behavior; removal turns both functions off. Errors keep useful
 inputs, and a confirmed save clears the typed key and states that the next request
@@ -5679,20 +5680,20 @@ Synthetic draft with three proposals, the reload after the first decision held b
 Provider selection uses the same settings card and shared select. „Adresse des Anbieters“ appears
 for compatible APIs, with the hint „Die Adresse der Schnittstelle, zum Beispiel https://…/v1“ and a neutral example address as
 placeholder; German copy explains local/self-hosted use and provider data
-retention. These synthetic captures cover the provider selector and updated import
-notice at desktop and 360 px:
+retention. The `ai-providers-*` captures below show the current frontend with synthetic API
+answers, at 1280 and 360 px; a page taller than the window is shown whole.
 
-| Provider settings | Desktop | 360 px |
+| Provider selection | Desktop | 360 px |
 | --- | --- | --- |
-| Before | [view](docs/assets/design/ai-providers-before-1280.png) | [view](docs/assets/design/ai-providers-before-360.png) |
-| After | [view](docs/assets/design/ai-providers-after-1280.png) | [view](docs/assets/design/ai-providers-after-360.png) |
-| Import notice before | [view](docs/assets/design/ai-providers-import-before-1280.png) | [view](docs/assets/design/ai-providers-import-before-360.png) |
-| Import notice after | [view](docs/assets/design/ai-providers-import-after-1280.png) | [view](docs/assets/design/ai-providers-import-after-360.png) |
+| Settings, OpenAI, nothing saved yet | [view](docs/assets/design/ai-providers-openai-1280.png) | [view](docs/assets/design/ai-providers-openai-360.png) |
+| Settings, compatible API saved | [view](docs/assets/design/ai-providers-compatible-1280.png) | [view](docs/assets/design/ai-providers-compatible-360.png) |
+| Declaration import, not set up | [view](docs/assets/design/ai-providers-import-not-set-up-1280.png) | [view](docs/assets/design/ai-providers-import-not-set-up-360.png) |
+| Declaration import, set up | [view](docs/assets/design/ai-providers-import-ready-1280.png) | [view](docs/assets/design/ai-providers-import-ready-360.png) |
 
 
 The AI settings card also provides „Zeitlimit pro Anfrage in Sekunden (optional)“.
 An empty compatible value shows the 180-second default; explicit values persist for
-the selected endpoint. Changing provider or API address resets the field. The form
+the selected endpoint. Changing the provider or „Adresse des Anbieters“ resets the field. The form
 uses the existing number input, help text and save confirmation.
 
 Import and review pages show „Verbrauch je Importlauf“ with model identity, input
@@ -5705,16 +5706,12 @@ Active/failed status never turns a reservation into observed usage.
 Unpriced historical runs show „kein Preis bekannt“ rather than a zero-USD amount.
 The responsive definition list uses one column at 360 px and two on desktop.
 
-The timeout and budget captures use synthetic test data. Their incremental before
-state is `5c84fc7`; the earlier provider-selection captures use `46ffe9f0`.
-Settings captures show different scroll positions so the saved timeout is visible.
-
-| View | Desktop (1280 px) | 360 px |
+| Timeout and usage | Desktop (1280 px) | 360 px |
 | --- | --- | --- |
-| Settings before timeout | [view](docs/assets/design/ai-providers-timeout-before-settings-1280.png) | [view](docs/assets/design/ai-providers-timeout-before-settings-360.png) |
-| Saved timeout after reload | [view](docs/assets/design/ai-providers-timeout-after-control-1280.png) | [view](docs/assets/design/ai-providers-timeout-after-control-360.png) |
-| Review before budget display | [view](docs/assets/design/ai-providers-budget-before-review-1280.png) | [view](docs/assets/design/ai-providers-budget-before-review-360.png) |
-| Review with unpriced run | [view](docs/assets/design/ai-providers-budget-after-review-1280.png) | [view](docs/assets/design/ai-providers-budget-after-review-360.png) |
+| Timeout empty, the default as placeholder | [view](docs/assets/design/ai-providers-timeout-default-1280.png) | [view](docs/assets/design/ai-providers-timeout-default-360.png) |
+| Timeout saved, after a reload | [view](docs/assets/design/ai-providers-timeout-saved-1280.png) | [view](docs/assets/design/ai-providers-timeout-saved-360.png) |
+| „Verbrauch je Importlauf“, priced models | [view](docs/assets/design/ai-providers-usage-priced-1280.png) | [view](docs/assets/design/ai-providers-usage-priced-360.png) |
+| „Verbrauch je Importlauf“, no price known | [view](docs/assets/design/ai-providers-usage-unpriced-1280.png) | [view](docs/assets/design/ai-providers-usage-unpriced-360.png) |
 
 
 The reservation-display correction uses the synthetic failed run with no provider

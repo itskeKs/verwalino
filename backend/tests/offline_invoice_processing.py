@@ -484,7 +484,7 @@ def _run(arguments: argparse.Namespace) -> int:
         instance = running_instance()
         if arguments.action == "start":
             pid = start_stub(instance)
-            print(f"Model-list stub running (PID {pid}). Provider „OpenAI-kompatible API“, base URL http://127.0.0.1:{STUB_PORT}/v1, any key; "
+            print(f"Model-list stub running (PID {pid}). Provider „OpenAI-kompatible API“, „Adresse des Anbieters“ http://127.0.0.1:{STUB_PORT}/v1, any key; "
                   f"it lists {READING_MODEL} and {EXTRACTION_MODEL}. It ends by itself when the instance is stopped.")
         else:
             print(stop_stub(instance))
