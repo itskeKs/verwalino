@@ -135,7 +135,7 @@ function ExceptionDetail({ id }: { id: string }) {
           <h3>{exceptionActions[event.action]} · Version {event.revision_number}</h3>
           <p>{formatDateTime(event.created_at)} · {event.actor_id === null ? event.action.startsWith('duplicate_') ? 'Automatisch verknüpft; Zeitpunkt der Erfassung' : 'Automatisch aus Vorschlag' : event.actor_id === session?.user_id ? 'Von Ihnen' : 'Manuelle Bearbeitung'}</p>
           {event.actor_id !== null && <p><BreakableText>{event.reason}</BreakableText></p>}
-          {event.action === 'completion_recorded' && event.completion_id && <button className="btn" disabled={blocked} onClick={() => setSelectedCompletion(event.completion_id!)}>Diesen Abschlussbeleg anzeigen</button>}
+          {event.action === 'completion_recorded' && event.completion_id && <div className="actions"><button className="btn" disabled={blocked} onClick={() => setSelectedCompletion(event.completion_id!)}>Diesen Abschlussbeleg anzeigen</button></div>}
           {event.snoozed_until && <p>Damals zurückgestellt bis {formatDateTime(event.snoozed_until)}</p>}
         </li>)}</ol>
         {view.events.next_before_revision && <div className="actions"><button className="btn" disabled={blocked} onClick={() => void older('events')}>Ältere Ereignisse</button></div>}

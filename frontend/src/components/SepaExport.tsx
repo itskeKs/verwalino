@@ -109,7 +109,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     });
   }
   return <div className="grid grid-cols-1 gap-4 [&>*]:!my-0">
-    <button type="button" className="btn" disabled={!!busy || !scopeValid} onClick={load}>{busy === "load" ? "SEPA-Konfiguration wird geladen…" : "SEPA-Konfiguration laden"}</button>
+    <div className="actions"><button type="button" className="btn" disabled={!!busy || !scopeValid} onClick={load}>{busy === "load" ? "SEPA-Konfiguration wird geladen…" : "SEPA-Konfiguration laden"}</button></div>
     {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Export-Abrechnungskreis wählen.</Notice>}
     {error && <div ref={errorBox} className="scroll-mt-2"><Notice tone="error">{error}</Notice></div>}
     {account && <>
@@ -129,7 +129,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     {result && <section aria-label="Geprüfte SEPA-Datei" className="grid grid-cols-1 gap-4 [&>*]:!my-0">
       <h3>SEPA-Vorschau</h3><p>Gesamt: {formatMoney(centsFromDecimal(result.preview.total))}</p>
       <DataTable wide aria-label="SEPA-Vorschau"><thead><tr><th>Mieter</th><th>Mandatsreferenz</th><th>Sequenz</th><th className="numeric">Betrag (EUR)</th><th>Mietverträge</th></tr></thead><tbody>{result.preview.rows.map(row => <tr key={`${row.tenant_profile_id}:${row.mandate_id}`}><td><BreakableText>{row.name}</BreakableText></td><td><BreakableText>{row.reference}</BreakableText></td><td>{row.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"}</td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.amount))}</span></td><td>{row.lease_ids.length}</td></tr>)}</tbody></DataTable>
-      <button type="button" className="btn" disabled={!!busy || !account} onClick={() => void download()}>{busy === "download" ? "SEPA-XML wird geladen…" : "SEPA-XML herunterladen"}</button>
+      <div className="actions"><button type="button" className="btn" disabled={!!busy || !account} onClick={() => void download()}>{busy === "download" ? "SEPA-XML wird geladen…" : "SEPA-XML herunterladen"}</button></div>
       <p>Nachrichten- und daraus abgeleitete End-to-End-IDs müssen eindeutig sein. Erneuter Download oder Upload mit wiederverwendeten IDs kann doppelte Einzüge verursachen. Datei und Bankfreigabe außerhalb der App prüfen; keine automatische Übertragung.</p>
     </section>}
   </div>;

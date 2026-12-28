@@ -202,7 +202,7 @@ export default function SpecialLeviesPage() {
         <label className="select-caption-stack">Beschluss einmalig zuordnen<Select className="w-full min-w-0" value={linkChoices[row.id] ?? ""} disabled={pending || !!resolutionError}
           onChange={event => setLinkChoices(items => ({ ...items, [row.id]: event.target.value }))}>{resolutionOptions()}</Select></label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Betrag, Fälligkeit und Anteile bleiben unverändert.</p>
-        <button className="btn" disabled={pending || !linkChoices[row.id]} onClick={() => linkResolution(row)}>Beschluss zuordnen</button>
+        <div className="actions"><button className="btn" disabled={pending || !linkChoices[row.id]} onClick={() => linkResolution(row)}>Beschluss zuordnen</button></div>
       </div>}
     </>;
   }

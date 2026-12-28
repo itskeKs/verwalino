@@ -28,7 +28,7 @@ interface StatusProps {
 /** The page of an import that was started: what it is, which step it is in, and how it ended. */
 export function DeclarationImportStatus({ item, documentTitles, receivedAt, failureMessage, retryable, retrying, onRetry }: StatusProps) {
   const retryButton = retryable && (
-    <button type="button" className="btn btn--primary" disabled={retrying} onClick={onRetry}>{retrying ? "Wird erneut gestartet…" : "Erneut versuchen"}</button>
+    <div className="actions"><button type="button" className="btn btn--primary" disabled={retrying} onClick={onRetry}>{retrying ? "Wird erneut gestartet…" : "Erneut versuchen"}</button></div>
   );
   const ended = ["NEEDS_REVIEW", "APPLIED", "CANCELLED", "FAILED"].includes(item.status);
   return <>

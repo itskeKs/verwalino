@@ -149,10 +149,10 @@ The `words` check accepts a split there only when the token in one piece is wide
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. A lone button of a card, form or
-fieldset sits in an `.actions` group too, also when a paragraph, a section or a plain wrapper stands between, so that it
+fieldset sits in an `.actions` group too, also when a paragraph, a list or a plain wrapper stands between, so that it
 fills the row at phone width and keeps its natural width above
-(`lib/groupButtons.test.ts` fails for one that does not, a component that renders its own button, such as `MasterDataEditor`,
-included). Below 900 px,
+(`lib/groupButtons.test.ts` fails for one that does not, also when another component, a helper function or a variable renders
+it, such as `MasterDataEditor` or `SepaExport`; it takes a box with a message for its own). Below 900 px,
 direct action buttons in `.actions`, `.form-actions` and `.property-actions`
 stack at full width. Inside a scrolling table, keep the stack
 within the visible column after page gutters, card borders and padding, and cell padding.
