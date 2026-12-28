@@ -12,6 +12,7 @@
 .bank-review-actions { display: grid; gap: 16px; padding-top: 16px; border-top: 1px solid hsl(var(--ui-border)); }
 .bank-review-actions > div { display: grid; gap: 8px; }
 .bank-review-actions > div > p { padding: 0; }
+.bank-split-dialog .bank-selected-target { min-width: 0; }
 .bank-review .today-workspace { gap: 24px; }
 .bank-review .today-dossier { display: flex; flex-direction: column; gap: 16px; }
 .bank-review .today-dossier > * { flex-shrink: 0; }
