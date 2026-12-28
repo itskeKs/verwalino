@@ -13,7 +13,8 @@ LOWER() or UPPER() inside POSITION() or STRPOS(): `matches()` cannot reach a SQL
 
 It cannot see a comparison made in Python after the query; `contains()`, `startswith()` and `endswith()` on a column
 that is reached through a variable or an alias without `func.lower()`; SQL put together at run time, so that no single
-string holds the comparison; or, in a migration, a literal LIKE that is none of the above.
+string holds the comparison; a lower-case `like` before a bare name or a literal in SQL that is held in a variable before
+it reaches `text()`; or, in a migration, a literal LIKE that is none of the above or a match with `~` or `~*`.
 """
 import ast
 import importlib
