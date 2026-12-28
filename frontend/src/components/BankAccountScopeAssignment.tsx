@@ -2,6 +2,7 @@ import { Notice } from "../components/ui/notice";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
+import { BreakableText } from "./ui/BreakableText";
 import { assignBankAccountScope } from "../api/endpoints";
 import type { BankAccount } from "../api/types";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
@@ -45,10 +46,10 @@ export function BankAccountScopeAssignment({ account, onAssigned }: { account: B
   return <>
     <button type="button" className="btn btn--small" onClick={() => { setScopeId(null); setReason(""); setError(null); setOpen(true); }}>Abrechnungskreis zuordnen</button>
     <Dialog open={open} onOpenChange={value => { if (!busyRef.current) setOpen(value); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
+      <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
         <DialogTitle>Abrechnungskreis zuordnen</DialogTitle>
         <DialogDescription>
-          Bankkonto „<span className="[overflow-wrap:anywhere]">{account.label}</span>“ einem Abrechnungskreis zuordnen. Die Zuordnung wird mit Ihrer Begründung festgehalten und kann nicht geändert werden.
+          Bankkonto „<BreakableText>{account.label}</BreakableText>“ einem Abrechnungskreis zuordnen. Die Zuordnung wird mit Ihrer Begründung festgehalten und kann nicht geändert werden.
           Bereits gebuchte Zahlungen und Abrechnungen bleiben unverändert. Danach sehen nur Teammitglieder mit Leserecht für den Abrechnungskreis dieses Konto.
         </DialogDescription>
         <form onSubmit={submit} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0">

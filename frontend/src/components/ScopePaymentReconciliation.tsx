@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { api, errorMessage } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
 import { MoreResults } from "./ListSearch";
 import { BreakableText } from "./ui/BreakableText";
 import { DataTable } from "./ui/table";
@@ -63,14 +63,16 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
       </tbody></DataTable>}
       <ListState flush loading={page.loading} error={null} empty={!page.error && !page.items.length ? "Keine weiteren Altzahlungen auf den zugeordneten Konten gefunden." : null} />
       <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? `Vorschau nicht verfügbar: ${page.error}` : null} />
-      <p>{selected.length} Zahlungen ausgewählt (höchstens 200 je Übernahme).</p>
+      <p>{countOf(selected.length, "Zahlung", "Zahlungen")} ausgewählt (höchstens 200 je Übernahme).</p>
       <label className="select-caption-stack">Begründung der Übernahme<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <div className="actions">
         <button type="submit" className="btn btn--primary" disabled={!selected.length || !reason.trim() || !!page.error || page.loading}>Auswahl verbindlich zuordnen</button>
       </div>
     </fieldset>
     {error && <Notice tone="error" inView>{error}</Notice>}
-    {result !== null && <Notice tone="success" sticky onClose={() => setResult(null)}>{result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.</Notice>}
+    {result !== null && <Notice tone="success" sticky onClose={() => setResult(null)}>{result === 1
+      ? "1 Zahlung wurde zugeordnet. Die ursprüngliche Buchung bleibt erhalten."
+      : `${result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.`}</Notice>}
   </form>;
 }
 

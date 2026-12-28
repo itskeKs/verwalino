@@ -6,7 +6,7 @@ import { DateField } from "./ui/date-field";
 import { MonthSelect } from "./ui/month-select";
 import { Select } from "./ui/select";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { createSepaMandate, downloadSepaXml, getSepaAccount, previewSepa, revokeSepaMandate, saveSepaCreditor, updateSepaMandate, type SepaAccount, type SepaCreditor, type SepaExportRequest, type SepaMandate, type SepaMandateCreate, type SepaPreview, type SepaSequence } from "../api/sepa";
 import type { BankAccount, Property } from "../api/types";
 import { AuthCtx } from "../auth/useAuth";
@@ -20,7 +20,6 @@ function validDate(value: string): boolean {
 }
 const normalizedIban = (value: string) => value.replace(/\s/g, "").toUpperCase();
 const countryValid = (value: string) => /^[A-Z]{2}$/.test(value);
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : "SEPA fehlgeschlagen. Bitte erneut versuchen.";
 
 export function SepaExport({ bankAccounts, properties }: { bankAccounts: BankAccount[]; properties: Property[] }) {
   const auth = useContext(AuthCtx);
@@ -30,7 +29,7 @@ export function SepaExport({ bankAccounts, properties }: { bankAccounts: BankAcc
   const [scopeValid, setScopeValid] = useState(true);
   const bank = bankAccounts.find(item => item.id === bankId);
   const onValidity = useCallback((valid: boolean) => setScopeValid(valid), []);
-  return <section aria-label="SEPA-Lastschrift" className="grid grid-cols-1 gap-4 [overflow-wrap:anywhere] [&>*]:!my-0">
+  return <section aria-label="SEPA-Lastschrift" className="grid grid-cols-1 gap-4 [&>*]:!my-0">
     <h2>SEPA-CORE-Lastschrift · Monatsmiete</h2>
     <p>Nur eine pain.008.001.08-Datei zum manuellen Upload: Die App übermittelt niemals an die Bank. Prüfung und Freigabe erfolgen außerhalb der App; die Bankannahme wird nicht zugesichert.</p>
     <p>Der Download erstellt keine Zahlung, bucht nichts und markiert keinen Einzug als ausgeführt. Wiederholte Monatsdownloads ändern weder Sequenz noch letztes Einzugsdatum.</p>
@@ -64,7 +63,10 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     catch (reason) {
       if (current(generation)) {
         if (reason instanceof ApiError && reason.status === 409) setResult(null);
-        setError(`${errorMessage(reason)}${reason instanceof ApiError && reason.status === 409 ? " Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen." : " Bitte erneut versuchen."}`);
+        // A lost request (a TypeError of fetch) already says to try again.
+        const hint = reason instanceof ApiError && reason.status === 409 ? " Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen."
+          : reason instanceof TypeError ? "" : " Bitte erneut versuchen.";
+        setError(`${errorMessage(reason)}${hint}`);
       }
     } finally { if (lifecycle.current.mounted) { lifecycle.current.busy = false; setBusy(null); } }
   }
@@ -111,9 +113,9 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Export-Abrechnungskreis wählen.</Notice>}
     {error && <div ref={errorBox} className="scroll-mt-2"><Notice tone="error">{error}</Notice></div>}
     {account && <>
-      <p>Bankkonto: {account.bank.label} · IBAN {account.bank.iban ? formatIban(account.bank.iban) : "fehlt – bestehendes Bankkonto separat bearbeiten"} · BIC {account.bank.bic || "nicht hinterlegt"}. Die Bank-IBAN wird hier nicht bearbeitet.</p>
+      <p>Bankkonto: <BreakableText>{account.bank.label}</BreakableText> · IBAN {account.bank.iban ? formatIban(account.bank.iban) : "fehlt – bestehendes Bankkonto separat bearbeiten"} · BIC {account.bank.bic || "nicht hinterlegt"}. Die Bank-IBAN wird hier nicht bearbeitet.</p>
       <fieldset disabled={!!busy} className="grid grid-cols-1 gap-4 min-w-0 border-0 p-0 [&>*]:!my-0" key={revision} onChange={invalidate}>
-        {canWrite ? <CreditorForm creditor={account.creditor} onSave={value => mutate(() => saveSepaCreditor(bankId, value))} /> : <p>Gläubiger: {account.creditor ? `${account.creditor.name} · ${account.creditor.creditor_id} · ${account.creditor.country} · ${account.creditor.town} · Bankvereinbarung ${account.creditor.bank_authorized ? "bestätigt" : "nicht bestätigt"}` : "Noch nicht konfiguriert"}. Nur Schreibberechtigte dürfen Gläubiger und Mandate konfigurieren.</p>}
+        {canWrite ? <CreditorForm creditor={account.creditor} onSave={value => mutate(() => saveSepaCreditor(bankId, value))} /> : <p>Gläubiger: <BreakableText>{account.creditor ? `${account.creditor.name} · ${account.creditor.creditor_id} · ${account.creditor.country} · ${account.creditor.town} · Bankvereinbarung ${account.creditor.bank_authorized ? "bestätigt" : "nicht bestätigt"}` : "Noch nicht konfiguriert"}</BreakableText>. Nur Schreibberechtigte dürfen Gläubiger und Mandate konfigurieren.</p>}
         <h3>Registrierte Mandate</h3>
         <p>Eine Checkbox erzeugt kein unterschriebenes Mandat und ersetzt keine rechtliche Prüfung. Das vollständige unterschriebene Original muss beim Gläubiger aufbewahrt werden; die externe Aufbewahrungsreferenz dient nur dem Wiederauffinden. Identitätsdaten können nicht überschrieben werden: bei Änderungen widerrufen und mit neuer Referenz registrieren.</p>
         {account.mandates.length === 0 && <ListState loading={false} error={null} empty="Keine Mandate vorhanden. Fehlende Mandate blockieren die Vorschau." flush />}
@@ -160,7 +162,7 @@ function MandateForm({ tenants, onSave }: { tenants: SepaAccount["tenants"]; onS
     <h3>Vorhandenes unterschriebenes Mandat registrieren</h3>
     <p>Eine bestehende Personen-IBAN ist erforderlich. Fehlende oder geänderte IBAN zuerst im Kontakt separat bearbeiten. Name und aktuelle IBAN werden serverseitig per Hash an die Zustimmung gebunden, nicht als zweite Rohdatenkopie gespeichert.</p>
     <div className="select-caption-stack"><label htmlFor="sepa-tenant">Mieter für neues Mandat *</label><Select className="w-full min-w-0" id="sepa-tenant" value={tenantId} onChange={event => { setTenantId(event.target.value); setIban(""); setConfirmed(false); }}><option value="">Bitte ausdrücklich wählen</option>{tenants.map(item => <option key={item.tenant_profile_id} value={item.tenant_profile_id}>{item.name}</option>)}</Select></div>
-    {tenant && <p>Aktueller Kontakt: {tenant.name} · {tenant.iban ? formatIban(tenant.iban) : "Keine Personen-IBAN hinterlegt"} · {tenant.city || "Ort fehlt"}</p>}
+    {tenant && <p>Aktueller Kontakt: <BreakableText>{tenant.name}</BreakableText> · {tenant.iban ? formatIban(tenant.iban) : "Keine Personen-IBAN hinterlegt"} · <BreakableText>{tenant.city || "Ort fehlt"}</BreakableText></p>}
     <div className="select-caption-stack"><label htmlFor="sepa-reference">Mandatsreferenz *</label><input id="sepa-reference" maxLength={35} value={reference} onChange={event => { setReference(event.target.value); setConfirmed(false); }} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-signed">Unterschrieben am *</label><DateField id="sepa-signed" value={signedOn} onChange={event => { setSignedOn(event.target.value); setConfirmed(false); }} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-new-sequence">Sequenz neues Mandat *</label><Select id="sepa-new-sequence" value={sequence} onChange={event => { setSequence(event.target.value as "" | SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="">Bitte ausdrücklich wählen</option><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
@@ -180,16 +182,16 @@ function MandateHistory({ mandate, tenantName, canWrite, onSave, onRevoke }: { m
   const [confirmed, setConfirmed] = useState(false); const [revokeConfirmed, setRevokeConfirmed] = useState(false);
   const valid = confirmed && (sequence === "FRST" ? !lastUsed : validDate(lastUsed) && lastUsed >= mandate.signed_on);
   return <section aria-label={`Mandat ${mandate.reference}`} className="grid grid-cols-1 gap-4 [&>*]:!my-0">
-    <p>{tenantName} · {mandate.reference} · unterschrieben {formatDate(mandate.signed_on)} · {mandate.debtor_country} · Original: {mandate.original_reference} · {mandate.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"} · letzter Einzug: {mandate.last_used_on ? formatDate(mandate.last_used_on) : "nicht erfasst"}</p>
+    <p><BreakableText>{tenantName}</BreakableText> · <BreakableText>{mandate.reference}</BreakableText> · unterschrieben {formatDate(mandate.signed_on)} · {mandate.debtor_country} · Original: <BreakableText>{mandate.original_reference}</BreakableText> · {mandate.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"} · letzter Einzug: {mandate.last_used_on ? formatDate(mandate.last_used_on) : "nicht erfasst"}</p>
     <p>{mandate.revoked_at ? `Widerrufen am ${formatDateTime(mandate.revoked_at)}` : mandate.source_current ? "Kontaktdaten entsprechen der registrierten Zustimmung; keine rechtliche Gültigkeitszusage." : "Kontaktdaten geändert: Mandat nicht mehr aktuell. Widerrufen und neues unterschriebenes Mandat registrieren."}</p>
     {canWrite && !mandate.revoked_at && <>
       <form noValidate className="grid grid-cols-1 gap-4 [&>*]:!my-0" onSubmit={event => { event.preventDefault(); if (valid) onSave({ sequence_type: sequence, last_used_on: lastUsed || null }); }}>
-        <div className="select-caption-stack"><label htmlFor={`sepa-sequence-${mandate.id}`}>Sequenz {mandate.reference}</label><Select id={`sepa-sequence-${mandate.id}`} value={sequence} onChange={event => { setSequence(event.target.value as SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
-        <div className="select-caption-stack"><label htmlFor={`sepa-last-${mandate.id}`}>Tatsächlicher vorheriger Einzug {mandate.reference}</label><DateField id={`sepa-last-${mandate.id}`} value={lastUsed} disabled={sequence !== "RCUR"} onChange={event => { setLastUsed(event.target.value); setConfirmed(false); }} /></div>
+        <div className="select-caption-stack"><label htmlFor={`sepa-sequence-${mandate.id}`}>Sequenz <BreakableText>{mandate.reference}</BreakableText></label><Select id={`sepa-sequence-${mandate.id}`} value={sequence} onChange={event => { setSequence(event.target.value as SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
+        <div className="select-caption-stack"><label htmlFor={`sepa-last-${mandate.id}`}>Tatsächlicher vorheriger Einzug <BreakableText>{mandate.reference}</BreakableText></label><DateField id={`sepa-last-${mandate.id}`} value={lastUsed} disabled={sequence !== "RCUR"} onChange={event => { setLastUsed(event.target.value); setConfirmed(false); }} /></div>
         <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Historie manuell anhand tatsächlich bei der Bank vorgelegter Einzüge geprüft (auch zurückgewiesen, zurückgegeben oder erstattet), nicht anhand eines Downloads.</label>
         <button type="submit" className="btn btn--primary" aria-label={`Historie speichern ${mandate.reference}`} disabled={!valid}>Historie speichern</button>
       </form>
-      <label><input type="checkbox" checked={revokeConfirmed} onChange={event => setRevokeConfirmed(event.target.checked)} /> Widerruf von {mandate.reference} ausdrücklich bestätigen.</label>
+      <label><input type="checkbox" checked={revokeConfirmed} onChange={event => setRevokeConfirmed(event.target.checked)} /> Widerruf von <BreakableText>{mandate.reference}</BreakableText> ausdrücklich bestätigen.</label>
       <button type="button" className="btn" aria-label={`Mandat widerrufen ${mandate.reference}`} disabled={!revokeConfirmed} onClick={onRevoke}>Mandat widerrufen</button>
     </>}
   </section>;

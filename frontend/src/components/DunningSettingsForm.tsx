@@ -2,6 +2,7 @@ import { Notice } from "./ui/notice";
 import { formatDate } from "../lib/format";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { errorMessage } from "../api/client";
 import { getDunningSettings, saveDunningSettings } from "../api/endpoints";
 import type { DunningSettings } from "../api/types";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
@@ -38,7 +39,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
     getDunningSettings().then(value => {
       if (active) { setSettings(value); setFees(feeTexts(value)); }
     }).catch(reason => {
-      if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      if (active) setError(errorMessage(reason));
     });
     return () => { active = false; };
   }, [revision]);
@@ -65,7 +66,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
       setFees(feeTexts(saved));
       setMessage("Mahneinstellungen gespeichert.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     } finally {
       setSaving(false);
     }
@@ -107,14 +108,14 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
             </label>
           </fieldset>
           <p className="muted">Die Mahngebühren gelten nur für Mieter. Mahnungen an Eigentümer berechnen die Gebühr, die die Eigentümer der WEG beschlossen haben und die am Objekt hinterlegt ist, sonst keine Gebühr. Die Einstellungen gelten für neue Einzelmahnungen und Mahnläufe. Die Voreinstellung für Stufe 1 beträgt {"0,00\u00a0€"}.</p>
-          {editable && <button className="btn btn--primary" disabled={saving}>Mahneinstellungen speichern</button>}
+          {editable && <div className="actions"><button className="btn btn--primary" disabled={saving}>Mahneinstellungen speichern</button></div>}
         </form>
       )}
       {error && <Notice tone="error">{error}</Notice>}
-      {!settings && error && <button className="btn" onClick={() => {
+      {!settings && error && <div className="actions"><button className="btn" onClick={() => {
         setError("");
         setRevision(value => value + 1);
-      }}>Erneut laden</button>}
+      }}>Erneut laden</button></div>}
       {message && <Notice tone="success" sticky onClose={() => setMessage("")}>{message}</Notice>}
     </details>
   );

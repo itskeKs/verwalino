@@ -27,7 +27,7 @@ it("requires a review action, disables ambiguous rows and reuses the exact comma
   await screen.findByRole("alert");
   expect(valid).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Auswahl verbindlich zuordnen" }));
-  await screen.findByText("1 Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.");
+  await screen.findByText("1 Zahlung wurde zugeordnet. Die ursprüngliche Buchung bleibt erhalten.");
   expect(posts).toHaveLength(2);
   expect(posts[0].headers).toEqual(posts[1].headers);
   expect(JSON.parse(String(posts[0].body))).toEqual({ reason: "Geprüftes Konto", items: [{ payment_id: "payment", source_digest: "a".repeat(64) }] });
@@ -55,4 +55,15 @@ it("drops selected evidence when a changed preview is explicitly reloaded", asyn
   fireEvent.click(screen.getByRole("button", { name: "Vorschau neu laden" }));
   await waitFor(() => expect(screen.getByRole("checkbox")).not.toBeChecked());
   expect(screen.getByRole("button", { name: "Auswahl verbindlich zuordnen" })).toBeDisabled();
+});
+
+it("counts one selected payment as „Zahlung“", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ items: [candidate, { ...candidate, id: "second" }], next_cursor: null })));
+  render(<ScopePaymentReconciliation scopeId="scope" />);
+  fireEvent.click(screen.getByRole("button", { name: "Altzahlungen prüfen" }));
+  const [first, second] = await screen.findAllByRole("checkbox");
+  fireEvent.click(first);
+  expect(screen.getByText("1 Zahlung ausgewählt (höchstens 200 je Übernahme).")).toBeVisible();
+  fireEvent.click(second);
+  expect(screen.getByText("2 Zahlungen ausgewählt (höchstens 200 je Übernahme).")).toBeVisible();
 });

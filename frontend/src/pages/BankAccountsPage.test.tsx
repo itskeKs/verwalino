@@ -141,6 +141,16 @@ it("lists the accounts without an Abrechnungskreis behind the overview link", as
   expect(screen.getByRole("checkbox", { name: "Nur Konten ohne Abrechnungskreis" })).toBeChecked();
 });
 
+it("names the Abrechnungskreis of an account under its property, in one column", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([openAccount, filedAccount]) : json({ items: [], next_cursor: null })));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await screen.findByText("Girokonto Testhaus");
+  // Six columns, so that the words of the names stay whole inside the card from 1280 px.
+  expect(screen.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Bezeichnung", "Objekt und Abrechnungskreis", "Kontotyp", "IBAN", "Bank", "Aktionen"]);
+  const places = screen.getAllByRole("row").slice(1).map(row => row.querySelector('td[data-label="Objekt und Abrechnungskreis"]')!.textContent);
+  expect(places).toEqual(["TesthausNicht zugeordnet", "TesthausWEG Testhaus"]);
+});
+
 it("says so when every account has an Abrechnungskreis", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([filedAccount]) : json({ items: [], next_cursor: null })));
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/bankkonten?ohne_abrechnungskreis=1"]}><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
@@ -210,9 +220,9 @@ it("lets a 255-character account label wrap inside the assignment dialog", async
   await screen.findByText(label);
   fireEvent.click(screen.getByRole("button", { name: "Abrechnungskreis zuordnen" }));
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText(label).className).toContain("[overflow-wrap:anywhere]");
-  // A long dialog scrolls inside the screen instead of running off it.
-  expect(dialog.className).toContain("overflow-y-auto");
+  expect(dialog.querySelector(".breakable-token")).toHaveTextContent(label);
+  // The dialog body scrolls; the dialog itself carries no second scroll area.
+  expect(dialog.className).not.toContain("overflow-y-auto");
   expect(within(dialog).getByRole("button", { name: "Zuordnung speichern" })).toBeInTheDocument();
 });
 
@@ -333,4 +343,42 @@ it.each(["Bankkonto bearbeiten", "Abrechnungskreis zuordnen"])("returns focus to
   await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(opener).toHaveFocus());
+});
+
+it("keeps the typed account and focuses its first field when „+ Neues Bankkonto“ is pressed again", async () => {
+  stubCreate(null);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
+    expect(screen.getByLabelText("Bezeichnung *")).toHaveValue("Girokonto Mietobjekt");
+    const first = within(screen.getByRole("button", { name: "Speichern" }).closest("form")!).getByLabelText("Objekte durchsuchen");
+    expect(first).toHaveFocus();
+    expect(scroll.mock.contexts).toEqual([first]);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+it.each(["Abbrechen", "Speichern"])("returns the focus to „+ Neues Bankkonto“ after „%s“", async action => {
+  stubCreate(null);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  fireEvent.change(screen.getByLabelText("IBAN *", { exact: true }), { target: { value: "DE89370400440532013000" } });
+  if (action === "Speichern") fireEvent.submit(screen.getByRole("button", { name: action }).closest("form")!);
+  else fireEvent.click(screen.getByRole("button", { name: action }));
+  const opener = screen.getByRole("button", { name: "+ Neues Bankkonto" });
+  await waitFor(() => expect(opener).toHaveFocus());
+  // A phone stands scrolled at the form, far below the button: the focus scrolls the button into view.
+  expect(focus.mock.calls[focus.mock.contexts.lastIndexOf(opener)]).toEqual([]);
+});
+
+it("names an unreachable server in German, not in the words of the browser", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });

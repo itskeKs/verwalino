@@ -176,3 +176,11 @@ it.each(["change", "unmount"])("never downloads a stale in-flight blob after %s"
   if (mode === "change") change("Nachrichten-ID *", "OTHER"); else view.unmount();
   await act(async () => resolve(new Blob(["<Document/>"]))); expect(click).not.toHaveBeenCalled();
 });
+
+it("names an unreachable server in German, once and without a second request to retry", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(sepa.getSepaAccount).mockImplementation(() => api.get("/api/sepa/bank-accounts/b1"));
+  show(); change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Der Server ist nicht erreichbar\. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut\.$/);
+});

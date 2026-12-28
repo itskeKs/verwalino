@@ -362,3 +362,20 @@ it("names what is empty when a period has no ledger line", async () => {
   expect(await screen.findByText("Keine Posten in diesem Zeitraum vorhanden.")).toBeVisible();
   expect(screen.queryByText(/Keine offenen Posten/)).not.toBeInTheDocument();
 });
+
+it("names an unreachable server in German and marks the link to the older notices as a link", async () => {
+  const { api: client } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(api.leaseStatement).mockImplementationOnce(() => client.get("/api/payments/mietkonto")).mockResolvedValue({
+    soll_total: "0.00", ist_total: "0.00", balance: "0.00", dunning_notices: [], other_scope_ist: null,
+    due_balance: "0.00", not_yet_due_balance: "0.00", open_items: [],
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
+  chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByRole("link", { name: "Mahnungen" })).toHaveClass("link", "underline");
+  vi.unstubAllGlobals();
+});

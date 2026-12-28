@@ -49,7 +49,7 @@ import type {
 } from "../api/types";
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 
 const STATUS_CSS: Record<string, string> = {
@@ -130,7 +130,7 @@ export function PaymentDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(err instanceof ApiError ? err.message : String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -208,7 +208,7 @@ export function PaymentDetailPage() {
       const updated = await bookPayment(paymentId);
       setPayment(updated);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -230,7 +230,7 @@ export function PaymentDetailPage() {
       // Navigate to the new Storno payment
       navigate(`/zahlungen/${storno.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -252,7 +252,7 @@ export function PaymentDetailPage() {
       await deletePayment(paymentId);
       navigate(canReleaseImport ? `/bankkonten/${payment!.bank_account_id}/umsaetze` : "/zahlungen");
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -286,7 +286,7 @@ export function PaymentDetailPage() {
       // Reload to refresh lookups
       await reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setActionLoading(false);
     }
@@ -311,7 +311,13 @@ export function PaymentDetailPage() {
   // --- Render ---
 
   if (loading) return <ListState loading error={null} empty={null} />;
-  if (!payment) return <ListState loading={false} error={error ?? "Zahlung nicht gefunden."} retry={reload} empty={null} />;
+  if (!payment) return (
+    <div className="grid gap-6 [&>*]:!my-0">
+      <p><ListBackLink to="/zahlungen" className="link underline">&larr; Alle Zahlungen</ListBackLink></p>
+      <h1>Zahlung</h1>
+      <ListState loading={false} error={error ?? "Zahlung nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
   const accountTypeWarning = "account_type_warning" in payment ? payment.account_type_warning : null;
 
   return (
@@ -323,27 +329,16 @@ export function PaymentDetailPage() {
       </p>
 
       <div className={headerRow}>
-        <h1>
+        {/* The row's gap keeps the badges apart; the spaces keep the words apart in the name of the heading. */}
+        <h1 className="flex flex-wrap items-center gap-2">
           Zahlung{" "}
           <span
             className={`badge ${STATUS_CSS[payment.status] ?? ""}`}
           >
             {paymentStatusLabels[payment.status] ?? "—"}
           </span>
-          {isStorno && (
-            <span
-              className="badge badge--rejected align-middle"
-            >
-              Storno
-            </span>
-          )}
-          {isReversed && (
-            <span
-              className="badge badge--superseded align-middle"
-            >
-              Storniert
-            </span>
-          )}
+          {isStorno && <>{" "}<span className="badge badge--rejected">Storno</span></>}
+          {isReversed && <>{" "}<span className="badge badge--superseded">Storniert</span></>}
         </h1>
       </div>
 
