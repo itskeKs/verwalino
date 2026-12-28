@@ -37,6 +37,10 @@ it("refuses to store a new key without the provider confirmation and stores it w
   expect(await screen.findByText(/KI-Einstellungen gespeichert/)).toBeVisible();
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ api_key: "sk-neu", confirmation: true }));
   expect(keyInput).toHaveValue("");
+  // The confirmation stands at the button that saved, below the last field, so that the page does not jump up to it.
+  const confirmed = screen.getByRole("status");
+  expect(screen.getByLabelText("Monatliches Limit in USD (optional)").compareDocumentPosition(confirmed)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(confirmed.compareDocumentPosition(screen.getByRole("button", { name: "KI-Einstellungen speichern" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("refuses a legacy stored key saved without the tick, with the message at the field and no success message", async () => {
@@ -326,8 +330,10 @@ it("asks to load the models only until a list was loaded, then names the empty e
   expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Bitte wählen"]);
 });
 
-it("shows a local address that the server can reach as the example of the base URL", async () => {
+it("names the address field and shows a neutral example with its hint", async () => {
   vi.spyOn(api, "get").mockResolvedValue({ ...settings, provider: "openai_compatible", base_url: null } as never);
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
-  expect(await screen.findByLabelText("API-Basis-URL")).toHaveAttribute("placeholder", "http://127.0.0.1:11434/v1");
+  const address = await screen.findByLabelText("Adresse des Anbieters");
+  expect(address).toHaveAttribute("placeholder", "https://api.example.com/v1");
+  expect(address).toHaveAccessibleDescription(/^Die Adresse der Schnittstelle, zum Beispiel https:\/\/…\/v1\./);
 });

@@ -269,9 +269,9 @@ async def write_settings(db, organization_id, body, auth):
         try:
             body.base_url = validate_base_url(body.base_url, hosted=settings.deployment_mode == 'hosted')
         except ValueError:
-            raise HTTPException(422, 'Bitte geben Sie eine gültige API-Basis-URL ein. Im gehosteten Betrieb sind nur öffentliche HTTPS-Ziele erlaubt.') from None
+            raise HTTPException(422, 'Bitte geben Sie eine gültige Adresse des Anbieters ein. Im gehosteten Betrieb sind nur öffentliche HTTPS-Ziele erlaubt.') from None
     elif body.base_url is not None:
-        raise HTTPException(422, 'Eine eigene Basis-URL ist nur für OpenAI-kompatible Anbieter vorgesehen.')
+        raise HTTPException(422, 'Eine eigene Adresse ist nur für OpenAI-kompatible Anbieter vorgesehen.')
     destination_changed = previous and (previous.provider, previous.base_url) != (body.provider, body.base_url)
     encrypted = previous.encrypted_api_key if previous and not destination_changed else None
     entered_new_key = False
@@ -332,9 +332,9 @@ async def discover_models(db, organization_id, body):
         try:
             base_url = validate_base_url(base_url, hosted=settings.deployment_mode == 'hosted')
         except ValueError:
-            raise HTTPException(422, 'Bitte geben Sie eine gültige API-Basis-URL ein.') from None
+            raise HTTPException(422, 'Bitte geben Sie eine gültige Adresse des Anbieters ein.') from None
     elif base_url is not None:
-        raise HTTPException(422, 'Eine eigene Basis-URL ist nur für OpenAI-kompatible Anbieter vorgesehen.')
+        raise HTTPException(422, 'Eine eigene Adresse ist nur für OpenAI-kompatible Anbieter vorgesehen.')
     if body.api_key is not None:
         key = entered_key(body.api_key)
     else:

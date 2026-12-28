@@ -55,7 +55,9 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+  // The confirmation of a save stands where its action is: at the top (the person), in „Rollen / Profile“ or with the service
+  // provider details.
+  const [success, setSuccess] = useState<{ text: string; at: "page" | "roles" | "vendor" } | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -108,7 +110,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     try {
       const profile = await createOwnerProfile(personId);
       setOwnerProfiles(current => [...current, profile]);
-      setSuccess("Eigentümerprofil gespeichert.");
+      setSuccess({ text: "Eigentümerprofil gespeichert.", at: "roles" });
       reload();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -125,7 +127,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     try {
       const profile = await createTenantProfile(personId);
       setTenantProfiles(current => [...current, profile]);
-      setSuccess("Mieterprofil gespeichert.");
+      setSuccess({ text: "Mieterprofil gespeichert.", at: "roles" });
       reload();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -143,7 +145,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     try {
       setPerson(await updatePerson(personId, body));
       setEditOpening(0);
-      setSuccess("Person gespeichert.");
+      setSuccess({ text: "Person gespeichert.", at: "page" });
       reload();
     } catch (err) {
       setSaveError(errorMessage(err));
@@ -165,7 +167,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         vat_id: vendorVatId || undefined,
       });
       setVendors(current => [...current, vendor]);
-      setSuccess("Dienstleister gespeichert.");
+      setSuccess({ text: "Dienstleister gespeichert.", at: "roles" });
       setShowVendorForm(false);
       setVendorTaxId("");
       setVendorVatId("");
@@ -191,6 +193,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const hasTenant = tenantProfiles.length > 0;
   const hasVendor = vendors.length > 0;
   const isAdmin = session?.role === "OWNER_ADMIN";
+  const confirmation = (at: "page" | "roles" | "vendor") => success?.at === at
+    && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success.text}</Notice>;
 
   return (
     <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
@@ -207,7 +211,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
 
       {error && <Notice tone="error">{error}</Notice>}
       {actionError && <Notice tone="error">{actionError}</Notice>}
-      {success && <Notice tone="success" confirmation onClose={() => setSuccess(null)}>{success}</Notice>}
+      {confirmation("page")}
 
       {isWrite && person.can_prepare && editOpening > 0 && (
         <div ref={formRef}>
@@ -271,6 +275,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
             </button>
           )}
         </div>
+        {confirmation("roles")}
 
         {isWrite && person.can_prepare && showVendorForm && (
           <form onSubmit={handleVendorSubmit} className="form-grid">
@@ -313,13 +318,14 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       {hasVendor && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Dienstleister-Details</h2>
+          {confirmation("vendor")}
           {vendors.map((v) => (
             <section key={v.id} className="grid gap-4 [&>*]:!my-0">
             {v.is_active === false && <p>Beendet</p>}
             {isWrite && person.can_prepare && <div className="actions"><MasterDataEditor title="Dienstleister bearbeiten"
               initial={{ tax_id: v.tax_id, vat_id: v.vat_id, notes: v.notes }}
               fields={[{ key: "tax_id", label: "Steuer-Nr.", maxLength: 20, nullable: true }, { key: "vat_id", label: "USt-IdNr.", maxLength: 20, nullable: true }, { key: "notes", label: "Notizen", maxLength: 1000 }]}
-              save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess("Dienstleister gespeichert."); reload(); }}
+              save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess({ text: "Dienstleister gespeichert.", at: "vendor" }); reload(); }}
               active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} /></div>}
             <DataTable>
               <tbody>

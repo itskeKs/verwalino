@@ -49,7 +49,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
   const [error, setError] = useState<{ at: 'load' | 'models' | 'save'; text: string } | null>(null);
   const refusal = (at: 'load' | 'models' | 'save') => error?.at === at && <Notice tone="error" inView={at !== 'load'}>{error.text}</Notice>;
   const [note, setNote] = useState<{ text: string; saved: boolean; models?: boolean } | null>(null);
-  // An empty text clears the note; `saved` marks the confirmation of a save, which stays at the top edge until it is closed.
+  // An empty text clears the note; `saved` marks the confirmation of a save, which stands at the button that saved.
   const setMessage = (text: string, saved = false) => setNote(text ? { text, saved } : null);
   const [reload, setReload] = useState(0);
   const [confirmation, setConfirmation] = useState(false);
@@ -113,14 +113,12 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     <div className="grid gap-2 [&>*]:!my-0">
       <h2 id="ai-heading">KI für Ihre Organisation</h2>
       <p className="muted">Ihre Organisation verwendet ihren eigenen API-Schlüssel beim gewählten Anbieter. Sie wählen zwei Modelle des Anbieters: eines zum Einlesen Ihrer Dokumente und eines zum Extrahieren der Informationen. Dasselbe Modell darf für beide Aufgaben gewählt werden.</p>
-      <p className="muted">Bei aktivierten Funktionen werden die benötigten Dokumentinhalte an den gewählten Anbieter bzw. die konfigurierte Basis-URL übermittelt.{sent.length > 0 && ` Das gilt auch für ${sent.join(' und für ')}: Hochgeladene ${invoices && inbox ? 'Rechnungen und Dokumente' : invoices ? 'Rechnungen' : 'Dokumente'} (PDF, PNG oder JPEG) ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans und gewöhnliche PDF-Dateien) werden zum Auswerten an den Anbieter übermittelt. E-Rechnungen im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt.`} Verwalino stellt keinen API-Schlüssel bereit.</p>
+      <p className="muted">Bei aktivierten Funktionen werden die benötigten Dokumentinhalte an den gewählten Anbieter bzw. die eingetragene Adresse übermittelt.{sent.length > 0 && ` Das gilt auch für ${sent.join(' und für ')}: Hochgeladene ${invoices && inbox ? 'Rechnungen und Dokumente' : invoices ? 'Rechnungen' : 'Dokumente'} (PDF, PNG oder JPEG) ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans und gewöhnliche PDF-Dateien) werden zum Auswerten an den Anbieter übermittelt. E-Rechnungen im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt.`} Verwalino stellt keinen API-Schlüssel bereit.</p>
     </div>
     {refusal('load')}
     {!settings ? error ? <div className="actions"><Button variant="outline" onClick={() => setReload(value => value + 1)}>Erneut laden</Button></div> : <ListState loading error={null} empty={null} /> :
       <form onSubmit={event => void submit(event)} className="grid gap-4 [&>*]:!my-0">
-        {note && !note.models && (note.saved
-          ? <Notice tone="success" confirmation onClose={() => setNote(null)}>{note.text}</Notice>
-          : <Notice tone="info">{note.text}</Notice>)}
+        {note && !note.models && !note.saved && <Notice tone="info">{note.text}</Notice>}
         <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           <div className="select-caption-stack"><Label htmlFor="ai-provider">Anbieter</Label>
             <Select id="ai-provider" className="w-full select-small" value={settings.provider} onChange={event => {
@@ -130,9 +128,9 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <option value="openai">OpenAI</option><option value="openai_compatible">OpenAI-kompatible API</option><option value="anthropic">Anthropic</option>
             </Select>
           </div>
-          {settings.provider === 'openai_compatible' && <Field hintId="ai-endpoint-info" hint="Verwenden Sie die API-Adresse einschließlich Pfad, z. B. /v1. Lokale Ziele sind nur im selbst gehosteten Betrieb verfügbar. Auch ein lokaler Dienst benötigt hier einen Schlüsselwert. Prüfen Sie Datenschutz und Speicherregeln des Anbieters.">
-            <Label htmlFor="ai-base-url">API-Basis-URL</Label>
-            <Input id="ai-base-url" type="url" value={settings.base_url ?? ''} maxLength={2048} placeholder="http://127.0.0.1:11434/v1" onChange={event => {
+          {settings.provider === 'openai_compatible' && <Field hintId="ai-endpoint-info" hint="Die Adresse der Schnittstelle, zum Beispiel https://…/v1. Lokale Ziele sind nur im selbst gehosteten Betrieb verfügbar. Auch ein lokaler Dienst benötigt hier einen Schlüsselwert. Prüfen Sie Datenschutz und Speicherregeln des Anbieters.">
+            <Label htmlFor="ai-base-url">Adresse des Anbieters</Label>
+            <Input id="ai-base-url" type="url" value={settings.base_url ?? ''} maxLength={2048} placeholder="https://api.example.com/v1" onChange={event => {
               setSettings({...settings, base_url:event.target.value, request_timeout_seconds:null, key_set:false, model:null, document_model:null, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false}); setKey(''); setModels([]); setConfirmation(false); setConfirmationError(null); setMessage('');
             }} aria-describedby="ai-endpoint-info" />
           </Field>}
@@ -188,6 +186,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
             {settings.model && !known && <p>Für das Modell „Informationen extrahieren“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
           </div>
           {refusal('save')}
+          {note?.saved && <Notice tone="success" confirmation onClose={() => setNote(null)}>{note.text}</Notice>}
           <div className="actions"><Button type="submit" disabled={busy}>{busy ? 'Wird gespeichert …' : 'KI-Einstellungen speichern'}</Button></div>
         </fieldset>
       </form>}

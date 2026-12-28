@@ -48,6 +48,17 @@ it("keeps contact data while refreshing a saved tenant designation", async () =>
   expect(screen.queryByRole("button", { name: "Als Mieter kennzeichnen" })).not.toBeInTheDocument();
 });
 
+it("confirms a designation in the card of its button, not at the top of the page", async () => {
+  profiles();
+  vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  vi.spyOn(endpoints, "createOwnerProfile").mockResolvedValue({ id: "owner" } as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Als Eigentümer kennzeichnen" }));
+  const confirmation = await screen.findByRole("status");
+  expect(confirmation).toHaveTextContent("Eigentümerprofil gespeichert.");
+  expect(screen.getByRole("heading", { name: "Rollen / Profile" }).closest(".card")).toContainElement(confirmation);
+});
+
 it("retains useful contact data after a failed refresh and reports the failure", async () => {
   profiles();
   const get = vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });

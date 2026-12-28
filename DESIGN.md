@@ -1287,7 +1287,9 @@ New screens follow these page structures and use a German noun as their `h1`.
   A form opened on the page brings the refusal of its save into view, with the focus on the refused field. A second press on
   the button that opened it keeps the typed values, shows the form from its start and focuses the first field; save and cancel
   return the focus to that button (`components/openForm.ts`). A saved person shows the confirmation above the „Kontaktdaten“ card,
-  and the focus returns to „Bearbeiten“ without scrolling back to it. „Einheit gespeichert.“ stands in the units section, under
+  and the focus returns to „Bearbeiten“ without scrolling back to it. A role designation is confirmed in the card „Rollen /
+  Profile“, a change of the service provider in „Dienstleister-Details“, and the saved AI settings above their button, where a
+  refusal of the save stands too. „Einheit gespeichert.“ stands in the units section, under
   its heading row, and „MEA-Skala gespeichert.“ where the card „MEA-Skala bestätigen“ stood. The new lease starts with no
   tenant chosen: „Mieter *“ reads „Mieter wählen“, as „Eigentümer *“ reads „Eigentümer wählen“.
   The buttons of a unit, lease, ownership, person and meter row sit at the right edge of the row; where a column has no visible
@@ -5673,8 +5675,9 @@ Synthetic draft with three proposals, the reload after the first decision held b
 | After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
 
 
-Provider selection uses the same settings card and shared select. API-Basis-URL appears
-for compatible APIs; German copy explains local/self-hosted use and provider data
+Provider selection uses the same settings card and shared select. „Adresse des Anbieters“ appears
+for compatible APIs, with the hint „Die Adresse der Schnittstelle, zum Beispiel https://…/v1“ and a neutral example address as
+placeholder; German copy explains local/self-hosted use and provider data
 retention. These synthetic captures cover the provider selector and updated import
 notice at desktop and 360 px:
 
