@@ -1388,7 +1388,7 @@ in a `<form>` and it is a submit button: the press is then refused at the first 
 
 A refusal is in view after the press, on every page: `ui/refusal-view.ts` listens to every submit and every button, waits for the
 message of that action and scrolls the nearest amount that shows it; after a submit the focus goes to the refused field. It waits ten
-seconds at most and only until the user does something else (a key, a pointer press, a wheel or touch scroll, an edit); a later message
+seconds at most and only until the user does something else (a key, a pointer press other than on the same button again, a wheel or touch scroll, an edit); a later message
 does not move the page. The message stands at the field it names, or directly above the buttons of the form when it names none (the
 payment form), never only at the top of a long form. It is found by `role="alert"`, which every `Notice tone="error"` has and every
 other red text (`.error-text`) carries itself (`lib/refusals.test.ts`). One refusal is one alert: where the error notice of the page
