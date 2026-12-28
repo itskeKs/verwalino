@@ -121,10 +121,14 @@ it.each([401, 403])("shows a %s API error and permits explicit preview retry", a
   fireEvent.click(screen.getByRole("button", { name: "Vorschau prüfen" }));
   await screen.findByRole("table", { name: "CSV-Vorschau" }); expect(post).toHaveBeenCalledTimes(2);
 });
-it.each([new TypeError("Antwort verloren"), new ApiError(503, "Unbekannter Ausgang")])("retains the exact apply body/UUID for an uncertain retry: %s", async failure => {
+it.each([
+  ["a lost reply", new TypeError("Antwort verloren")], ["a 503", new ApiError(503, "Unbekannter Ausgang")],
+  ["an accepted answer that cannot be read", new Response("<html>Wartung</html>", { status: 200 })],
+])("retains the exact apply body/UUID for an uncertain retry after %s", async (_, failure) => {
   vi.spyOn(imports, "previewMasterImport").mockResolvedValue(preview);
   const apply = vi.spyOn(imports, "applyMasterImport");
   if (failure instanceof ApiError) apply.mockRejectedValueOnce(failure).mockResolvedValue(result);
+  else if (failure instanceof Response) vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(failure).mockResolvedValue(Response.json(result));
   else vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(failure).mockResolvedValue(Response.json(result));
   const reload = show(); await cleanPreview(); confirm();
   fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));

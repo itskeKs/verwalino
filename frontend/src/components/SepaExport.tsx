@@ -6,7 +6,7 @@ import { DateField } from "./ui/date-field";
 import { MonthSelect } from "./ui/month-select";
 import { Select } from "./ui/select";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ApiError, errorMessage } from "../api/client";
+import { ApiError, errorMessage, withNextStep } from "../api/client";
 import { createSepaMandate, downloadSepaXml, getSepaAccount, previewSepa, revokeSepaMandate, saveSepaCreditor, updateSepaMandate, type SepaAccount, type SepaCreditor, type SepaExportRequest, type SepaMandate, type SepaMandateCreate, type SepaPreview, type SepaSequence } from "../api/sepa";
 import type { BankAccount, Property } from "../api/types";
 import { AuthCtx } from "../auth/useAuth";
@@ -64,9 +64,9 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
       if (current(generation)) {
         if (reason instanceof ApiError && reason.status === 409) setResult(null);
         // A lost request (a TypeError of fetch) already says to try again.
-        const hint = reason instanceof ApiError && reason.status === 409 ? " Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen."
-          : reason instanceof TypeError ? "" : " Bitte erneut versuchen.";
-        setError(`${errorMessage(reason)}${hint}`);
+        const hint = reason instanceof ApiError && reason.status === 409 ? "Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen."
+          : reason instanceof TypeError ? "" : "Bitte erneut versuchen.";
+        setError(hint ? withNextStep(reason, hint) : errorMessage(reason));
       }
     } finally { if (lifecycle.current.mounted) { lifecycle.current.busy = false; setBusy(null); } }
   }

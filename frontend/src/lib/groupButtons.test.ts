@@ -51,7 +51,8 @@ it("finds a classless button, also in a multi-line tag", () => {
 const groups = "actions|form-actions|property-actions|list-search|header-row|headerRow";
 const cardTags = ["form", "fieldset", "Card", "CardContent"];
 // Elements that only group content: a button inside them still stands straight in the card around them.
-const wrappers = ["p", "section", "div", "span", "article", "header", "footer", "aside", "ul", "ol", "li", "details"];
+const wrappers = ["p", "section", "div", "span", "article", "header", "footer", "aside", "nav", "main", "ul", "ol", "li", "dl", "dt", "dd",
+  "label", "details", "h1", "h2", "h3", "h4", "h5", "h6", "Fragment", "React.Fragment"];
 // A message is a box of its own: its button belongs to the text, not to the card around the message.
 const boxes = "ui-notice";
 
@@ -216,6 +217,9 @@ it.each([
   // A component that puts its children into a card, also through a second one.
   "function Frame({ children }) { return <Card><CardContent>{children}</CardContent></Card>; } const a = <Frame><button className=\"btn\">x</button></Frame>;",
   "function Box({ children }) { return <form>{children}</form>; } function Frame({ children }) { return <Box>{children}</Box>; } const a = <Frame><p><button className=\"btn\">x</button></p></Frame>;",
+  // The other elements that only group content, the named fragments included.
+  ...["Fragment", "React.Fragment", "dl", "dt", "dd", "label", "nav", "main", "h1", "h2", "h3", "h4", "h5", "h6"]
+    .map(tag => `const a = <form><${tag}><button className="btn">x</button></${tag}></form>;`),
 ])("finds a loose button: %s", source => {
   expect(looseButtons({ "x.tsx": source }).loose).toEqual(["x.tsx:1"]);
 });

@@ -35,13 +35,7 @@ const SERVER_UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie d
 // For an answer that says nothing readable about why it failed.
 const SERVER_FALLBACK = "Bitte erneut versuchen.";
 // The errors that carry only that text: a page with its own wording for an unnamed failure keeps it.
-const unworded = new WeakSet<ApiError>();
-
-function unwordedError(status: number) {
-  const error = new ApiError(status, SERVER_FALLBACK);
-  unworded.add(error);
-  return error;
-}
+const unworded = new WeakSet<object>();
 
 export function errorMessage(error: unknown, serverFallback?: string): string {
   if (error instanceof Error && networkFailures.has(error)) return SERVER_UNREACHABLE;
@@ -54,6 +48,13 @@ export function errorMessage(error: unknown, serverFallback?: string): string {
 export function refusalMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && !unworded.has(error)) return error.message;
   return error instanceof Error && networkFailures.has(error) ? SERVER_UNREACHABLE : fallback;
+}
+
+/** A failure followed by the next step the page names itself. An unnamed failure has no words of its own, only the server's
+ *  request ID, so the next step is the one sentence. */
+export function withNextStep(error: unknown, nextStep: string): string {
+  const text = errorMessage(error);
+  return error instanceof Error && unworded.has(error) ? `${nextStep}${text.slice(SERVER_FALLBACK.length)}` : `${text} ${nextStep}`;
 }
 
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
@@ -109,9 +110,10 @@ async function responseError(response: Response): Promise<ApiError> {
   } catch {
     // Use the status text when the response body cannot be parsed.
   }
-  // An HTTP/2 answer has no status text.
-  const error = new ApiError(response.status, withRequestId(response, detail ?? (response.statusText || SERVER_FALLBACK)), code, technicalDetails, payload);
-  if (detail === undefined && !response.statusText) unworded.add(error);
+  // An HTTP/2 answer has no status text, and that of a server failure is English: neither says why.
+  const unnamed = detail === undefined && (response.status >= 500 || !response.statusText);
+  const error = new ApiError(response.status, withRequestId(response, detail ?? (unnamed ? SERVER_FALLBACK : response.statusText)), code, technicalDetails, payload);
+  if (unnamed) unworded.add(error);
   if (detail && response.status >= 500) errorsWithDetail.add(error);
   return error;
 }
@@ -131,13 +133,18 @@ async function send(url: string, options: RequestInit): Promise<Response> {
   }
 }
 
-// The body arrives after the reply: a connection lost meanwhile is a lost request, and an accepted answer that is no JSON (the
-// page of a proxy) is refused in German, never with the parser's text.
-async function read<T>(response: Response, body: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
+// The body arrives after the reply: a connection lost meanwhile is a lost request. An accepted answer that is no JSON (the page
+// of a proxy) leaves the outcome unknown, as the server may have saved: a plain error with a German text, not the parser's, and
+// never an ApiError, which callers read as the server's answer to the request.
+async function read<T>(body: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
   try {
     return await body();
   } catch (error) {
-    if (error instanceof SyntaxError) throw unwordedError(response.status);
+    if (error instanceof SyntaxError) {
+      const unreadable = new Error(SERVER_FALLBACK);
+      unworded.add(unreadable);
+      throw unreadable;
+    }
     markLost(error, signal);
     throw error;
   }
@@ -165,9 +172,9 @@ async function request<T>(
   if (res.status === 204 && responseType === "json") return undefined as T;
 
   // A download that also reads what the server says about it in the headers.
-  if (responseType === "download") return { blob: await read(res, () => res.blob(), options.signal), headers: res.headers } as T;
+  if (responseType === "download") return { blob: await read(() => res.blob(), options.signal), headers: res.headers } as T;
 
-  return read(res, () => (responseType === "blob" ? res.blob() : res.json()) as Promise<T>, options.signal);
+  return read(() => (responseType === "blob" ? res.blob() : res.json()) as Promise<T>, options.signal);
 }
 
 export const api = {
@@ -221,5 +228,5 @@ export async function uploadFormData<T>(
 
   if (!res.ok) throw await responseError(res);
 
-  return read(res, () => res.json() as Promise<T>);
+  return read(() => res.json() as Promise<T>);
 }

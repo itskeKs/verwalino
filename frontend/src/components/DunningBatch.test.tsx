@@ -11,12 +11,14 @@ vi.mock("./AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { kin
 const candidates = [1, 2, 3, 4].map(n => ({ lease_agreement_id: `00000000-0000-4000-8000-00000000000${n}`, tenant_profile_id: `tenant${n}`, person_name: `Person ${n}`, unit_number: `${n}`, property_name: "Haus", principal_amount: "0.10", fee_amount: "0.02", interest_amount: "0.00", total_amount: "0.12", level: 1 }));
 const props = { periodStart: "2026-01-01", periodEnd: "2026-12-31", properties: [{ id: "property", name: "Haus" }] };
 const preview = { candidates, source_digest: "digest" };
+// The client as it is, for a call that gets its answer from a faked `fetch`.
+const { post } = api;
 beforeEach(() => {
   auth.session = { role: "CLERK", organization_id: "org", user_id: "user" };
   vi.spyOn(api, "get").mockResolvedValue({ requires_accounting_scope: false });
   vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? preview : candidates.slice(0, 3).map((c, n) => ({ ...c, id: `notice${n}`, status: "draft" })));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show() { return render(<MemoryRouter><DunningBatch {...props} /></MemoryRouter>); }
 async function prepare() {
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
@@ -261,4 +263,17 @@ it("names an unreachable server in German when the run is checked", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   vi.unstubAllGlobals();
+});
+
+const unknownOutcome = "Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten.";
+it.each([
+  ["an accepted answer that cannot be read", 200, "OK", unknownOutcome],
+  ["a server failure without a message", 502, "Bad Gateway", unknownOutcome],
+  ["a refusal without a message", 413, "", "Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden."],
+])("says one thing after %s", async (_, status, statusText, expected) => {
+  show(); await prepare();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+  vi.mocked(api.post).mockImplementationOnce(post);
+  await submitThree();
+  expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });

@@ -115,10 +115,13 @@ it("reloads persistent history from the server on remount", async () => {
   show(); await selectInputs(); expect(await screen.findByRole("link", { name: "PDF für Anna Mieter" })).toBeVisible();
   expect(letters.listLetterDocuments).toHaveBeenCalledTimes(2); expect(letters.issueLetters).not.toHaveBeenCalled();
 });
-it("preserves request ID on uncertain failure and replaces it after inputs change", async () => {
+it.each([
+  ["a lost reply", () => Promise.reject(new TypeError("offline"))],
+  ["an accepted answer that cannot be read", () => Promise.resolve(new Response("<html>Wartung</html>", { status: 200 }))],
+])("preserves request ID after %s and replaces it after inputs change", async (_, answer) => {
   vi.mocked(letters.issueLetters).mockRestore();
   vi.spyOn(letters, "issueLetters");
-  vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+  vi.spyOn(globalThis, "fetch").mockImplementation(answer);
   show(); await selectInputs();
   async function issue() {
     fireEvent.click(screen.getByRole("button", { name: "Briefe erstellen" }));

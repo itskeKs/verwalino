@@ -7,7 +7,7 @@ import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api, ApiError, errorMessage, withNextStep } from "../api/client";
 import { createDunningBatch, previewDunningBatch, sumBatchAmounts } from "../api/dunningBatch";
 import type { DunningBatchCreate, DunningBatchInput, DunningBatchPreview } from "../api/dunningBatch";
 import type { DunningNotice } from "../api/types";
@@ -150,7 +150,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       if (!live.current || activeSession.current !== submittedSession) return;
       const definitive = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
       if (definitive) { setPending(null); setPreview(null); setSelected([]); }
-      setError(`${errorMessage(err)}${definitive ? " Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden." : " Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten."}`);
+      setError(withNextStep(err, definitive ? "Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden." : "Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten."));
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);

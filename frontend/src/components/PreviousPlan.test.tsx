@@ -15,12 +15,14 @@ const proposal = { source_year: 2026, plan_year: 2027, period_start: "2026-01-01
 let auth: AuthContextValue;
 let get: ReturnType<typeof vi.spyOn>;
 let post: ReturnType<typeof vi.spyOn>;
+// The client as it is, for a call that gets its answer from a faked `fetch`.
+const { post: send } = api;
 beforeEach(() => {
   auth = { session: { organization_id: "org", user_id: "writer", role: "CLERK" } as AuthContextValue["session"], loading: false, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
   get = vi.spyOn(api, "get").mockResolvedValue({ requires_accounting_scope: false });
   post = vi.spyOn(api, "post").mockImplementation(async path => path.endsWith("/preview") ? proposal : { id: "new" });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function app(props = properties) { return <AuthCtx.Provider value={auth}><MemoryRouter><Routes><Route path="/" element={<PreviousPlan properties={props} />} /><Route path="/wirtschaftsplaene/:id" element={<h1>Neuer Detailplan</h1>} /></Routes></MemoryRouter></AuthCtx.Provider>; }
 async function open() { fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" })); await screen.findByText(/Nur ein Vorschlag/); }
 async function select() {
@@ -109,6 +111,14 @@ it.each([new ApiError(500, "Serverfehler"), new TypeError("Failed to fetch")])("
   expect(await screen.findByRole("alert")).toHaveTextContent(/Planliste prüfen/);
   expect(screen.getByLabelText("Zieljahr")).toBeDisabled(); expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled(); expect(post).toHaveBeenCalledTimes(2);
 });
+it.each([["an accepted answer that cannot be read", 200, "OK"], ["a server failure without a message", 502, "Bad Gateway"]])(
+  "never asks to try again after %s", async (_, status, statusText) => {
+    render(app()); await preview();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+    post.mockImplementationOnce(send); create();
+    expect((await screen.findByRole("alert")).textContent).toBe("Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die Planliste prüfen. Dieser Auftrag wird nicht wiederholt.");
+    expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
+  });
 it("blocks unknown policy and requires both scopes under scoped policy", async () => {
   get.mockRejectedValueOnce(new ApiError(403, "Policy nicht zugänglich")); render(app()); await select();
   expect(await screen.findByRole("alert")).toHaveTextContent("Policy nicht zugänglich");

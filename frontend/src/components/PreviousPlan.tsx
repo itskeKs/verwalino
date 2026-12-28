@@ -5,7 +5,7 @@ import { categoryLabel, apportionabilityLabel, distributionLabel } from "../lib/
 import { Select } from "./ui/select";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api, ApiError, errorMessage, withNextStep } from "../api/client";
 import { createPreviousPlan, normalizePlanAmount, previewPreviousPlan, sumPlanAmounts } from "../api/previousPlan";
 import type { PreviousPlanInput, PreviousPlanPreview } from "../api/previousPlan";
 import { AuthCtx } from "../auth/useAuth";
@@ -137,9 +137,9 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       if (!live.current || activeSession.current !== submittedSession || activeContext.current !== submittedContext || generation.current !== revision) return;
       const definitive = failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && failure.status !== 408;
       if (definitive) { setUncertain(false); setProposal(null); }
-      setError(`${errorMessage(failure)} ${definitive
+      setError(withNextStep(failure, definitive
         ? "Bitte Eingaben und Berechtigungen prüfen und Vorjahres-Ist erneut prüfen."
-        : "Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die Planliste prüfen. Dieser Auftrag wird nicht wiederholt."}`);
+        : "Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die Planliste prüfen. Dieser Auftrag wird nicht wiederholt."));
     } finally { busyRef.current = false; if (live.current) { setBusy(false); setCreating(false); } }
   }
   if (!canWrite) return null;
