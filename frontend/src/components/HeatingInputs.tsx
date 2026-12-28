@@ -36,7 +36,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
       const source = config ? candidates.sourceFor(config) : undefined;
       return <fieldset className="grid gap-4" key={option.id} disabled={disabled}>
         <legend>{option.label}</legend>
-        <label className="choice-hang"><input type="checkbox" checked={Boolean(config)} onChange={event => onChange(event.target.checked
+        <label><input type="checkbox" checked={Boolean(config)} onChange={event => onChange(event.target.checked
           ? [...configs, { cost_entry_id: option.id, kind: option.kind, consumption_fraction: "", base_key: "AREA", consumption_recorded: true,
             mandatory_seventy_percent: false, meter_type: "", slices: [] }]
           : configs.filter(current => current.cost_entry_id !== option.id))} /><span>Intern nach HeizkostenV abrechnen: <BreakableText>{option.label}</BreakableText></span></label>
@@ -50,10 +50,10 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
               <option value="VOLUME">Volumen (manuell je Zeitraum)</option>
             </Select></label>
             <MeterType value={config.meter_type} onChange={meter_type => update(config, { meter_type, slices: [] })} />
-            <label className="choice-hang"><input type="checkbox" checked={config.consumption_recorded} onChange={event => update(config, {
+            <label><input type="checkbox" checked={config.consumption_recorded} onChange={event => update(config, {
               consumption_recorded: event.target.checked, slices: config.slices.map(slice => { const next = { ...slice }; delete next.consumption; return next; }),
             })} /><span>Verbrauch erfasst</span></label>
-            {config.kind === "HEATING" && <label className="choice-hang"><input type="checkbox" checked={config.mandatory_seventy_percent}
+            {config.kind === "HEATING" && <label><input type="checkbox" checked={config.mandatory_seventy_percent}
               onChange={event => update(config, { mandatory_seventy_percent: event.target.checked })} /><span>§ 7 Sonderfall: zwingend 70 % Verbrauchsanteil</span></label>}
           </div>
           <p>Verbrauchsanteil und §-7-Sonderfall bewusst wählen; es werden keine Gebäudeeigenschaften angenommen. Zählertyp ausdrücklich auswählen oder eingeben.</p>
