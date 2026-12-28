@@ -408,9 +408,15 @@ function AccountTransactions({ id }: { id: string }) {
           <p>Gesamtbetrag: <span className="amount">{money(preview.total_amount)}</span> · Davon neu: <span className="amount">{money(preview.new_total_amount)}</span></p>
           {preview.preview_truncated && <p>Vorschau gekürzt. Die Übernahme umfasst alle oben gezählten Umsätze der Datei.</p>}
           <DataTable wide="xl">
+            {/* The IBAN column asks for its printed width, as in the account list: one line while the other words leave room. */}
+            <colgroup>
+              <col span={3} />
+              <col style={{ width: `calc(${Math.max(0, ...preview.transactions.map(item => item.counterparty_iban ? formatIban(item.counterparty_iban).length : 0))}ch + 24px)` }} />
+              <col span={3} />
+            </colgroup>
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? <span className="xl:whitespace-nowrap">{formatIban(item.counterparty_iban)}</span> : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td><BreakableText>{item.counterparty_name ?? "—"}</BreakableText></td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td><BreakableText>{item.purpose ?? "—"}</BreakableText></td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -796,7 +802,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
               <option value="">Eigentümer wählen</option>
               {targets?.owners.map(owner => <option key={owner.id} value={owner.id}>{name(owner.person_id)} · Einheit {targets.ownership.filter(record => record.owner_profile_id === owner.id).map(record => targets.units.find(unit => unit.id === record.unit_id)?.number).join(", ")}</option>)}
             </Select></label>}
-            {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted"><BreakableText>{leaseLabel(lease)}</BreakableText></p>)}
+            {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted bank-selected-target"><BreakableText>{leaseLabel(lease)}</BreakableText></p>)}
             {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "owner" && (() => {
               const held = unitsHeldBy(item.target, account?.property_id, targets?.units ?? [], targets?.ownership ?? []);
               return <PaymentUnitSelect className="form-full-width min-w-0" units={held} value={chosenUnit(item.unit, held)}

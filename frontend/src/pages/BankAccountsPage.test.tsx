@@ -141,6 +141,16 @@ it("lists the accounts without an Abrechnungskreis behind the overview link", as
   expect(screen.getByRole("checkbox", { name: "Nur Konten ohne Abrechnungskreis" })).toBeChecked();
 });
 
+it("names the Abrechnungskreis of an account under its property, in one column", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([openAccount, filedAccount]) : json({ items: [], next_cursor: null })));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await screen.findByText("Girokonto Testhaus");
+  // Six columns, so that the words of the names stay whole inside the card from 1280 px.
+  expect(screen.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Bezeichnung", "Objekt und Abrechnungskreis", "Kontotyp", "IBAN", "Bank", "Aktionen"]);
+  const places = screen.getAllByRole("row").slice(1).map(row => row.querySelector('td[data-label="Objekt und Abrechnungskreis"]')!.textContent);
+  expect(places).toEqual(["TesthausNicht zugeordnet", "TesthausWEG Testhaus"]);
+});
+
 it("says so when every account has an Abrechnungskreis", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([filedAccount]) : json({ items: [], next_cursor: null })));
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/bankkonten?ohne_abrechnungskreis=1"]}><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
@@ -353,13 +363,17 @@ it("keeps the typed account and focuses its first field when „+ Neues Bankkont
 
 it.each(["Abbrechen", "Speichern"])("returns the focus to „+ Neues Bankkonto“ after „%s“", async action => {
   stubCreate(null);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
   await openNewAccountForm();
   fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
   fireEvent.change(screen.getByLabelText("IBAN *", { exact: true }), { target: { value: "DE89370400440532013000" } });
   if (action === "Speichern") fireEvent.submit(screen.getByRole("button", { name: action }).closest("form")!);
   else fireEvent.click(screen.getByRole("button", { name: action }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "+ Neues Bankkonto" })).toHaveFocus());
+  const opener = screen.getByRole("button", { name: "+ Neues Bankkonto" });
+  await waitFor(() => expect(opener).toHaveFocus());
+  // A phone stands scrolled at the form, far below the button: the focus scrolls the button into view.
+  expect(focus.mock.calls[focus.mock.contexts.lastIndexOf(opener)]).toEqual([]);
 });
 
 it("names an unreachable server in German, not in the words of the browser", async () => {

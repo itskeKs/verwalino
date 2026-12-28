@@ -82,6 +82,8 @@ function BankAccounts() {
   const propertyFilter = searchParams.get("property_id") ?? "";
   const withoutScope = searchParams.get("ohne_abrechnungskreis") === "1";
   const shown = withoutScope ? accounts.filter(account => !account.accounting_scope_label) : accounts;
+  // The longest printed IBAN of the list, which the IBAN column asks room for.
+  const ibanLength = Math.max(0, ...shown.map(account => account.iban ? formatIban(account.iban).length : 0));
 
   const reload = useCallback(() => {
     const version = ++requestVersion.current;
@@ -117,11 +119,12 @@ function BankAccounts() {
     setSearchParams(next, { replace: true });
   }
 
-  // „Speichern“ and „Abbrechen“ leave with the form: the focus goes back to the button that opened it.
+  // „Speichern“ and „Abbrechen“ leave with the form: the focus goes back to the button that opened it, and a page that was
+  // scrolled to the form brings the button into view with it.
   useLayoutEffect(() => {
     if (showForm || !restoreCreateFocus.current) return;
     restoreCreateFocus.current = false;
-    createButton.current?.focus({ preventScroll: true });
+    createButton.current?.focus();
   }, [showForm]);
 
   function closeCreate() {
@@ -299,12 +302,19 @@ function BankAccounts() {
           <ListState loading={false} error={null} empty={accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."} flush />
         ) : (
           <DataTable wide="xl">
+            {/* From 1280 px the IBAN column asks for the width of the printed IBAN: it stands on one line while the words of the other
+                columns leave that room, and wraps between its groups when they do not, instead of widening the table past its card.
+                One `ch` per character is enough for one line: the narrow spaces make up for the letters, which are wider than a digit. */}
+            <colgroup>
+              <col span={3} />
+              <col style={ibanLength ? { width: `calc(${ibanLength}ch + 24px)` } : undefined} />
+              <col span={2} />
+            </colgroup>
             <thead>
               <tr>
                 <th>Bezeichnung</th>
-                <th>Objekt</th>
+                <th>Objekt und Abrechnungskreis</th>
                 <th>Kontotyp</th>
-                <th>Abrechnungskreis</th>
                 <th>IBAN</th>
                 <th>Bank</th>
                 <th>Aktionen</th>
@@ -314,15 +324,19 @@ function BankAccounts() {
               {shown.map((a) => (
                 <tr key={a.id}>
                   <td data-label="Bezeichnung"><span className="flex flex-wrap items-center gap-2"><strong><BreakableText>{a.label}</BreakableText></strong>{a.is_active === false && <span className="badge">Beendet</span>}</span></td>
-                  <td data-label="Objekt"><BreakableText>{a.property_name ?? "Objekt nicht verfügbar"}</BreakableText></td>
+                  <td data-label="Objekt und Abrechnungskreis">
+                    <div className="grid justify-items-start gap-2">
+                      <span><BreakableText>{a.property_name ?? "Objekt nicht verfügbar"}</BreakableText></span>
+                      {a.accounting_scope_label ? <span className="muted"><BreakableText>{a.accounting_scope_label}</BreakableText></span> : <span className="badge badge--review">Nicht zugeordnet</span>}
+                    </div>
+                  </td>
                   <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
                       {bankAccountTypeLabels[a.account_type] ?? "—"}
                     </span>
                   </td>
-                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ? <BreakableText>{a.accounting_scope_label}</BreakableText> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>
                   <td data-label="IBAN">
-                    {a.iban ? <span className="xl:whitespace-nowrap">{formatIban(a.iban)}</span> : "—"}
+                    {a.iban ? formatIban(a.iban) : "—"}
                   </td>
                   <td data-label="Bank">{a.bank_name ? <BreakableText>{a.bank_name}</BreakableText> : "—"}</td>
                   <td>

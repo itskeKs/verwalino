@@ -96,11 +96,24 @@ Feature: Payments, bank accounts and reminders
     And that account holds an IBAN of 34 characters
     When the foundation is opened at <width> pixels
     Then the IBAN of the account list wraps only between groups and stands on one line from 1280 px
-    And the IBAN of an import preview wraps only between groups and stands on one line from 1280 px
+    And the IBAN of an import preview wraps only between groups and stands on one line from 1280 px where there is room
 
     Examples:
       | width |
       | 1280  |
+      | 360   |
+
+  Scenario Outline: Keep the account list inside its card beside long names
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And an account without an Abrechnungskreis at a property with a word of 30 characters in its name
+    And an account whose property, Abrechnungskreis, label and bank are words of 30 characters
+    When the foundation is opened at <width> pixels
+    Then the account lists beside long names stay inside their cards with every word whole and the unfiled account keeps the IBAN on one line from 1280 px
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1024  |
       | 360   |
 
   Scenario Outline: Give the save buttons of the reminder fees their own width

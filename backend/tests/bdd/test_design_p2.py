@@ -11,7 +11,7 @@ from tests.bdd.steps.browser_bank import return_to_transactions, review_transact
 from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, field, fill_date, ledger
 from tests.bdd.steps.browser_design_audit import audit, capture
 from tests.bdd.steps.browser_dunning import confirm_batch, preview_batch
-from tests.bdd.steps.browser_setup import create, unbroken
+from tests.bdd.steps.browser_setup import create, create_scope, unbroken
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p2.feature"))
 
@@ -208,22 +208,74 @@ async def iban_together(browser_world):
     await check(page, "tablefit bounds words", "long-iban")
 
 
-@then("the IBAN of an import preview wraps only between groups and stands on one line from 1280 px")
+@then("the IBAN of an import preview wraps only between groups and stands on one line from 1280 px where there is room")
 @browser_step
 async def preview_iban_together(browser_world):
     page = browser_world.page
-    name = browser_world.world.data["people"][0].name
-    csv = f"Buchungstag;Wertstellung;Betrag;Name;IBAN;Verwendungszweck\n02.01.2026;03.01.2026;850,00;{name};{LONG_IBAN};Warmmiete Januar 2026\n"
     await browser_world.visit(f"/bankkonten/{browser_world.world.data['account']['id']}/umsaetze?import=1")
-    await page.locator('input[type="file"]').set_input_files({"name": "iban.csv", "mimeType": "text/csv", "buffer": csv.encode()})
-    await button(page, "Vorschau erstellen").click()
-    cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
-    await expect(cell).to_have_count(1)
-    measured = await cell.evaluate(TEXT_LINES)
-    assert not measured["cut"], measured
-    if page.viewport_size["width"] >= 1280:
-        assert measured["lines"] == 1, f"the IBAN of the preview takes {measured['lines']} lines"
-    await check(page, "tablefit bounds words", "long-iban-preview")
+    # The second file's long ordinary words leave the IBAN no spare room at 1280 px: it wraps between its groups there
+    # instead of widening the table past its card.
+    for name, amount, purpose, room in (
+        (browser_world.world.data["people"][0].name, "850,00", "Warmmiete Januar 2026", True),
+        ("Wohnungseigentümergemeinschaft Sonnenhof", "-1234567,89", "Sonderumlage Dachsanierung Wohnungseigentümergemeinschaft", False),
+    ):
+        csv = f"Buchungstag;Wertstellung;Betrag;Name;IBAN;Verwendungszweck\n02.01.2026;03.01.2026;{amount};{name};{LONG_IBAN};{purpose}\n"
+        await page.locator('input[type="file"]').set_input_files({"name": "iban.csv", "mimeType": "text/csv", "buffer": csv.encode()})
+        await button(page, "Vorschau erstellen").click()
+        await expect(page.locator("td").filter(has_text=purpose)).to_have_count(1)
+        cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+        await expect(cell).to_have_count(1)
+        measured = await cell.evaluate(TEXT_LINES)
+        assert not measured["cut"], measured
+        if room and page.viewport_size["width"] >= 1280:
+            assert measured["lines"] == 1, f"the IBAN of the preview takes {measured['lines']} lines"
+        await check(page, "tablefit bounds words", "long-iban-preview")
+
+
+# 30 characters, the longest word the lists keep whole.
+LONGEST_WORD = "Wohngebäudeversicherungsprämie"
+
+
+def account_list_of(world, seed_data, kind, property_name, label, bank, scope_label=None):
+    """A property of its own with one account: the account list filtered by the property holds exactly these words."""
+    name = f"{property_name} {hashlib.sha256(world.data['scenario'].encode()).hexdigest()[:8]}"
+    user_id = str(seed_data["user_a_admin_id"])
+    world.data["property"] = create(world, "/api/properties", {
+        "name": name, "management_type": "MIET", "street": "Sonnenweg 5", "zip_code": "12345", "city": "Teststadt",
+        "data_audience": {"label": name, "reason": "Synthetic browser acceptance", "grants": [{
+            "user_id": user_id, "capabilities": ["read", "prepare"], "reason": "Synthetic browser acceptance"}]},
+    }, keyed=True)
+    scope = scope_label and create_scope(world, user_id, scope_label)["id"]
+    create(world, "/api/bank-accounts", {
+        "property_id": world.data["property"]["id"], "accounting_scope_id": scope, "account_type": "LAUFEND",
+        "label": label, "iban": LONG_IBAN, "bank_name": bank})
+    world.data.setdefault("account_lists", {})[kind] = world.data["property"]["id"]
+
+
+@given("an account without an Abrechnungskreis at a property with a word of 30 characters in its name")
+def unfiled_beside_long_name(world, seed_data):
+    account_list_of(world, seed_data, "unfiled", "Wohnungseigentümergemeinschaft Sonnenhof", "Mietkautionskonto", "Raiffeisenbank Musterstadt")
+
+
+@given("an account whose property, Abrechnungskreis, label and bank are words of 30 characters")
+def longest_words(world, seed_data):
+    account_list_of(world, seed_data, "longest", LONGEST_WORD, LONGEST_WORD, LONGEST_WORD, scope_label=LONGEST_WORD)
+
+
+@then("the account lists beside long names stay inside their cards with every word whole and the unfiled account keeps the IBAN on one line from 1280 px")
+@browser_step
+async def account_lists_inside(browser_world):
+    page = browser_world.page
+    for kind, property_id in browser_world.world.data["account_lists"].items():
+        await browser_world.visit(f"/bankkonten?property_id={property_id}")
+        cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+        await expect(cell).to_have_count(1)
+        measured = await cell.evaluate(TEXT_LINES)
+        assert not measured["cut"], measured
+        # Beside four words of 30 characters the IBAN has to wrap; that list still has to stay inside its card.
+        if kind == "unfiled" and page.viewport_size["width"] >= 1280:
+            assert measured["lines"] == 1, f"the IBAN takes {measured['lines']} lines"
+        await check(page, "tablefit bounds words", f"account-list-{kind}")
 
 
 @given("a WEG property for the reminder fees")
