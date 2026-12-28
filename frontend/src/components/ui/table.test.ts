@@ -18,7 +18,7 @@ function stackedDeclarations(query: RegExp, root: string, source = css) {
 // From 900 px a stacked row is a grid of label-over-value cells and a button keeps its natural width. These are all the
 // declarations in which the two wider blocks differ from the phone block; each takes the place of the listed phone rule or adds to it.
 const GRID_ONLY = [
-  "display: grid;grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));column-gap: 16px;align-items: start",
+  "display: grid;grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));column-gap: 16px;align-items: start;padding-block: 6px",
   "grid-column: 1 / -1",
   "display: flex;flex-wrap: wrap;gap: 8px",
   "flex: 0 0 100%;margin-bottom: -2px",
@@ -59,6 +59,9 @@ it.each([
   // An ordinary word of 30 characters is up to 236 px wide in a stacked cell („Wohnungseigentümergemeinschaft“, semibold) and the
   // cell insets take 24 px: a narrower track breaks it in the middle. shared-details.feature measures it in the browser.
   expect(rules[`${root} > table > tbody > tr`]).toContain("display: grid;grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr))");
+  // Above and below as at the sides: 12 px from the edge of the row tint to the text, 6 px of the row and 6 px of the cell.
+  expect(rules[`${root} > table > tbody > tr`]).toContain("padding-block: 6px");
+  expect(rules[`${root} > table > tbody > tr > :is(td, th)`]).toContain("padding-block: 6px");
   expect(rules[`${root} > table > tbody > tr > :is(td:has(> :is(.actions, .btn, button:not([class]))), td[colspan], td:has(> .choice-cell), td:only-child)`])
     .toBe("grid-column: 1 / -1");
   expect(Object.values(rules).some(declarations => declarations.includes("display: flex;width: 100%"))).toBe(false);

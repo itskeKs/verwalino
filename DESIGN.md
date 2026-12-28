@@ -2698,7 +2698,7 @@ imports and on a design token nothing reads.
   ordinary word of 30 characters, also in the semibold of a link); its actions, a choice and a cell that spans the
   table take the whole row, and its buttons keep their natural width. The outermost table of a card hangs into the
   card padding by the 12 px cell inset, so the text of a stacked row starts at the text edge of the card and the row
-  tint reaches 12 px beyond it on both sides.
+  tint reaches 12 px beyond it on both sides; in a grid row it reaches 12 px beyond it above and below as well.
   Blank headings leave actions unlabelled. A cell can override the heading with `data-label`
   or suppress it with an empty label. The last header covering a column supplies its label.
   Spanning body cells occupy the full stacked width without an inferred label. New rows

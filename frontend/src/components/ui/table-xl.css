@@ -26,11 +26,13 @@
     padding-block: 12px;
     border-bottom: 1px solid hsl(var(--ui-border));
   }
+  /* The text stands 12 px from the edge of the row tint above and below as at the sides: 6 px of the row, 6 px of the cell. */
   .table-wrap--xl > table > tbody > tr {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
     column-gap: 16px;
     align-items: start;
+    padding-block: 6px;
   }
   /* Actions, a choice and a cell that spans the table take the whole row. */
   .table-wrap--xl > table > tbody > tr > :is(td:has(> :is(.actions, .btn, button:not([class]))), td[colspan], td:has(> .choice-cell), td:only-child) { grid-column: 1 / -1; }
