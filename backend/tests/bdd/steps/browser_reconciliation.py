@@ -115,7 +115,7 @@ def apply_review(browser_world):
         assert await proven.is_checked(), "the lost reply must keep the selection"
         applied = await expect_reply_replay(page, state, path, "Auswahl verbindlich zuordnen")
         assert applied["items"], applied
-        await expect(page.get_by_text("1 Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.", exact=True)).to_be_visible()
+        await expect(page.get_by_text("1 Zahlung wurde zugeordnet. Die ursprüngliche Buchung bleibt erhalten.", exact=True)).to_be_visible()
     browser_world.run(run())
 
 

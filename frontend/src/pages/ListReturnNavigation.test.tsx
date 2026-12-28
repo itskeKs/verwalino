@@ -226,12 +226,12 @@ it("retains the filtered bank list when opening imports from either row action",
   const route = routes[10];
   show(route, "/bankkonten?ohne_abrechnungskreis=1");
   await openRow("/bankkonten/match/umsaetze?import=1");
-  expect(screen.getByRole("region", { name: "Kontoauszug importieren" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Kontoauszug importieren" })).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: /Bankkonten/ }));
   expect(screen.getByTestId("location")).toHaveTextContent("/bankkonten?ohne_abrechnungskreis=1");
   await openRow("/bankkonten/match/umsaetze");
-  fireEvent.click(screen.getByRole("button", { name: "Kontoauszug importieren" }));
-  expect(screen.getByRole("region", { name: "Kontoauszug importieren" })).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Kontoauszug importieren" }));
+  expect(await screen.findByRole("region", { name: "Kontoauszug importieren" })).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: /Bankkonten/ }));
   expect(screen.getByTestId("location")).toHaveTextContent("/bankkonten?ohne_abrechnungskreis=1");
   await waitFor(() => expect(row("/bankkonten/match/umsaetze")).toBeInTheDocument());

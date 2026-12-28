@@ -21,10 +21,12 @@ const allSource = Object.values(sources).join("\n");
 // Classes Tailwind or the browser never define on their own: variant anchors.
 const markers = new Set(["group", "peer"]);
 
-const classPattern = /\.(-?(?:[_a-zA-Z]|\\.)(?:[\w-]|\\.)*)/g;
+// An escape is a backslash with the character, or with its hex code (`.\32 xl\:grid-cols-2` is `2xl:grid-cols-2`).
+const classPattern = /\.(-?(?:[_a-zA-Z]|\\[0-9a-fA-F]{1,6} ?|\\.)(?:[\w-]|\\[0-9a-fA-F]{1,6} ?|\\.)*)/g;
 
 function selectorClasses(selector: string): string[] {
-  return [...selector.matchAll(classPattern)].map((match) => match[1].replace(/\\(.)/g, "$1"));
+  return [...selector.matchAll(classPattern)].map((match) => match[1].replace(/\\(?:([0-9a-fA-F]{1,6}) ?|(.))/g,
+    (_, hex: string | undefined, char: string) => hex ? String.fromCodePoint(parseInt(hex, 16)) : char));
 }
 
 // Strings compared with `===` are values, not classes.

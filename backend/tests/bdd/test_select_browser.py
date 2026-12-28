@@ -1,4 +1,5 @@
 """Compare the rendered field cascade in both application frames."""
+import re
 from pathlib import Path
 
 from playwright.async_api import expect
@@ -49,7 +50,7 @@ async def matching_fields(browser_world, width):
     await browser_world.visit("/")
     scope = page.locator(".today-scope")
     # The deadline context can open the disclosure between the check and the click.
-    deadlines = page.get_by_role("link", name="Fristen überfällig").locator("strong")
+    deadlines = page.get_by_role("link", name=re.compile(r"^(Frist|Fristen) überfällig")).locator("strong")
     await expect(deadlines).not_to_have_text("…")
     if not await scope.evaluate("details => details.open"):
         await scope.locator("summary").click()
