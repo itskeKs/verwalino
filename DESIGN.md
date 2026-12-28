@@ -456,6 +456,13 @@ muted panel from 900 px. Below that width a menu button opens a full-height draw
 of width `min(320px, 88vw)` with a 3 px forest edge and its own scrollable links.
 The phone hides the role and action text while retaining accessible names and count.
 
+The window itself never scrolls: the document is as high as the window, and only the main region moves. Every box that scrolls (`overflow:
+auto` or `scroll`, in a stylesheet or as a class) is therefore positioned, normally `position: relative`. A visually hidden text (`.sr-only`:
+the „Schließen“ of a notice, the hidden heading row of a stacked table, the carrier of a select) is absolutely positioned and scrolls with
+its content only inside a positioned box; otherwise it stays far down the document and stretches it, and the page scrolls away into an
+empty screen. `lib/scrollBoxes.test.ts` fails for a scrolling box without a position, and the save scenarios of
+`test_save_lifecycle.py` measure the document while a confirmation is shown.
+
 The drawer traps focus. Escape, its close control, the backdrop and route selection
 dismiss it and restore toggle focus. Crossing the breakpoint closes the drawer
 and transfers navigation focus to the visible toggle or active desktop link.

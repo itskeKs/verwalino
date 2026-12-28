@@ -145,7 +145,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           </div></div>}
         <fieldset disabled={blocked || submitted} className="min-w-0 grid gap-4">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
-          <div className="choice-hang ps-2 max-h-64 overflow-auto grid gap-2">{documents.map((item, index) => <label key={item.id} className="choice-hang">
+          <div className="choice-hang relative ps-2 max-h-64 overflow-auto grid gap-2">{documents.map((item, index) => <label key={item.id} className="choice-hang">
             <input type="checkbox" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
               updateDraft({ ...draft, pendingKey: undefined, selected: event.target.checked ? [...draft.selected, item.id] : draft.selected.filter(id => id !== item.id) }); setSaved(null);
             }} /><span>Beleg {index + 1} · {range(item)}</span></label>)}</div>

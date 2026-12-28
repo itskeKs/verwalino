@@ -430,7 +430,7 @@ function AccountTransactions({ id }: { id: string }) {
         </Notice>
       )}
       {success && (
-        <Notice tone="success" confirmation onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transaction ? -1 : undefined} className="max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
+        <Notice tone="success" confirmation onClose={() => setSuccess(null)}><div ref={receipt} tabIndex={success.transaction ? -1 : undefined} className="relative max-h-[50dvh] grid gap-2 overflow-y-auto [&>*]:!my-0">
           <p>{success.message}</p>
           {success.transaction && <p>{date(success.transaction.booking_date)} · <BreakableText>{success.transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</BreakableText> · <span className="amount">{money(success.transaction.amount)}</span></p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}

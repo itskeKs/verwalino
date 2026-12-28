@@ -86,6 +86,9 @@ def save_named_pages(browser_world, width, request):
             await action.click()
             await asyncio.wait_for(requested.wait(), timeout=10)
             await expect(b.page.get_by_role('status').filter(has_text=receipt)).to_be_in_viewport()
+            # The hidden text of the confirmation's close button scrolls with the page: the window itself has nothing to scroll.
+            document = await b.page.evaluate('[document.scrollingElement.scrollHeight, window.innerHeight]')
+            assert document[0] <= document[1], f'{receipt} the document is {document[0]} px high in a window of {document[1]} px'
             assert await element.evaluate('(element) => element.isConnected'), 'saved page content was unmounted'
             # Bank assignments move focus to the result. Master data keeps its scroll position.
             if refresh_path == BANK_LIST_PATH:

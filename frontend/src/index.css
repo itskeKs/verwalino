@@ -82,7 +82,9 @@
   color: hsl(var(--foreground));
 }
 .app-workspace { display: contents; }
-.app-main { grid-row: 3; min-width: 0; overflow-y: auto; padding: var(--gutter); scroll-padding-block: 8px; }
+/* Every box that scrolls is positioned (lib/scrollBoxes.test.ts): it holds the visually hidden texts of its content, which are absolutely
+   positioned and would otherwise stretch the document below the window. */
+.app-main { position: relative; grid-row: 3; min-width: 0; overflow-y: auto; padding: var(--gutter); scroll-padding-block: 8px; }
 /* A page with a bar that sticks to its bottom edge (the „Nächster Schritt“ of the work overview) sets `--sticky-clearance` to the room
    the bar takes; a control that the keyboard scrolls into view stops above the bar, not under it. */
 :where(.app-main) :is(a, button, summary, [tabindex], textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { scroll-margin-block-end: var(--sticky-clearance, 0px); }
@@ -155,7 +157,7 @@
 .navigation-drawer .app-sidebar { display: flex; flex-direction: column; height: 100%; }
 .navigation-drawer .app-brand { display: flex; align-items: center; padding: 6px 12px; font-size: 1.5rem; font-weight: 600; color: hsl(var(--primary)); }
 .navigation-close { margin-left: auto; }
-.navigation-drawer .app-navigation { overflow-y: auto; padding: 0 12px 16px; }
+.navigation-drawer .app-navigation { position: relative; overflow-y: auto; padding: 0 12px 16px; }
 .app-navigation :is(a, summary):focus-visible { outline-offset: -3px; }
 .app-navigation :is(a, summary):hover, .app-topbar :is(a, button):hover, .navigation-close:hover { background: hsl(var(--accent)); }
 @media (max-width: 899.98px) {
@@ -878,6 +880,7 @@ label.select-caption-stack, label.select-caption-row,
 
 :where(.declaration-value-grid pre),
 :where(.declaration-rule-details pre) {
+  position: relative;
   overflow: auto;
   white-space: pre-wrap;
   font: 14px/1.45 var(--sans);
@@ -978,7 +981,7 @@ dialog, .dialog-content {
 .dialog-heading { flex: none; padding-right: 52px; display: grid; gap: 8px; }
 .dialog-heading :is(h1, h2, h3) { hyphens: manual; line-height: 24px; }
 /* The scrollbar of a long body moves into the dialog padding, clear of the fields. */
-.dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-inline-end: 16px; margin-inline-end: -16px; }
+.dialog-body { position: relative; scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-inline-end: 16px; margin-inline-end: -16px; }
 .dialog-footer { flex: none; margin: 0; background: hsl(var(--background)); }
 .dialog-heading + .dialog-body { margin-top: 8px; }
 .dialog-content > * + .dialog-footer { margin-top: 16px; }
@@ -1203,7 +1206,7 @@ dialog, .dialog-content {
 :where(.weg-owner-balance dd) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.weg-owner-balance dl > div:last-child) { font-weight: 700; }
 :where(.reserve-correction-dialog form) { display: flex; flex-direction: column; min-height: 0; }
-:where(.reserve-correction-dialog fieldset) { min-height: 0; overflow-y: auto; border: 0; }
+:where(.reserve-correction-dialog fieldset) { position: relative; min-height: 0; overflow-y: auto; border: 0; }
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
 .reserve-correction-dialog .actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 8px; }
 
