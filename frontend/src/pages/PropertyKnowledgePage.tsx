@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getPropertyKnowledge, propertyDocumentContentUrl, queryPropertyKnowledge } from "../api/endpoints";
 import type { KnowledgeAnswerOut, KnowledgeSource, PropertyKnowledgeOverview, PropertyRule } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { countOf } from "../lib/format";
 import { ruleTopicLabel } from "../lib/domainLabels";
 import { headerRow } from "../lib/utils";
@@ -58,9 +58,10 @@ export function PropertyKnowledgePage() {
       setAnswer(result);
       window.setTimeout(() => answerHeading.current?.focus(), 0);
     } catch (reason) {
-      setQuestionError(reason instanceof ApiError && reason.status === 503
-        ? "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Dokumente, Regeln und Suche bleiben nutzbar."
-        : reason instanceof ApiError ? reason.message : "Die Frage konnte nicht beantwortet werden.");
+      // The server says why; the page's own sentence stands in for a 503 that brings no text, as a gateway's does.
+      setQuestionError(!(reason instanceof ApiError) ? "Die Frage konnte nicht beantwortet werden."
+        : errorMessage(reason, reason.status === 503
+          ? "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Dokumente, Regeln und Suche bleiben nutzbar." : undefined));
     } finally { setAsking(false); }
   }
 

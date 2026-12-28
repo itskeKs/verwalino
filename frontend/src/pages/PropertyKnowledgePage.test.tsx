@@ -170,6 +170,21 @@ describe("Dokumente & Wissen", () => {
     expect(screen.getByText("Heizkosten")).toBeVisible();
   });
 
+  it.each([
+    ["the server's German sentence", JSON.stringify({ detail: { code: "QA_DISABLED", message: "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet." } }),
+      "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet."],
+    ["its own sentence for an answer without one", "<html></html>",
+      "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Dokumente, Regeln und Suche bleiben nutzbar."],
+  ])("shows %s when a question ends with a 503", async (_, body, shown) => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 503, statusText: "Service Unavailable" })));
+    renderPage();
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frage an Gebäudewissen" }), { target: { value: "Heizkosten?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(shown);
+  });
+
   it("shows the server's German sentence when a question is refused for the budget", async () => {
     vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
     const message = "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.";

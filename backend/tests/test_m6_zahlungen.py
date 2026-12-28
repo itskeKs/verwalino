@@ -2796,7 +2796,7 @@ class TestHausgeldBooking:
         async def refuse_third(service, payment_id):
             calls.append(payment_id)
             if len(calls) == 3:
-                raise HTTPException(409, "Synthetic refusal on the third row")
+                raise HTTPException(409, "Im Test abgelehnt.")
             return await original(service, payment_id)
 
         monkeypatch.setattr(PaymentService, "book", refuse_third)

@@ -369,7 +369,7 @@ async def test_batch_second_draft_failure_rolls_back_every_result(rent_world, mo
         nonlocal calls
         calls += 1
         if calls == 2:
-            raise HTTPException(422, "Synthetic late second-draft failure")
+            raise HTTPException(422, "Im Test abgelehnt.")
         return await original(repo, notice)
 
     w = rent_world

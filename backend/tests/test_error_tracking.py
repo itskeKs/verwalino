@@ -27,7 +27,7 @@ def tracking_routes(monkeypatch):
         import sentry_sdk
         sentry_sdk.add_breadcrumb(message=PRIVATE_MESSAGE, data={"password": "breadcrumb-password"})
         if kind == "http":
-            raise HTTPException(500, "Internal Server Error")
+            raise HTTPException(500, "Im Test abgelehnt.")
         raise RuntimeError(PRIVATE_MESSAGE)
 
     @app.get("/api/test-tracker-authenticated")
@@ -153,7 +153,7 @@ async def test_fresh_instrumented_stack_reports_the_error_once(handled, offline_
     @fresh.get("/failure")
     async def failure():
         if handled:
-            raise HTTPException(500, "Internal Server Error")
+            raise HTTPException(500, "Im Test abgelehnt.")
         raise RuntimeError(PRIVATE_MESSAGE)
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh, raise_app_exceptions=False), base_url="http://test") as browser:
@@ -175,7 +175,7 @@ async def test_expected_http_failures_are_warnings_without_tracker_events(status
 
     @fresh.get("/unavailable")
     async def unavailable():
-        raise HTTPException(status, "Feature disabled", headers={"Retry-After": "10"})
+        raise HTTPException(status, "Im Test abgelehnt.", headers={"Retry-After": "10"})
 
     with caplog.at_level(logging.WARNING):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh), base_url="http://test") as browser:
@@ -185,7 +185,7 @@ async def test_expected_http_failures_are_warnings_without_tracker_events(status
     assert response.status_code == status
     assert response.headers["X-Request-ID"] == response.json()["request_id"] == "disabled-123"
     assert response.headers["Retry-After"] == "10"
-    assert response.json()["detail"] == "Feature disabled"
+    assert response.json()["detail"] == "Im Test abgelehnt."
     assert events == []
     records = [record for record in caplog.records if record.name == "app.core.request_id"]
     assert len(records) == 1

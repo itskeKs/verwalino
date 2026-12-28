@@ -476,7 +476,7 @@ async def test_previous_late_failure_rolls_back_new_draft(client_a_admin, previo
     async def fail_after_insert(self, event):
         if event.entity_type == "economic_plan":
             calls.append(event.entity_id)
-            raise HTTPException(422, "Synthetic late plan audit failure")
+            raise HTTPException(422, "Im Test abgelehnt.")
         return await original(self, event)
 
     monkeypatch.setattr(AuditRepository, "create", fail_after_insert)
