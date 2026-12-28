@@ -266,8 +266,10 @@ The menu and close controls have 44 × 44 px targets.
 
 Keyboard focus uses a solid 3 px forest outline at +3 px on text links and text actions without a box (`.link`,
 `.link-button`, „Zurück zu den Umsätzen“). Every other button draws a current-colour outline at −3 px, inside its boundary,
-filled primary and destructive buttons too (the ring is white on the fill, at rest, hovered and pressed) and the close
-button of a dialog; so do text fields, textareas and select triggers. Navigation links
+the close button of a dialog included; so do text fields, textareas and select triggers. A filled button (primary,
+destructive, the chosen calendar day, the square of the open record) draws it at −5 px: the ring is white on the fill, at
+rest, hovered and pressed, and a 2 px rim of the fill stays around it. Flush with the edge the white ring would stand
+beside the light page, where it cannot be seen, and the button would only look smaller. Navigation links
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
 the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
@@ -1620,7 +1622,7 @@ Month and year select have the 12 px inset of every select. The six Monday-first
 pointers), empty adjacent-month cells, muted disabled dates, an inset line
 for today and primary fill for the selection. Hover fills the cell; pressed darkens the
 hover tone on days, arrows, month, year and the calendar icon. The
-3 px keyboard outline sits inside it and uses the selected ink on primary.
+3 px keyboard outline sits inside it; on the selected day it uses the selected ink on primary and leaves a rim of the fill.
 The calendar is 320 px wide, or 344 px on coarse pointers, so month and year stand whole. Its height is limited
 to the viewport minus the 8 px margins. On short screens it scrolls internally
 and reveals the keyboard-focused day or header control without scrolling the page.

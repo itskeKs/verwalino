@@ -409,6 +409,9 @@ a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br, .bre
   outline-offset: -3px;
   outline-color: currentColor;
 }
+/* On a filled button the ring leaves a 2 px rim of the fill around it: flush with the edge, the white ring stands beside the light
+   page, where it cannot be seen, and the button only looks smaller. */
+.btn.btn--primary:focus-visible, .btn.btn--danger:focus-visible, .ui-date-day[aria-selected="true"]:focus-visible, .today-row[aria-current="true"]:focus-visible, .today-row-arrow[aria-current="true"]:focus-visible { outline-offset: -5px; }
 button:disabled, .btn:disabled,
 :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled {
   opacity: 1;

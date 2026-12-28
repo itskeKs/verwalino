@@ -203,6 +203,10 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Scroll boundaries clip outside outlines.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
+  '../index.css | .btn.btn--primary:focus-visible, .btn.btn--danger:focus-visible, .ui-date-day[aria-selected="true"]:focus-visible, .today-row[aria-current="true"]:focus-visible, .today-row-arrow[aria-current="true"]:focus-visible': {
+    reason: 'Keep a rim of the fill around the inset ring of a filled button.',
+    declarations: { 'outline-offset': '-5px' },
+  },
   '../index.css | .app-navigation :is(a, summary):focus-visible': {
     reason: 'Draw inside scrollable navigation links to avoid clipping.',
     declarations: { 'outline-offset': '-3px' },
@@ -583,6 +587,44 @@ describe('accessible control styling', () => {
       for (const surface of [rest, hover, pressed]) expect(contrast(colour(ink), surface), fill).toBeGreaterThanOrEqual(3);
     }
     expect(contrast(colour('muted-foreground'), colour('muted')), 'disabled').toBeGreaterThanOrEqual(3);
+  });
+
+  // Flush with the edge of a filled button, the white ring stands beside the light page, where it cannot be seen: the button
+  // only looks smaller. So the ring of every filled button leaves a rim of its fill around it. Every rule that fills something
+  // with the button colour or the destructive colour is named here: the button it fills, or `null` for what is no button.
+  it('leaves a rim of the fill around the ring of every filled button', () => {
+    const filled: Record<string, string | null> = {
+      '.btn--primary': '.btn.btn--primary',
+      '.btn--danger': '.btn.btn--danger',
+      '.ui-date-day[aria-selected="true"]': '.ui-date-day[aria-selected="true"]',
+      '.ui-date-day[aria-selected="true"]:is(:hover, :active)': '.ui-date-day[aria-selected="true"]',
+      '.today .ui-date-day[aria-selected="true"]:is(:hover, :active)': '.ui-date-day[aria-selected="true"]',
+      // The work overview fills the square under the transparent button of the open row.
+      '.today-row[aria-current="true"] + .today-record-fields .today-row-arrow': '.today-row[aria-current="true"]',
+      '.topbar-count--open': null,
+      '[type="checkbox"]:is(:checked, :indeterminate)': null,
+    };
+    const found: string[] = [];
+    const offsets = new Map<string, number>();
+    for (const { root } of authoredStyles) {
+      root.walkRules(rule => {
+        rule.walkDecls(/^background(-color)?$/, declaration => {
+          if (/^hsl\(var\(--(primary|destructive)\)\)$/.test(declaration.value)) found.push(...rule.selectors);
+        });
+        rule.walkDecls('outline-offset', declaration => {
+          for (const selector of rule.selectors) offsets.set(selector.replace(/:focus-visible$/, ''), parseFloat(declaration.value));
+        });
+      });
+    }
+    expect([...found].sort()).toEqual(Object.keys(filled).sort());
+    // The buttons filled by utility classes (`aria-[current=true]:bg-primary`) are listed by hand.
+    const buttons = [...new Set([...Object.values(filled), '.today-row-arrow[aria-current="true"]'])].filter(button => button !== null);
+    // 3 px of ring and at least 2 px of fill outside it.
+    for (const button of buttons) expect(offsets.get(button), button).toBeLessThanOrEqual(-5);
+    // The rim itself stands out from the page and from a card.
+    for (const fill of ['primary', 'destructive']) {
+      for (const surface of ['background', 'card']) expect(contrast(colour(fill), colour(surface)), fill).toBeGreaterThanOrEqual(3);
+    }
   });
 
   // A save confirmation scrolls with its form: no rule pins a notice over the content (DESIGN.md "Notices").
