@@ -151,6 +151,8 @@ def save_named_pages(browser_world, width, request):
         await field(page, 'Bezeichnung').fill('Mietkonto Gartenflügel')
         await save(button(page, 'Änderungen speichern'), '/api/bank-accounts', 'Bankkonto gespeichert.', page.get_by_role('table', include_hidden=True))
         await expect(row.get_by_text('Mietkonto Gartenflügel', exact=True)).to_be_visible()
+        # The focus goes back to the button of the row that was saved, not to the page heading.
+        await expect(button(row, 'Bankkonto bearbeiten')).to_be_focused()
         await capture('accounts')
 
         b.observe_bank_save(request.config, width)

@@ -576,7 +576,8 @@ it("returns the focus to the row's button after the unit is saved", async () => 
   fireEvent.click(edit);
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await screen.findByRole("status");
-  expect(edit).toHaveFocus();
+  // The focus goes back a moment after the form has left, so it is awaited like the confirmation.
+  await waitFor(() => expect(edit).toHaveFocus());
 });
 
 it("writes the unit of every area in the unit list and of the total", async () => {
