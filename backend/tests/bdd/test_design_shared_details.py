@@ -350,14 +350,10 @@ async def long_scope(browser_world):
         const value = button.querySelector('.ui-select-value');
         return {height: button.getBoundingClientRect().height, clipped: [value.scrollWidth - value.clientWidth, value.scrollHeight - value.clientHeight]};
     }""")
-    width = page.viewport_size["width"]
-    if width >= 900:
-        assert measured["height"] == 44, measured
-    else:
-        sideways, below = measured["clipped"]
-        assert sideways <= 0 and below <= 1, measured
-        # Only on the narrowest phone is the name too long for one line.
-        assert width > 360 or measured["height"] > 44, measured
+    sideways, below = measured["clipped"]
+    assert sideways <= 0 and below <= 1, measured
+    # On the narrowest phone the name is too long for one line.
+    assert page.viewport_size["width"] > 360 or measured["height"] > 44, measured
 
 
 @then("a refused amount has the error colour around it")
@@ -369,6 +365,10 @@ async def refused_amount(browser_world):
     await page.get_by_role("button", name="+ Neue Zahlung").click()
     form = page.locator("form").filter(has=page.get_by_role("button", name="Anlegen", exact=True))
     await choose(form.get_by_role("combobox", name="Bankkonto *"), data["account"]["id"])
+    # The buttons stand far below the caption: the missing tenant is marked, named and in view after the press, and nothing is sent.
+    tenant = form.get_by_role("combobox", name="Mieter *", exact=True)
+    await field(form, "Betrag *").fill("700,00")
+    await fill_date(field(form, "Wertstellungsdatum *"), "2026-03-01")
     await form.get_by_role("button", name="Anlegen", exact=True).click()
     await expect(form.get_by_role("alert")).to_have_text("Bitte wählen Sie einen Eintrag aus.")
     await expect(tenant).to_be_focused()
@@ -377,15 +377,11 @@ async def refused_amount(browser_world):
     await expect(form.get_by_role("alert")).to_be_in_viewport(ratio=1)
     await choose(tenant, data["tenants"][0]["id"])
     amount = field(form, "Betrag *")
-    # The buttons stand far below the caption: the missing tenant is marked, named and in view after the press, and nothing is sent.
-    tenant = form.get_by_role("combobox", name="Mieter *", exact=True)
-    await field(form, "Betrag *").fill("700,00")
-    await expect(amount).to_be_focused()
-    await expect(amount).to_be_in_viewport(ratio=1)
-    await fill_date(field(form, "Wertstellungsdatum *"), "2026-03-01")
     await amount.fill("1,2,3")
     await form.get_by_role("button", name="Anlegen", exact=True).click()
     await expect(amount).to_have_attribute("aria-invalid", "true")
+    await expect(amount).to_be_focused()
+    await expect(amount).to_be_in_viewport(ratio=1)
     destructive = await page.evaluate("""() => {
         const probe = document.body.appendChild(document.createElement('i'));
         probe.style.color = 'hsl(var(--destructive))';

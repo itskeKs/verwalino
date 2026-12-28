@@ -183,8 +183,6 @@ async def check_review_layout(page):
     problems = await page.locator("main").evaluate("""main => [...main.querySelectorAll('*')]
         .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.closest('thead') || getComputedStyle(el.closest('thead')).clipPath === 'none')
-        .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
-            || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => !el.matches('.sr-only'))
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !HUNG ||
             el.matches('button, a, select, textarea, input:not([type=hidden]), summary') &&

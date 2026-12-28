@@ -509,8 +509,6 @@ async def assert_weg_review_layout(page, width):
     assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
         .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
-        .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
-            || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => !el.matches('thead, .sr-only'))
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !HUNG)
         .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""".replace("HUNG", hung_table()))

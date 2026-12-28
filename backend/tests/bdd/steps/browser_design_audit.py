@@ -167,14 +167,14 @@ AUDIT = r"""names => {
         fail(main, 'page', 'missing record or controls');
     },
     height() {
-      // Below 900 px a long value of a select is read on two lines, and its field grows by the second one.
-      const twoLines = e => {
+      // A long value of a select is read in full, and its field grows by each further line.
+      const wrapped = e => {
         const value = e.querySelector(':scope > .ui-select-value');
-        return mobile && value && textLines(value).length > 1 && rect(e).height - 44 <= parseFloat(style(value).lineHeight);
+        return value && rect(e).height - 44 <= (textLines(value).length - 1) * parseFloat(style(value).lineHeight);
       };
       for (const e of controls) {
         const h = rect(e).height;
-        if (h < 43.5 || (h > 44.5 && !twoLines(e) && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
+        if (h < 43.5 || (h > 44.5 && !wrapped(e) && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
           fail(e,'height',h);
       }
     },
@@ -624,7 +624,7 @@ AUDIT = r"""names => {
         const width = main.clientWidth - parseFloat(style(main).paddingInlineStart) - parseFloat(style(main).paddingInlineEnd);
         if (box.width > width + .5) fail(e,'control width',box.width);
         if (!e.matches('button,.btn,summary,.today-quick-action,.app-topbar a')) continue;
-        // Measure the painted value box for ellipsized selects and the icon for screen-reader-labelled actions.
+        // Measure the box of a select's value and the icon for screen-reader-labelled actions.
         const painted = e.querySelector(':scope > .ui-select-value, :scope > svg:has(+ .sr-only)');
         const label = painted ? rect(painted) : content(e);
         if (!label.width) continue;

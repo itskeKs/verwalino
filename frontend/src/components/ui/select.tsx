@@ -419,7 +419,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         pointer.current = null;
         event.currentTarget.focus({ preventScroll: true });
       }} onBlur={event => { onBlur?.(event); if (open) close(); }}>
-      <span className="ui-select-value" title={snapshot.label}>{snapshot.label}</span>
+      <span className="ui-select-value">{snapshot.label}</span>
       <ChevronDown size="1em" className="ui-select-arrow" aria-hidden="true" />
     </button>
     {/* The carrier owns form association, values, constraints and native input/change/invalid events. */}

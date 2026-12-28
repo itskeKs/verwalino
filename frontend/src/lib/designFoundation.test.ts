@@ -374,10 +374,30 @@ it("lets the filters of a desktop row share it", () => {
   expect(declarationsIn("../components/ui/select.css", ".compact-filter", /^\(min-width: 900px\)$/).get("max-width")).toBe("min(100%, 22rem)");
 });
 
-it("lets a long value of a phone field take two lines", () => {
-  const value = declarationsIn("../components/ui/select.css", ".ui-select-value", /^\(max-width: 899\.98px\)$/);
-  expect([value.get("white-space"), value.get("-webkit-line-clamp")]).toEqual(["normal", "2"]);
-  // The room around two lines is the value's, so the field keeps the padding of every other field.
+// Two tenants of one house or two versions of a template differ at the end of their names. A cut end is a choice nobody can check.
+function cutTexts(sheets: Record<string, string>, code: Record<string, string>) {
+  const found: string[] = [];
+  for (const [path, css] of Object.entries(sheets)) postcss.parse(css).walkDecls(decl => {
+    if (/^(-webkit-)?line-clamp$/.test(decl.prop) ? decl.value !== "none" : decl.prop === "text-overflow" && decl.value !== "clip")
+      found.push(`${path} ${decl.parent?.type === "rule" ? (decl.parent as postcss.Rule).selector : ""} ${decl.prop}`);
+  });
+  for (const [path, text] of Object.entries(code)) for (const [word] of text.matchAll(/(?<=["'`\s:!])(?:truncate|text-ellipsis|line-clamp-[\w[\]-]+)(?=["'`\s])/g))
+    if (word !== "line-clamp-none") found.push(`${path} ${word}`);
+  return found;
+}
+
+it("shows every text in full and never cuts one with an ellipsis", () => {
+  expect(cutTexts(styles, sources)).toEqual([]);
+  expect(cutTexts({ "a.css": ".a { text-overflow: ellipsis; } .b { -webkit-line-clamp: 2; } .c { text-overflow: clip; }" },
+    { "a.tsx": 'const a = <p className="min-w-0 truncate">x</p>;' })).toEqual(["a.css .a text-overflow", "a.css .b -webkit-line-clamp", "a.tsx truncate"]);
+});
+
+it("wraps a long value of a closed field at every width, and the field grows with it", () => {
+  const value = declarationsIn("../components/ui/select.css", ".ui-select-value");
+  expect([value.get("white-space"), value.get("overflow-wrap"), value.get("overflow")]).toEqual(["normal", "anywhere", undefined]);
+  const field = declarationsIn("../components/ui/select.css", '.ui-select > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])');
+  expect([field.get("height"), field.get("min-height")]).toEqual(["auto", "44px"]);
+  // The room around the lines is the value's, so the field keeps the padding of every other field.
   expect(value.get("margin-block")).toBe("6px");
 });
 

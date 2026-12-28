@@ -1436,8 +1436,9 @@ centred beside its wrapping caption with an 8 px gap. Group neighbouring inline
 fields and actions in a shared row with gaps instead of individual margins.
 On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
-and rotates on opening; from 900 px a long value truncates with an ellipsis and its title
-contains the full label, below 900 px it wraps to at most two lines and the field grows with them. Hover, open, focus, disabled and invalid
+and rotates on opening. The closed field shows its value in full at every width: a long one wraps and the field grows
+with it, because two leases of one house or two versions of a template differ at the end of their names. No text of the app is
+cut with an ellipsis or a line clamp (`designFoundation.test.ts`). Hover, open, focus, disabled and invalid
 field states use the shared tokens.
 
 Field rules use `:is(input, :where(.ui-select-trigger, .ui-select-carrier))`

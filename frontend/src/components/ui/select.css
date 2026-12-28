@@ -42,12 +42,18 @@ td > .ui-select {
   text-align: left;
 }
 
+/* The chosen value is read in full at every width: a long one wraps and the field grows with it. */
+.ui-select > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+  height: auto;
+  min-height: 44px;
+}
 .ui-select-value {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .ui-select-arrow {
@@ -176,20 +182,6 @@ td > .ui-select {
 /* Desktop filters share a row, however long their longest option is. */
 @media (min-width: 900px) {
   .compact-filter { max-width: min(100%, 22rem); }
-}
-
-/* Touch screens show no title, so a long value of a phone field is read on two lines and the field grows with them. */
-@media (max-width: 899.98px) {
-  .ui-select > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { height: auto; min-height: 44px; }
-  .ui-select-value {
-    margin-block: 6px;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    line-height: 1.35;
-  }
 }
 
 /* Phone filters fill their row. The Costs list keeps its two filters together. */

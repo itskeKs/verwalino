@@ -474,8 +474,8 @@ async def check_sample(page, name, width, markup, fails):
     assert bool(failures) is fails and all(item.startswith(name + " ") for item in failures), failures
 
 
-# Two settled layouts that the measurements would take for defects: below 900 px a long value of a select is read on two lines and its field
-# grows with them, and a dialog keeps 8 px under its title and 16 px above its footer (DESIGN.md).
+# Two settled layouts that the measurements would take for defects: a long value of a select is read in full and its field grows with
+# every line, and a dialog keeps 8 px under its title and 16 px above its footer (DESIGN.md).
 SELECT = ('<button class="ui-select-trigger" style="display:flex;align-items:center;width:160px;min-height:44px;box-sizing:border-box;'
           'padding:0 12px;border:1px solid;font:inherit"><span class="ui-select-value" style="min-width:0;margin-block:6px;line-height:1.35;'
           'text-align:left;overflow-wrap:anywhere">')
@@ -486,9 +486,9 @@ DIALOG = ('<div class="dialog-content" role="dialog" style="display:flex;flex-di
 @pytest.mark.browser
 @pytest.mark.parametrize(("name", "width", "markup", "fails"), [
     ("height", 360, SELECT + "Gebuehren Nebenkosten</span></button>", False),
-    ("height", 360, SELECT + "Gebuehren Nebenkosten Verwaltung</span></button>", True),
+    ("height", 360, SELECT + "Gebuehren Nebenkosten Verwaltung</span></button>", False),
     ("height", 360, SELECT.replace("min-height:44px", "height:57px") + "Kurz</span></button>", True),
-    ("height", 1280, SELECT + "Gebuehren Nebenkosten</span></button>", True),
+    ("height", 1280, SELECT + "Gebuehren Nebenkosten</span></button>", False),
     ("words", 360, SELECT + "modell-" + "x" * 40 + "</span></button>", False),
     ("words", 360, SELECT.replace("overflow-wrap:anywhere", "word-break:break-all") + "Gebuehren Nebenkosten</span></button>", True),
     ("rhythm", 360, DIALOG.format(16), False),
