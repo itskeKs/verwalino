@@ -15,24 +15,8 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/designExceptions.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
 
-# The pages of group P4 (#1517) and of group P2 (#1515): their free text goes through `BreakableText`, so the `words` check skips no
-# `.cell-name` there.
-P4_PAGES = ("/", "/abrechnungen", "/aufgaben", "/berichte", "/briefe", "/fristen", "/meldungen")
-P2_PAGES = ("/bankkonten", "/zahlungen", "/mietkonto", "/offene-posten", "/mahnungen")
-# The pages of master data, the declaration import, costs, receipts and the inbox (#1543): the same holds there.
-MASTER_PAGES = (
-    "/objekte", "/personen", "/mandate", "/kautionen", "/teilungserklaerung", "/kosten", "/belege", "/posteingang", "/klaerungsfaelle", "/zuordnungen",
-)
-# The pages of group P6 (#1519): settings, users, permissions, data domains, source pages and the public sign-in pages.
-P6_PAGES = (
-    "/einstellungen", "/users", "/berechtigungen", "/kontaktdaten-rechte", "/gebaeudedaten-rechte", "/altquellen", "/seitenauszuege",
-    "/login", "/signup", "/setup", "/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung", "/zweiter-faktor",
-)
-
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
-  const onPages = paths => paths.some(path => path === '/' ? location.pathname === '/' : location.pathname === path || location.pathname.startsWith(path + '/'));
-  const p4Page = onPages(P4_PAGE_PATHS), p2Page = onPages(P2_PAGE_PATHS), p6Page = onPages(P6_PAGE_PATHS), masterPage = onPages(MASTER_PAGE_PATHS);
   const failures = [], debt = [];
   const rect = e => e.getBoundingClientRect();
   const style = e => getComputedStyle(e);
@@ -586,8 +570,7 @@ AUDIT = r"""names => {
       // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
       // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
-      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of a page that has not moved to
-      // `BreakableText` yet keeps its cap and is skipped; on the pages of groups P4, P2 and P6 and of master data nothing is skipped (`P4_PAGES`, `P2_PAGES`, `P6_PAGES`, `MASTER_PAGES`).
+      // A heading, a button label or a badge never breaks inside any word.
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
@@ -599,7 +582,7 @@ AUDIT = r"""names => {
           seen.add(node);
           const parent = node.parentElement;
           // An identifier that is meant to break anywhere (a hash with `break-all`, a long token of `BreakableText`) is no word.
-          if (parent.closest(p4Page || p2Page || p6Page || masterPage ? '.break-all,.breakable-token,code,pre' : '.cell-name,.break-all,.breakable-token,code,pre')) continue;
+          if (parent.closest('.break-all,.breakable-token,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -985,7 +968,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("P4_PAGE_PATHS", json.dumps(P4_PAGES)).replace("P2_PAGE_PATHS", json.dumps(P2_PAGES)).replace("P6_PAGE_PATHS", json.dumps(P6_PAGES)).replace("MASTER_PAGE_PATHS", json.dumps(MASTER_PAGES))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
 
 
 async def audit(page, names):
@@ -1214,7 +1197,7 @@ OPENERS = {
     "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
     "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
     "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
-    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten", "Bankkonto beenden", "Bankkonto reaktivieren", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
     "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],

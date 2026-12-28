@@ -293,37 +293,17 @@ async def accepts_columns(page, markup):
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize(("path", "failing"), [
-    ("/aufgaben", True), ("/abrechnungen/5", True), ("/", True), ("/zahlungen/3", True), ("/mahnungen", True),
-    ("/kosten", True), ("/objekte/7", True), ("/belege", True), ("/personen/3", True),
-    ("/versammlungen", False),
-])
-def test_words_skip_cell_name_text_only_off_the_p4_pages(browser_world, path, failing):
-    browser_world.run(check_cell_name_words(browser_world.page, path, failing))
+@pytest.mark.parametrize("width", ["5rem", "60px"])
+def test_words_flag_a_width_cap_that_breaks_an_ordinary_word(browser_world, width):
+    """No class exempts a name from the rule: `.cell-name`, the former cap of the shared table, is a defect like any other."""
+    markup = (f'<!doctype html><main><style>.cell-name {{display:inline-block; max-width:{width}; overflow-wrap:anywhere}}</style>'
+              '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
 
-
-# A `.cell-name` of 5 rem that takes an ordinary word apart (the cap of the shared table at its narrowest).
-CAPPED_NAME = ('<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style>'
-               '<table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>')
-
-
-@pytest.mark.browser
-@pytest.mark.parametrize("path", ["/bankkonten", "/mietkonto", "/offene-posten"])
-def test_words_flag_a_capped_cell_name_on_the_p2_pages(browser_world, path):
-    browser_world.run(check_cell_name_words(browser_world.page, path, True, "<!doctype html>" + CAPPED_NAME))
-
-
-async def check_cell_name_words(page, path, failing, markup=None):
-    """A `.cell-name` cap that breaks an ordinary word is a defect on a page of group P4 or P2, of the master data, costs, receipts and inbox, and a skipped legacy cap elsewhere."""
-    markup = markup or ('<!doctype html><main class="app-main"><table style="width:60px;table-layout:fixed"><tr><td>'
-                        '<span class="cell-name" style="overflow-wrap:anywhere">Mietkautionskonto</span></td></tr></table></main>')
-    await page.route("**" + path, lambda route: route.fulfill(content_type="text/html", body=markup))
-    try:
-        await page.goto(path)
-        result = await page.evaluate(AUDIT, ["words"])
-    finally:
-        await page.unroute("**" + path)
-    assert bool(result["failures"]) is failing, (path, result)
+    async def run():
+        page = browser_world.page
+        await page.set_content(markup)
+        assert (await page.evaluate(AUDIT, ["words"]))["failures"]
+    browser_world.run(run())
 
 
 @pytest.mark.browser

@@ -76,11 +76,6 @@ td a:where(.data-table a:not(.btn)):hover { text-decoration: underline; }
 .table-wrap td :is(h2, h3, h4) { hyphens: manual; }
 /* A wide table holds short values: its words stay whole and the table stacks before they would not fit. */
 .table-wrap--wide > .data-table { overflow-wrap: break-word; }
-/* A name in a column of a wide table: stacked rows give it the full width and let a long token wrap anywhere. Side by side,
-   its column is at least as wide as the longest word up to 10rem (150 px), so a normal name never breaks inside a word, and a
-   word that alone is longer wraps inside the column instead of widening the table past its card. */
-.table-wrap--wide .cell-name { overflow-wrap: anywhere; }
-@media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead, and
    lays each row out as a grid of label-over-value cells. The `wide` block repeats the stacked rules of the table and adds

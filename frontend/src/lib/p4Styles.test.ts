@@ -66,6 +66,15 @@ it("tints no work row, only its arrow square", () => {
   expect(tinted).toEqual([]);
 });
 
+it("takes the arrow square out of the flow only inside a work row", () => {
+  // The transactions of an account use the same square in a table cell: out of the flow all of them would stack on one spot.
+  const positioned: string[] = [];
+  postcss.parse(dashboard).walkRules(/\.today-row-arrow(?![\w-])/, rule => {
+    if (rule.nodes.some(node => node.type === "decl" && node.prop === "position")) positioned.push(...rule.selectors);
+  });
+  expect(positioned).toEqual(['[data-layout="mobile"] .today-record-fields > .today-row-arrow']);
+});
+
 it("hides an empty field of a stacked work row instead of showing a lone dash", () => {
   const hidden: string[] = [];
   postcss.parse(dashboard).walkRules(rule => {
@@ -116,22 +125,13 @@ it("never hyphenates the title of a dialog", () => {
 
 // Free text of the work pages (a tenant, a property, a unit, a task, a message, a template, a label, a note, a file name) may be 70 or
 // more characters without a space (#1517). It goes through `BreakableText`: a word of up to 30 characters never breaks inside the
-// word, a longer string gets a break opportunity after every character. No class and no column carries a width cap for it, and
-// `.cell-name`, the 10 rem name of the shared table, stays what it is on main.
+// word, a longer string gets a break opportunity after every character. No class and no column carries a width cap for it.
 it("keeps the shared table free of a width cap or a wrap rule for free text", () => {
   const rules: string[] = [];
   postcss.parse(table).walkRules(rule => {
-    if (/\.cell-text\b/.test(rule.selector)) rules.push(rule.selector);
+    if (/\.cell-(?:text|name)\b/.test(rule.selector)) rules.push(rule.selector);
   });
   expect(rules).toEqual([]);
-  const names: string[] = [];
-  postcss.parse(table).walkRules(rule => {
-    if (/\.cell-name\b/.test(rule.selector)) names.push(`${(rule.parent as postcss.AtRule).params ?? ""}|${rule.selector}|${rule.nodes.map(node => node.toString()).join(";")}`);
-  });
-  expect(names).toEqual([
-    "|.table-wrap--wide .cell-name|overflow-wrap: anywhere",
-    "(min-width: 1024px)|.table-wrap--wide .cell-name|display: inline-block;max-width: 10rem;overflow-wrap: break-word",
-  ]);
 });
 
 // A caption of a stacked table is no table box any more and would shrink to its widest word (one letter per line at 360 px).
