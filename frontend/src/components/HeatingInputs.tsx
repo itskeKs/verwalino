@@ -63,7 +63,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
           {!config.meter_type.trim() && <p>Bitte Zählertyp wählen, um die Zeiträume zu laden.</p>}
           {config.meter_type.trim() && <ListState loading={!source || source.loading} error={source?.error ?? null}
             retry={candidates.retry} empty={source?.rows.length === 0 ? "Keine Heizzeiträume verfügbar." : null}
-            action={<button type="button" className="btn" onClick={candidates.retry}>Heizbasis erneut laden</button>} />}
+            action={<div className="actions"><button type="button" className="btn" onClick={candidates.retry}>Heizbasis erneut laden</button></div>} />}
           {source && !source.loading && !source.error && source.rows.length > 0 && <>
             <p>Zeiträume umfassen Mieterwechsel und Leerstand. Automatische Zählerwerte werden beim Berechnen frisch geprüft; nur Handänderungen werden gesendet.
               Leeres Feld verwirft eine Handänderung. {config.base_key === "VOLUME" ? "Volumen muss für jeden Zeitraum manuell eingetragen werden." : "Grundmengen stammen aus der gespeicherten Einheitsbasis; Handänderungen überschreiben diese ausdrücklich."}</p>

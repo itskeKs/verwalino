@@ -139,7 +139,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
       {view.status.can_retry && <fieldset disabled={busy || parentBusy || sending} className="card min-w-0 grid gap-2">
         <div className="select-caption-stack"><label htmlFor="extraction-retry-reason">Grund für die erneute Auswertung</label>
         <input id="extraction-retry-reason" className={inputClass} maxLength={1000} value={reason} disabled={submitted} onChange={event => setReason(event.target.value)} /></div>
-        <button className="btn" disabled={!reason.trim()} onClick={() => void retry()}>{submitted ? 'Denselben Auftrag wiederholen' : 'Auswertung erneut anfordern'}</button>
+        <div className="actions"><button className="btn" disabled={!reason.trim()} onClick={() => void retry()}>{submitted ? 'Denselben Auftrag wiederholen' : 'Auswertung erneut anfordern'}</button></div>
       </fieldset>}
       {view.revisions.map((revision, index) => <details key={revision.id} className="card min-w-0" open={revision.id === focusExtraction || (!focusExtraction && index === 0)}>
         <summary className="cursor-pointer">{revision.id === focusExtraction ? 'Grundlage des Klärungsfalls · ' : ''}{index === 0 ? 'Neuester Versuch' : 'Früherer Versuch'} · {statuses[revision.status] ?? 'Verarbeitungsstand unbekannt'} · {formatDateTime(revision.created_at)}</summary><div className="grid min-w-0 gap-4">

@@ -399,7 +399,7 @@ function AccountTransactions({ id }: { id: string }) {
         <h2>Kontoauszug importieren</h2>
         <p>Datei auswählen, Vorschau prüfen und anschließend ausdrücklich übernehmen.</p>
         <FileField caption="Kontoauszug" accept=".csv,text/csv,.xml,application/xml,text/xml,.zip,application/zip" disabled={busy && preview !== null} onChange={event => changeFile(event.target.files?.[0] ?? null)} />
-        <button type="button" className="btn" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
+        <div className="actions"><button type="button" className="btn" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button></div>
         {importError && <Notice tone="error">{importError}</Notice>}
         {preview && <div className="grid gap-4 [&>*]:!my-0">
           <h3>Importvorschau</h3>

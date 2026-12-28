@@ -104,7 +104,7 @@ function ExceptionDetail({ id }: { id: string }) {
         <p>{view.item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(view.item.snoozed_until!)}` : view.item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'} · Version {view.item.revision_number}</p>
         <p>{ownClaim ? 'Von Ihnen beansprucht' : view.item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'}</p>
         {view.item.dependency_count > 0 && <p>{countOf(view.item.dependency_count, 'verknüpfter Zuordnungsvorschlag', 'verknüpfte Zuordnungsvorschläge')}. Frühere Vorschläge bleiben als Belege erhalten.</p>}
-        {!!view.item.duplicate_dependency_count && <p>{view.item.duplicate_dependency_count} Dublettenhinweise auf konkrete Prüfstände. Frühere Hinweise bleiben erhalten; ein Belegvergleich schließt den Fall nicht ab.</p>}
+        {!!view.item.duplicate_dependency_count && <p>{countOf(view.item.duplicate_dependency_count, 'Dublettenhinweis', 'Dublettenhinweise')} auf konkrete Prüfstände. Frühere Hinweise bleiben erhalten; ein Belegvergleich schließt den Fall nicht ab.</p>}
         <Link className="link" to={`/posteingang/belege/${view.item.document_ref_id}?logical_document_id=${encodeURIComponent(view.item.logical_document_id)}&extraction_revision_id=${encodeURIComponent(view.item.extraction_revision_id)}`}>Original und Zuordnungsvorschläge prüfen</Link>
       </section>
       <section className="card min-w-0 grid gap-4" aria-label="Bearbeitung dokumentieren">
@@ -125,8 +125,8 @@ function ExceptionDetail({ id }: { id: string }) {
             <div className="select-caption-stack"><label htmlFor="exception-reason">Begründung der Aktion</label>
             <textarea id="exception-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
           </fieldset>
-          <button className="btn" disabled={blocked || (!submitted && (stale || !draft.reason.trim() || (draft.action === 'release' && !ownClaim)))} onClick={() => void save()}>
-            {submitted ? 'Denselben Auftrag wiederholen' : 'Aktion speichern'}</button>
+          <div className="actions"><button className="btn" disabled={blocked || (!submitted && (stale || !draft.reason.trim() || (draft.action === 'release' && !ownClaim)))} onClick={() => void save()}>
+            {submitted ? 'Denselben Auftrag wiederholen' : 'Aktion speichern'}</button></div>
         </>}
       </section>
       <section className="card min-w-0 grid gap-4" aria-label="Bearbeitungshistorie"><h2>Bearbeitungshistorie</h2>
@@ -138,7 +138,7 @@ function ExceptionDetail({ id }: { id: string }) {
           {event.action === 'completion_recorded' && event.completion_id && <button className="btn" disabled={blocked} onClick={() => setSelectedCompletion(event.completion_id!)}>Diesen Abschlussbeleg anzeigen</button>}
           {event.snoozed_until && <p>Damals zurückgestellt bis {formatDateTime(event.snoozed_until)}</p>}
         </li>)}</ol>
-        {view.events.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('events')}>Ältere Ereignisse</button>}
+        {view.events.next_before_revision && <div className="actions"><button className="btn" disabled={blocked} onClick={() => void older('events')}>Ältere Ereignisse</button></div>}
       </section>
       {!!view.item.duplicate_dependency_count && <section className="card min-w-0 grid gap-4" aria-label="Verknüpfte Dublettenhinweise"><h2>Verknüpfte Dublettenhinweise</h2>
         <p>Hinweise und Vergleiche beziehen sich auf die damals erfassten Prüfstände. Neue oder nicht mehr übereinstimmende Feldwerte lösen den Fall nicht automatisch.</p>
@@ -155,11 +155,11 @@ function ExceptionDetail({ id }: { id: string }) {
             <p><BreakableText>{dependency.latest_exact_comparison.reason}</BreakableText></p><p>Historischer Prüfvermerk; keine Kostenfreigabe und kein Abschluss des Falls.</p>
           </div> : <p>Für diese Prüfstände ist noch kein menschlicher Vergleich verknüpft.</p>}
         </li>)}</ul>
-        {view.duplicates.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('duplicates')}>Ältere Dublettenhinweise</button>}
+        {view.duplicates.next_before_revision && <div className="actions"><button className="btn" disabled={blocked} onClick={() => void older('duplicates')}>Ältere Dublettenhinweise</button></div>}
       </section>}
       {view.item.dependency_count > 0 && <section className="card min-w-0 grid gap-4" aria-label="Verknüpfte Vorschläge"><h2>Verknüpfte Vorschläge</h2>
         <ul className="grid gap-4">{view.dependencies.items.map(dependency => <li key={dependency.id} className="grid gap-2"><h3>Zuordnungsvorschlag {dependency.proposal_revision_number}</h3><p><BreakableText>{dependency.proposal_reason}</BreakableText></p><p>Erfasst mit Fallversion {dependency.revision_number} · {formatDateTime(dependency.created_at)}</p></li>)}</ul>
-        {view.dependencies.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('dependencies')}>Ältere Verknüpfungen</button>}
+        {view.dependencies.next_before_revision && <div className="actions"><button className="btn" disabled={blocked} onClick={() => void older('dependencies')}>Ältere Verknüpfungen</button></div>}
       </section>}
     </>}
     <ExceptionCompletionPanel caseId={id} item={view?.item ?? null} parentBusy={blocked} parentGeneration={generation} selectedReceiptId={selectedCompletion}

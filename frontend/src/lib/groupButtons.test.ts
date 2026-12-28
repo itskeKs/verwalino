@@ -58,9 +58,11 @@ function looseButtons(file: string, source: string) {
       const tag = element.tagName.getText();
       const own = classes(element);
       if ((tag === "Button" || (["button", "a", "Link"].includes(tag) && names(own, "btn"))) && !names(own, "w-full")) {
-        // The element that holds the button, through conditions, fragments and lists.
+        // The element that holds the button, through conditions, fragments and lists. A button handed over as a prop stands where that
+        // component puts it; only `ListState` is known to set its `action` straight into the element around it.
         let holder: ts.Node = node.parent;
-        while (holder && !ts.isJsxElement(holder)) holder = holder.parent;
+        const handedOver = (at: ts.Node) => ts.isJsxAttribute(at) && at.parent.parent.tagName.getText() !== "ListState";
+        while (holder && !ts.isJsxElement(holder) && !handedOver(holder)) holder = holder.parent;
         if (holder && ts.isJsxElement(holder)) {
           const around = classes(holder.openingElement);
           const holds = ["form", "fieldset", "Card", "CardContent"].includes(holder.openingElement.tagName.getText()) || names(around, "card");
@@ -84,6 +86,7 @@ it.each([
   "const a = <fieldset className=\"grid gap-4\">{ready && <button className=\"btn\">Prüfen</button>}</fieldset>;",
   "const a = <section className=\"card grid gap-4\"><><Link className=\"btn\" to=\"/x\">Öffnen</Link></></section>;",
   "const a = <Card><Button>Anlegen</Button></Card>;",
+  "const a = <section className=\"card\"><ListState empty=\"Leer\" action={<button className=\"btn\">Neu</button>} /></section>;",
   "const a = <div className={`card ${x}`}>{rows.map(row => <button key={row} className=\"btn\">x</button>)}</div>;",
 ])("finds a loose button: %s", source => {
   expect(looseButtons("x.tsx", source)).toEqual(["x.tsx:1"]);
@@ -91,6 +94,7 @@ it.each([
 
 it.each([
   "const a = <form><div className=\"actions\"><button className=\"btn\">Speichern</button></div></form>;",
+  "const a = <article className=\"card\"><ItemActions review={<Link className=\"btn\" to=\"/x\">Ansehen</Link>} /></article>;",
   "const a = <form><Button className=\"w-full\">Anmelden</Button></form>;",
   "const a = <fieldset className=\"actions\"><button className=\"btn\">Speichern</button></fieldset>;",
   "const a = <form><button className=\"link-button\">Entfernen</button></form>;",

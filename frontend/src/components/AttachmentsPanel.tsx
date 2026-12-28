@@ -217,7 +217,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
         </div>
       </li>)}
     </ul>}
-    {nextOffset !== null && !listError && <button type="button" className="btn" disabled={loading || pending} onClick={() => { if (!loading) void load(nextOffset); }}>Weitere Dokumente laden</button>}
+    {nextOffset !== null && !listError && <div className="actions"><button type="button" className="btn" disabled={loading || pending} onClick={() => { if (!loading) void load(nextOffset); }}>Weitere Dokumente laden</button></div>}
     <Dialog open={archiveTarget !== null} onOpenChange={(open) => { if (!open) closeArchive(); }}>
       <DialogContent onEscapeKeyDown={(event) => { if (mutationLock.current) event.preventDefault(); }} onPointerDownOutside={(event) => { if (mutationLock.current) event.preventDefault(); }}>
         <DialogTitle>Dokument archivieren</DialogTitle>

@@ -73,7 +73,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
               <input type="number" required min="0" max="2147483647" step="1" value={row.persons} onChange={e => setDraft(previous => previous.map((r, i) => i === index ? { ...r, persons: e.target.value } : r))} />
             </label>
           </div>
-          <button type="button" className="btn btn--small" aria-label={`${row.is_vacancy ? 'Leerstand' : 'Belegung'} ${index + 1} entfernen`} onClick={() => setDraft(previous => previous.filter((_, i) => i !== index))}>Entfernen</button>
+          <div className="actions"><button type="button" className="btn btn--small" aria-label={`${row.is_vacancy ? 'Leerstand' : 'Belegung'} ${index + 1} entfernen`} onClick={() => setDraft(previous => previous.filter((_, i) => i !== index))}>Entfernen</button></div>
         </fieldset>)}
         <div className="actions">
           <button type="button" className="btn" onClick={() => setDraft(previous => [...previous, { valid_from: '', persons: '', is_vacancy: false }])}>Belegung hinzufügen</button>
@@ -86,9 +86,9 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
       {rows.length > 0 && <ul className="grid gap-4">{rows.map(r => <li key={`${r.is_vacancy}:${r.valid_from}`}>
         {r.is_vacancy ? 'Leerstand: ' : ''}{r.persons.toLocaleString('de-DE')} {r.persons === 1 ? 'Person' : 'Personen'} ab {formatDate(r.valid_from)}
       </li>)}</ul>}
-      {!error && canWrite && <button type="button" className="btn" onClick={() => {
+      {!error && canWrite && <div className="actions"><button type="button" className="btn" onClick={() => {
         setDraft(rows.map(r => ({ ...r, persons: String(r.persons) }))); setEditing(true); setStatus(null);
-      }}>Haushalt bearbeiten</button>}
+      }}>Haushalt bearbeiten</button></div>}
     </>}
   </section>;
 }

@@ -207,10 +207,10 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td className="numeric">{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></DataTable>}
-      {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
+      {!readOnly && <div className="actions"><button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
-      }}>Korrektur erfassen</button>}
+      }}>Korrektur erfassen</button></div>}
       {locked && <p id={lockReasonId}>Die Rücklage dieses Zeitraums ist finalisiert.</p>}
     </>}
     <Dialog open={reduction !== null} onOpenChange={value => { if (!saving && !value) setReduction(null); }}>

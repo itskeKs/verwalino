@@ -159,9 +159,9 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
 
   if (!canWrite) return null;
   return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Mahnlauf">
-    <button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen(!open); if (!pending) invalidate(); }}>
+    <div className="actions"><button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen(!open); if (!pending) invalidate(); }}>
       {open ? "Mahnlauf schließen" : "Mahnlauf öffnen"}
-    </button>
+    </button></div>
     {open && <div className="grid gap-4 [&>*]:!my-0">
       <h2>Mahnlauf vorbereiten</h2>
       <p>Zeitraum: {formatDate(periodStart)} bis {formatDate(periodEnd)}. Der Stichtag ist ausdrücklich anzugeben.</p>

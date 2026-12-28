@@ -234,7 +234,7 @@ export function ReportsPage() {
       </div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="read" value={scopeId} onValidityChange={setScopeValid} onChange={value => { invalidate(); setScopeId(value); }} />}
       <p>Bei gebundenen Objekten bitte den genauen Abrechnungskreis wählen. Die Übersicht erfordert vollständigen Lesezugriff auf das Objekt und das Kalenderjahr.</p>
-      <button className="btn btn--primary" type="submit" disabled={!validSelection || querying}>{querying ? "Übersicht wird geladen…" : "Übersicht anzeigen"}</button>
+      <div className="actions"><button className="btn btn--primary" type="submit" disabled={!validSelection || querying}>{querying ? "Übersicht wird geladen…" : "Übersicht anzeigen"}</button></div>
     </form>
     <ListState flush loading={querying} error={error} empty={null} />
     {report && <section className="grid gap-4 [&>*]:!my-0" aria-label="Jahresübersicht">

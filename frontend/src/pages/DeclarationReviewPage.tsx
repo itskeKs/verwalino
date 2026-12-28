@@ -298,7 +298,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
             {!preview.can_approve && <ApprovalBlockers pendingCount={preview.pending_candidate_ids.length} hints={approvalBlockers} />}
-            <button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>
+            <div className="actions"><button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button></div>
           </section>
         </>
       )}

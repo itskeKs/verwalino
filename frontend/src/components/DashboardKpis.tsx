@@ -108,7 +108,7 @@ function KpiSelection({ properties, propertiesFailed, requiresScope }: Props) {
       {requiresScope === null && <p>Berechtigungskontext nicht verfügbar. Bitte die Fristen erneut laden.</p>}
       {requiresScope && !scopeId && <p>Für Mietkennzahlen einen Abrechnungskreis auswählen.</p>}
       {!!scopeId && !scopeValid && <p>Abrechnungskreis für Mietkennzahlen wird geprüft oder ist ungültig. Bitte neu wählen.</p>}
-      <button className="btn btn--primary" disabled={!ready || loading} onClick={() => void load()}>Mietkennzahlen laden</button>
+      <div className="actions"><button className="btn btn--primary" disabled={!ready || loading} onClick={() => void load()}>Mietkennzahlen laden</button></div>
       {loading && <p role="status">Mietkennzahlen werden geladen…</p>}
       {error && <Notice tone="error">Mietkennzahlen nicht verfügbar: {error}</Notice>}
       {ready && result && <>

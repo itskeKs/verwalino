@@ -208,9 +208,9 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
         <label>Übernehmen ab
           <DateField value={validFrom} onChange={(event) => setValidFrom(event.target.value)} disabled={saving} required />
         </label>
-        <button className="btn btn--primary" type="submit" disabled={!proposal || saving || loading || !!loadError || (isProposalDate(validFrom) && proposal.accept_from !== validFrom)}>
+        <div className="actions"><button className="btn btn--primary" type="submit" disabled={!proposal || saving || loading || !!loadError || (isProposalDate(validFrom) && proposal.accept_from !== validFrom)}>
           Vorauszahlungen übernehmen
-        </button>
+        </button></div>
       </form>}
     </section>
   );

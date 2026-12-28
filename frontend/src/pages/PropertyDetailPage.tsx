@@ -310,13 +310,13 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 placeholder="z. B. 1000"
               />
             </label>
-            <button 
+            <div className="actions"><button
               type="submit" 
               className="btn btn--primary"
               disabled={confirmingMea}
             >
               {confirmingMea ? "Bestätige…" : "MEA-Skala bestätigen"}
-            </button>
+            </button></div>
           </form>
         </div>
       )}
@@ -325,7 +325,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <h2 id="property-knowledge-heading">Dokumente &amp; Wissen</h2>
         <p>{documentCount} {documentCount === 1 ? "Quelldokument" : "Quelldokumente"} · {ruleCount} {ruleCount === 1 ? "Regel" : "Regeln"}</p>
         <p className="muted">Die Quelldokumente finden Sie unter „Dokumente &amp; Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.</p>
-        <Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link>
+        <div className="actions"><Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link></div>
       </section>
 
       <div className="[&_input]:min-w-0 [&_label]:min-w-0">

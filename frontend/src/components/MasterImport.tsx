@@ -215,7 +215,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     </fieldset>}
     {session?.role === "CLERK" && <p className="muted">Keine administrative Selbstfreigabe. Für Echtdaten kann eine durch die Administration eingerichtete Datenfreigabe erforderlich sein.</p>}
     <p>Änderungen an Datei oder Datenfreigabe verwerfen Vorschau und Wiederholungsschlüssel. Bei unklarem Importausgang zuerst denselben Import erneut versuchen, statt die Eingaben zu ändern.</p>
-    <button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button>
+    <div className="actions"><button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button></div>
     {busy && <p role="status">{busy === "file" ? "CSV-Datei wird gelesen…" : busy === "preview" ? "Vorschau wird geprüft…" : "Import läuft…"}</p>}
     {error && <Notice tone="error"><p>{error}</p>
       {uncertain && <p>Der Importausgang ist unklar. Erneut versuchen verwendet dieselbe Anfrage und denselben Wiederholungsschlüssel; es wird kein zweiter Import gestartet.</p>}

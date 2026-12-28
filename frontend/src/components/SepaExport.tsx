@@ -142,7 +142,7 @@ function CreditorForm({ creditor, onSave }: { creditor: SepaCreditor | null; onS
     <h3>Gläubiger und Bankvereinbarung</h3>
     {([ ["creditor_id", "Gläubiger-ID *"], ["name", "Gläubigername *"], ["country", "Gläubiger-Land (ISO) *"], ["town", "Gläubigerort *"] ] as const).map(([key, label]) => <div className="select-caption-stack" key={key}><label htmlFor={`sepa-creditor-${key}`}>{label}</label><input id={`sepa-creditor-${key}`} value={value[key]} maxLength={key === "country" ? 2 : undefined} onChange={event => setValue({ ...value, [key]: event.target.value, bank_authorized: false })} /></div>)}
     <label><input type="checkbox" checked={value.bank_authorized} onChange={event => setValue({ ...value, bank_authorized: event.target.checked })} /> Gläubigerangaben und bestehende Lastschriftvereinbarung mit der Bank sind geprüft.</label>
-    <button type="submit" className="btn btn--primary" disabled={!valid}>Gläubiger speichern</button>
+    <div className="actions"><button type="submit" className="btn btn--primary" disabled={!valid}>Gläubiger speichern</button></div>
   </form>;
 }
 
@@ -172,7 +172,7 @@ function MandateForm({ tenants, onSave }: { tenants: SepaAccount["tenants"]; onS
     <div className="select-caption-stack"><label htmlFor="sepa-debtor-bic">Schuldner-BIC (optional; bei Nicht-EWR erforderlich)</label><input id="sepa-debtor-bic" autoComplete="off" value={bic} onChange={event => { setBic(event.target.value); setConfirmed(false); }} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-original">Original-Aufbewahrungsreferenz *</label><input id="sepa-original" value={original} onChange={event => { setOriginal(event.target.value); setConfirmed(false); }} /></div>
     <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Das unterschriebene Original liegt bereits beim Gläubiger vor, wird vollständig extern aufbewahrt und stimmt mit Name, IBAN und Mandatsdaten überein. Diese Bestätigung erzeugt keine Unterschrift.</label>
-    <button type="submit" className="btn btn--primary" disabled={!valid}>Mandat registrieren</button>
+    <div className="actions"><button type="submit" className="btn btn--primary" disabled={!valid}>Mandat registrieren</button></div>
   </form>;
 }
 
@@ -189,10 +189,10 @@ function MandateHistory({ mandate, tenantName, canWrite, onSave, onRevoke }: { m
         <div className="select-caption-stack"><label htmlFor={`sepa-sequence-${mandate.id}`}>Sequenz <BreakableText>{mandate.reference}</BreakableText></label><Select id={`sepa-sequence-${mandate.id}`} value={sequence} onChange={event => { setSequence(event.target.value as SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
         <div className="select-caption-stack"><label htmlFor={`sepa-last-${mandate.id}`}>Tatsächlicher vorheriger Einzug <BreakableText>{mandate.reference}</BreakableText></label><DateField id={`sepa-last-${mandate.id}`} value={lastUsed} disabled={sequence !== "RCUR"} onChange={event => { setLastUsed(event.target.value); setConfirmed(false); }} /></div>
         <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Historie manuell anhand tatsächlich bei der Bank vorgelegter Einzüge geprüft (auch zurückgewiesen, zurückgegeben oder erstattet), nicht anhand eines Downloads.</label>
-        <button type="submit" className="btn btn--primary" aria-label={`Historie speichern ${mandate.reference}`} disabled={!valid}>Historie speichern</button>
+        <div className="actions"><button type="submit" className="btn btn--primary" aria-label={`Historie speichern ${mandate.reference}`} disabled={!valid}>Historie speichern</button></div>
       </form>
       <label><input type="checkbox" checked={revokeConfirmed} onChange={event => setRevokeConfirmed(event.target.checked)} /> Widerruf von <BreakableText>{mandate.reference}</BreakableText> ausdrücklich bestätigen.</label>
-      <button type="button" className="btn" aria-label={`Mandat widerrufen ${mandate.reference}`} disabled={!revokeConfirmed} onClick={onRevoke}>Mandat widerrufen</button>
+      <div className="actions"><button type="button" className="btn" aria-label={`Mandat widerrufen ${mandate.reference}`} disabled={!revokeConfirmed} onClick={onRevoke}>Mandat widerrufen</button></div>
     </>}
   </section>;
 }
@@ -220,6 +220,6 @@ function ExportForm({ bankId, scopeId, configured, busy, onChange, onPreview }: 
     <label><input type="checkbox" checked={shorter} onChange={event => setShorter(event.target.checked)} /> Kürzere Frist ist mit den Zahlungspflichtigen ausdrücklich vereinbart.</label>
     <label><input type="checkbox" checked={noticeConfirmed} onChange={event => setNoticeConfirmed(event.target.checked)} /> Die tatsächliche Vorabankündigung über Betrag und Einzugstermin wurde bereits allen betroffenen Mietern fristgerecht gegeben.</label>
     <label><input type="checkbox" checked={bankConfirmed} onChange={event => setBankConfirmed(event.target.checked)} /> Bankprofil pain.008.001.08, CORE und Zeichensatz wurden für den manuellen Upload mit der Bank vereinbart und geprüft; dies ist keine Annahmezusage.</label>
-    <button type="submit" className="btn btn--primary" disabled={!valid || busy}>{busy ? "SEPA-Vorgang läuft…" : "SEPA-Vorschau erstellen"}</button>
+    <div className="actions"><button type="submit" className="btn btn--primary" disabled={!valid || busy}>{busy ? "SEPA-Vorgang läuft…" : "SEPA-Vorschau erstellen"}</button></div>
   </form>;
 }

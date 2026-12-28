@@ -501,9 +501,9 @@ export function DeclarationImportPage() {
         <h2 id="declaration-processing-heading">3. Verarbeitung</h2>
         <p>Für die Extraktion werden die benötigten Dokumentabschnitte vom KI-Anbieter Ihrer Organisation verarbeitet. Die Originaldateien bleiben dem Importentwurf zugeordnet und werden nicht automatisch als Stammdaten übernommen.</p>
         {!canStart && item?.status === "DRAFT" && <p className="empty-hint empty-hint--flush">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
-        <button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
+        <div className="actions"><button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
           {starting ? "Import wird gestartet…" : "Import starten"}
-        </button>
+        </button></div>
       </section>
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">

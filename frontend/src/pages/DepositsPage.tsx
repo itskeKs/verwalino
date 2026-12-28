@@ -68,12 +68,12 @@ export function DepositsPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <AccountingScopeSelector capability="read" value={scopeId} onChange={changeScope} onValidityChange={setScopeValid} />
         <p className="muted">Kautionen werden getrennt vom Mietsaldo geführt. Zahlungen und Rückzahlungen werden unter Zahlungen mit Typ Kaution erfasst.</p>
-        <button className="btn" disabled={loading || !scopeValid} onClick={() => {
+        <div className="actions"><button className="btn" disabled={loading || !scopeValid} onClick={() => {
           setResult(null);
           setError(null);
           setLoading(true);
           setRevision(value => value + 1);
-        }}>Aktualisieren</button>
+        }}>Aktualisieren</button></div>
       </div>
       {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Abrechnungskreis wählen.</Notice>}
       <ListState flush loading={loading} error={error}

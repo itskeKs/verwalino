@@ -222,7 +222,7 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
           </Select>
         </label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und die Prüfsumme bleiben unverändert. {run.owner_results?.some(owner => owner.units != null) && "Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am Tag des Beschlusses zugeordnet."}</p>
-        <button className="btn" disabled={disabled || !selected} onClick={() => onLink(selected)}>Beschluss zuordnen</button>
+        <div className="actions"><button className="btn" disabled={disabled || !selected} onClick={() => onLink(selected)}>Beschluss zuordnen</button></div>
         </>}
       </>}
     </section>

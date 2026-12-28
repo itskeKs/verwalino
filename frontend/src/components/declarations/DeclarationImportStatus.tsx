@@ -56,7 +56,7 @@ export function DeclarationImportStatus({ item, documentTitles, receivedAt, fail
       <h2 id="declaration-result-heading">Ergebnis</h2>
       {item.status === "NEEDS_REVIEW" && <>
         <p><strong>Bereit für die fachliche Prüfung</strong><br />Die erkannten Angaben liegen als Entwurf zur Prüfung vor.</p>
-        <Link className="btn btn--primary" to={`/teilungserklaerung/import/${item.id}/review`}>Zur fachlichen Prüfung</Link>
+        <div className="actions"><Link className="btn btn--primary" to={`/teilungserklaerung/import/${item.id}/review`}>Zur fachlichen Prüfung</Link></div>
       </>}
       {item.status === "APPLIED" && <p><strong>Übernommen</strong><br />Der freigegebene Entwurf wurde in das Objekt übernommen.</p>}
       {item.status === "CANCELLED" && <><p><strong>Abgebrochen</strong><br />{failureMessage ?? "Der Import wurde abgebrochen."}</p>{retryButton}</>}
