@@ -434,9 +434,10 @@ AUDIT = r"""names => {
           if (!['left','start'].includes(style(value).textAlign)) fail(value,'value alignment',style(value).textAlign);
           if (!mobile && rect(row).height < 43.5) fail(row,'row height',rect(row).height);
           // Side by side (not stacked): the values get at least 120 px, and beside more than 300 px of them a label keeps one line.
+          // An unbroken string somebody typed (the name of a statement line) may wrap once the column has its full width (28rem).
           if (rect(value).left >= rect(th).right - 1) {
             if (rect(value).width < 119.5) fail(value,'value column width',rect(value).width);
-            if (rect(value).width > 300 && textLines(th).length > 1) fail(th,'label lines ' + th.innerText.slice(0,40),textLines(th).length);
+            if (rect(value).width > 300 && !(rect(th).width > 400 && th.querySelector('.breakable-token')) && textLines(th).length > 1) fail(th,'label lines ' + th.innerText.slice(0,40),textLines(th).length);
           }
           looks.set(own.paddingLeft + ' ' + own.backgroundColor, th);
           columns.set(Math.round(rect(th).left - rect(t).left) + ' ' + Math.round(rect(th).width), th);
@@ -962,7 +963,9 @@ AUDIT = r"""names => {
     },
     footer() {
       // A button group inside a notice is the notice's own action (the export offered by the deletion dialog), not the footer.
-      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')))
+      // In a dialog with a footer of its own, a group in the content (a button that adds a row) belongs to the fields.
+      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)').filter(e => !e.closest('.ui-notice')
+          && (e.matches('footer,.dialog-footer') || !e.closest('dialog,[role=dialog]').querySelector('footer,.dialog-footer'))))
         if (!e.querySelector('button')?.matches('.btn--primary')) fail(e,'first button',e.querySelector('button')?.className);
     }
   };

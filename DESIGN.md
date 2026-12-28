@@ -3700,7 +3700,8 @@ a `grid gap-4` adds a second 16 px gap). A key/value pair that is no table (the 
 in „Details“): right alignment (`numeric`) belongs to the cells of a table column, where the amounts of rows are compared. The
 `keyvalue` check of the browser audit fails, for every table without a header row whose first row has a row header: a row that
 is no row header and one value, a value aligned to the end, a row under 44 px (side by side), labels that differ in inset or fill,
-and label columns that do not start (measured from the table's own edge) and end alike (side by side). It leaves out a table
+label columns that do not start (measured from the table's own edge) and end alike (side by side), a value column under 120 px, and a
+label of more than one line beside values wider than 300 px, unless an unbroken string of the user wraps in a label column of full width. It leaves out a table
 whose first row has no row header, which cannot be told from a table that lost its header row, and the label column of a stacked
 table, where a label is a block over its value. The rows of a list (the history of a case, its duplicate hints, the scope hints
 of a document) are a `record-list` in `IntakeJourney.css`: 16 px between the rows and one rule between neighbours, none after

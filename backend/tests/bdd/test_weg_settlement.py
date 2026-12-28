@@ -6,7 +6,7 @@ import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
 from tests.weg_statement import statement_block
-from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, native, pressed_box, resize_window, confirm_in_app, value_cell
+from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, hung_table, native, pressed_box, resize_window, confirm_in_app, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -512,8 +512,8 @@ async def assert_weg_review_layout(page, width):
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => !el.matches('thead, .sr-only'))
-        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
-        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !HUNG)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""".replace("HUNG", hung_table()))
     assert not overflow, overflow
     grid = page.locator('.weg-review')
     assert await grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == (2 if width >= 1024 else 1)

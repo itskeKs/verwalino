@@ -202,6 +202,13 @@ def pressed_box(variable="el"):
             ".getBoundingClientRect()")
 
 
+def hung_table() -> str:
+    """JavaScript: true for a wrapper `el` inside a card that is exceeded only by its stacked table, which hangs 12 px into the
+    padding of the card (`ui/table.css`). The card itself is no such wrapper, so a table that leaves its card still fails."""
+    return """(el.parentElement.closest('.card') && el.querySelector('.table-wrap') && !el.closest('.table-wrap')
+        && el.scrollWidth <= el.clientWidth + 13)"""
+
+
 async def assert_touch_target(control: Locator):
     box = await control.evaluate(f"el => {{ const box = {pressed_box()}; return {{width: box.width, height: box.height}}; }}")
     assert round(box["width"]) >= 44 and round(box["height"]) >= 44, f"Touch target below 44 px: {box}"

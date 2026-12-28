@@ -90,6 +90,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("rhythm", '<main><ul style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ul></main>'),
     ("rhythm", '<main><ol style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ol></main>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
+    ("footer", '<dialog open><div class="actions"><button>Cancel</button></div></dialog>'),
     # A card's content box is narrower than the card by its padding and its borders: a button that fills it beside one that does not.
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button style="width:100%">Alle</button><button>Kurz</button></div></main>'),
     ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px"><button style="width:100%;display:block">Alle</button><button style="width:120px">Kurz</button></div></main>'),
@@ -211,6 +212,8 @@ async def probe(page, name, markup):
     # A direction is the word and the unsigned amount; a neutral amount keeps its sign.
     ("direction", '<main><table><tbody><tr><td>Guthaben 144,60 €</td><td>Rückstand 100,00 €</td><td>Offen 1.900,00 €</td><td>-50,00 €</td></tr></tbody></table><p>Zeitraumsaldo: Offen 1.900,00 €</p></main>'),
     ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">Guthaben 144,60 €</td></tr></tbody></table></main>'),
+    # A button that adds a row belongs to the fields of the dialog, not to its footer.
+    ("footer", '<div role="dialog"><div class="actions"><button>Schlüssel hinzufügen</button></div><div class="dialog-footer actions"><button class="btn--primary">PDF erstellen</button></div></div>'),
     # An open dialog lies over the table behind it on purpose.
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
@@ -435,6 +438,7 @@ ROW = '<div class="row">' + WRAPPER
     ("captions", 1280, '<label style="display:grid;gap:6px;width:240px">Abrechnung ' + TOKEN + "<input></label>", False),
     ("captions", 1280, '<label style="display:grid;gap:4px;width:240px">' + TOKEN + "<input></label>", True),
     ("keyvalue", 1280, '<table style="width:900px;table-layout:fixed"><tr style="height:44px"><th scope="row" style="width:140px">' + TOKEN + "</th><td>3</td></tr></table>", True),
+    ("keyvalue", 1280, '<table style="width:900px;table-layout:fixed"><tr style="height:44px"><th scope="row" style="width:420px">' + TOKEN + "</th><td>3</td></tr></table>", False),
     ("linkline", 1280, "<p>" + TOKEN + ' <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a></p>', True),
     ("touching", 1280, "<p>" + TOKEN + '<span class="badge">Beendet</span></p>', True),
     ("codes", 1280, '<p><span class="breakable-token">SEHR_LANGER_UNUEBERSETZTER_ZUSTANDSCODE</span></p>', True),

@@ -113,7 +113,7 @@ async def edit_area(browser_world, area):
 async def area_saved(browser_world, area):
     page = browser_world.page
     row = page.get_by_role("row").filter(has=page.get_by_role("link", name="Wohnung 2", exact=True))
-    shown = area.replace(".", ",")  # the unit list writes an area in German notation
+    shown = area.replace(".", ",") + "\u00a0m²"  # the unit list writes an area in German notation with its unit
     await expect(value_cell(row, shown)).to_be_visible()
     await page.reload()
     await expect(value_cell(row, shown)).to_be_visible()
