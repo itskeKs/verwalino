@@ -1,3 +1,4 @@
+import { unitLabels } from "../lib/unitLabels";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
@@ -19,7 +20,7 @@ import type { DecisionLock } from "../components/declarations/CandidateDecision"
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
-import { candidateView, unitNameLookup } from "../lib/candidateDisplay";
+import { candidateView } from "../lib/candidateDisplay";
 import { BreakableText } from "../components/ui/BreakableText";
 
 const GROUPS = [
@@ -162,10 +163,10 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       && (issue.severity === "BLOCKER" || issue.id.startsWith("preview-rule-needs-clarification:"))),
     [preview],
   );
-  const unitName = useMemo(() => unitNameLookup(candidates), [candidates]);
+  const labels = useMemo(() => unitLabels(candidates), [candidates]);
   const candidateHeadings = useMemo(() => new Map(
-    candidates.map(candidate => [candidate.id, candidateView(candidate, documentTitles, unitName).heading]),
-  ), [candidates, documentTitles, unitName]);
+    candidates.map(candidate => [candidate.id, candidateView(candidate, documentTitles, labels.label).heading]),
+  ), [candidates, documentTitles, labels]);
   const grouped = useMemo(() => {
     const initial: Record<GroupKey, DeclarationCandidate[]> = { master: [], units: [], assignments: [], rules: [], clarifications: [] };
     for (const candidate of candidates) initial[groupFor(candidate)].push(candidate);
@@ -304,7 +305,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               draftRevision={preview.draft_revision}
               decisionLock={decisionLock}
               documentTitles={documentTitles}
-              unitName={unitName}
+              labels={labels}
               onSaved={handleSaved}
               onStale={reload}
               onBulkAccept={handleBulkAccept}

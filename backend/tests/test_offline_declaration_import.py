@@ -147,9 +147,11 @@ async def test_the_inventory_answer_option_makes_the_import_fail_before_any_extr
     ("two-locations", {"1", "2", "G1"}, None),
     ("two-spellings", {"1", "2", "G1"}, None),
     ("without-unit-2", {"1", "G1"},
-     "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen."),
+     "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen. "
+     "Die Anteile ergeben 550 von 1.000. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."),
     ("no-units", set(),
-     "Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet."),
+     "Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet. "
+     "Die Anteile ergeben 0 von 1.000. Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen."),
 ])
 async def test_core_answer_changes_the_units_and_the_review_preview(
     seed_data, client_a_admin, tmp_path, monkeypatch, answer, numbers, notice,
@@ -168,10 +170,7 @@ async def test_core_answer_changes_the_units_and_the_review_preview(
     preview = (await client_a_admin.get(f"{base}/approval-preview")).json()
     blockers = [issue for issue in preview["issues"] if issue["severity"] == "BLOCKER" and issue["resolution_status"] == "OPEN"]
     missing = [issue for issue in blockers if issue["code"] == "MEA_TOTAL_INVALID" and issue["candidate_id"] is None]
-    total = 550 if numbers else 0
-    preview_line = (f"{notice} Die Anteile ergeben {total} von 1.000. "
-                    "Bitte prüfen Sie die Anteile und die abgelehnten Einheiten.")
-    assert [issue["message"] for issue in missing] == ([preview_line] if notice else [])
+    assert [issue["message"] for issue in missing] == ([notice] if notice else [])
     if notice:
         own = done.stdout.split(f"import {import_id}: NEEDS_REVIEW\n", 1)[1].split("\nimport ", 1)[0]
         calls = [line.split(" call=")[1].split(" ")[0] for line in own.splitlines() if line.startswith("  extraction ")]

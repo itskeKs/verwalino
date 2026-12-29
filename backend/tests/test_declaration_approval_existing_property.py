@@ -295,6 +295,66 @@ def test_existing_operation_type_matrix_rejects_impossible_combinations_prewrite
         build_existing_approval_plan(item, [candidate], {}, [], [document], property_row, [unit], [])
 
 
+@pytest.mark.no_db
+@pytest.mark.parametrize("denominator", [1000, None])
+@pytest.mark.parametrize("operation", ["KEEP", "UPDATE"])
+def test_existing_rule_and_assignment_use_final_unit_numbers(denominator, operation) -> None:
+    from app.declarations.approval import build_existing_approval_plan
+
+    item = DeclarationImport(id=uuid.uuid4(), organization_id=uuid.uuid4(), mode="EXISTING_PROPERTY",
+                             target_property_id=uuid.uuid4(), initiated_by=uuid.uuid4())
+    prop = SimpleNamespace(
+        id=item.target_property_id, organization_id=item.organization_id, name="WEG", street="Straße 1",
+        zip_code="01234", city="Ort", management_type="WEG", mea_denominator=denominator,
+        mea_scale_status="CONFIRMED" if denominator else "LEGACY_UNCONFIRMED",
+    )
+    unit = SimpleNamespace(id=uuid.uuid4(), number="1", mea=100)
+    document = PropertyDocument(id=uuid.uuid4(), organization_id=item.organization_id, page_count=1)
+    rename = _reviewed_candidate(
+        item, stable_key="unit:1:number", candidate_type="UNIT_FIELD", subject_key="unit:1",
+        field_key="number", previous=_fact("TEXT", "1"), value=_fact("TEXT", "1a"),
+    )
+    if operation == "KEEP":
+        rename.operation = "KEEP"
+        rename.proposed_value_json = _fact("TEXT", "1")
+        rename.review_status = "CORRECTED"
+        rename.corrected_value_json = _fact("TEXT", "1a")
+    assignment = _reviewed_candidate(
+        item, stable_key="assignment:parking", candidate_type="ASSIGNMENT", subject_key="assignment:parking",
+        operation="CREATE", value={"assignment_type": _fact("TEXT", "SPECIAL_USE"),
+                                  "designation": _fact("TEXT", "Stellplatz"), "unit_subject_key": _fact("TEXT", "unit:1")},
+    )
+    keys = ["unit:1"]
+    expected = ["unit:1a"]
+    candidates = [rename, assignment]
+    if denominator:
+        candidates.append(_reviewed_candidate(
+            item, stable_key="unit-create:unit:1#2", candidate_type="UNIT_CREATE", subject_key="unit:1#2",
+            operation="CREATE", value={"number": _fact("TEXT", "G1"), "usage_type": _fact("TEXT", "STELLPLATZ"),
+                                       "mea": {"kind": "MEA", "numerator": 100, "denominator": denominator}},
+        ))
+        keys.append("unit:1#2")
+        expected.append("unit:G1")
+    rule = _reviewed_candidate(
+        item, stable_key="rule:lift", candidate_type="RULE", subject_key="rule:lift", operation="CREATE",
+        value={"title": "Aufzug", "topic": "elevator", "summary": "Aufzugskosten",
+               "scope": {"unit_subject_keys": keys}, "effect": {"responsibility": keys},
+               "proposed_status": "EFFECTIVE", "supersedes_subject_keys": [], "conflicts_with_subject_keys": [],
+               "clarification_needed": False},
+    )
+    candidates.append(rule)
+    evidence = {row.id: [DeclarationCandidateEvidence(
+        organization_id=item.organization_id, candidate_id=row.id, document_id=document.id, pdf_page=1, quote="Nachtrag",
+    )] for row in candidates}
+    plan = build_existing_approval_plan(item, candidates, evidence, [], [document], prop, [unit], [])
+    assert plan.rules_created[0].scope_json["unit_subject_keys"] == expected
+    assert plan.rules_created[0].effect_json["responsibility"] == expected
+    assert plan.assignments[0].unit_subject_key == "unit:1"
+    fact, = [source for source in plan.fact_sources if source.field_key == "unit_subject_key"]
+    assert fact.approved_value_json == _fact("TEXT", "unit:1a")
+
+
+@pytest.mark.no_db
 def test_existing_keep_subjects_resolve_for_assignment_and_rule_scope() -> None:
     """A reference can safely use a locked unit even if all of its fields are KEEP."""
     from app.declarations.approval import ApprovalConflict, build_existing_approval_plan
@@ -737,10 +797,11 @@ async def test_existing_keep_only_approval_does_not_rewrite_canonical_graph(
 
 
 @pytest.mark.asyncio
-async def test_existing_all_keep_unit_reference_persists_assignment_and_scoped_rule(
-    client_a_clerk, reviewed_existing_property_import, seed_data,
+@pytest.mark.parametrize("number", ["1", "1a"])
+async def test_existing_keep_unit_reference_persists_assignment_and_scoped_rule(
+    client_a_clerk, reviewed_existing_property_import, seed_data, number,
 ) -> None:
-    """Special CREATE rows use the full locked map even when unit fields are KEEP."""
+    """A matched unit can be kept or explicitly renumbered during review."""
     from app.core.config import settings
 
     item = reviewed_existing_property_import.item
@@ -765,20 +826,30 @@ async def test_existing_all_keep_unit_reference_persists_assignment_and_scoped_r
             }
             amendment = await session.scalar(select(PropertyDocument).where(PropertyDocument.id == reviewed_existing_property_import.amendment.id))
             amendment.property_id = reviewed_existing_property_import.property.id
+            number_id = next(c.id for c in candidates if c.stable_key == "unit:1:number")
             await session.commit()
 
+        revision = item.draft_revision
+        if number != "1":
+            decision = await client_a_clerk.patch(
+                f"/api/declaration-imports/{item.id}/candidates/{number_id}",
+                json={"draft_revision": revision, "decision": "CORRECTED", "corrected_value": _fact("TEXT", number)},
+            )
+            assert decision.status_code == 200, decision.json()
+            assert decision.json()["candidate"]["operation"] == "UPDATE"
+            revision = decision.json()["draft_revision"]
         response = await client_a_clerk.post(
             f"/api/declaration-imports/{item.id}/approve",
-            json={"draft_revision": item.draft_revision, "idempotency_key": "existing-keep-reference-0001"},
+            json={"draft_revision": revision, "idempotency_key": "existing-keep-reference-0001"},
         )
         assert response.status_code == 200, response.json()
         async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as session:
             await session.execute(text("SELECT set_config('app.current_org_id', :org, false)"), {"org": str(seed_data["org_a_id"])})
-            unit = await session.scalar(select(Unit).where(Unit.property_id == reviewed_existing_property_import.property.id, Unit.number == "1"))
+            unit = await session.scalar(select(Unit).where(Unit.property_id == reviewed_existing_property_import.property.id, Unit.number == number))
             assignment = await session.scalar(select(PropertyAssignment).where(PropertyAssignment.property_id == reviewed_existing_property_import.property.id))
             scoped_rule = await session.scalar(select(PropertyRule).where(PropertyRule.property_id == reviewed_existing_property_import.property.id, PropertyRule.id != reviewed_existing_property_import.old_rule.id))
             assert assignment is not None and assignment.unit_id == unit.id
-            assert scoped_rule is not None and scoped_rule.scope_json["unit_subject_keys"] == ["unit:1"]
+            assert scoped_rule is not None and scoped_rule.scope_json["unit_subject_keys"] == [f"unit:{number}"]
     finally:
         await engine.dispose()
 
