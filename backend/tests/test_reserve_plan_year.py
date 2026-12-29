@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from app.engine.payment_placement import R6, REMAINDER, RecordRefusal
 from app.services import reserve_plan_year
+from app.services.payment_service import PaymentService
 from app.services.reserve_ledger_service import ReserveLedgerService
 from tests.reserve_history import (
     ANNA, AUG, CAL, FIS, H1, H2, H26, H26B, H27, H27B, MAR, ORG, UPDATE, USER, History, annual, assign, calendar_with,
@@ -284,6 +285,11 @@ TWO_UNITS = (plan(Y25, more=[('v', '1200', '600')]),)
               plan_set=(), holdings=sold(D(2025, 7, 1))),
     condition('7a plan replaced below a correction', [HF, RF, report(H1), plans(calendar_with('9000', '4800')), report(H1)],
               [RIGHT, '5840.00'], wrong='4800.00'),
+    # Both corrections use the first finalization for the time check. The new plan gives
+    # 4,200 × 4,800 / 9,000 = 2,240 in Hausgeld, plus 3,600 in reserve, without a whole-year deduction.
+    condition('7a plan replaced below two corrections', [
+        HF, RF, report(H1), plans(calendar_with('9000', '4800')), report(H1), report(H1)],
+        [RIGHT, '5840.00', '5840.00'], kept=(1, 2), wrong='4800.00'),
     condition('7b plan replaced below a later report', [
         HF, ra('2000', D(2025, 4, 1)), report(H1), plans(calendar_with('9000', '4800')), ra('2800', AUG, name='R2'), report(H2)],
         ['3600.00', '6738.46'], wrong='4498.46'),
@@ -311,6 +317,8 @@ TWO_UNITS = (plan(Y25, more=[('v', '1200', '600')]),)
     # Taking 3,500 + 1,984.61 - 3,600 out of 9,184.61 would leave 7,300.
     condition('9 booked before correcting the annual statement', [
         RF, annual(Y25), hg('100'), annual(Y25), N, M, report(H26)], [RIGHT, RIGHT, '9184.61'], wrong='7300.00'),
+    condition('9 dated 31 December and booked after the first annual statement', [
+        RF, annual(Y25), hg('100', Y25[1]), annual(Y25), N, M, report(H26)], [RIGHT, RIGHT, '9184.61'], wrong='7300.00'),
     condition('9 a payment without a time', [HF, RF, no_time('payment', 'H'), annual(Y25), N, M, report(H26)],
               [None, '9138.46']),
     condition('10a a typed opening inside the plan year', [
@@ -372,6 +380,41 @@ async def test_a_simulated_whole_year_record_refusal_keeps_todays_ledger(monkeyp
     assert calls == [Y26]
     assert shown == today
     assert shown['closing_balance'] == '9138.46'
+
+
+@pytest.mark.parametrize('branch', ['record', 'charges'])
+async def test_one_of_two_open_plan_years_refusing_keeps_todays_ledger(monkeypatch, branch):
+    """Only 2027 refuses. The 2026 record succeeds, but no partial deduction stands.
+    The annual statement closed at 3,600 and each open year adds 1,938.46 + 3,600."""
+    steps = [HF, RF, annual(Y25), N, M, report(H26), report(H26B),
+             hg(day=D(2027, 2, 1), name='P'), ra(day=D(2027, 2, 1), name='Q')]
+    *_, today = await play(monkeypatch, *steps, report(H27), rule=False)
+    history = History(monkeypatch)
+    await history.play(*steps)
+    calls = []
+    build = reserve_plan_year.build_payment_record
+    totals = PaymentService.owner_plan_charge_totals
+
+    def refuse(known, start, end, *, statements, **kwargs):
+        calls.append((start, end))
+        if (start, end) == year(2027) and branch == 'record':
+            raise RecordRefusal(R6, statements[0], field='paid_advances', owner_id=uid('Anna'), reason=REMAINDER)
+        return build(known, start, end, statements=statements, **kwargs)
+
+    async def charges(service, plan, start, end):
+        if (start, end) == year(2027) and branch == 'charges':
+            raise HTTPException(422, {'code': 'RESERVE_PLAN_REQUIRED'})
+        return await totals(service, plan, start, end)
+
+    monkeypatch.setattr(reserve_plan_year, 'build_payment_record', refuse)
+    monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', charges)
+    shown, = await history.play(report(H27))
+
+    assert calls == ([Y26, year(2027)] if branch == 'record' else [Y26])
+    assert figures(shown) == figures(today)
+    assert shown['closing_balance'] == '14676.92'
+    assert 'period_only' not in shown
+    assert not any(row.get('plan_year') for row in shown['entries'])
 
 
 # ---------------------------------------------------------------------------------------------- the differential property
