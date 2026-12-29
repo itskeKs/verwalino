@@ -949,18 +949,7 @@ def asset_report_values(w):
             'receivables': [], 'payables': []}
 
 
-@pytest.mark.engine_m4_19
-@pytest.mark.asyncio
-async def test_a_plan_correction_draft_leaves_the_open_asset_report_without_a_standing_plan(client_a_admin, seed_data):
-    api = client_a_admin
-    w = await reserve_world(api, seed_data)
-    plan = await _create_and_finalize_plan(api, w, plan_year=2026)
-    # Round each 2025 receipt separately: 484.62 + 484.62 + 969.23 = 1,938.47. In 2026 one receipt gives 1,938.46.
-    for year, amounts in [(2025, ['1050.00', '1050.00', '2100.00']), (2026, ['4200.00'])]:
-        for day, amount in enumerate(amounts, 1):
-            await payment(api, w, amount, kind='HAUSGELD_VORSCHUSS', when=f'{year}-02-{day:02d}')
-        await payment(api, w, '3600.00', when=f'{year}-02-04')
-
+async def half_year_reports(api, w):
     async def report(start, end):
         response = await api.post('/api/weg-settlements/asset-reports', json={
             'property_id': w['property'], 'period_start': start, 'period_end': end})
@@ -973,8 +962,81 @@ async def test_a_plan_correction_draft_leaves_the_open_asset_report_without_a_st
         await attest_fixture(api, 'settlement', run, values)
         response = await api.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=values)
         assert response.status_code == 200, response.text
+        assert (await ledger_of(api, run))['closing_balance'] == '3600.00'
 
-    draft = await report('2026-01-01', '2026-06-30')
+    return await report('2026-01-01', '2026-06-30')
+
+
+@pytest.mark.engine_m4_19
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change, typed, before, after', [
+    ('finalize', True, '5538.46', '3600.00'),
+    ('correct', True, '3600.00', '5538.46'),
+    ('finalize', False, '5538.46', '3600.00'),
+    ('correct', False, '3600.00', '5538.46'),
+])
+async def test_asset_report_rechecks_the_attested_opening_at_finalization(
+        client_a_admin, seed_data, migrator_session, change, typed, before, after):
+    api = client_a_admin
+    w = await reserve_world(api, seed_data)
+    if change == 'correct':
+        plan = await _create_and_finalize_plan(api, w, plan_year=2026)
+    await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
+    await payment(api, w, '3600.00')
+    draft = await half_year_reports(api, w)
+    path = f'/api/weg-settlements/asset-reports/{draft}/finalize'
+    values = asset_report_values(w)
+    assert (await ledger_of(api, draft))['opening_balance'] == before
+    if typed:
+        values.update(reserve_opening_balance=before, reserve_override_reason='Opening checked against the report')
+    attested = await attest_fixture(api, 'settlement', draft, values)
+
+    if change == 'finalize':
+        await _create_and_finalize_plan(api, w, plan_year=2026)
+    else:
+        correction = await api.post(f'/api/economic-plans/{plan}/correction')
+        assert correction.status_code == 201, correction.text
+    assert (await ledger_of(api, draft))['opening_balance'] == after
+
+    if typed:
+        changed = {**values, 'reserve_opening_balance': after}
+        stale = await api.post(path, json=changed)
+        assert stale.status_code == 422, stale.text
+        assert stale.json()['detail']['blockers'][0]['code'] == 'coverage_stale'
+        refused = await api.post(path, json=values)
+        assert refused.status_code == 422, refused.text
+        assert refused.json() == stale.json()
+        values = changed
+        refreshed = await attest_fixture(api, 'settlement', draft, values)
+        assert refreshed['source_revision'] == attested['source_revision']
+        attested = refreshed
+
+    finalized = await api.post(path, json=values)
+    assert finalized.status_code == 200, finalized.text
+    snapshot = await migrator_session.scalar(text('SELECT snapshot_payload FROM settlement_run WHERE id=CAST(:id AS uuid)'),
+                                             {'id': draft})
+    assert snapshot['reserve_ledger']['opening_balance'] == after
+    assert snapshot['financial_input_coverage']['id'] == attested['id']
+    opening = snapshot['financial_input_coverage']['values']['reserve_opening_balance']
+    if typed:
+        assert Decimal(opening) == Decimal(after)
+    else:
+        assert opening is None
+
+
+@pytest.mark.engine_m4_19
+@pytest.mark.asyncio
+async def test_a_plan_correction_draft_leaves_the_open_asset_report_without_a_standing_plan(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await reserve_world(api, seed_data)
+    plan = await _create_and_finalize_plan(api, w, plan_year=2026)
+    # Round each 2025 receipt separately: 484.62 + 484.62 + 969.23 = 1,938.47. In 2026 one receipt gives 1,938.46.
+    for year, amounts in [(2025, ['1050.00', '1050.00', '2100.00']), (2026, ['4200.00'])]:
+        for day, amount in enumerate(amounts, 1):
+            await payment(api, w, amount, kind='HAUSGELD_VORSCHUSS', when=f'{year}-02-{day:02d}')
+        await payment(api, w, '3600.00', when=f'{year}-02-04')
+
+    draft = await half_year_reports(api, w)
     before = await ledger_of(api, draft)
     assert (before['opening_balance'], before['closing_balance']) == ('3600.00', '7200.00')
     correction = await api.post(f'/api/economic-plans/{plan}/correction')

@@ -146,20 +146,26 @@ async def test_the_shown_opening_typed_back_changes_nothing(monkeypatch, entries
     assert history.entries == before
 
 
-async def test_an_unavailable_calculation_still_allows_the_unchanged_head_at_attestation(monkeypatch):
+@pytest.mark.parametrize('reason, code', [
+    ('Opening checked', 'RESERVE_OPENING_IMPORT_ONLY'),
+    ('', 'RESERVE_CORRECTION_REASON_REQUIRED'),
+])
+async def test_an_unavailable_calculation_still_allows_the_unchanged_head_at_attestation(monkeypatch, reason, code):
     history = History(monkeypatch)
     await history.play(HF, report(H1))
     run = history.draft('VERMOEGENSBERICHT', *H2)
     service = ReserveLedgerService(history.session(), ORG, USER)
     refusal = HTTPException(422, {'code': 'RESERVE_PLAN_REQUIRED'})
     monkeypatch.setattr(service, 'read', AsyncMock(side_effect=refusal))
-    values = SimpleNamespace(reserve_opening_balance=Decimal('1938.46'))
+    monkeypatch.setattr(service.repo, 'has_finalized_opening_period', AsyncMock(return_value=False))
+    values = SimpleNamespace(reserve_opening_balance=Decimal('1938.46'), reserve_override_reason=reason)
 
     await service.apply_typed_overrides(run, values)
     values.reserve_opening_balance = Decimal('2000.00')
     with pytest.raises(HTTPException) as error:
         await service.apply_typed_overrides(run, values)
-    assert error.value is refusal
+    assert error.value.status_code == 422
+    assert error.value.detail['code'] == code
     assert not history.entries
 
 

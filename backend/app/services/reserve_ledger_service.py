@@ -848,8 +848,7 @@ class ReserveLedgerService:
                 try:
                     opening = (await self.read(run))[total]
                 except HTTPException:
-                    if money(value) != Decimal(opening):
-                        raise
+                    pass
             delta = money(value) - Decimal(opening)
             if not delta:
                 continue

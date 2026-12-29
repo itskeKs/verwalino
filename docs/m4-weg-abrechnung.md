@@ -1123,6 +1123,7 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
     5.538,46 € with +1.938,46 €.
   - When a report holds money out of its opening, only the displayed „Anfangsbestand“ counts as unchanged. Typing the
     opening before that deduction is a change. A report with a preceding ledger cannot import a different opening.
+    Finalization checks the typed opening again against the ledger it will freeze and returns `coverage_stale` if they differ.
   - **A history is plain when all of this holds.** The standing statements of the other periods end before the report, follow each
     other without gap or overlap, and none was finalized after the one that follows it; no member of their chains or of this
     report's chain is older than `m4.19.0`. One standing Wirtschaftsplan covers each open day. Opening a correction draft
