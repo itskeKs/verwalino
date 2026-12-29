@@ -131,7 +131,9 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
    `app.organization_import_reserve_payout` (`payment_id`, `cost_entry_id`). Each setting lasts for
    one insert. Only that row can defer decisions that depend on the period's later state, subsequent
    corrections or the order of siblings. After statements, bindings and payments come the ledger rows.
-   Before completion the import checks [frozen listings, counter-entries and funding](../operations/organization-export.md).
+   Each waived check has a [restored-state invariant](../operations/organization-export.md) or
+   a proof that the marker or another invariant covers it. A test compares the labels in both
+   installed guards with this list of checks and their proofs before release.
 
 ## What a guard must still check
 
@@ -161,9 +163,9 @@ For the other archived actors the guard checks the following conditions.
 
 ## What it does not cover
 
-- Reserve markers do not authorize updates, deletions or changes to Storno links. The import cannot
-  reconstruct the original unit headroom or first ledger year after later reversals, plan changes,
-  missing cash from another scope or a newly classified earlier statement. Live checks still apply.
+- Reserve markers do not authorize updates, deletions or changes to Storno links. The funding and
+  unit checks can admit amounts that only another split of the same totals could produce. A forged
+  history with matching audit events, times and checksummed snapshots can also pass.
 
 - Scope grants and attachments still take only the importer's own account; each needs its own guard
   under the checks above.

@@ -748,27 +748,27 @@ async def test_restored_limits_handle_a_three_unit_payer_and_signed_assignments(
     bank = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'LAUFEND',
                                                       'iban': IBAN, 'label': 'WEG Giro'})
     w = {'property': prop['id'], 'owner_a': owner['id'], 'bank_giro': bank['id']}
-    cash = await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS')
+    cash = await payment(api, w, '2600.00', kind='HAUSGELD_VORSCHUSS')
     w['run'] = await asset_draft(api, w, 2025)
     assigned = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
         'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '100.00',
         'reason': 'Partial cash assignment'})
     assert assigned.status_code == 201, assigned.text
-    await _create_and_finalize_plan(api, w)
-    for unit in units:
-        added = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
-            'component': 'CONTRIBUTION', 'unit_id': unit, 'amount': '1.00', 'reason': 'Reconciled'})
-        assert added.status_code == 201, added.text
     if direction == 'OUT':
         cash = await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS', direction='OUT')
         assigned = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
             'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '-1100.00', 'reason': 'Refund'})
         assert assigned.status_code == 201, assigned.text
+    await _create_and_finalize_plan(api, w)
+    for unit in units:
+        added = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
+            'component': 'CONTRIBUTION', 'unit_id': unit, 'amount': '1.00', 'reason': 'Reconciled'})
+        assert added.status_code == 201, added.text
     if storno:
         answer = await api.post(f'/api/payments/{cash}/reverse')
         assert answer.status_code == 201, answer.text
     values = [value async for value in restored_limits(app_rw_session, seed, w, units)]
-    expected = Decimal('500.01') if direction == 'IN' else Decimal('1000.02') + Decimal('0.01') * storno
+    expected = Decimal('1100.01') if direction == 'IN' else Decimal('1600.02') + Decimal('0.01') * storno
     assert all(net == 1 and limit == expected for _, net, limit in values)
 
 

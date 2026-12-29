@@ -66,7 +66,9 @@ UNORDERED = {
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.hausgeld_shares:2
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.owner_units:2
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_costs
-        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_history:2
+        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_contribution_limits
+        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_history:3
+        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.statements_missing_entries
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.takeable_entries
         repositories/register_entry_repo.py:RegisterEntryRepository.resolution_results
         repositories/settlement_repo.py:SettlementRunRepository.owner_profiles_for_property

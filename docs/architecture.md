@@ -2053,8 +2053,8 @@ time linear in their number (#1333). Admission exposes only emptiness and
 supplied-ID collisions; it does not export or restore private provenance.
 Ordinary RLS and native original-registration validation remain authoritative.
 Reserve ledger entries follow statements, bindings and payments. The import names individual
-entries and reserve payouts under ADR 0016 and validates frozen listings, counter-entry
-totals and cost-chain funding before the completion event (#1506).
+entries and reserve payouts under ADR 0016 and checks that some order of live writes
+ends in the restored rows before the completion event (#1506).
 
 Migration 0147 adds organization-deletion state and a single retention-plan
 function used by the aggregate preview and operator execution. Runtime callers

@@ -10,7 +10,7 @@ import shutil
 import tarfile
 import uuid
 import zlib
-from collections import Counter, defaultdict
+from collections import defaultdict
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
@@ -26,6 +26,7 @@ from app.core.quotas import get_quota_plan
 from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
+from app.engine.reserve_restore import Movement, unreachable_funding
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size, settlement_block_references
 from app.services.organization_export_service import import_store, inventory
@@ -369,37 +370,6 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
-def reserve_chain_bounds(costs, referenced):
-    """Fold predecessor bounds into each successor once, including all branches of a merge.
-
-    Start at the leaves so even a long chain needs no Python recursion. Only a
-    chain carrying a movement needs a funding check at its last item.
-    """
-    waiting = Counter(item.superseded_by_id for item in costs.values() if item.superseded_by_id is not None)
-    ready = [key for key in costs if not waiting[key]]
-    totals = defaultdict(Decimal)
-    involved = set(referenced)
-    bounds = {}
-    while ready:
-        key = ready.pop()
-        item = costs[key]
-        bound = max(totals[key], item.gross_amount if item.status == 'confirmed' else Decimal(0))
-        successor = item.superseded_by_id
-        if successor is not None:
-            totals[successor] += bound
-            waiting[successor] -= 1
-            if not waiting[successor] and successor in costs:
-                ready.append(successor)
-            if key in involved:
-                involved.add(successor)
-        elif key in involved:
-            bounds[key] = bound
-        involved.discard(key)
-    if involved:
-        refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-    return bounds
-
-
 async def check_reserve_history(repo, id_map, payouts):
     def reject(entity, failed, sentence):
         if failed:
@@ -410,44 +380,75 @@ async def check_reserve_history(repo, id_map, payouts):
     ledger = 'reserve_ledger_entry'
     entries, payments = await repo.restored_history()
     if (len(entries) != len(id_map.get(ledger, {}))
-            or any(uuid.UUID(id_map['payment'][key]) not in payments for key in payouts)):
+            or any(uuid.UUID(id_map['payment'][key]) not in payments for key in payouts)
+            or any(row.payment_id is not None and row.payment_id not in payments
+                   or row.reverses_entry_id is not None and row.reverses_entry_id not in entries for row in entries.values())):
         refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-    reject(ledger, {row.id for row in entries.values() if not row.listed},
+    reject(ledger, {row.id for row in entries.values() if row.unlisted},
            'Das Archiv enthält zu einer finalisierten Abrechnung eine Rücklagenbewegung, die diese Abrechnung nicht ausweist.')
-    changes = defaultdict(Decimal)
-    referenced = {cost for cost in payments.values() if cost is not None}
+    reject('settlement_run', await repo.statements_missing_entries(),
+           'Eine finalisierte Abrechnung im Archiv weist eine Rücklagenbewegung aus, die im Archiv fehlt oder abweicht.')
+    reject(ledger, {row.id for row in entries.values() if row.not_first},
+           'Das Archiv enthält einen Anfangsbestand der Rücklage, der nicht im ersten Zeitraum steht.')
+
+    counters = defaultdict(list)
     for row in entries.values():
-        if row.payment_id is not None and row.payment_id not in payments:
-            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-        if row.cost_entry_id is not None:
-            referenced.add(row.cost_entry_id)
         if row.reverses_entry_id is not None:
-            changes[row.reverses_entry_id] += row.amount
+            counters[row.reverses_entry_id].append(row.amount)
+    net = {row.id: row.amount + sum(counters.get(row.id, ())) for row in entries.values() if row.reverses_entry_id is None}
     invalid = set()
-    for key, delta in changes.items():
-        original = entries.get(key)
-        if original is None:
+    for key, amounts in counters.items():
+        original = entries[key]
+        if key not in net:
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-        net = original.amount + delta
         if original.component == 'CONTRIBUTION':
-            if not 0 <= net <= original.amount:
+            if not 0 <= net[key] <= original.amount or any(abs(amount) > original.amount for amount in amounts):
                 invalid.add(key)
-        elif net not in (0, original.amount):
+        elif net[key] != 0:
             invalid.add(key)
     reject(ledger, invalid,
            'Im Archiv passt die Rücknahme einer Rücklagenkorrektur nicht zu ihrem ursprünglichen Betrag.')
-    if referenced:
-        bounds = reserve_chain_bounds(await repo.restored_costs(), referenced)
-        # Bound the number of bind parameters even for a large organization.
-        funding = {}
-        keys = list(bounds)
-        for start in range(0, len(keys), 10000):
-            funding.update(await repo.funded_amounts(keys[start:start + 10000]))
-        if funding.keys() != bounds.keys() or None in funding.values():
+
+    units = defaultdict(list)
+    for key in net:
+        row = entries[key]
+        if row.unit_id is not None:
+            units[(row.property_id, row.period_start, row.period_end, row.unit_id)].append(key)
+    if units:
+        limits = await repo.restored_contribution_limits()
+        invalid = set()
+        for unit, keys in units.items():
+            if unit not in limits:
+                refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+            if sum(net[key] for key in keys) > limits[unit]:
+                invalid.update(keys)
+            else:
+                invalid.update(key for key in keys if entries[key].amount > limits[unit])
+        reject(ledger, invalid,
+               'Im Archiv übersteigt eine Zuführungskorrektur den Rücklagenanteil des gebuchten Hausgelds ihrer Einheit.')
+
+    movements = [Movement(row.cost_entry_id, row.amount if row.component == 'WITHDRAWAL' else -row.amount,
+                          bool(net[row.id]), not row.drafted)
+                 for row in entries.values() if row.id in net and row.component in ('WITHDRAWAL', 'ADJUSTMENT')]
+    # A FUNDING row supplies evidence for the payout. Count that cash exactly once.
+    links = {row.payment_id: row for row in entries.values() if row.component == 'FUNDING'}
+    for key, payment in payments.items():
+        link = links.get(key)
+        cost = payment.reserve_cost_entry_id or (link.cost_entry_id if link else None)
+        if cost is not None and payment.status == 'booked' and payment.reverses_id is None:
+            movements.append(Movement(cost, payment.amount, payment.reversed_by_id is None,
+                                      payment.reserve_cost_entry_id is not None or not link.drafted))
+    if movements:
+        costs = await repo.restored_costs()
+        try:
+            over, under = unreachable_funding(
+                {key: item.gross_amount if item.status == 'confirmed' else Decimal(0) for key, item in costs.items()},
+                {key: item.superseded_by_id for key, item in costs.items()}, movements)
+        except (KeyError, ValueError):
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-        reject('cost_entry', {key for key in bounds if funding[key] > bounds[key]},
+        reject('cost_entry', over,
                'Im Archiv sind einem Kostenbeleg mehr Rücklagenentnahmen zugeordnet, als sein Betrag zulässt.')
-        reject('cost_entry', {key for key in bounds if funding[key] < 0},
+        reject('cost_entry', under,
                'Im Archiv übersteigen die Korrekturen eines Kostenbelegs seine Rücklagenentnahmen.')
 
 
@@ -1182,7 +1183,7 @@ async def import_organization(db, auth, source):
         if unresolved:
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
         payouts = [row['id'] for row in entities.get('payment', []) if row.get('reserve_cost_entry_id')]
-        if entities.get('reserve_ledger_entry') or payouts:
+        if entities.get('reserve_ledger_entry') or entities.get('settlement_run') or payouts:
             await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts)
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
                       for name, rows in entities.items() if name in id_map}

@@ -1,4 +1,10 @@
-"""Restore named reserve movements against their complete archived history (#1506)."""
+"""Restore named reserve rows under the live guards (#1506).
+
+Each labelled exception has a corresponding import invariant or proof:
+frozen statement membership, take-back eligibility, first ledger period,
+historical contribution limits, per-item funding and late cash eligibility.
+The marker itself verifies the archived actor.
+"""
 
 from alembic import op
 from sqlalchemy import text
@@ -43,40 +49,45 @@ END $$;
 
 # Leave the amount of this row in the comparison. Only the aggregate of its
 # siblings waits until the import has restored the entire cost chain.
-def gross_check(exclude):
+def gross_check(exclude, label):
     funded = f'public.reserve_funded_amount(NEW.organization_id,cost.id,{exclude})'
     return (f'+{funded}>cost.gross_amount',
-            f'+(CASE WHEN archived THEN 0 ELSE {funded} END)>cost.gross_amount', 1)
+            f'+(CASE WHEN archived/*restored:{label}*/ THEN 0 ELSE {funded} END)>cost.gross_amount', 1)
 
 
 SUPERSEDED = 'cost.superseded_by_id IS NOT NULL'
+OPENING_QUERY = """SELECT 1 FROM public.settlement_run r
+        WHERE r.organization_id=NEW.organization_id AND r.property_id="""
 PATCHES = {
     'guard_reserve_ledger()': [
         ('funded numeric; delta numeric; ceiling numeric;', 'funded numeric; delta numeric; ceiling numeric; archived boolean;', 1),
         ("IF parent.status='finalized' THEN", """archived:=public.import_restores_reserve_row(
         'entry',NEW.id,NEW.organization_id,NEW.created_by,NEW.settlement_run_id);
-      IF parent.status='finalized' AND NOT archived THEN""", 1),
+      IF parent.status='finalized' AND NOT archived/*restored:own_statement*/ THEN""", 1),
         ("OR parent.status<>'draft'", "OR parent.status NOT IN ('draft','finalized')", 1),
-        ('OR NEW.created_by IS DISTINCT FROM', 'OR NOT archived AND NEW.created_by IS DISTINCT FROM', 1),
-        ("IF NEW.component='OPENING' AND EXISTS(", "IF NOT archived AND NEW.component='OPENING' AND EXISTS(", 2),
+        ('OR NEW.created_by IS DISTINCT FROM', 'OR NOT archived/*restored:actor*/ AND NEW.created_by IS DISTINCT FROM', 1),
+        ("IF NEW.component='OPENING' AND EXISTS(" + OPENING_QUERY + 'parent.property_id',
+         "IF NOT archived/*restored:opening_finalized*/ AND NEW.component='OPENING' AND EXISTS(" + OPENING_QUERY + 'parent.property_id', 1),
+        ("IF NEW.component='OPENING' AND EXISTS(" + OPENING_QUERY + 'NEW.property_id',
+         "IF NOT archived/*restored:opening_first_year*/ AND NEW.component='OPENING' AND EXISTS(" + OPENING_QUERY + 'NEW.property_id', 1),
         ('IF EXISTS(SELECT 1 FROM public.settlement_run r WHERE',
-         'IF NOT archived AND EXISTS(SELECT 1 FROM public.settlement_run r WHERE', 1),
-        ('IF original.id IS NOT NULL\n', 'IF NOT archived AND original.id IS NOT NULL\n', 1),
+         'IF NOT archived/*restored:period_finalized*/ AND EXISTS(SELECT 1 FROM public.settlement_run r WHERE', 1),
+        ('IF original.id IS NOT NULL\n', 'IF NOT archived/*restored:inherited*/ AND original.id IS NOT NULL\n', 1),
         ('funded:=public.reserve_funded_amount(NEW.organization_id,NEW.cost_entry_id,NULL);',
-         'IF NOT archived THEN funded:=public.reserve_funded_amount(NEW.organization_id,NEW.cost_entry_id,NULL); END IF;', 1),
-        ('IF funded+delta<0 THEN', 'IF NOT archived AND funded+delta<0 THEN', 1),
-        ('IF delta>0 THEN', 'IF NOT archived AND delta>0 THEN', 1),
+         'IF NOT archived/*restored:take_back_floor*/ THEN funded:=public.reserve_funded_amount(NEW.organization_id,NEW.cost_entry_id,NULL); END IF;', 1),
+        ('IF funded+delta<0 THEN', 'IF NOT archived/*restored:take_back_floor*/ AND funded+delta<0 THEN', 1),
+        ('IF delta>0 THEN', 'IF NOT archived/*restored:take_back_ceiling*/ AND delta>0 THEN', 1),
         ('allowed:=LEAST(original.amount,public.reserve_contribution_headroom(NEW.organization_id,parent.id,NEW.unit_id)+remaining);',
-         'IF NOT archived THEN allowed:=LEAST(original.amount,public.reserve_contribution_headroom(NEW.organization_id,parent.id,NEW.unit_id)+remaining); END IF;', 1),
-        ('IF target>0 AND target>allowed THEN', 'IF NOT archived AND target>0 AND target>allowed THEN', 1),
-        ('IF NEW.amount=0 OR target<0 THEN', 'IF NEW.amount=0 OR (target<0 AND NOT archived) THEN', 1),
-        ('IF NEW.amount>public.reserve_contribution_headroom(', 'IF NOT archived AND NEW.amount>public.reserve_contribution_headroom(', 1),
-        (SUPERSEDED, f'({SUPERSEDED} AND NOT archived)', 2),
-        ('AND NEW.amount>public.reserve_funded_amount(', 'AND NOT archived AND NEW.amount>public.reserve_funded_amount(', 1),
-        gross_check('NULL'),
-        gross_check('cash.id'),
+         'IF NOT archived/*restored:contribution_restored*/ THEN allowed:=LEAST(original.amount,public.reserve_contribution_headroom(NEW.organization_id,parent.id,NEW.unit_id)+remaining); END IF;', 1),
+        ('IF target>0 AND target>allowed THEN', 'IF NOT archived/*restored:contribution_restored*/ AND target>0 AND target>allowed THEN', 1),
+        ('IF NEW.amount=0 OR target<0 THEN', 'IF NEW.amount=0 OR (target<0 AND NOT archived/*restored:contribution_remaining*/) THEN', 1),
+        ('IF NEW.amount>public.reserve_contribution_headroom(', 'IF NOT archived/*restored:contribution_headroom*/ AND NEW.amount>public.reserve_contribution_headroom(', 1),
+        (SUPERSEDED, f'({SUPERSEDED} AND NOT archived/*restored:cost_superseded*/)', 2),
+        ('AND NEW.amount>public.reserve_funded_amount(', 'AND NOT archived/*restored:adjustment_funding*/ AND NEW.amount>public.reserve_funded_amount(', 1),
+        gross_check('NULL', 'withdrawal_gross'),
+        gross_check('cash.id', 'funding_gross'),
         ('AND r.superseded_by_id IS NULL\n              AND r.run_type',
-         'AND (r.superseded_by_id IS NULL OR archived)\n              AND r.run_type', 2),
+         'AND (r.superseded_by_id IS NULL OR archived/*restored:late_cash*/)\n              AND r.run_type', 2),
     ],
     'guard_reserve_payment_evidence()': [
         ('DECLARE cost public.cost_entry;', 'DECLARE cost public.cost_entry; archived boolean:=false;', 1),
@@ -86,8 +97,8 @@ PATCHES = {
             'payout',NEW.id,NEW.organization_id,NEW.reserve_cost_entry_id,NEW.reserve_cost_entry_id);
         END IF;
 """, 1),
-        (SUPERSEDED, f'({SUPERSEDED} AND NOT archived)', 1),
-        gross_check('NEW.id'),
+        (SUPERSEDED, f'({SUPERSEDED} AND NOT archived/*restored:cost_superseded*/)', 1),
+        gross_check('NEW.id', 'payout_gross'),
     ],
 }
 

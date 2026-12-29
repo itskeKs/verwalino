@@ -553,18 +553,38 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
-**Reserve ledger (#1506).** The import restores each movement and payout with its archived amount,
-component, date, reason, creation time, mapped actor and links, including individual counter-entries.
-After all inserts it checks each non-payment movement of a finalized statement against that statement's
-frozen list by ID, component and amount. A unit contribution must finish between zero and its original
-amount. A withdrawal or adjustment must stand in full or be cancelled in full. Net funding must be
-nonnegative and within the cost chain's historical limit. At each item that limit is the larger of its
-confirmed gross (zero otherwise) and the sum of the limits of the items it replaces. This allows later
-reductions and mergers. A violation rolls back the import with `IMPORT_RESERVE_LEDGER_STATE` and the
-affected archive IDs. The import does not recalculate contribution headroom. A reversal or plan
-correction can lower it later, and another accounting scope's cash may be absent without export rights.
-The next live change checks headroom again. An opening's first-year eligibility is historical too,
-because an earlier statement can be added or classified later.
+**Reserve ledger (#1506).** The import checks whether some order of live writes could have left
+the archived reserve rows. It retains amounts, components, dates, reasons, creation times, mapped
+actors, links and individual counter-entries. A failed check rolls back the import with
+`IMPORT_RESERVE_LEDGER_STATE` and the affected archive IDs.
+
+A finalized Jahresabrechnung or Vermögensbericht names its own movements in its frozen ledger.
+A standing statement must also list movements in the same period and Abrechnungskreis. A deleted
+correction draft can explain a later movement, including one omitted from a Vermögensbericht that
+copied the Jahresabrechnung. The check accounts for runs that belonged to separate scopes at the
+time. Any finalized statement of the property can document a payment assignment or funding link.
+Late cash for an earlier year must have been booked after finalization and before correction began.
+Every frozen override must exist with its ID, component and amount. Even a replaced statement
+that lists an original must list all its counter-entries. An opening belongs only in the first
+ledger period and a deleted draft cannot excuse a missing opening.
+
+Export with access to **all Abrechnungskreise of the property**. An archive missing the payments
+or plans needed to support a unit contribution is refused. Each original and the unit's combined
+net contributions must fit the reserve share left by assigned Hausgeld payments. Later reversals
+(Storno), plan corrections and sales do not reduce that historical limit. A counter-entry cannot
+exceed its original and the net must stay between zero and the original amount.
+
+A withdrawal or adjustment stands or is cancelled in full. For each cost item the import checks
+draws, payouts and adjustments against its gross and the funding carried from earlier items.
+A reduction or merger can preserve a larger prior balance. Final funding must be nonnegative and
+within the larger of the confirmed gross (zero otherwise) and the combined limits of predecessor
+items. A ledger where v0.6.0 allowed a cancelled adjustment to raise funding above today's
+take-back ceiling (#1167) is refused.
+
+**Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
+require a different split to reach the same standing withdrawals, payouts and net funding.
+The import cannot distinguish a genuine history from a coherent forgery that also changes the
+supporting audit events, times or snapshots and checksums.
 
 **The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
 `entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit
