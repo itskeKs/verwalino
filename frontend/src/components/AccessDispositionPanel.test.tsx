@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api, ApiError } from "../api/client";
+import { chooseOption } from "../test/select";
+import { MemoryRouter } from "react-router-dom";
+import { AccessCoveragePanel } from "./AccessCoveragePanel";
 import { AccessDispositionPanel } from "./AccessDispositionPanel";
 
 const items = [
@@ -13,7 +16,7 @@ const receipt = { id: "accepted", accepted_at: "2026-10-02T21:00:00Z", reason: "
 // A failed request answers in a later task than the press, as on a network.
 const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-const panel = (chosen?: (decision: unknown) => void, loaded = true) => <AccessDispositionPanel snapshotId="snapshot" generatedAt="2026-10-02T20:00:00Z" complete memberName={() => loaded ? "Anna Weber" : "Teammitglied nicht verfügbar"} memberLoaded={() => loaded} onDecisionSelected={chosen} />;
+const panel = (chosen?: (decision: unknown) => void, loaded = true) => <AccessDispositionPanel snapshotId="snapshot" reviewed generatedAt="2026-10-02T20:00:00Z" complete memberName={() => loaded ? "Anna Weber" : "Teammitglied nicht verfügbar"} memberLoaded={() => loaded} onDecisionSelected={chosen} />;
 const button = () => screen.getByRole("button", { name: "Altbestandsentscheidung speichern" });
 async function fill() {
   await screen.findByText("Nach Umstellung weiterhin gesperrt aufbewahren");
@@ -131,4 +134,48 @@ it.each([
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
     }
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+});
+
+it.each(["captured", "selected"])("unlocks the prepared decision when the %s snapshot is reviewed", async mode => {
+  const snapshot = { id: "snapshot", generated_at: receipt.accepted_at, manifest_digest: state.manifest_digest,
+    item_count: items.length, finding_count: 2, review: null };
+  const review = { id: "review", reviewed_at: receipt.accepted_at, finding_count: 2 };
+  let reviewed = false;
+  vi.spyOn(api, "post").mockImplementation(async url => {
+    if (url.endsWith("/review")) { reviewed = true; return review; }
+    return snapshot;
+  });
+  vi.spyOn(api, "get").mockImplementation(async url => {
+    if (url === "/api/users") return [{ id: "two", display_name: "Anna Weber", email: "anna@example.test" }];
+    if (url.endsWith("/grant-proposal")) return null;
+    if (url.endsWith("/disposition")) return { ...state, reviewed, acceptance_available: reviewed };
+    if (url.includes("/items")) return { items: items.map(item => ({ ...item, references: {}, audience: [] })), next_cursor: null };
+    if (reviewed) await new Promise(resolve => setTimeout(resolve, 10));
+    return { items: [{ ...snapshot, review: reviewed ? review : null }], next_cursor: null };
+  });
+  render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
+  if (mode === "captured") fireEvent.click(screen.getByRole("button", { name: "Neuen Prüfstand erfassen" }));
+  else chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
+  const reminder = "Zuerst den vollständigen Prüfstand als geprüft vermerken.";
+  await screen.findByText(reminder);
+  await fill();
+  expect(button()).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Stand als geprüft vermerken" }));
+  await screen.findByText(/Prüfvermerk gespeichert/);
+  await waitFor(() => expect(screen.queryByText(reminder)).toBeNull());
+  await screen.findAllByText(/2 Einträge · geprüft/);
+  expect(screen.getByLabelText("Begründung der Altbestandsentscheidung")).toHaveValue(receipt.reason);
+  await waitFor(() => expect(button()).toBeEnabled());
+});
+
+it("requires fresh acknowledgments when review returns a different assessment", async () => {
+  const get = getMock({ ...state, reviewed: false, acceptance_available: false });
+  const { rerender } = render(<AccessDispositionPanel {...panel().props} reviewed={false} />);
+  await fill();
+  for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked();
+  get.mockResolvedValueOnce({ ...state, assessment_digest: "c".repeat(64) });
+  rerender(panel());
+  await waitFor(() => expect(screen.getAllByRole("checkbox")[0]).toBeEnabled());
+  for (const box of screen.getAllByRole("checkbox")) expect(box).not.toBeChecked();
+  expect(button()).toBeDisabled();
 });

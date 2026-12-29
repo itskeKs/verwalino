@@ -1,5 +1,5 @@
 import { countOf, formatDateTime } from "../lib/format";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
 import { MoreResults } from "./ListSearch";
@@ -18,8 +18,8 @@ interface Status {
 interface Item { id: string; kind: string; resource_id: string; label?: string | null; findings: string[]; disposition: "READY" | "RETAIN_BLOCKED" | "TEAM_REVIEW" | "BLOCKED" }
 const labels = { READY: "Keine zusätzliche Entscheidung erforderlich", RETAIN_BLOCKED: "Nach Umstellung weiterhin gesperrt aufbewahren", TEAM_REVIEW: "Teamzuordnung ausdrücklich prüfen", BLOCKED: "Vor einer Entscheidung zu klären" };
 
-export function AccessDispositionPanel({ snapshotId, generatedAt, complete, memberName, memberLoaded, onDecisionSelected }: {
-  snapshotId: string; generatedAt: string; complete: boolean; memberName: (id: string) => string; memberLoaded: (id: string) => boolean; onDecisionSelected?: (decision: ActivationDecision) => void;
+export function AccessDispositionPanel({ snapshotId, generatedAt, reviewed, complete, memberName, memberLoaded, onDecisionSelected }: {
+  snapshotId: string; generatedAt: string; reviewed: boolean; complete: boolean; memberName: (id: string) => string; memberLoaded: (id: string) => boolean; onDecisionSelected?: (decision: ActivationDecision) => void;
 }) {
   const path = `/api/access-preparation/snapshots/${snapshotId}/disposition`;
   const page = usePagedList<Item>(`${path}/items`);
@@ -40,19 +40,24 @@ export function AccessDispositionPanel({ snapshotId, generatedAt, complete, memb
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const request = useRef<{ body: string; key: string } | null>(null);
   const inFlight = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const applyStatus = useEffectEvent((value: Status) => {
+    if (state && (state.manifest_digest !== value.manifest_digest || state.assessment_digest !== value.assessment_digest)) {
+      setTeam(false); setRetention(false);
+    }
+    setState(value); setVerified(true);
+  });
   useEffect(() => {
     let cancelled = false;
-    api.get<Status>(path).then(value => { if (!cancelled) { setState(value); setVerified(true); } })
+    setLoading(true); setVerified(false); setLoadError(null);
+    api.get<Status>(path).then(value => { if (!cancelled) applyStatus(value); })
       .catch(() => { if (!cancelled) setLoadError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [path]);
-  async function reload() {
+  }, [path, reviewed, revision]);
+  function reload() {
     if (inFlight.current || loading) return;
-    inFlight.current = true; setAsked(true); setLoading(true); setVerified(false); setError(null); setLoadError(null); setTeam(false); setRetention(false);
-    try { setState(await api.get<Status>(path)); setVerified(true); }
-    catch { setLoadError("Entscheidungsgrundlage nicht verfügbar. Bitte erneut laden."); }
-    finally { inFlight.current = false; setLoading(false); }
+    setAsked(true); setLoadError(null); setError(null); setRevision(value => value + 1);
   }
   const allLoaded = state && !page.loading && !page.error && !page.nextCursor
     && page.items.length === state.ready_count + state.retained_count + state.team_count + state.blocker_count;
@@ -91,7 +96,7 @@ export function AccessDispositionPanel({ snapshotId, generatedAt, complete, memb
     {state && <div className="grid gap-2 [&>*]:!my-0">
       <p>{countOf(state.retained_count, "gesperrter Altbestand", "gesperrte Altbestände")} · {countOf(state.team_count, "Teamzuordnung", "Teamzuordnungen")} · {countOf(state.blocker_count, "offener Eintrag", "offene Einträge")} · {countOf(state.active_work_count, "laufender Vorgang", "laufende Vorgänge")}</p>
       {verified && !state.current && <Notice tone="warning">Dieser Prüfstand ist veraltet. Bitte einen neuen Stand erfassen und prüfen.</Notice>}
-      {!state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
+      {!reviewed && !state.reviewed && <p>Zuerst den vollständigen Prüfstand als geprüft vermerken.</p>}
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
     </div>}
     {page.error && !page.items.length && <Notice tone="error" inView={retried}><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={() => { page.reload(); setTimeout(() => setRetried(true)); }}>Entscheidungseinträge erneut laden</button></div></div></Notice>}

@@ -136,13 +136,13 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}
       </div>}
     {error && <Notice tone="error" inView>{error}</Notice>}
-    <AccessDispositionPanel snapshotId={snapshot.id} generatedAt={snapshot.generated_at} complete={complete} memberName={team.name} memberLoaded={team.memberLoaded} onDecisionSelected={onDecisionSelected} />
+    <AccessDispositionPanel reviewed={!!reviewed} snapshotId={snapshot.id} generatedAt={snapshot.generated_at} complete={complete} memberName={team.name} memberLoaded={team.memberLoaded} onDecisionSelected={onDecisionSelected} />
     <AccessGrantProposalPanel snapshotId={snapshot.id} digest={snapshot.manifest_digest} items={page.items} complete={complete} reviewed={!!reviewed} memberName={team.name} memberLoaded={team.memberLoaded} />
   </section>;
 }
 
 export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected?: (decision: ActivationDecision) => void }) {
-  const history = usePagedList<Snapshot>("/api/access-preparation/snapshots");
+  const history = usePagedList<Snapshot>("/api/access-preparation/snapshots", { keepOnReload: true });
   const [selected,setSelected] = useState<string|null>(null);
   const [created,setCreated] = useState<Snapshot|null>(null);
   const [busy,setBusy] = useState(false);
