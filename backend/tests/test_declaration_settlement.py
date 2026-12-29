@@ -439,7 +439,7 @@ def test_incomplete_total_distinguishes_rejected_and_absent_units():
     correct = "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile"
     assert hint([*active, rejected]) == correct + " oder nehmen Sie eine abgelehnte Einheit wieder auf."
     assert hint(active) == correct + "."
-    assert hint([]) == "Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen."
+    assert hint([]) == "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren."
 
 
 def test_trying_a_decision_preserves_the_original_candidates():
@@ -683,3 +683,14 @@ def test_editing_a_rule_without_removing_its_conflict_does_not_settle_it():
     first.review_status = "CORRECTED"
     first.corrected_value_json = {**first.proposed_value_json, "title": "Kostenverteilung"}
     assert not settled(issue("EFFECTIVE_RULE_CONFLICT_UNRESOLVED", first), first, second)
+
+
+def test_ambiguous_assignment_hint_names_the_repeated_number():
+    assignment = proposal("ASSIGNMENT", "assignment:1", {"unit_subject_key": text("unit:1")})
+    first, second = unit(), unit()
+    first.subject_key, second.subject_key = "unit:1#1", "unit:1#2"
+    graph = EffectiveGraph.from_candidates([assignment, first, second], mode="NEW_PROPERTY", scale=None)
+    assert settlement_hint(graph, issue("ASSIGNMENT_UNIT_REFERENCE_INVALID", assignment)) == (
+        "Die Zuordnung nennt die Einheit „1“, die es in diesem Import mehrfach gibt. "
+        "Bitte geben Sie den Einheiten unterschiedliche Nummern oder lehnen Sie die Zuordnung ab."
+    )

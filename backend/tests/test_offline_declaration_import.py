@@ -163,7 +163,7 @@ async def test_fail_with_ends_the_import_without_a_retry(seed_data, client_a_adm
      "Die Anteile ergeben 550 von 1.000. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."),
     ("no-units", set(),
      "Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet. "
-     "Die Anteile ergeben 0 von 1.000. Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen."),
+     "Die Anteile ergeben 0 von 1.000. Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren."),
 ])
 async def test_core_answer_changes_the_units_and_the_review_preview(
     seed_data, client_a_admin, tmp_path, monkeypatch, answer, numbers, notice,

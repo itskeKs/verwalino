@@ -169,7 +169,7 @@ describe("Teilungserklärung review", () => {
     renderReview();
     await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
     expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/\d#\d/);
+    expect(screen.getAllByRole("heading").map(heading => heading.textContent).join(" ")).not.toMatch(/unit:|\d#\d/);
   });
 
   it("names new units consistently in headings, assignments and rule scopes", async () => {
@@ -193,9 +193,9 @@ describe("Teilungserklärung review", () => {
     await screen.findByText("Geltungsbereich");
     const assignment = cardOf("Zuordnung");
     expect(assignment.getByLabelText("Korrigierter JSON-Wert")).toHaveValue(
-      JSON.stringify({ unit_subject_key: text("1 (Stellplatz)") }, null, 2),
+      JSON.stringify({ unit_subject_key: text("unit:1#2") }, null, 2),
     );
-    expect(document.body.textContent).not.toMatch(/\d#\d/);
+    expect(document.querySelector(".declaration-value-grid")?.textContent).not.toMatch(/unit:|\d#\d/);
     expect(screen.getByRole("heading", { name: "Einheit 1 (Wohnung)" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz)" })).toBeVisible();
     expect(screen.getByText("1 (Wohnung) oder 1 (Stellplatz)")).toBeVisible();
@@ -203,111 +203,7 @@ describe("Teilungserklärung review", () => {
     expect(screen.getByText("Einheiten 1 (Stellplatz)")).toBeVisible();
   });
 
-  const text = (value: string) => ({ kind: "TEXT", value });
-  const units = (numbers = ["1", "1"]) => numbers.map((number, i) => candidate({
-    id: "unit-" + i, subject_key: "unit:1#" + (i + 1), candidate_type: "UNIT_CREATE", field_key: null,
-    proposed_value_json: { number: text(number), usage_type: text(i ? "STELLPLATZ" : "WOHNUNG") },
-  }));
-
-  it.each(["ASSIGNMENT", "RULE"] as const)("resolves ambiguous %s references only by an exact unit label", async candidate_type => {
-    const value = (label: string) => candidate_type === "RULE"
-      ? { scope: { unit_subject_keys: ["unit:1#1", label] } } : { unit_subject_key: text(label) };
-    const { review } = mockRevisionTrackingReview([...units(), candidate({ candidate_type, proposed_value_json: value("unit:1") })]);
-    renderReview();
-    await screen.findByText("Für „1 (nicht eindeutig)“ kommen in Frage: 1 (Wohnung), 1 (Stellplatz).");
-    const card = cardOf(candidate_type === "RULE" ? "Regel" : "Zuordnung");
-    expect(card.getByText(/1 \(nicht eindeutig\)$/, { selector: "dd" })).toBeVisible();
-    const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-    const original = editor.value;
-    expect(original).toContain("1 (nicht eindeutig)");
-    const submit = (label: string) => {
-      fireEvent.change(editor, { target: { value: original.replace("1 (nicht eindeutig)", label) } });
-      fireEvent.click(card.getByText("Korrektur speichern"));
-    };
-    submit("1");
-    expect(card.getByText("Die Einheit „1“ ist nicht eindeutig. In Frage kommen: 1 (Wohnung), 1 (Stellplatz).")).toBeVisible();
-    submit("7");
-    expect(card.getByText("Die Einheit „7“ gibt es in diesem Import nicht. Bitte verwenden Sie die Bezeichnung aus der Überschrift einer Einheit.")).toBeVisible();
-    expect(review).not.toHaveBeenCalled();
-    submit("1 (Stellplatz)");
-    await waitFor(() => expect(review.mock.calls[0][2]).toMatchObject({ corrected_value: value("unit:1#2") }));
-  });
-
-  it.each([
-    [["1", "1"], ["1", "G1"], false],
-    [["1", "2"], ["2", "1"], false],
-    [["1", "2"], ["2", "1"], true],
-  ] as const)("keeps a draft on the same unit across %s to %s (incomplete: %s)", async (before, after, incomplete) => {
-    const assignment = candidate({ candidate_type: "ASSIGNMENT", proposed_value_json: { unit_subject_key: text("unit:1#2") } });
-    const items = [...units([...before]), assignment];
-    const { review } = mockRevisionTrackingReview(items);
-    renderReview();
-    await screen.findByText("Zuordnung");
-    const card = cardOf("Zuordnung");
-    const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-    const draft = JSON.stringify({ ...JSON.parse(editor.value), description: text("Keller") });
-    fireEvent.change(editor, { target: { value: incomplete ? draft.slice(0, -1) : draft } });
-    vi.mocked(declarationApi.listDeclarationCandidates).mockResolvedValue([...units([...before]).map((unit, i) => ({
-      ...unit, review_status: "CORRECTED" as const, corrected_value_json: { number: text(after[i]) },
-    })), assignment]);
-    fireEvent.click(screen.getAllByText("Akzeptieren")[0]);
-    await screen.findByRole("heading", { name: "Einheit " + after[1] });
-    if (incomplete) fireEvent.change(editor, { target: { value: draft } });
-    expect(JSON.parse(editor.value).unit_subject_key.value).toBe(after[1]);
-    fireEvent.click(card.getByText("Korrektur speichern"));
-    await waitFor(() => expect(review.mock.calls[1]?.[2]).toMatchObject({ corrected_value: {
-      unit_subject_key: text("unit:1#2"), description: text("Keller"),
-    } }));
-  });
-
-  it("keeps an unresolved reference when only another field changes", async () => {
-    const { review } = mockRevisionTrackingReview([...units(), candidate({
-      candidate_type: "ASSIGNMENT", proposed_value_json: { unit_subject_key: text("unit:1") },
-    })]);
-    renderReview();
-    await screen.findByText("Zuordnung");
-    const card = cardOf("Zuordnung");
-    const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-    fireEvent.change(editor, { target: { value: JSON.stringify({ ...JSON.parse(editor.value), description: text("Hof") }) } });
-    fireEvent.click(card.getByText("Korrektur speichern"));
-    await waitFor(() => expect(review.mock.calls[0][2]).toMatchObject({ corrected_value: {
-      unit_subject_key: text("unit:1"), description: text("Hof"),
-    } }));
-  });
-
-  it("accepts a corrected number from a fresh card", async () => {
-    const [flat, garage] = units();
-    garage.review_status = "CORRECTED";
-    garage.corrected_value_json = { number: text("G1") };
-    const { review } = mockRevisionTrackingReview([flat, garage, candidate({
-      candidate_type: "ASSIGNMENT", proposed_value_json: { unit_subject_key: text("unit:1") },
-    })]);
-    renderReview();
-    await screen.findByText("Für „1 (nicht eindeutig)“ kommen in Frage: 1, G1.");
-    const card = cardOf("Zuordnung");
-    const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-    fireEvent.change(editor, { target: { value: editor.value.replace("1 (nicht eindeutig)", "G1") } });
-    fireEvent.click(card.getByText("Korrektur speichern"));
-    await waitFor(() => expect(review.mock.calls[0][2]).toMatchObject({ corrected_value: { unit_subject_key: text("unit:1#2") } }));
-  });
-
-  it("round trips free-text references without translating other text", async () => {
-    const key = "unit:1#2";
-    const rule = { subject_key: key, scope: { additional_scope: [key, "Hof", "Einheit 1 (Stellplatz)"] },
-      effect: { allocation_formula: { parts: [{ label: "Kosten", applies_to: [key] }] } } };
-    const { review } = mockRevisionTrackingReview([...units(), candidate({ candidate_type: "RULE", proposed_value_json: rule })]);
-    renderReview();
-    await screen.findByText("Außerdem Einheit 1 (Stellplatz), Hof, Einheit 1 (Stellplatz)");
-    expect(screen.getByText(/gilt für Einheit 1 \(Stellplatz\)/)).toBeVisible();
-    const card = cardOf("Regel");
-    const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-    expect(editor.value.split("Einheit 1 (Stellplatz)")).toHaveLength(5);
-    fireEvent.change(editor, { target: { value: JSON.stringify({ ...JSON.parse(editor.value), summary: "Hof" }) } });
-    fireEvent.click(card.getByText("Korrektur speichern"));
-    await waitFor(() => expect(review.mock.calls[0][2]).toMatchObject({ corrected_value: { ...rule, summary: "Hof" } }));
-  });
-
-  it("round trips equal unit labels in a corrected scope without rewriting the summary", async () => {
+  it("preserves raw keys in a corrected scope without rewriting the summary", async () => {
     const keys = ["unit:1#2", "unit:1#3"];
     const rule = candidate({ candidate_type: "RULE", proposed_value_json: {
       title: "Zufahrt", scope: { unit_subject_keys: keys },
@@ -319,7 +215,8 @@ describe("Teilungserklärung review", () => {
     renderReview();
     const editor = await screen.findByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
     const value = JSON.parse(editor.value);
-    expect(value.scope.unit_subject_keys).toEqual(["1 (nicht im Import)", "1 (nicht im Import, Eintrag 2)"]);
+    expect(value.scope.unit_subject_keys).toEqual(keys);
+    expect(screen.getByText("Einheiten 1, 1")).toBeVisible();
     fireEvent.change(editor, { target: { value: JSON.stringify({ ...value, summary: "1" }) } });
     fireEvent.click(screen.getByRole("button", { name: "Korrektur speichern" }));
     await waitFor(() => expect(review).toHaveBeenCalledWith("import-1", "candidate-1", {

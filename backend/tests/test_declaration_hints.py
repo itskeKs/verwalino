@@ -45,7 +45,7 @@ ACTIONS = {
     "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie die abgelehnten Einheiten wieder auf.": "total restore_all",
     "Bitte nehmen Sie eine abgelehnte Einheit wieder auf.": "restore",
     "Bitte nehmen Sie die abgelehnten Einheiten wieder auf.": "restore_all",
-    "Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen.": "",
+    "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.": "",
     "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab.": "keep_accept keep_correct drop_rules",
     "Bitte korrigieren Sie höchstens eine dieser Regeln auf eine gültige Fassung und lehnen Sie die anderen ab.": "keep_correct drop_rules",
     "Bitte lehnen Sie die übrigen dieser Regeln ab.": "remaining",
@@ -62,9 +62,9 @@ ACTIONS = {
     "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. Bitte korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“ auf einen gültigen Nenner.": "correct_den",
     "Bitte akzeptieren oder korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“.": "accept_den correct_den",
     "Bitte korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“ auf einen gültigen Nenner.": "correct_den",
-    "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden.": "",
+    "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.": "",
     "Das Objekt hat keinen bestätigten MEA-Nenner. Bitte lehnen Sie alle Vorschläge mit einem Miteigentumsanteil ab.": "drop_shares",
-    "Der Hinweis lässt sich mit den Vorschlägen dieses Imports nicht beheben.": "",
+    "Bitte korrigieren Sie die Vorschläge „MEA-Nenner“ und „Neue MEA-Skala“ auf # oder die Anteile auf den Nenner #.": "align mixed",
 }
 
 STATUSES = ("PENDING", "NEEDS_CLARIFICATION", "ACCEPTED", "CORRECTED", "REJECTED")
@@ -175,6 +175,7 @@ def scale_states():
     yield issue("MEA_DECLARED_DENOMINATOR_INVALID"), [unit(), rescale], SCALES[1]
     rescale.proposed_value_json = scale().proposed_value_json
     yield issue("MIXED_MEA_DENOMINATOR"), [unit("1", 500, 2000), rescale], SCALES[1]
+    yield issue("MIXED_MEA_DENOMINATOR"), [unit("1", 500, 2000), scale(), rescale], SCALES[1]
     pending = unit(numerator=400)
     pending.review_status = "PENDING"
     yield issue("MEA_TOTAL_INVALID"), [pending], SCALES[1]
@@ -244,7 +245,14 @@ def actions(name, graph, blocker):
     if name == "reject_den":
         return [reject(denominator)]
     if name == "keep_den":
-        return [reject(r) for r in den[1:]] + [correct(den[0], {"kind": "INTEGER", "value": 1000})]
+        value = 1000
+        if blocker.code == "MIXED_MEA_DENOMINATOR" and units:
+            share = current(units[0]) if units[0].candidate_type == "UNIT_FIELD" else current(units[0])["mea"]
+            value = share["denominator"]
+        decisions = [reject(r) for r in den[1:] if r in active]
+        if den[0].review_status != "CORRECTED" or current(den[0]) != {"kind": "INTEGER", "value": value}:
+            decisions.append(correct(den[0], {"kind": "INTEGER", "value": value}))
+        return decisions
     if name == "confirm":
         assert not any(r in active for r in den)
         return [CONFIRM]
@@ -253,7 +261,7 @@ def actions(name, graph, blocker):
     if name == "drop_shares":
         return [reject(r) for r in units]
     if name == "align":
-        return [correct(denominator, {"kind": "INTEGER", "value": 2000})]
+        return [correct(r, {"kind": "INTEGER", "value": 2000}) for r in den if r in active]
     if name in {"mixed", "drop_mixed"}:
         return [reject(r) if name == "drop_mixed" else correct(r, {
             **r.proposed_value_json, "mea": unit(numerator=100).proposed_value_json["mea"],
@@ -300,6 +308,7 @@ def apply(graph, decision):
             assert value is not None and not has_conflict(value)
         rows[key] = SimpleNamespace(
             id=key, subject_key=row.subject_key, field_key=row.field_key, candidate_type=row.candidate_type,
+            operation=row.operation,
             proposed_value_json=row.proposed_value_json, review_status=status, corrected_value_json=value,
         )
     return EffectiveGraph.from_candidates(list(rows.values()), mode=graph.mode, scale=prop)
@@ -311,8 +320,9 @@ def check(graph, blocker, seen, *, prefixes):
     seen.add(message)
     names = ACTIONS[message].split()
     if "align" in names or any(name.endswith("_den") and name != "keep_den" for name in names):
-        row = next(r for r in graph.candidates_by_id.values() if r.field_key == "mea_denominator")
-        assert ("Neue MEA-Skala" in message) == (row.candidate_type == "MEA_RESCALE")
+        rows = [r for r in graph.candidates_by_id.values() if r.field_key == "mea_denominator"]
+        assert ("Neue MEA-Skala" in message) == any(r.candidate_type == "MEA_RESCALE" for r in rows)
+        assert ("MEA-Nenner" in message) == any(r.candidate_type == "PROPERTY_FIELD" for r in rows)
     if not names:
         singles = []
         for row in graph.candidates_by_id.values():
@@ -346,3 +356,40 @@ def test_every_sentence_names_available_decisions_that_settle_the_blocker():
                 check(graph, blocker, seen, prefixes=True)
     assert exercised == SETTLEMENTS.keys()
     assert seen == ACTIONS.keys(), ACTIONS.keys() - seen
+
+
+@pytest.mark.parametrize("status", STATUSES)
+@pytest.mark.parametrize("code", ["MIXED_MEA_DENOMINATOR", "MEA_TOTAL_INVALID"])
+def test_keep_cannot_settle_a_share_blocker(status, code):
+    if code == "MIXED_MEA_DENOMINATOR":
+        kept = scale()
+        correction = {"kind": "INTEGER", "value": 10000}
+        units = [unit("2", 300, 10000), unit("3", 200, 10000)]
+        expected = "Bitte korrigieren Sie die abweichenden Anteile auf den Nenner 1.000 oder lehnen Sie diese Vorschläge ab."
+    else:
+        kept = proposal("UNIT_FIELD", "unit:1", unit("1", 300).proposed_value_json["mea"], field="mea")
+        correction = unit("1", 200).proposed_value_json["mea"]
+        units = [unit("5", 800)]
+        expected = "Bitte korrigieren Sie den Anteil für Einheit 5 oder lehnen Sie diesen Vorschlag ab."
+    kept.operation = "KEEP"
+    kept.review_status = status
+    if status == "CORRECTED":
+        kept.corrected_value_json = correction
+    graph = EffectiveGraph.from_candidates([kept, *units], mode="EXISTING_PROPERTY", scale=SCALES[1])
+    blocker = issue(code)
+    blocker.details_json = {"mea_set_status": "PARTIAL"}
+    settlement = SETTLEMENTS[code]
+    assert not settlement.settled(graph, blocker)
+    assert settlement_hint(graph, blocker) == expected
+    for steps in settlement.steps(graph, blocker).values():
+        for step in steps:
+            assert kept.id not in step.decisions or step.decisions[kept.id][0] == "ACCEPTED"
+    for decisions in (
+        [reject(row) for row in units],
+        [correct(row, {**row.proposed_value_json, "mea": unit(numerator=300).proposed_value_json["mea"]})
+         for row in units],
+    ):
+        changed = graph
+        for decision in decisions:
+            changed = apply(changed, decision)
+        assert settlement.settled(changed, blocker)

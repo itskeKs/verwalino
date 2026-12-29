@@ -455,7 +455,13 @@ The hint reflects the current decisions and the property scale. It names only
 decisions the review accepts, that are not already on record and that settle
 the blocker, together where necessary. For scale confirmation it points to
 the denominator proposal or the property, never the share carrying the notice.
-If no decision helps, the hint says so.
+When the hint has no specific step to offer, it says that the blocker remains
+open and that reviewers can revisit decisions or correct proposals.
+
+For MEA checks, a `KEEP` proposal represents the existing value even after a
+correction or rejection. The confirmed denominator and unchanged shares still
+count. Hints name only the proposals that can change the result. If both the
+denominator and the new scale need correction, the hint names both.
 
 For an existing property, the three checks on the declared denominator, mixed
 denominators and the total clear when no active proposal affects shares.
@@ -1048,19 +1054,14 @@ Records with the same normalized number and kind merge unless different named bu
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
-Rules and assignments resolve unambiguous unit numbers. Review labels follow corrections.
-For repeated numbers the review adds usage, location and building part in that order until the
-labels differ. Missing details get an explicit label when another unit has that detail. If labels
-still coincide, the review numbers the entries in proposal order, including collisions with other
-labels in the import.
-
-In assignment references and rule scope lists, the JSON editor accepts any unit label in the
-import or an exact unit key. It preserves an unresolved reference shown in that proposal and
-refuses other text. A draft keeps its unit when corrections change the labels. In free text only
-a displayed unit reference maps back to its key. Approval stores the final unit number in rule
-scopes, formulas and the assignment reference fact. The assignment itself links to the unit by ID.
-Correcting a matched number that originally agreed with the stored number turns that decision
-into an update for review and approval. The original proposal stays unchanged.
+Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
+and adds the proposed usage for repeated numbers when available. This applies to headings,
+assignments, alternatives, scopes, responsibilities and formula targets. Units with the same
+number and usage share a label. Unresolved references, approved rule cards and assignment
+references in knowledge search show the number without the internal prefix or suffix.
+The correction editor displays and submits the JSON with its exact unit keys.
+When an assignment refers to a number shared by several units, the hint asks reviewers to give
+the units distinct numbers or reject the assignment. Changing a number does not rewrite a reference.
 
 The share reader accepts a single final full stop on any recognized form. Definite shares above the
 declared total block approval even when another unit has alternative readings.

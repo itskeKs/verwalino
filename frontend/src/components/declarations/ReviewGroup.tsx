@@ -1,4 +1,3 @@
-import type { UnitLabels } from "../../lib/unitLabels";
 import { reviewStatusLabels, operationLabels } from "../../lib/domainLabels";
 import { candidateView } from "../../lib/candidateDisplay";
 import { formatDecimal } from "../../lib/format";
@@ -16,7 +15,7 @@ interface ReviewGroupProps {
   draftRevision: number;
   decisionLock: DecisionLock;
   documentTitles: ReadonlyMap<string, string>;
-  labels: UnitLabels;
+  unitName: (subjectKey: string) => string;
   onSaved: (result: CandidateReviewResult) => Promise<void> | void;
   onStale: () => Promise<void> | void;
   onBulkAccept: (ids: string[]) => Promise<void> | void;
@@ -42,7 +41,7 @@ function riskText(candidate: DeclarationCandidate): string {
   return "Niedriges Risiko";
 }
 
-export function ReviewGroup({ title, importId, candidates, draftRevision, decisionLock, documentTitles, labels, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
+export function ReviewGroup({ title, importId, candidates, draftRevision, decisionLock, documentTitles, unitName, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
   const safeIds = useMemo(() => candidates.filter(isSafeForBulk).map((candidate) => candidate.id), [candidates]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectedSafeIds = safeIds.filter((id) => selectedIds.has(id));
@@ -73,7 +72,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
       <div className="declaration-candidate-list !gap-4">
         {candidates.map((candidate) => {
           const selectable = isSafeForBulk(candidate);
-          const view = candidateView(candidate, documentTitles, labels.label);
+          const view = candidateView(candidate, documentTitles, unitName);
           const openIssues = candidate.issues.filter((issue) => issue.resolution_status === "OPEN");
           return (
             <article className="declaration-candidate grid gap-4 [&>*]:!my-0" key={candidate.id}>
@@ -100,7 +99,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
               {openIssues.length > 0 && <ul className="declaration-issues">{openIssues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
-              <CandidateDecision labels={labels} importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
+              <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>
           );
         })}

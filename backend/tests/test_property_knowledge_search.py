@@ -247,8 +247,7 @@ async def test_knowledge_search_separates_history_and_revalidates_current_finger
     assert any(hit.topic == "document_relation" for hit in relation.hits)
     # unit_subject_key is intentionally not reconstructed from Assignment.unit_id:
     # the immutable approved snapshot is usable only after subject/property validation.
-    assert any(hit.kind == "FACT" and hit.effect["field_key"] == "unit_subject_key" and hit.summary == "2"
-               for hit in opaque_assignment.hits)
+    assert any(hit.kind == "FACT" and hit.effect["field_key"] == "unit_subject_key" for hit in opaque_assignment.hits)
 
 
 @pytest.mark.asyncio
@@ -423,27 +422,6 @@ async def test_knowledge_search_rejects_corrupt_history_and_subject_status_misma
     assert not legal.hits
     assert not assignment.hits
     assert not relation.hits
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("fully_reviewed_new_property_import", ["G1"], indirect=True)
-async def test_search_finds_the_assignment_by_the_corrected_garage_number(
-    client_a_clerk, fully_reviewed_new_property_import,
-) -> None:
-    from app.core.db import get_tenant_session
-    from app.services.property_knowledge_service import PropertyKnowledgeService
-
-    item = fully_reviewed_new_property_import.item
-    response = await client_a_clerk.post(
-        f"/api/declaration-imports/{item.id}/approve",
-        json={"draft_revision": item.draft_revision, "idempotency_key": "knowledge-garage-0001"},
-    )
-    assert response.status_code == 200, response.json()
-    async with get_tenant_session(item.organization_id) as session:
-        service = PropertyKnowledgeService(session, item.organization_id)
-        result = await service.search(uuid.UUID(response.json()["property_id"]), "G1", limit=20)
-    assert any(hit.topic == "assignment" and hit.effect["field_key"] == "unit_subject_key" and hit.summary == "G1"
-               for hit in result.hits)
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.declarations.approval import ApprovalConflict, approval_operation
+from app.declarations.approval import ApprovalConflict
 from app.declarations.policy import CandidateContext, CandidateDecision, classify_candidate
 from app.declarations.review_schemas import (
     ApprovalPreviewOut,
@@ -486,4 +486,4 @@ def _candidate_out(candidate, evidence, issues, *, graph: EffectiveGraph | None 
         _evaluated_issue(issue, graph, preview=False) if graph is not None else _issue_out(issue)
         for issue in issues
     ]
-    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=approval_operation(candidate), previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=notices)
+    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=candidate.operation, previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=notices)

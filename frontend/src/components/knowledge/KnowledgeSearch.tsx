@@ -6,6 +6,7 @@ import { searchPropertyKnowledge } from "../../api/endpoints";
 import { KnowledgeSourceButton } from "./KnowledgeSourceButton";
 import { BreakableText } from "../ui/BreakableText";
 import { countOf } from "../../lib/format";
+import { unitText } from "../../lib/ruleDisplay";
 
 export function KnowledgeSearch({ propertyId, onSource }: { propertyId: string; onSource: (source: KnowledgeSource) => void }) {
   const [query, setQuery] = useState("");
@@ -62,7 +63,7 @@ export function KnowledgeSearch({ propertyId, onSource }: { propertyId: string; 
     {!loading && !error && hits.length > 0 && <ul className="knowledge-hit-list" aria-label="Suchergebnisse">
       {hits.map((hit) => <li key={hit.id}>
         <strong><BreakableText>{hit.title}</BreakableText></strong> <span className="knowledge-status">{hit.kind === "RULE" ? "Regel" : "Fakt"} · {knowledgeStatusLabels[hit.status]}</span>
-        <p><BreakableText>{hit.summary}</BreakableText></p>
+        <p><BreakableText>{hit.kind === "FACT" && hit.effect.field_key === "unit_subject_key" ? unitText(hit.summary) : hit.summary}</BreakableText></p>
         <span>{countOf(hit.sources.length, "Quelle", "Quellen")}</span>
         {hit.sources.map((source) => <KnowledgeSourceButton key={source.id} source={source} onSource={onSource} />)}
       </li>)}

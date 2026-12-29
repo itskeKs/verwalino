@@ -3012,8 +3012,8 @@ The server's refusal sentences are German; the response carries no codes, so the
 Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
 EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlicher Bezug: Grundbuch“,
 „Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
-translated codes and decimal commas (`lib/candidateDisplay.ts`). Only the correction field shows the stored value
-as JSON, with unit labels in place of unit keys.
+translated codes and decimal commas (`lib/candidateDisplay.ts`). Stored JSON never appears
+on screen; only the correction field still takes and shows the stored value as JSON.
 Every key the backend schema can send has one German label in `importLabels`
 (`lib/domainLabels.ts`; `test_declaration_candidate_labels.py` fails for a key without one).
 A key that still has none is not dropped: it shows as „Weitere Angabe „floor level““ next to
@@ -5723,21 +5723,11 @@ These captures use synthetic review responses.
 | Before | [view](docs/assets/design/declaration-status/unit-field-before-1280.png) | [view](docs/assets/design/declaration-status/unit-field-before-360.png) |
 | After | [view](docs/assets/design/declaration-status/unit-field-after-1280.png) | [view](docs/assets/design/declaration-status/unit-field-after-360.png) |
 
-Unit headings, assignment rows, rule scopes, formulas and the correction editor share the same
-labels. A unique number stands alone. For repeated numbers the review adds usage, location and
-building part as needed, then „Eintrag 1“, „Eintrag 2“ in proposal order for any remaining
-collisions. A heading adds the location only once. Labels follow corrections, including in an
-open draft. Correcting a matched number that originally agreed with the stored number changes
-the action from „Beibehalten“ to „Ändern“. An unresolved reference reads „1 (nicht eindeutig)“ or „99 (nicht im Import)“.
-
-The JSON editor accepts every unit label in the import and preserves an unchanged unresolved
-reference. A proposal with a reference shows „Einheiten stehen hier mit der Bezeichnung aus ihrer
-Überschrift, zum Beispiel „2“.“ or, for an ambiguous reference, „Für „1 (nicht eindeutig)“ kommen
-in Frage: 1 (Wohnung), 1 (Stellplatz).“ Suggestions omit rejected units. The card refuses an
-ambiguous number with „Die Einheit „1“ ist nicht eindeutig. In Frage kommen: 1 (Wohnung),
-1 (Stellplatz).“ An unknown label gets „Die Einheit „7“ gibt es in diesem Import nicht. Bitte
-verwenden Sie die Bezeichnung aus der Überschrift einer Einheit.“ Approved rule cards show
-the number at approval, for example „Einheiten G1“.
+New unit headings, assignments, alternatives and rule details use the same labels. A unique number
+stands alone. For repeated numbers the review adds the proposed usage when available. References
+in additional scope, responsibility and formula targets read „Einheit 1 (Stellplatz)“.
+An unresolved reference shows the number alone. Approved rule cards and assignment facts in
+search show „Einheit 1“ for `unit:1#2`. The correction editor shows and saves the original JSON keys.
 
 | Synthetic review and approved rule | Desktop (1280 px) | Mobile (360 px) |
 | --- | --- | --- |
@@ -5766,9 +5756,12 @@ into view and focuses it. A scale mismatch links to the affected share or new un
 required denominator, for example „Einheit 1: 95.464/2.000.000. MEA-Nenner für das Objekt: 1.000.000.“
 A scale change with missing shares links to the scale proposal and lists the units and both denominators.
 A duplicate number shows each spelling once, as in „Mehrfach vorhanden: G1, g1.“
-Hints use the current decisions and property scale to show only available decisions that still settle
-the blocker or explain when none can help, so after rejection of „MEA-Nenner“ the scale notice points
-to „MEA-Skala bestätigen“ where available, never to a correction of the share carrying the notice.
+Hints use the current decisions and property scale to show available steps that settle the blocker.
+After rejection of „MEA-Nenner“ the scale notice points to „MEA-Skala bestätigen“ where available.
+If a correction requires both „MEA-Nenner“ and „Neue MEA-Skala“, the hint names both.
+Unchanged values (`KEEP`) still count in MEA checks. For an unchanged share of 300 and a new share
+of 800 against a denominator of 1,000, the hint points to the new unit alone.
+Without a specific step, the hint reads „Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.“
 A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.

@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
 import { api } from "../api/client";
+import type { DeclarationCandidate, PropertyRule } from "../api/types";
 import * as auth from "../auth/useAuth";
 import { DeclarationReviewPage } from "../pages/DeclarationReviewPage";
 import { PropertyKnowledgePage } from "../pages/PropertyKnowledgePage";
@@ -14,12 +15,54 @@ import { EvidenceViewer } from "../components/declarations/EvidenceViewer";
 import { RuleCard } from "../components/knowledge/RuleCard";
 import { KnowledgeSearch } from "../components/knowledge/KnowledgeSearch";
 import { KnowledgeAnswer } from "../components/knowledge/KnowledgeAnswer";
-import { approvedRule, keys, proposals } from "../test/unitReferences";
-import { unitLabels } from "./unitLabels";
+import { unitNameLookup } from "./candidateDisplay";
 
 vi.mock("../components/AttachmentsPanel", () => ({ AttachmentsPanel: () => null }));
 vi.mock("../components/MeterPanel", () => ({ MeterPanel: () => null }));
 afterEach(cleanup);
+
+const text = (value: string) => ({ kind: "TEXT", value });
+const keys = ["unit:1#1", "unit:1#2", "unit:2#1"];
+function proposal(id: string, candidate_type: DeclarationCandidate["candidate_type"], proposed_value_json: Record<string, unknown>): DeclarationCandidate {
+  return {
+    id, candidate_type, stable_key: id, subject_key: id, operation: "CREATE", field_key: null,
+    proposed_value_json, previous_value_json: null, corrected_value_json: null,
+    confidence: "0.98", risk_class: "CRITICAL", requires_individual_review: true, review_status: "PENDING",
+    review_comment: null, issues: [], evidence: [{ id, document_id: "doc", pdf_page: 1, printed_page: null,
+      field_path: "unit_subject_key", section_ref: null, quote: "Zufahrt zum Hof" }],
+  };
+}
+
+function references(key: string) {
+  return {
+    scope: { unit_subject_keys: [key], building_parts: [key], participant_groups: [key], additional_scope: [key] },
+    effect: { exceptions: ["Haus B", key], responsibility: [key, "Verwaltung"], allocation_formula: { parts: [{ label: "Kosten", applies_to: [key, "Haus A"] }] } },
+  };
+}
+
+const approvedRule: PropertyRule = {
+  id: "rule", kind: "RULE", topic: "REPAIRS", title: "Zufahrt", summary: "Zufahrt freihalten.",
+  status: "EFFECTIVE", ...references(keys[1]), sources: [], score: 1, relations: [],
+};
+
+function proposals(matched: boolean) {
+  const units = keys.flatMap((subject_key, i) => {
+    const fields = { number: text(i === 2 ? "2" : "1"), usage_type: text(i === 1 ? "STELLPLATZ" : "WOHNUNG") };
+    if (!matched) return [{ ...proposal("new" + i, "UNIT_CREATE", fields), subject_key }];
+    return Object.entries(fields).map(([field_key, fact]) => ({
+      ...proposal(field_key + i, "UNIT_FIELD", fact), field_key, subject_key, previous_value_json: fact, operation: "KEEP" as const,
+    }));
+  });
+  const rule = { title: "Zufahrt", subject_key: keys[1], ...references(keys[1]) };
+  return [
+    ...units,
+    proposal("ambiguous", "ASSIGNMENT", { unit_subject_key: text("unit:1") }),
+    proposal("single", "ASSIGNMENT", { designation: text("Keller"), unit_subject_key: text(keys[2]) }),
+    proposal("options", "ASSIGNMENT", { designation: text("Hof"), unit_subject_key: { alternatives: keys.map(text) } }),
+    proposal("scope", "RULE", rule),
+    proposal("versions", "RULE", { alternatives: [rule, { ...rule, subject_key: keys[0], ...references(keys[0]) }] }),
+  ];
+}
 
 const files = import.meta.glob<string>(["../**/*.tsx", "!../**/*.test.tsx"], {
   query: "?raw", import: "default", eager: true,
@@ -29,7 +72,7 @@ const candidates = proposals(false);
 const preview = { import_id: "i", draft_revision: 1, can_approve: true, issues: [], pending_candidate_ids: [], import_mode: "NEW_PROPERTY" as const };
 const overview = { property_id: "p", documents: [], document_relations: [], open_rule_topics: [], rules_by_topic: { REPAIRS: [approvedRule] } };
 const props = {
-  importId: "i", draftRevision: 1, labels: unitLabels(candidates), documentTitles: new Map([["doc", "Urkunde"]]),
+  importId: "i", draftRevision: 1, unitName: unitNameLookup(candidates), documentTitles: new Map([["doc", "Urkunde"]]),
   decisionLock: { pending: false, acquire: () => vi.fn(), keepFocus: vi.fn(), takeFocus: () => null },
   onSaved: vi.fn(), onStale: vi.fn(),
 };
@@ -54,7 +97,7 @@ const cases = {
   "../pages/PropertyKnowledgePage.tsx": async () => {
     vi.spyOn(endpoints, "getPropertyKnowledge").mockResolvedValue(overview);
     render(<MemoryRouter initialEntries={["/p"]}><Routes><Route path="/:propertyId" element={<PropertyKnowledgePage />} /></Routes></MemoryRouter>);
-    await screen.findByText(/Einheiten G1/);
+    await screen.findByText(/Einheiten 1/);
   },
   "../pages/PropertyDetailPage.tsx": async () => {
     session();
@@ -68,16 +111,21 @@ const cases = {
   "../components/declarations/CandidateDecision.tsx": () => render(<>{candidates.map(candidate => <CandidateDecision key={candidate.id} {...props} candidate={candidate} />)}</>),
   "../components/declarations/ApprovalSummary.tsx": () => render(<ApprovalSummary preview={preview} candidates={candidates} documents={[]} submitting={false} onConfirm={vi.fn()} onClose={vi.fn()} error={null} />),
   "../components/declarations/EvidenceViewer.tsx": () => render(<EvidenceViewer {...props} evidence={candidates.flatMap(c => c.evidence)} />),
-  "../components/knowledge/RuleCard.tsx": () => render(<RuleCard rule={approvedRule} onSource={vi.fn()} />),
+  "../components/knowledge/RuleCard.tsx": () => {
+    render(<RuleCard rule={approvedRule} onSource={vi.fn()} />);
+    expect(screen.getByText("Einheiten 1 · Gebäudeteile Einheit 1 · Betrifft Einheit 1 · Außerdem Einheit 1")).toBeVisible();
+    expect(screen.getByText("Einheit 1; Verwaltung")).toBeVisible();
+    expect(screen.getByText(/gilt für Einheit 1, Haus A/)).toBeVisible();
+  },
   "../components/knowledge/KnowledgeSearch.tsx": async () => {
-    vi.spyOn(endpoints, "searchPropertyKnowledge").mockResolvedValue({ property_id: "p", normalized_query: "G1", limit: 20, include_history: false,
-      hits: [{ ...approvedRule, kind: "FACT", title: "Einheit", summary: "G1", effect: { field_key: "unit_subject_key" } }] });
+    vi.spyOn(endpoints, "searchPropertyKnowledge").mockResolvedValue({ property_id: "p", normalized_query: "1", limit: 20, include_history: false,
+      hits: [{ ...approvedRule, kind: "FACT", title: "Einheit", summary: keys[1], effect: { field_key: "unit_subject_key" } }] });
     render(<KnowledgeSearch propertyId="p" onSource={vi.fn()} />);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "G1" } });
-    await screen.findByText("G1");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "1" } });
+    expect(await screen.findByText("Einheit 1")).toBeVisible();
   },
   "../components/knowledge/KnowledgeAnswer.tsx": () => render(<KnowledgeAnswer onSource={vi.fn()} answer={{
-    status: "ANSWER", answer: "Einheit G1", fact_ids: ["fact"], rule_ids: ["rule"], source_ids: [], sources: [],
+    status: "ANSWER", answer: "Einheit 1", fact_ids: ["fact"], rule_ids: ["rule"], source_ids: [], sources: [],
   }} />),
 };
 
@@ -86,7 +134,9 @@ it("registers every view that handles unit references", () => {
 });
 
 function checkVisibleValues() {
-  const values = [document.body.textContent, ...Array.from(document.querySelectorAll("textarea"), field => field.value),
+  const body = document.body.cloneNode(true) as HTMLElement;
+  body.querySelectorAll("textarea[id^=candidate-correction-]").forEach(editor => editor.remove());
+  const values = [body.textContent,
     ...Array.from(document.querySelectorAll("[aria-label],[title]"), node => [node.getAttribute("aria-label"), node.getAttribute("title")]).flat()];
   expect(values.join(" ")).not.toMatch(/unit:|\d#\d/);
 }
@@ -96,54 +146,16 @@ for (const [path, show] of Object.entries(cases)) it("hides import keys in " + p
   checkVisibleValues();
 });
 
-it.each([false, true])("round trips all visible unit names (matched: %s)", async matched => {
-  const save = vi.spyOn(endpoints, "reviewDeclarationCandidate").mockResolvedValue({ draft_revision: 2, candidate: null, candidates: [] });
+it.each([false, true])("uses the same unit names throughout the review (matched: %s)", async matched => {
   await review(matched);
   checkVisibleValues();
-  const labels = new Map(keys.map((key, index) => {
-    const heading = document.getElementById((matched ? "number" : "new") + index)!;
-    return [heading.textContent!.replace(/^Einheit /, "").replace(/: Nummer$/, ""), key];
-  }));
-  expect(labels.size).toBe(keys.length);
-  const card = within(document.getElementById("ambiguous")!.closest("article")!);
-  const seen = new Set(labels.keys());
-  function collect(text: string) {
-    if (!text.includes("nicht eindeutig") && !text.includes("nicht im Import")) seen.add(text.replace(/^Einheit /, ""));
-  }
-  for (const help of screen.getAllByText(/kommen in Frage:|zum Beispiel „/)) {
-    const message = help.textContent!;
-    if (message.includes("kommen in Frage:")) message.split(": ")[1].slice(0, -1).split(", ").forEach(collect);
-    else collect(message.split("„")[1].split("“")[0]);
-  }
-  for (const id of ["ambiguous", "options", "single", "scope", "versions"]) {
-    const article = document.getElementById(id)!.closest("article")!;
-    for (const row of article.querySelectorAll("dd")) {
-      const text = row.textContent!;
-      if (text.startsWith("Einheiten ")) collect(text.slice(10).split(" · ")[0]);
-      for (const match of text.matchAll(/Einheit (.+?)(?= · |$)/g)) collect(match[1]);
-      if (row.previousElementSibling?.textContent === "Einheit") text.split(" oder ").forEach(collect);
-    }
-    const value = JSON.parse(article.querySelector("textarea")!.value);
-    const reference = value.unit_subject_key;
-    if (reference) {
-      for (const item of reference.alternatives ?? [reference]) collect(item.value);
-    } else {
-      for (const rule of value.alternatives ?? [value]) {
-        collect(rule.subject_key);
-        rule.scope.unit_subject_keys.forEach(collect);
-        rule.scope.additional_scope.forEach(collect);
-        rule.effect.responsibility.forEach(collect);
-        rule.effect.allocation_formula.parts[0].applies_to.forEach(collect);
-      }
-    }
-  }
-  const editor = card.getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
-  for (const label of seen) {
-    expect(labels.has(label)).toBe(true);
-    fireEvent.change(editor, { target: { value: JSON.stringify({ unit_subject_key: { kind: "TEXT", value: label } }) } });
-    const button = card.getByText("Korrektur speichern");
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    await waitFor(() => expect(save.mock.lastCall?.[2]).toMatchObject({ corrected_value: { unit_subject_key: { value: labels.get(label) } } }));
-  }
+  const card = (id: string) => within(document.getElementById(id)!.closest("article")!);
+  expect(card("ambiguous").getByText("1")).toBeVisible();
+  expect(card("single").getByText("2")).toBeVisible();
+  expect(card("options").getByText("1 (Wohnung) oder 1 (Stellplatz) oder 2")).toBeVisible();
+  expect(card("scope").getByText("Einheiten 1 (Stellplatz) · Gebäudeteile Einheit 1 (Stellplatz) · Betrifft Einheit 1 (Stellplatz) · Außerdem Einheit 1 (Stellplatz)")).toBeVisible();
+  expect(card("scope").getByText("Einheit 1 (Stellplatz); Verwaltung")).toBeVisible();
+  expect(card("scope").getByText(/gilt für Einheit 1 \(Stellplatz\), Haus A/)).toBeVisible();
+  expect(card("versions").getByText("Einheit 1 (Wohnung)")).toBeVisible();
+  expect(card("versions").getByText("Einheiten 1 (Wohnung) · Gebäudeteile Einheit 1 (Wohnung) · Betrifft Einheit 1 (Wohnung) · Außerdem Einheit 1 (Wohnung)")).toBeVisible();
 });
