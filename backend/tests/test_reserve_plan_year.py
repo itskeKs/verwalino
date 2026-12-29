@@ -10,8 +10,10 @@ import random
 from datetime import date as D, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from app.services.reserve_ledger_service import ReserveLedgerService
 from tests.reserve_history import (
@@ -113,17 +115,45 @@ async def test_a_payer_with_a_unit_the_plan_does_not_name_keeps_his_share(monkey
     assert ledger['closing_balance'] == '4100.00'
 
 
-async def test_the_shown_opening_typed_back_changes_nothing(monkeypatch):
-    """The second report shows 3,600.00 as its opening, 1,938.46 below what the histories read: the form names that figure,
-    and typing it is no correction (an opening with a year before takes no import)."""
+@pytest.mark.parametrize('entries,shown,other', [
+    ([], '3600.00', '5538.46'),
+    ([manual(H1, '100')], '5638.46', '3600.00'),
+], ids=['plain', 'hand correction'])
+async def test_the_shown_opening_typed_back_changes_nothing(monkeypatch, entries, shown, other):
+    """Only the opening displayed by the second report can be typed back. A hand correction keeps the full 5,538.46 plus 100."""
     history = History(monkeypatch)
-    await history.play(HF, RF, report(H1))
+    await history.play(HF, RF, *entries, report(H1))
     run = history.draft('VERMOEGENSBERICHT', *H2)
-    values = SimpleNamespace(reserve_opening_balance=Decimal('3600.00'), reserve_contributions_total=None,
-                             reserve_withdrawals_total=None, reserve_override_reason=None)
+    service = ReserveLedgerService(history.session(), ORG, USER)
+    monkeypatch.setattr(service.repo, 'has_finalized_opening_period', AsyncMock(return_value=False))
+    before = list(history.entries)
+    values = SimpleNamespace(reserve_opening_balance=Decimal(shown), reserve_contributions_total=None,
+                             reserve_withdrawals_total=None, reserve_override_reason='Opening')
 
-    await ReserveLedgerService(history.session(), ORG, USER).apply_typed_overrides(run, values)
+    await service.apply_typed_overrides(run, values)
+    assert history.entries == before
 
+    values.reserve_opening_balance = Decimal(other)
+    with pytest.raises(HTTPException) as refusal:
+        await service.apply_typed_overrides(run, values)
+    assert refusal.value.detail['code'] == 'RESERVE_OPENING_IMPORT_ONLY'
+    assert history.entries == before
+
+
+async def test_an_unavailable_calculation_still_allows_the_unchanged_head_at_attestation(monkeypatch):
+    history = History(monkeypatch)
+    await history.play(HF, report(H1))
+    run = history.draft('VERMOEGENSBERICHT', *H2)
+    service = ReserveLedgerService(history.session(), ORG, USER)
+    refusal = HTTPException(422, {'code': 'RESERVE_PLAN_REQUIRED'})
+    monkeypatch.setattr(service, 'read', AsyncMock(side_effect=refusal))
+    values = SimpleNamespace(reserve_opening_balance=Decimal('1938.46'))
+
+    await service.apply_typed_overrides(run, values)
+    values.reserve_opening_balance = Decimal('2000.00')
+    with pytest.raises(HTTPException) as error:
+        await service.apply_typed_overrides(run, values)
+    assert error.value is refusal
     assert not history.entries
 
 

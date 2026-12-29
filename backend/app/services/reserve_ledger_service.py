@@ -841,13 +841,17 @@ class ReserveLedgerService:
             if value is None:
                 continue
             ledger = ledger or await self.head(run)
-            delta = money(value) - Decimal(ledger[total])
+            # A prior report can hold money out of the displayed opening (#466). Only that displayed
+            # figure is unchanged. If calculation refuses, attestation can still repeat the head (#1120).
+            opening = ledger[total]
+            if run.run_type == 'VERMOEGENSBERICHT' and ledger.get('opening_source_run_id'):
+                try:
+                    opening = (await self.read(run))[total]
+                except HTTPException:
+                    if money(value) != Decimal(opening):
+                        raise
+            delta = money(value) - Decimal(opening)
             if not delta:
-                continue
-            # An asset report may show its opening below the head, by what an earlier report of the plan year holds out (#466):
-            # that figure typed back changes nothing. Only an opening with a year before can differ, and it takes no import.
-            if (run.run_type == 'VERMOEGENSBERICHT' and ledger.get('opening_source_run_id')
-                    and money(value) == Decimal((await self.read(run))[total])):
                 continue
             if ledger['frozen'] and component == 'OPENING':
                 raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
