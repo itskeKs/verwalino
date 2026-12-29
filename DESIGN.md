@@ -12,14 +12,16 @@ classes), `frontend/src/components/ui/` (UI kit), `frontend/src/components/AppSh
 [frontend rule](.claude/rules/frontend-ui.md). The current theme is light; dark mode is outside this
 contract. All screens use one light design; there is no appearance choice.
 
-Captures are written by the capture scenarios: the browser journeys save pictures of synthetic
-records on the shared test database when `VERWALINO_CAPTURE_DESIGN=1` is set. `make screenshots`
+Most captures are written by the capture scenarios: the browser journeys save pictures of synthetic
+records on the shared test database when `VERWALINO_CAPTURE_DESIGN=1` is set. The mail previews, the
+AI settings captures, the PDF pages and the knowledge refusal were made by their own procedures,
+named at their sections. `make screenshots`
 runs the foundation scenarios, which write `docs/assets/design/foundation/`; other scenarios
 write their own folders under `docs/assets/`. The [reference captures](#reference-captures)
 list the foundation set, and the sections below link captures of other pages.
 
-Every linked capture is in the final design. A capture shows the page as it was when its
-scenario last ran and may lag small changes of copy or spacing. The running page and the rules
+Every linked capture is in the final design. A capture shows the page as it was when it
+was last taken and may lag small changes of copy or spacing. The running page and the rules
 of this document are the contract; a capture is an illustration. A surface without a capture is
 described in text. History stays in the pull requests.
 
@@ -2809,7 +2811,7 @@ its stored amount, and the refused “abc” with its alert.
 
 | State | Lease 1280 / 360 px | Cost 1280 / 360 px |
 |---|---|---|
-| Stored amount | [1280](docs/assets/design/money-inputs-lease-1280.png) / [360](docs/assets/design/money-inputs-lease-360.png) | [1280](docs/assets/design/money-inputs-cost-1280.png) / [360](docs/assets/design/money-inputs-cost-360.png) |
+| Stored amount | — / [360](docs/assets/design/money-inputs-lease-360.png) | [1280](docs/assets/design/money-inputs-cost-1280.png) / [360](docs/assets/design/money-inputs-cost-360.png) |
 | Invalid | [1280](docs/assets/design/money-inputs-lease-invalid-1280.png) / [360](docs/assets/design/money-inputs-lease-invalid-360.png) | [1280](docs/assets/design/money-inputs-cost-invalid-1280.png) / [360](docs/assets/design/money-inputs-cost-invalid-360.png) |
 
 ### Number, money, date and size formats
@@ -3370,7 +3372,7 @@ statements link to each unit household editor; they do not offer per-run count o
 Consumption suggestions display a day-fallback reason beside the actual reading
 basis when an interim measurement is missing.
 
-Captures with synthetic data on the disposable test database. Desktop is 1280 px wide.
+Captures with synthetic data on the disposable test database. Desktop is 1280 or 1440 px wide.
 
 | Screen | Page | Desktop | 360 px |
 |---|---|---|---|
