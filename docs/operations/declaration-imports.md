@@ -38,7 +38,7 @@ is named here by the product:
 | --- | --- | --- | --- |
 | page reading (`read_page`, [Reading stage](#reading-stage-adr-0017)) | the reading model, „Dokumente einlesen“ (`document_model`) | one locally rendered PNG page per request | only pages without a usable text layer; no tools, no fallback to another model |
 | regular extraction (`inventory`, `extract_core`, `extract_rules`, `reconcile`) | the extraction model, „Informationen extrahieren“ (`model`) | bounded text batches (text layer or transcripts) or structured intermediate results | no images, no tools, no `previous_response_id` |
-| Vision recheck | the extraction model | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular passes with images; a rendering failure is fail closed |
+| Vision recheck | the extraction model | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular passes with images; a rendering failure skips the recheck with a warning |
 | Eval candidates | Luna `low`, Terra and Luna with Mini router | exclusively the same gold set | no automatic promotion and no production routing |
 
 The local `route_escalation` router uses only reproducible signals. It is not a learned
@@ -56,8 +56,9 @@ or online-learning router and uses no model confidence:
 The router sorts and deduplicates pages and limits them with
 `HV_DECLARATION_MAX_RECHECK_PAGES`; additional calls remain bounded by
 `HV_DECLARATION_MAX_RECHECK_CALLS` and by token, cost and deadline limits. A selected
-page that cannot be rendered is not uploaded in an alternative form and leads to Human
-Review.
+page that cannot be rendered skips the entire recheck. The pipeline sends no partial
+page set and records a `VISION_RENDER_UNAVAILABLE` warning for that page. The reviewer
+still sees any unresolved evidence or domain issues.
 
 The production pipeline path currently calls the router with
 `provider_failure=None`. Provider failures are therefore not redirected to vision,
@@ -419,6 +420,8 @@ Conflicts remain `NEEDS_CLARIFICATION`; the system gives no legal advice. MEA
 (co-ownership shares, Miteigentumsanteile) are to be treated as numerator/denominator;
 a scale is never silently supplemented or converted.
 
+The import attaches evidence and value checks to the affected field, rule variant
+or document relation. A unit proposed as a whole has one notice per blocker code.
 The review evaluates the current proposals. A correction replaces the proposed value
 while the decision is `CORRECTED`. Rejected proposals drop out of the checks on values,
 references and totals. Changing a decision can reopen a blocker. The review command

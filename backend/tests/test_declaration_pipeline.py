@@ -32,6 +32,7 @@ from app.declarations.pipeline import (
     _apply_recheck_route_metadata,
     _values_semantically_equal,
 )
+from app.declarations.evidence import EvidenceTextIndex
 from app.declarations.openai_provider import OpenAiDeclarationProvider
 from app.declarations.fake_provider import FakeDocumentReadingProvider
 from app.declarations.preflight import DocumentIntegrityError, PdfPreflight
@@ -2334,7 +2335,7 @@ async def test_slow_extraction_and_reconciliation_leave_time_for_visual_recheck(
 
 
 @pytest.mark.asyncio
-async def test_vision_render_failure_never_calls_recheck_and_persists_page_blocker(seed_data) -> None:
+async def test_vision_render_failure_never_calls_recheck_and_persists_page_warning(seed_data) -> None:
     class _FailingVisionPreflight(PdfPreflight):
         def render_page_data_url(self, *_args, **_kwargs):
             raise DocumentIntegrityError("VISION_RENDER_TIMEOUT")
@@ -2357,7 +2358,8 @@ async def test_vision_render_failure_never_calls_recheck_and_persists_page_block
             .where(DeclarationCandidateIssue.code == "VISION_RENDER_UNAVAILABLE")
         )
     assert issue is not None
-    assert issue.severity == "BLOCKER"
+    assert issue.severity == "WARNING"
+    assert issue.candidate_id is None
     assert issue.details_json == {"document_key": document_key, "pdf_page": 1}
 
 
@@ -3653,8 +3655,151 @@ async def test_existing_property_conversion_uses_real_decimal_mea_and_bound_bloc
     assert rescale_candidate.evidence and rescale_candidate.confidence == Decimal("0.88")
     property_row.mea_scale_status = "LEGACY_UNCONFIRMED"
     _drafts, blockers = _candidate_drafts(imported, inventory, output, (), {document_key: uuid.UUID(document_key)}, property_row, [unit])
-    assert any(
-        item.code == "MEA_CANONICAL_SCALE_UNCONFIRMED"
-        and (item.candidate_stable_key or "").startswith(f"fact:{property_subject}:")
-        for item in blockers
+    assert {item.candidate_stable_key for item in blockers if item.code == "MEA_CANONICAL_SCALE_UNCONFIRMED"} == {
+        f"fact:{property_subject}:mea_denominator", f"fact:{unit_subject}:mea",
+    }
+
+
+def _drafts_with_page_check(output, *, relations=(), property_row=None, units=()):
+    inventory = DocumentInventoryOutput(documents=[
+        {"document_key": "d", "document_type": "DECLARATION", "title": "Teilung", "relations": list(relations)},
+        {"document_key": "a", "document_type": "ANNEX", "title": "Anlage"},
+        {"document_key": "b", "document_type": "ANNEX", "title": "Nachtrag"},
+    ])
+    counts = {"d": 1, "a": 1, "b": 1}
+    index = EvidenceTextIndex.from_pages([PageInput("d", 1, "Lindenallee 12, Haus A, Einheit 1", 1.0)])
+    issues = [
+        *pipeline_module._validate_inventory_evidence(inventory, counts, evidence_index=index),
+        *validate_reconciliation(output, counts, declared_mea_denominator=1000, evidence_index=index),
+    ]
+    drafts, notices = _candidate_drafts(
+        SimpleNamespace(mode="EXISTING_PROPERTY" if property_row else "NEW_PROPERTY"),
+        inventory, output, issues, {key: uuid.uuid4() for key in counts}, property_row, units,
     )
+    return drafts, notices
+
+
+def _cited_fact(subject, field, value, quote):
+    return FactPayload(
+        subject_key=subject, field=field, raw_value=value, normalized_value=TextValue(kind="TEXT", value=value),
+        confidence=0.99, evidence=[{"document_key": "d", "pdf_page": 1, "quote": quote}],
+    )
+
+
+@pytest.mark.no_db
+def test_missing_street_passage_binds_only_to_the_street_and_keeps_safe_page_details():
+    output = ReconciliationOutput(facts=[
+        _cited_fact("property:new", "name", "Haus A", "Haus A"),
+        _cited_fact("property:new", "street", "Lindenallee 12", "Lindenallee 13"),
+    ], rules=[])
+    _, issues = _drafts_with_page_check(output)
+    notice, = [issue for issue in issues if issue.code == "EVIDENCE_QUOTE_NOT_FOUND"]
+    assert notice.candidate_stable_key == "fact:property:new:street"
+    assert notice.details_json == {"document_key": "d", "pdf_page": 1}
+
+
+@pytest.mark.no_db
+def test_missing_passage_binds_to_the_second_rule_variant_even_with_the_same_subject():
+    rules = [
+        RulePayload(
+            subject_key="rule:costs", title=title, topic="costs", summary=title, scope={}, effect={},
+            confidence=0.99, clarification_needed=False,
+            evidence=[{"document_key": "d", "pdf_page": 1, "quote": quote}],
+        )
+        for title, quote in [("A", "Haus A"), ("B", "Haus B")]
+    ]
+    drafts, issues = _drafts_with_page_check(ReconciliationOutput(facts=[], rules=rules))
+    notice, = [issue for issue in issues if issue.code == "EVIDENCE_QUOTE_NOT_FOUND"]
+    assert notice.candidate_stable_key == next(draft.stable_key for draft in drafts if draft.proposed_value_json["title"] == "B")
+    assert notice.details_json == {"document_key": "d", "pdf_page": 1}
+
+
+@pytest.mark.no_db
+def test_invalid_page_binds_only_to_the_affected_relation_of_one_document():
+    relations = [
+        {"relation_type": "SUPPLEMENTS", "target_document_key": target,
+         "evidence": [{"document_key": "d", "pdf_page": page, "quote": "Haus A"}]}
+        for target, page in [("a", 1), ("b", 2)]
+    ]
+    _, issues = _drafts_with_page_check(ReconciliationOutput(facts=[], rules=[]), relations=relations)
+    notice, = [issue for issue in issues if issue.code == "EVIDENCE_PAGE_OUT_OF_RANGE"]
+    assert notice.candidate_stable_key == "relation:d:SUPPLEMENTS:b"
+    assert notice.details_json == {"document_key": "d", "pdf_page": 2}
+
+
+@pytest.mark.no_db
+def test_unconfirmed_scale_binds_to_the_denominator_after_other_property_fields():
+    output = ReconciliationOutput(facts=[
+        _cited_fact("property:new", "name", "Haus A", "Haus A"),
+        FactPayload(
+            subject_key="property:new", field="mea_denominator", raw_value="1000",
+            normalized_value=IntegerValue(kind="INTEGER", value=1000), confidence=0.99,
+            evidence=[{"document_key": "d", "pdf_page": 1, "quote": "Haus A"}],
+        ),
+    ], rules=[])
+    prop = SimpleNamespace(id=uuid.uuid4(), name="Haus A", mea_scale_status="LEGACY_UNCONFIRMED", mea_denominator=None)
+    _, issues = _drafts_with_page_check(output, property_row=prop)
+    notice, = [issue for issue in issues if issue.code == "MEA_CANONICAL_SCALE_UNCONFIRMED"]
+    assert notice.candidate_stable_key == "fact:property:new:mea_denominator"
+    assert notice.details_json is None
+
+
+@pytest.mark.no_db
+def test_matched_unit_fields_keep_subject_risk_but_only_the_affected_field_gets_the_blocker():
+    output = ReconciliationOutput(facts=[
+        _cited_fact("unit:1", "number", "1", "Einheit 1"),
+        _cited_fact("unit:1", "location", "EG", "Obergeschoss"),
+    ], rules=[])
+    prop = SimpleNamespace(id=uuid.uuid4(), mea_scale_status="CONFIRMED", mea_denominator=1000)
+    drafts, issues = _drafts_with_page_check(output, property_row=prop, units=[SimpleNamespace(number="1", location="EG")])
+    notice, = [issue for issue in issues if issue.code == "EVIDENCE_QUOTE_NOT_FOUND"]
+    assert notice.candidate_stable_key == "fact:unit:1:location"
+    assert all(draft.risk_class == "CRITICAL" and draft.requires_individual_review for draft in drafts)
+
+
+@pytest.mark.no_db
+def test_rule_checks_and_additional_facts_bind_to_their_own_variants():
+    evidence = [{"document_key": "d", "pdf_page": 1, "quote": "Haus A"}]
+    first = RulePayload(
+        subject_key="rule:costs", title="A", topic="costs", summary="A", scope={}, effect={},
+        confidence=0.99, clarification_needed=False, evidence=evidence,
+    )
+    second = RulePayload(
+        subject_key=first.subject_key, title="B", topic="costs", summary="B", scope={"unit_subject_keys": ["unit:missing"]},
+        effect={"allocation_formula": {"declared_complete": True, "parts": [
+            {"label": "Haus", "basis": "MEA", "share": {"kind": "PERCENTAGE", "value": "50"}},
+        ]}},
+        confidence=0.99, clarification_needed=False, evidence=evidence,
+    )
+    additional = AdditionalFactPayload(
+        subject_key=first.subject_key, label="C", value="C", management_relevance="Kosten",
+        confidence=0.99, clarification_needed=True, evidence=evidence,
+    )
+    drafts, notices = _drafts_with_page_check(
+        ReconciliationOutput(facts=[], rules=[first, second], additional_facts=[additional])
+    )
+    keys = {draft.proposed_value_json["title"]: draft.stable_key for draft in drafts}
+    assert {issue.code: issue.candidate_stable_key for issue in notices if issue.candidate_stable_key
+            and issue.code != "DUPLICATE_RULE_SUBJECT"} == {
+        "UNKNOWN_RULE_RELATION_TARGET": keys["B"],
+        "ALLOCATION_TOTAL_INVALID": keys["B"],
+        "ADDITIONAL_FACT_NEEDS_CLARIFICATION": keys["C"],
+    }
+
+
+@pytest.mark.no_db
+def test_composite_unit_has_one_blocker_per_code_and_field_conflicts_keep_their_own_keys():
+    output = ReconciliationOutput(facts=[
+        _cited_fact("property:new", "name", "Haus A", "Haus A"),
+        _cited_fact("property:new", "street", "Lindenallee 12", "Haus A"),
+        _cited_fact("property:new", "street", "Lindenallee 13", "Haus A"),
+        _cited_fact("unit:1", "number", "1", "Einheit 2"),
+        _cited_fact("unit:1", "location", "EG", "Erdgeschoss"),
+    ], rules=[])
+    _, notices = _drafts_with_page_check(output)
+    assert [issue.candidate_stable_key for issue in notices if issue.code == "CONFLICTING_FACT_ALTERNATIVES"] == [
+        "fact:property:new:street"
+    ]
+    assert [issue.candidate_stable_key for issue in notices if issue.code == "EVIDENCE_QUOTE_NOT_FOUND"] == [
+        "unit-create:unit:1"
+    ]

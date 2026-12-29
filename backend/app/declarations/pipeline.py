@@ -715,7 +715,7 @@ class DeclarationPipeline:
     def _vision_render_issue(page: PageInput) -> ValidationIssue:
         return ValidationIssue(
             code="VISION_RENDER_UNAVAILABLE",
-            severity="BLOCKER",
+            severity="WARNING",
             message="Die ausgewählte PDF-Seite konnte nicht sicher für die Sichtprüfung gerendert werden.",
             document_key=page.document_key,
             pdf_page=page.pdf_page,
@@ -1837,6 +1837,7 @@ def _validate_inventory_evidence(
                     relation.evidence,
                     page_counts,
                     evidence_index=evidence_index,
+                    about=("relation", f"relation:{item.document_key}:{relation.relation_type}:{relation.target_document_key}"),
                 )
             )
     return issues
@@ -1946,6 +1947,7 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             subject_issues[issue.subject_key].append(issue)
     drafts: list[DraftCandidate] = []
     draft_issues: list[DraftIssue] = []
+    stable_by_about: dict[tuple[str, int | str], str] = {}
     existing_by_number: dict[str, list[Unit]] = defaultdict(list)
     for unit in units:
         existing_by_number[normalize_unit_number(unit.number)].append(unit)
@@ -1987,7 +1989,8 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         candidate = _draft(stable, candidate_type, subject, None, "CREATE", None, proposed, min(Decimal(str(item.confidence)) for item in facts), _evidence(facts, document_ids), subject_issues[subject], has_conflict)
         drafts.append(candidate)
         for issue in subject_issues[subject]:
-            draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
+            if issue.code == "ASSIGNMENT_UNIT_REFERENCE_INVALID":
+                draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
     for subject, fields in sorted(unit_groups.items()):
         number_facts = fields.get("number", [])
         numbers = {_normalized_json(fact) for fact in number_facts}
@@ -2015,6 +2018,15 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
                         draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
         else:
             drafts.append(_unit_create_candidate(subject, fields, subject_issues[subject], document_ids))
+    field_keys = {
+        (draft.subject_key, draft.field_key): draft.stable_key
+        for draft in drafts if draft.field_key is not None
+    }
+    composite_keys = {draft.subject_key: draft.stable_key for draft in drafts if draft.field_key is None}
+    for index, fact in enumerate(output.facts):
+        field_key = (fact.subject_key, fact.field)
+        stable_by_about["fact", index] = field_keys[field_key] if field_key in field_keys else composite_keys[fact.subject_key]
+
     rule_groups: dict[str, list[tuple[dict[str, object], float, list[object]]]] = defaultdict(list)
     for rule in output.rules:
         rule_groups[rule.subject_key].append(
@@ -2040,18 +2052,20 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             )
         )
     rule_candidates_by_subject: dict[str, list[DraftCandidate]] = defaultdict(list)
-    for subject in sorted(rule_groups):
-        rule_candidates_by_subject[subject].extend(
-            _rule_variant_candidates(
-                "rule", subject, rule_groups[subject], subject_issues[subject], document_ids
-            )
-        )
-    for subject in sorted(additional_groups):
-        rule_candidates_by_subject[subject].extend(
-            _rule_variant_candidates(
-                "additional-rule", subject, additional_groups[subject], subject_issues[subject], document_ids
-            )
-        )
+    for kind, prefix, payloads, groups in (
+        ("rule", "rule", output.rules, rule_groups),
+        ("additional", "additional-rule", output.additional_facts, additional_groups),
+    ):
+        indexes_by_subject: dict[str, list[int]] = defaultdict(list)
+        for index, payload in enumerate(payloads):
+            indexes_by_subject[payload.subject_key].append(index)
+        for subject in sorted(groups):
+            variants = _rule_variant_candidates(prefix, subject, groups[subject], subject_issues[subject], document_ids)
+            rule_candidates_by_subject[subject].extend(variants)
+            for index, (payload, _, _) in zip(indexes_by_subject[subject], groups[subject], strict=True):
+                stable_by_about[kind, index] = _rule_variant_stable_key(
+                    prefix, subject, _stable_json(payload), len(variants) > 1
+                )
     for subject, candidates in sorted(rule_candidates_by_subject.items()):
         drafts.extend(candidates)
         if len(candidates) < 2:
@@ -2071,9 +2085,7 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         subject = pairs[0][1].document_key
         candidate = _grouped_payload_candidate(stable, "DOCUMENT_RELATION", subject, relation_values, subject_issues[subject], document_ids)
         drafts.append(candidate)
-        for issue in subject_issues[subject]:
-            if issue.code in {"UNKNOWN_EVIDENCE_DOCUMENT", "EVIDENCE_PAGE_OUT_OF_RANGE"}:
-                draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
+        stable_by_about["relation", stable] = candidate.stable_key
         if len({_stable_json(item[0]) for item in relation_values}) > 1:
             draft_issues.append(DraftIssue("CONFLICTING_ALTERNATIVES", "BLOCKER", "Für dieselbe Dokumentbeziehung liegen widersprüchliche Alternativen vor.", candidate.stable_key))
     if property_row is not None and property_row.mea_scale_status == "CONFIRMED" and property_row.mea_denominator:
@@ -2127,21 +2139,26 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         and _declared_denominator(output) is not None
         and property_row.mea_scale_status != "CONFIRMED"
     ):
-        property_subject = next((subject for subject in first_by_subject if core_subject_prefix(subject) == "property"), None)
-        if property_subject is not None:
-            draft_issues.append(
-                DraftIssue(
-                    "MEA_CANONICAL_SCALE_UNCONFIRMED",
-                    "BLOCKER",
-                    "Die vorhandene Miteigentumsskala ist nicht bestätigt.",
-                    first_by_subject[property_subject],
+        for (subject, field), stable_key in field_keys.items():
+            if field == "mea_denominator" and core_subject_prefix(subject) == "property":
+                draft_issues.append(
+                    DraftIssue(
+                        "MEA_CANONICAL_SCALE_UNCONFIRMED",
+                        "BLOCKER",
+                        "Die vorhandene Miteigentumsskala ist nicht bestätigt.",
+                        stable_key,
+                    )
                 )
-            )
     known_issue_bindings = {(item.code, item.candidate_stable_key) for item in draft_issues}
     for issue in validation_issues:
-        stable_key = first_by_subject.get(issue.subject_key) if issue.subject_key else None
+        if issue.about is not None:
+            stable_key = stable_by_about[issue.about]
+        else:
+            stable_key = first_by_subject.get(issue.subject_key) if issue.subject_key else None
         if (issue.code, stable_key) in known_issue_bindings:
             continue
+        if issue.severity == "BLOCKER":
+            known_issue_bindings.add((issue.code, stable_key))
         details_json: dict[str, object] | None = None
         if issue.document_key is not None and issue.pdf_page is not None:
             details_json = {
