@@ -1979,6 +1979,10 @@ labels its page count as **N geladen** and, while a continuation exists,
 **weitere verfügbar**. Quarantine lists explicitly include already-reviewed observations;
 loaded counts are not open-review totals. Existing grant forms and immutable receipts
 keep their own confirmation/retry rules.
+The entries of a versioned coverage stand, of its decision and of a grant proposal call records and
+team members by name, never by id or raw JSON: a record the administrator may not read shows
+„Bezeichnung nicht verfügbar“, and a member has one line with the rights of all grants together
+(„Freigabe widerrufen“ when every grant is revoked). The chosen stand is named by its date.
 The legacy-source page and declaration publication dialog read the same live admin
 status and shared state descriptions as the overview, with loading and unavailable states.
 Clerks see no admin review link; the combined reviews list omits its self-link.
