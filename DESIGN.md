@@ -3793,7 +3793,7 @@ The full value of a shortened SHA-256 chip (`ShortHash`) appears above the chip,
 3 px focus ring (3 px off the chip) nor the actions that follow the chip in its row („Details“, „Ansehen“), whatever the width.
 It has the surface of the other floating lists (`--popover` with `--popover-foreground`, the 1 px `--ui-input` border and the
 shadow of the select list), so a hovered row (`--accent`) does not swallow it. `features/design/p3.feature` focuses and hovers
-every chip of the receipt list, the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
+every chip of the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
 
 The cost and receipt pages show German category names, distribution keys and apportionability.
 „Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
@@ -3802,7 +3802,10 @@ File sizes of receipts and inbox documents read `1,5 MB` through `formatFileSize
 (`19,00 %`). A link inside a sentence of a notice or hint („Zur bestätigten Version“, „Korrektur der
 Kostenposition erstellen“, „Zuordnung prüfen oder widerrufen“) is `link underline`.
 A shortened SHA-256 value is a focusable group named by the full value and shows that
-text on hover or focus. A cost without linked receipts reads „Keine Belege vorhanden.“ like the
+text on hover or focus. The receipt list shows no hash; the receipt page shows the SHA-256 of the file and no internal id
+of the version chain. „Kostenposition aus Beleg erstellen“ says „Die erkannten Felder wurden vorbelegt. …“ only when the
+receipt has a proposal, otherwise „Es liegen keine erkannten Angaben vor. Bitte erfassen Sie die Daten, bevor Sie den
+Entwurf speichern.“ A cost without linked receipts reads „Keine Belege vorhanden.“ like the
 receipt list. A failed reload of a cost keeps the loaded cost and shows the error as a `Notice`
 with „Erneut laden“; the receipt page does the same, and its loading and failure states are
 `ListState` (the page itself, no `Lade…` line). Correction history, GoBD warnings and integrity
