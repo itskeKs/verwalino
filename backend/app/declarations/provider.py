@@ -13,7 +13,7 @@ from app.declarations.schemas import (
     DocumentInventoryOutput,
     InvoiceExtractionOutput,
     PageTranscript,
-    ReconciliationOutput,
+    ReconciliationAnswer,
     RuleExtractionOutput,
     TargetedRecheckOutput,
 )
@@ -220,7 +220,7 @@ class DeclarationExtractionProvider(Protocol):
         rules: RuleExtractionOutput,
         *,
         max_output_tokens: int,
-    ) -> ProviderCallResult[ReconciliationOutput]: ...
+    ) -> ProviderCallResult[ReconciliationAnswer]: ...
 
     async def recheck(
         self,

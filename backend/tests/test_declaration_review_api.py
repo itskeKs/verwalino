@@ -1399,3 +1399,28 @@ async def test_two_locations_require_a_correction_without_changing_the_pending_c
     assert after["draft_revision"] == 4
     assert set(after["pending_candidate_ids"]) == set(before["pending_candidate_ids"]) - {str(unit.id)}
     assert {row["code"] for row in after["issues"]} == {"UNRESOLVED_BLOCKER"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["REJECTED", "CORRECTED"])
+async def test_unreadable_unit_share_can_be_settled_in_review(client_a_clerk, review_import, review_session, decision):
+    item = review_import.item
+    unit = _unit_create_candidate(item, "unit-create:unit:2", "unit:2", "2", 450)
+    share = unit.proposed_value_json.pop("mea")
+    review_session.add(unit)
+    await review_session.flush()
+    await _add_evidence(review_session, item, unit)
+    issue = DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=unit.id,
+        code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER", resolution_status="OPEN",
+        message="Der Miteigentumsanteil der Einheit ist im Dokument nicht lesbar.",
+    )
+    review_session.add(issue)
+    await review_session.commit()
+    body = {"draft_revision": 3, "decision": decision, "comment": "Anteil nicht lesbar."}
+    if decision == "CORRECTED":
+        body["corrected_value"] = {**unit.proposed_value_json, "mea": share}
+    response = await client_a_clerk.patch(f"/api/declaration-imports/{item.id}/candidates/{unit.id}", json=body)
+    assert response.status_code == 200, response.text
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "RESOLVED"

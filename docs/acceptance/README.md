@@ -119,10 +119,10 @@ document (`Aufteilungsplan`) that matches none of the import's documents: the im
 explains it in German. With the option, the exit status is 0 when every import ended in the state the option stands for
 (`NEEDS_REVIEW`, or `FAILED` with that code), otherwise 1.
 
-`--core-answer` changes the extraction and reconciliation answers for apartment 2 of every import in the run.
+`--core-answer` changes the extracted unit records of every import in the run.
 `passage-not-on-page` cites „2 Wohnung / Dachgeschoss 450 / 1.000“ on page 1 for its fields, keeping the proposed
 values. The review shows a missing passage on „Einheit 2 · Obergeschoss“. `two-locations` gives the same apartment
-two locations, „Obergeschoss links“ and „Obergeschoss rechts“, citing the actual passage on page 1. Both options
+two locations, „Obergeschoss links“ and „Obergeschoss rechts“, citing the actual passage on page 1. `without-unit-2` omits apartment 2, `no-units` omits every unit and `two-spellings` gives apartment 2 both „Obergeschoss“ and „Obergeschoß“ with separate citations. All options
 expect `NEEDS_REVIEW` and return 0 when every import reaches that state. Without the option the original answer applies.
 
 The invoice path needs the same stand-in for the worker and a little around it, which

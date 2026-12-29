@@ -289,18 +289,18 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
         </div>
         {preview && <span className="badge badge--review">Entwurfsstand {preview.draft_revision}</span>}
       </div>
+      {!loading && importHints.length > 0 && (
+        <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-import-hints-heading">
+          <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
+          <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>
+        </section>
+      )}
       {budgetError && <Notice tone="error">Der Verbrauch konnte nicht geladen werden.</Notice>}
       <DeclarationRunBudget runs={importDetails?.runs ?? []} />
       <ListState flush loading={loading} error={error} retry={() => void reload()}
         empty={candidates.length ? null : "Es liegen keine Vorschläge zur Prüfung vor."} />
       {!loading && preview && (
         <>
-          {importHints.length > 0 && (
-            <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-import-hints-heading">
-              <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
-              <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>
-            </section>
-          )}
           {GROUPS.map(([title, key]) => grouped[key].length > 0 && preview && (
             <ReviewGroup
               key={key}

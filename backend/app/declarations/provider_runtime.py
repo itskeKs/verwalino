@@ -80,16 +80,15 @@ def _schema_instruction(schema):
     instruction = ("Return only one JSON object that matches this exact JSON Schema. "
                    "Do not include Markdown fences, commentary or additional fields.\n"
                    + json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
-    if "FactPayload" not in schema.get("$defs", {}):
+    if "ExtractedFact" not in schema.get("$defs", {}):
         return instruction
-    from app.declarations.schemas import FIXED_CORE_FIELDS
-    pairs = "\n".join(f"{prefix}: {', '.join(sorted(fields))}" for prefix, fields in FIXED_CORE_FIELDS.items())
-    subject_examples = [f"{prefix}:example-id" for prefix in FIXED_CORE_FIELDS]
+    from app.declarations.schemas import MODEL_CORE_FIELDS
+    pairs = "\n".join(f"{prefix}: {', '.join(sorted(fields))}" for prefix, fields in MODEL_CORE_FIELDS.items())
+    subject_examples = [f"{prefix}:example-id" for prefix in MODEL_CORE_FIELDS]
     examples = [
         {"kind":"TEXT", "value":"Unrelated structural example"},
         {"kind":"INTEGER", "value":7},
         {"kind":"DECIMAL", "value":"12.75", "unit":"example-unit"},
-        {"kind":"MEA", "numerator":1, "denominator":7},
     ]
     return (instruction + "\n\nFixed-core structural reminder: pair field with the exact subject_key prefix "
             "before its first colon. Use only these existing pairs:\n" + pairs
@@ -309,7 +308,7 @@ class CompatibleDeclarationProvider(OpenAiDeclarationProvider):
         self._price_provider = effective.provider
         super().__init__(client=ProviderClient(provider=effective.provider, api_key=effective.api_key.get_secret_value(), base_url=effective.base_url), primary_model=effective.model, escalation_model=effective.model, token_encoder=_ByteEncoder(), configured_settings=configured_settings, timeout_seconds=endpoint_request_timeout(effective.provider, effective.request_timeout_seconds))
         if effective.provider == "openai_compatible":
-            self._harness_version = "9"
+            self._harness_version = "10"
 
     def _configured_rates(self, configured):
         price = model_price(self._primary_model, self._price_provider)
@@ -334,9 +333,9 @@ class CompatibleDeclarationProvider(OpenAiDeclarationProvider):
             schema = _anthropic_schema(schema)
         if self._provider_name == "openai_compatible":
             developer_prompt += "\n\n" + _schema_instruction(schema)
-            harness = "declaration-openai_compatible-v9|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+            harness = "declaration-openai_compatible-v10|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
         else:
-            harness = f"declaration-{self._provider_name}-v6|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+            harness = f"declaration-{self._provider_name}-v7|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
         return fingerprint_static_contract(developer_prompt=developer_prompt, schema=schema, harness=harness)
 
     def _estimate_input_tokens(self, pass_id, model, developer_prompt, input_payload, output_type, max_output_tokens):

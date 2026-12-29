@@ -46,6 +46,7 @@ from app.declarations.schemas import (
     FactPayload,
     IntegerValue,
     MeaFraction,
+    ReconciliationAnswer,
     ReconciliationOutput,
     ReadingBlock,
     RuleExtractionOutput,
@@ -444,7 +445,7 @@ def _failed_call_site(site: str, failure: ProviderFailure):
     runs = {
         "call": lambda: pipeline._call("inventory", (), ledger, DocumentInventoryOutput),
         "reconcile": lambda: pipeline._call_reconcile(
-            _DOCUMENT_INVENTORY, CoreExtractionOutput(facts=[]), RuleExtractionOutput(rules=[]), ledger),
+            _DOCUMENT_INVENTORY, CoreExtractionOutput(units=[], facts=[]), RuleExtractionOutput(rules=[]), ledger),
         "recheck": lambda: pipeline._call_recheck_batch((), ("LOW_PAGE_QUALITY",), ("rule:heating",), ledger),
         "reading": lambda: pipeline._read_one(
             ledger, SimpleNamespace(exclude_wait=lambda _seconds: None), _PAGE, uuid.uuid4()),
@@ -1310,29 +1311,13 @@ class _RecordingProvider:
             confidence=0.99,
             evidence=evidence,
         )
-        number = FactPayload(
-            subject_key="unit:one",
-            field="number",
-            raw_value="1",
-            normalized_value=TextValue(kind="TEXT", value="1"),
-            confidence=0.99,
-            evidence=evidence,
-        )
-        mea = FactPayload(
-            subject_key="unit:one",
-            field="mea",
-            raw_value="1/1",
-            normalized_value=MeaFraction(kind="MEA", numerator=1, denominator=1),
-            confidence=0.99,
-            evidence=evidence,
-        )
         self.inventory_output = DocumentInventoryOutput(
             documents=[{"document_key": document_key, "document_type": "DECLARATION", "title": "Teilung"}]
         )
-        self.core_output = CoreExtractionOutput(facts=[street, denominator, number, mea])
+        self.core_output = CoreExtractionOutput(units=[dict(number="1", usage_type="WOHNUNG", share="1/1", confidence=.99, evidence=evidence)], facts=[street, denominator])
         self.rules_output = RuleExtractionOutput(rules=[])
-        self.reconciliation_output = ReconciliationOutput(
-            facts=[street, denominator, number, mea], rules=[], mea_set_status="COMPLETE"
+        self.reconciliation_output = ReconciliationAnswer(
+            facts=[street, denominator], rules=[]
         )
 
     def _result(self, pass_id: str, output):
@@ -1407,7 +1392,7 @@ class _WrongTypedResultProvider(_RecordingProvider):
     async def inventory(self, documents, *, max_output_tokens):
         self.calls.append("inventory")
         return ProviderCallResult(
-            CoreExtractionOutput(facts=[]),
+            CoreExtractionOutput(units=[], facts=[]),
             self._usage,
         )
 
@@ -1520,7 +1505,7 @@ class _ReconcileRecordingProvider:
         usage = ProviderUsage(1, 1, Decimal("0"), 1)
         metadata = _safe_attempt_metadata(pass_id="reconcile", usage=usage)
         return ProviderCallResult(
-            ReconciliationOutput(
+            ReconciliationAnswer(
                 facts=[item.model_copy(deep=True) for item in core.facts],
                 rules=[item.model_copy(deep=True) for item in rules.rules],
                 additional_facts=[
@@ -1600,7 +1585,7 @@ async def test_reconcile_exact_serialized_cap_accepts_and_one_character_over_spl
     )
     first = _reconcile_fact("first")
     exact_second = _reconcile_fact("second", issues=["x"])
-    exact_core = CoreExtractionOutput(facts=[first, exact_second])
+    exact_core = CoreExtractionOutput(units=[], facts=[first, exact_second])
     rules = RuleExtractionOutput(rules=[])
     exact_cap = len(_serialize_provider_request("reconcile", inventory=inventory, core=exact_core, rules=rules))
     configured = settings.model_copy(update={"declaration_provider_batch_chars": exact_cap})
@@ -1612,7 +1597,7 @@ async def test_reconcile_exact_serialized_cap_accepts_and_one_character_over_spl
     assert [fact.raw_value for fact in exact.facts] == ["first", "second"]
 
     over_second = _reconcile_fact("second", issues=["xx"])
-    over_core = CoreExtractionOutput(facts=[first, over_second])
+    over_core = CoreExtractionOutput(units=[], facts=[first, over_second])
     assert len(_serialize_provider_request("reconcile", inventory=inventory, core=over_core, rules=rules)) == exact_cap + 1
     split_provider = _ReconcileRecordingProvider()
     split = await _bounded_reconcile_pipeline(split_provider, configured)._reconcile_bounded(
@@ -1627,7 +1612,7 @@ async def test_reconcile_unsplittable_atomic_item_fails_before_provider_io() -> 
     inventory = DocumentInventoryOutput(
         documents=[{"document_key": "d", "document_type": "DECLARATION", "title": "Teilung"}]
     )
-    core = CoreExtractionOutput(facts=[_reconcile_fact("too-large")])
+    core = CoreExtractionOutput(units=[], facts=[_reconcile_fact("too-large")])
     rules = RuleExtractionOutput(rules=[])
     cap = len(_serialize_provider_request("reconcile", inventory=inventory, core=core, rules=rules)) - 1
     configured = settings.model_copy(update={"declaration_provider_batch_chars": cap})
@@ -1969,7 +1954,7 @@ async def test_shared_pipeline_serializes_two_org_runs_without_cross_publication
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "property_subject, unit_subject",
-    [("property:main", "unit:one"), ("property", "unit")],
+    [("property:main", "unit:1"), ("property", "unit:1")],
     ids=["suffixed-subjects", "bare-subjects"],
 )
 async def test_pipeline_publishes_real_tenant_graph_without_canonical_writes(
@@ -1980,7 +1965,7 @@ async def test_pipeline_publishes_real_tenant_graph_without_canonical_writes(
     pdf = make_text_pdf("Teilungserklärung\nHauptstraße 1\nEinheit 1", "Fortsetzung")
     lease, document_key, store = await _seed_pipeline_import(seed_data, pdf)
     provider = _RecordingProvider(document_key)
-    subjects = {"property:main": property_subject, "unit:one": unit_subject}
+    subjects = {"property:main": property_subject}
     for output in (provider.core_output, provider.reconciliation_output):
         output.facts = [
             FactPayload.model_validate(fact.model_dump() | {"subject_key": subjects[fact.subject_key]})

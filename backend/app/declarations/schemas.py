@@ -259,9 +259,52 @@ def static_output_type(output_type: type[StrictModel]) -> type[StrictModel]:
     return DocumentInventoryOutput if issubclass(output_type, DocumentInventoryOutput) else output_type
 
 
+MODEL_CORE_FIELDS = MappingProxyType({key: fields for key, fields in FIXED_CORE_FIELDS.items() if key != "unit"})
+
+
+class ExtractedFact(FactPayload):
+    normalized_value: Annotated[
+        TextValue | DecimalValue | IntegerValue | BooleanValue | DateValue | FractionValue | PercentageValue,
+        Field(discriminator="kind"),
+    ]
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_model_subject(cls, data):
+        if isinstance(data, FactPayload):
+            data = data.model_dump()
+        if isinstance(data, dict) and isinstance(key := data.get("subject_key"), str):
+            if core_subject_prefix(key) not in MODEL_CORE_FIELDS:
+                raise PydanticCustomError("fact_core_field_unsupported", "Value error, unsupported fixed-core subject or field")
+        return data
+
+
+class UnitRecord(StrictModel):
+    number: str = Field(min_length=1, max_length=120)
+    usage_type: Literal["WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"]
+    share: str = Field(min_length=1, max_length=200)
+    confidence: float = Field(ge=0, le=1)
+    evidence: list[EvidencePayload] = Field(min_length=1)
+    location: str | None = Field(default=None, min_length=1, max_length=4000)
+    building_part: str | None = Field(default=None, min_length=1, max_length=4000)
+    area: DecimalValue | None = None
+    heated_area: DecimalValue | None = None
+
+
 class CoreExtractionOutput(StrictModel):
-    facts: list[FactPayload]
+    units: list[UnitRecord]
+    facts: list[ExtractedFact]
     additional_facts: list[AdditionalFactPayload] = Field(default_factory=list)
+
+    def reconciliation_payload(self):
+        return self.model_dump(mode="json", exclude={"units"})
+
+
+class ReconciliationAnswer(StrictModel):
+    facts: list[ExtractedFact]
+    rules: list[RulePayload]
+    additional_facts: list[AdditionalFactPayload] = Field(default_factory=list)
+    unresolved_issues: list[str] = Field(default_factory=list)
 
 
 class RuleExtractionOutput(StrictModel):
@@ -278,7 +321,8 @@ class ReconciliationOutput(StrictModel):
 
 
 class TargetedRecheckOutput(StrictModel):
-    facts: list[FactPayload] = Field(default_factory=list)
+    units: list[UnitRecord] = Field(default_factory=list)
+    facts: list[ExtractedFact] = Field(default_factory=list)
     rules: list[RulePayload] = Field(default_factory=list)
     additional_facts: list[AdditionalFactPayload] = Field(default_factory=list)
     resolved_issue_codes: list[str] = Field(default_factory=list)

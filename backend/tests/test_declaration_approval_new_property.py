@@ -888,7 +888,7 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
             for candidate in candidates:
                 source = amendment if candidate.candidate_type in {"RULE", "DOCUMENT_RELATION"} else main
                 paths = [candidate.field_key]
-                if getattr(request, "param", False) and candidate.candidate_type == "UNIT_CREATE":
+                if getattr(request, "param", False) is True and candidate.candidate_type == "UNIT_CREATE":
                     paths = [f"facts[{index}].normalized_value" for index in range(len(candidate.proposed_value_json))]
                 for field_path in paths:
                     citation = DeclarationCandidateEvidence(
@@ -903,6 +903,14 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
                     )
                     session.add(citation)
                     if candidate.candidate_type == "UNIT_CREATE":
+                        unit_evidence.append(citation)
+                if getattr(request, "param", False) == "passages" and candidate.subject_key == "unit:1":
+                    for page, quote in [(1, "Wohnung 1 im EG links"), (2, "Erdgeschoss links")]:
+                        citation = DeclarationCandidateEvidence(
+                            organization_id=item.organization_id, candidate_id=candidate.id,
+                            document_id=main.id, pdf_page=page, quote=quote, field_path="location",
+                        )
+                        session.add(citation)
                         unit_evidence.append(citation)
             # The heating rule carries two independently traceable sources.
             heating = next(candidate for candidate in candidates if candidate.stable_key == "rule:heating")
@@ -919,7 +927,8 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
             await session.commit()
             yield SimpleNamespace(item=item, main=main, amendment=amendment,
                 unit_evidence_snapshot={_citation_snapshot(citation) for citation in unit_evidence},
-                field_path_aliases=bool(getattr(request, "param", False)))
+                field_path_aliases=getattr(request, "param", False) is True,
+                passages=getattr(request, "param", False) == "passages")
     finally:
         await engine.dispose()
         if item is not None and main is not None and amendment is not None:
@@ -957,7 +966,8 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('fully_reviewed_new_property_import', [False, True], indirect=True, ids=['legacy', 'opaque-field-paths'])
+@pytest.mark.parametrize('fully_reviewed_new_property_import', [False, True, "passages"], indirect=True,
+                         ids=['legacy', 'opaque-field-paths', 'two-passages'])
 async def test_new_property_approval_is_atomic_and_traceable(
     client_a_clerk,
     fully_reviewed_new_property_import,
@@ -1017,13 +1027,25 @@ async def test_new_property_approval_is_atomic_and_traceable(
             assert relation is not None and relation.relation_type == "AMENDS"
             assert facts and all(source.source_import_id == item.id for source in facts)
             unit_facts = [source for source in facts if source.subject_kind == "UNIT"]
-            assert len(unit_facts) == 8
-            assert len({(source.subject_id, source.field_key, source.property_document_id, source.pdf_page) for source in unit_facts}) == 8
+            expected_count = 12 if fully_reviewed_new_property_import.passages else 8
+            assert len(unit_facts) == expected_count
+            assert len({(source.subject_id, source.field_key, source.property_document_id, source.pdf_page) for source in unit_facts}) == expected_count
+            location = [source for source in unit_facts if source.field_key == "location"]
+            if fully_reviewed_new_property_import.passages:
+                assert [(source.pdf_page, source.quote) for source in sorted(location, key=lambda source: source.pdf_page)] == [
+                    (1, "Wohnung 1 im EG links"), (2, "Erdgeschoss links"),
+                ]
+            else:
+                from app.declarations.approval import deterministic_id, value_fingerprint
+
+                assert len(location) == 1
+                assert location[0].id == deterministic_id(item.organization_id, item.id, "fact_source",
+                    f"unit-create:unit:1:location:{value_fingerprint(location[0].approved_value_json)}:{location[0].property_document_id}:1:0")
             preserved_evidence = (await session.scalars(select(DeclarationCandidateEvidence).join(
                 DeclarationCandidate, DeclarationCandidate.id == DeclarationCandidateEvidence.candidate_id).where(
                     DeclarationCandidate.import_id == item.id, DeclarationCandidate.candidate_type == "UNIT_CREATE"))).all()
             assert {_citation_snapshot(citation) for citation in preserved_evidence} == fully_reviewed_new_property_import.unit_evidence_snapshot
-            assert len(preserved_evidence) == (8 if fully_reviewed_new_property_import.field_path_aliases else 2)
+            assert len(preserved_evidence) == (8 if fully_reviewed_new_property_import.field_path_aliases else 2 + 2 * fully_reviewed_new_property_import.passages)
             assert audit is not None
             assert {document.property_id for document in documents} == {property_id}
             assert audit.payload_diff == {"import_id": str(item.id), "property_id": str(property_id), "summary": result["summary"]}
@@ -1546,7 +1568,6 @@ def _evidence_by_candidate(rows: list[DeclarationCandidateEvidence]) -> dict[uui
         ("archived_document", "DOCUMENT_ARCHIVED"),
         ("target_property", "TARGET_PROPERTY_NOT_ALLOWED"),
         ("rule_evidence_collision", "PROPERTY_RULE_SOURCE_COLLISION"),
-        ("fact_evidence_collision", "APPROVED_FACT_SOURCE_COLLISION"),
     ],
 )
 async def test_new_property_plan_blocks_invalid_graphs_before_writes(
@@ -1641,19 +1662,6 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
             field_path=evidence[heating.id][0].field_path,
         )
         evidence[heating.id].append(collision)
-    elif case == "fact_evidence_collision":
-        name = by_key["property:name"]
-        collision = DeclarationCandidateEvidence(
-            organization_id=item.organization_id,
-            candidate_id=name.id,
-            document_id=evidence[name.id][0].document_id,
-            pdf_page=evidence[name.id][0].pdf_page,
-            printed_page=evidence[name.id][0].printed_page,
-            section_ref=evidence[name.id][0].section_ref,
-            quote="Andere Belegstelle",
-            field_path=evidence[name.id][0].field_path,
-        )
-        evidence[name.id].append(collision)
     else:  # pragma: no cover - parameter list is the test contract.
         raise AssertionError(case)
 
@@ -1779,14 +1787,41 @@ def _citation_snapshot(citation):
             citation.printed_page, citation.section_ref, citation.quote, citation.field_path)
 
 
+@pytest.mark.no_db
+def test_property_projection_chooses_first_same_page_passage_without_database():
+    from app.declarations.approval import build_approval_plan
+
+    item, candidates, evidence, documents = _same_page_field_path_graph()
+    name = next(candidate for candidate in candidates if candidate.field_key == "name")
+    evidence[name.id].append(DeclarationCandidateEvidence(
+        candidate_id=name.id, document_id=documents[0].id, pdf_page=1,
+        quote="Andere Belegstelle", field_path="name",
+    ))
+    plan = build_approval_plan(item, candidates, evidence, [], documents)
+    assert [source.evidence.quote for source in plan.fact_sources if source.field_key == "name"] == ["Andere Belegstelle"]
+    assert len(evidence[name.id]) == 2
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize('changed', ['quote', 'printed_page', 'section_ref'])
-def test_unit_projection_keeps_same_page_content_or_metadata_conflicts_blocked_without_database(changed):
-    from app.declarations.approval import ApprovalConflict, build_approval_plan
+def test_unit_projection_prefers_field_citation_with_its_metadata_without_database(changed):
+    from app.declarations.approval import build_approval_plan, deterministic_id, value_fingerprint
+
     item, candidates, evidence, documents = _same_page_field_path_graph()
     unit = next(candidate for candidate in candidates if candidate.candidate_type == 'UNIT_CREATE')
-    setattr(evidence[unit.id][-1], changed, 'Distinct synthetic citation metadata')
-    with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION'):
-        build_approval_plan(item, candidates, evidence, [], documents)
+    preferred = evidence[unit.id][-1]
+    preferred.field_path = "location"
+    setattr(preferred, changed, 'Distinct synthetic citation metadata')
+    plan = build_approval_plan(item, candidates, evidence, [], documents)
+    sources = [source for source in plan.fact_sources if source.subject_ref == unit.subject_key]
+    assert len(sources) == 4
+    location = next(source for source in sources if source.field_key == "location")
+    assert (location.evidence.quote, location.evidence.printed_page, location.evidence.section) == (
+        preferred.quote, preferred.printed_page, preferred.section_ref,
+    )
+    assert location.id == deterministic_id(item.organization_id, item.id, "fact_source",
+        f"{unit.stable_key}:location:{value_fingerprint(location.approved_value_json)}:{preferred.document_id}:1:3")
+    assert all(source.evidence.field_path == "facts[0].normalized_value" for source in sources if source != location)
 
 
 def test_unit_projection_preserves_generic_legacy_citations_without_database():
@@ -1826,15 +1861,18 @@ def test_unit_projection_retains_multiple_sources_and_original_indexes_without_d
             f'{unit.stable_key}:{source.field_key}:{value_fingerprint(source.approved_value_json)}:{document_id}:{page}:4')
 
 
+@pytest.mark.no_db
 @pytest.mark.parametrize('candidate_type,subject_kind', [('PROPERTY_FIELD', 'PROPERTY'), ('LEGAL_REFERENCE', 'LEGAL_REFERENCE'), ('ASSIGNMENT', 'ASSIGNMENT'), ('UNIT_FIELD', 'UNIT')])
-def test_identical_projection_aliases_do_not_change_other_fact_source_consumers_without_database(candidate_type, subject_kind):
+def test_projection_collapses_aliases_only_within_one_proposal_without_database(candidate_type, subject_kind):
     from app.declarations.approval import ApprovalConflict, EvidencePlan, _fact_sources, _validate_fact_source_collisions
     item = SimpleNamespace(organization_id=uuid.uuid4(), id=uuid.uuid4())
     candidate = SimpleNamespace(candidate_type=candidate_type, stable_key='synthetic-source')
     document = uuid.uuid4()
     citations = [EvidencePlan(document, 1, None, None, 'Synthetic citation', path) for path in ('opaque.a', 'opaque.b')]
     sources = _fact_sources(item, candidate, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations)
-    assert len(sources) == 2
+    assert [source.evidence for source in sources] == [citations[0]]
+    other = SimpleNamespace(candidate_type=candidate_type, stable_key="another-proposal")
+    sources.extend(_fact_sources(item, other, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations))
     with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION'):
         _validate_fact_source_collisions(sources)
 

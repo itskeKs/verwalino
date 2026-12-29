@@ -797,7 +797,7 @@ prices are enforced; unknown-price models remain selectable and the page explain
 that they are not limited. Known requests explicitly use the standard service tier
 and no implicit SDK retry. Monetary unknowns are recorded as unpriced zero estimates,
 not as a claim that OpenAI is free. Token/time limits remain bounded. The extraction
-harness version is `7` (compatible endpoints `9`, Anthropic fingerprint `v6`), with wire schema version `3`. The adapter converts only
+harness version is `8` (compatible endpoints `10`, Anthropic fingerprint `v7`), with wire schema version `4`. The adapter converts only
 the two known, disjoint `kind` unions to `anyOf` after the SDK's strict-schema
 transformation. Parsing, reservations and schema fingerprints use that same
 wire model, except for the inventory pass, whose request narrows an entry's
@@ -831,7 +831,7 @@ one, as after the fallback. The compatible and Anthropic transports never send a
 changes the harness fingerprint and the explicit prompt-cache key of `gpt-5.6-luna` requests in the same way as the
 version `5` did; the cache key does not name the effort, so the fallback request keeps the key of the rejected one.
 
-**Inventory keys (harness `7`, schema `3`, prompt `declaration-v5`; issue #876).** Every request of the inventory pass
+**Inventory keys (harness `8`, schema `4`, prompt `declaration-v6`; issue #876).** Every request of the inventory pass
 names the keys it may be answered with. The request of each batch carries the instruction (`INVENTORY_PROMPT`) and a
 schema in which an entry's `document_key` allows exactly the `document_key` labels of the pages of that request, so a
 batch that holds only some pages of a file still answers with that file's key; `target_document_key` stays free text.
@@ -847,7 +847,7 @@ retried after the deploy opens a new run under the current ones and asks for its
 stored); the earlier run and its ledger rows are not changed. The first request of each pass after an upgrade writes a
 new cache prefix.
 
-Prompt version `declaration-v4` (kept by `declaration-v5`) also tells the extraction passes that a page may be a
+Prompt version `declaration-v4` (kept by `declaration-v6`) also tells the extraction passes that a page may be a
 transcript with `[table]` blocks and `[unreadable]` markers (the reading stage's own prompt
 is `reading-v1`). It supplies the exact fixed-core subject-prefix and
 field pairs to core extraction, reconciliation and recheck. The instructions
@@ -856,9 +856,13 @@ and review recognize both bare keys such as `property` and qualified keys such
 as `property:main`. They preserve the exact subject keys for grouping and
 references. The same field, value-type and evidence requirements apply to both
 forms.
-Usage-type instructions require TEXT and the existing canonical values WOHNUNG,
-GEWERBE, STELLPLATZ or SONSTIGE, preserving original source wording in raw values
-and evidence. Approval validation remains exact; no aliases are coerced.
+The model supplies WOHNUNG, GEWERBE, STELLPLATZ or SONSTIGE in the unit record.
+Code projects it to a TEXT fact for review. Approval still requires the exact canonical spelling.
+Garages and parking spaces use STELLPLATZ. The printed share includes the denominator from the row
+or heading. An unreadable number or share uses `[unreadable]`. A number that cannot be read has no
+number fact. Such records merge only for the same kind, share and a common cited passage.
+Cost allocations accept a percentage or fraction in text and decimal values with unit „%“.
+A bare number or a mixture of percentages and fractions still needs review.
 Descriptive inventory is not duplicated as a normative rule or additional fact.
 A genuine source-supported clause may refer to core facts; unclear explicit clauses
 retain clarification flags. Source silence does not create a missing-rule issue.
@@ -869,9 +873,8 @@ instructions; it does not establish live extraction quality or acceptance.
 SDK parse failures emit `event=DECLARATION_SCHEMA_VALIDATION` in the declaration
 worker/container logs. Retrieve this event from those logs; support bundles
 deliberately omit its details. It contains only allowlisted exception/error codes,
-pass/stage enums and schema-defined location prefixes. The four fixed-core
-after-validator codes distinguish unsupported fields, MEA types, denominator
-types and area types. Retention is bounded to eight errors, twelve location
+pass/stage enums and schema-defined location prefixes. The fixed-core diagnostics distinguish unsupported fields, MEA types, denominator
+types and area types. A loose unit fact in a model answer raises `fact_core_field_unsupported`. Retention is bounded to eight errors, twelve location
 segments, array indices from 0 through 9999 and 2048 UTF-8 bytes per event.
 Unknown path suffixes and codes are discarded or replaced by fixed fallbacks.
 Messages, inputs, contexts, bodies, source text and credentials are excluded.
@@ -990,10 +993,33 @@ never automatic promotion or a “geprüft” model badge. Existing four-way liv
 evaluation gates and runners are unchanged.
 
 
-New-property approval projects repeated unit citations to one canonical fact
-source when document, page, printed page, section and quote are identical and
-only the optional field path differs. Every original candidate evidence row
-remains immutable. Distinct content or metadata still triggers the existing
-collision guard; independent document/page sources remain traceable with their
-original deterministic source indexes. This projection applies to new-property
-`UNIT_CREATE` proposals.
+### Units and shares (#1594)
+
+Core extraction requires a list of units. Each has a printed number, usage type, printed share, confidence and
+evidence. Location, building part and both areas may be absent. Only property, legal reference and assignment
+facts travel through reconciliation. Its request omits units and its answer cannot supply them. Code retains
+the core denominator and combines the original records with any targeted recheck before rebuilding proposals.
+
+Records with the same normalized number and kind merge unless different named building parts distinguish them.
+In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
+An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
+including a comma between words in a location or building part. Different readings remain alternatives.
+Rules and assignments resolve unambiguous unit numbers.
+
+Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
+multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
+shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
+A short total blocks a new property (`COMPLETE`) and warns on an existing one (`UNKNOWN`). An excess blocks
+both. The import notice retains `mea_set_status` for review and has no page to recheck.
+
+The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per
+page without text and up to two targeted rechecks when due. The first three passes run per batch. Shorter
+reconciliation input can require fewer splits at `declaration_provider_batch_chars`. Stored proposals retain
+their shape and review and approval continue. Each run keeps its versions. No model answer is stored, so a
+retry asks again in a new run with current versions. Recorded evaluations remain readable and comparison
+reports changed versions under `contract_changes`.
+
+For new and existing properties approval projects a proposal’s citations to one source per approved value,
+document and page. A citation for the field takes precedence, otherwise the first validated citation wins.
+Its original index determines the source ID. All passages remain on the proposal. Different proposals
+writing the same value still face the collision guard.

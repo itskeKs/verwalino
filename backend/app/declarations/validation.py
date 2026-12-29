@@ -6,6 +6,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Literal
 
+from app.core.unit_numbers import normalize_unit_number
 from app.declarations.schemas import (
     FactPayload,
     FractionValue,
@@ -16,6 +17,7 @@ from app.declarations.schemas import (
     TextValue,
     core_subject_prefix,
 )
+from app.declarations.shares import allocation_share
 from app.declarations.evidence import EvidenceTextIndex, validate_quote_on_known_page
 
 
@@ -59,11 +61,13 @@ def validate_reconciliation(
     issues.extend(_validate_rules(output, subject_keys))
 
     mea_values = _mea_values(output, issues)
+    unit_keys = {fact.subject_key for fact in output.facts if core_subject_prefix(fact.subject_key) == "unit"}
     issues.extend(
         validate_mea_totals(
             mea_values,
             declared_mea_denominator,
             output.mea_set_status,
+            uncertain=len(mea_values) != len(unit_keys) or {key for key, _, _ in mea_values} != unit_keys,
         )
     )
     issues.extend(validate_allocation_formulas(output.rules))
@@ -82,6 +86,7 @@ def validate_mea_totals(
     mea_values: list[tuple[str, int, int]],
     declared_mea_denominator: int | None,
     mea_set_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"],
+    *, uncertain: bool = False,
 ) -> list[ValidationIssue]:
     """Check shares with integer arithmetic and preserve partial amendment sets."""
     if not _is_positive_int(declared_mea_denominator):
@@ -106,30 +111,32 @@ def validate_mea_totals(
         ]
 
     numerator_total = sum(numerator for _, numerator, _ in mea_values)
-    if mea_set_status == "COMPLETE" and numerator_total != declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_INVALID",
-                severity="BLOCKER",
-                message="Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
-            )
-        ]
-    if mea_set_status in {"PARTIAL", "UNKNOWN"} and numerator_total > declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_INVALID",
-                severity="BLOCKER",
-                message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
-            )
-        ]
-    if mea_set_status == "UNKNOWN" and numerator_total < declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_STATUS_UNKNOWN",
-                severity="WARNING",
-                message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.",
-            )
-        ]
+    if uncertain and mea_set_status != "PARTIAL":
+        # Alternative readings are mutually exclusive. Their sum cannot establish an excess or gap.
+        if mea_set_status == "COMPLETE":
+            return [ValidationIssue(code="MEA_TOTAL_INVALID", severity="BLOCKER",
+                                    message="Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.")]
+        return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING",
+                                message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.")]
+    if numerator_total > declared_mea_denominator:
+        return [ValidationIssue(
+            code="MEA_TOTAL_INVALID", severity="BLOCKER",
+            message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
+        )]
+    if numerator_total < declared_mea_denominator and mea_set_status != "PARTIAL":
+        count = len(mea_values)
+        missing = declared_mea_denominator - numerator_total
+        whole = f"{declared_mea_denominator:,}".replace(",", ".")
+        if not count:
+            message = f"Es wurden keine Einheiten erkannt. Von {whole} Miteigentumsanteilen ist keiner zugeordnet."
+        else:
+            units = "ist 1 Einheit" if count == 1 else f"sind {count} Einheiten"
+            total = f"{numerator_total:,}".replace(",", ".")
+            gap = "1 fehlt" if missing == 1 else f"{missing:,} fehlen".replace(",", ".")
+            message = f"Es fehlen Einheiten: Erfasst {units} mit {total} von {whole} Miteigentumsanteilen, {gap}."
+        if mea_set_status == "COMPLETE":
+            return [ValidationIssue(code="MEA_TOTAL_INVALID", severity="BLOCKER", message=message)]
+        return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING", message=message)]
     return []
 
 
@@ -139,6 +146,8 @@ def validate_allocation_formulas(rules: list[RulePayload]) -> list[ValidationIss
         formula = rule.effect.allocation_formula
         if formula is None:
             continue
+        for part in formula.parts:
+            part.share = allocation_share(part.share)
         shares = [part.share for part in formula.parts]
         if all(isinstance(share, PercentageValue) for share in shares):
             total = sum((Decimal(share.value) for share in shares), Decimal("0"))
@@ -253,7 +262,7 @@ def _validate_conflicting_fact_alternatives(
 
 def _validate_unit_numbers(output: ReconciliationOutput) -> list[ValidationIssue]:
     unit_numbers = [
-        fact.normalized_value.value.strip().casefold()
+        normalize_unit_number(fact.normalized_value.value)
         for _, fact in _distinct_facts(output)
         if fact.field == "number"
         and core_subject_prefix(fact.subject_key) == "unit"

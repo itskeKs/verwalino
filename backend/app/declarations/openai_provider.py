@@ -85,7 +85,7 @@ from app.declarations.schemas import (
     InvoiceExtractionOutput,
     PageReadingOutput,
     PageTranscript,
-    ReconciliationOutput,
+    ReconciliationAnswer,
     RuleExtractionOutput,
     StrictModel,
     TargetedRecheckOutput,
@@ -153,7 +153,7 @@ def png_dimensions(data_url: str) -> tuple[int, int]:
 _PNG_DATA_URL = re.compile(r"^data:image/png;base64,([A-Za-z0-9+/]*={0,2})$")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _STATIC_HARNESS = (
-    "declaration-responses-v7|structured-output-kind-anyof|store=false|"
+    "declaration-responses-v8|structured-output-kind-anyof|store=false|"
     "no-previous-response-id|fixed-pass-manager|usage-before-output-parse|"
     "reasoning-effort-low-for-unknown-models|reasoning-rejection-one-fallback|"
     "inventory-document-key-enum"
@@ -205,6 +205,7 @@ def _rejects_the_reasoning_effort(error: Exception) -> bool:
 
 # Only these disjoint tagged unions have an equivalent anyOf wire form.
 _WIRE_KIND_UNIONS = {
+    ('ExtractedFact', 'normalized_value'): frozenset({'TEXT', 'DECIMAL', 'INTEGER', 'BOOLEAN', 'DATE', 'FRACTION', 'PERCENTAGE'}),
     ('FactPayload', 'normalized_value'): frozenset({'TEXT', 'DECIMAL', 'INTEGER', 'BOOLEAN', 'DATE', 'MEA', 'FRACTION', 'PERCENTAGE'}),
     ('AllocationPart', 'share'): frozenset({'FRACTION', 'PERCENTAGE', 'DECIMAL', 'TEXT'}),
 }
@@ -525,11 +526,11 @@ class OpenAiDeclarationProvider:
         rules: RuleExtractionOutput,
         *,
         max_output_tokens: int,
-    ) -> ProviderCallResult[ReconciliationOutput]:
+    ) -> ProviderCallResult[ReconciliationAnswer]:
         payload = json.dumps(
             {
                 "inventory": inventory.model_dump(mode="json"),
-                "core": core.model_dump(mode="json"),
+                "core": core.reconciliation_payload(),
                 "rules": rules.model_dump(mode="json"),
             },
             ensure_ascii=False,
@@ -541,7 +542,7 @@ class OpenAiDeclarationProvider:
             model=self._primary_model,
             prompt=RECONCILIATION_PROMPT,
             content_blocks=[{"type": "input_text", "text": payload}],
-            output_type=ReconciliationOutput,
+            output_type=ReconciliationAnswer,
             max_output_tokens=max_output_tokens,
         )
 
@@ -722,7 +723,7 @@ class OpenAiDeclarationProvider:
             payload = json.dumps(
                 {
                     "inventory": inventory.model_dump(mode="json"),
-                    "core": core.model_dump(mode="json"),
+                    "core": core.reconciliation_payload(),
                     "rules": rules.model_dump(mode="json"),
                 },
                 ensure_ascii=False,
@@ -733,7 +734,7 @@ class OpenAiDeclarationProvider:
                 "reconcile", self._primary_model,
                 RECONCILIATION_PROMPT,
                 [{"type": "input_text", "text": payload}],
-                ReconciliationOutput,
+                ReconciliationAnswer,
                 max_output_tokens,
             )
         if method == "recheck":

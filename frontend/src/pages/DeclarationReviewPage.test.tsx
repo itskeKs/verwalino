@@ -241,7 +241,11 @@ describe("Teilungserklärung review", () => {
     expect(values.join(" ")).not.toMatch(/[{}"]|_|WOHNUNG|STELLPLATZ|GRUNDBUCH|heating|75\.50/);
   });
 
-  it("shows the hints that belong to no proposal above the proposals, and nothing else there", async () => {
+  it("shows the hints that belong to no proposal above the budget and proposals, and nothing else there", async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      mode: "PREPARATION", changed_at: null,
+      runs: [{ id: "run", model: "model", stages: [], usage_status: "UNKNOWN" }],
+    });
     const hint = {
       id: "hint", code: "DOCUMENT_RELATION_TARGET_UNMATCHED", severity: "INFO", resolution_status: "OPEN", candidate_id: null,
       message: "Das Dokument „Teilungserklärung Watelerstraße“ verweist auf „Aufteilungsplan“ (Seite 5). Der Verweis konnte keinem hochgeladenen Dokument zugeordnet werden; die Beziehung wurde nicht übernommen.",
@@ -255,7 +259,8 @@ describe("Teilungserklärung review", () => {
     expect(block).toHaveTextContent(`Hinweis: ${hint.message}`);
     expect(block).not.toHaveTextContent("Eigener Hinweis");
     expect(block).not.toHaveTextContent("Erledigt");
-    // The block comes first; the proposal's own issue stays at its proposal.
+    const budget = await screen.findByRole("region", { name: "Verbrauch je Importlauf" });
+    expect(block.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(block.compareDocumentPosition(screen.getByRole("heading", { name: "Klärungsbedarf" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByText("Prüfen: Eigener Hinweis")).toHaveLength(1);
   });
@@ -265,7 +270,7 @@ describe("Teilungserklärung review", () => {
     renderReview();
 
     await screen.findByRole("heading", { name: "Stammdaten" });
-    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
   });
 
   it("opens the authorized source at its one-based page with the document title", async () => {

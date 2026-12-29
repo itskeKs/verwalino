@@ -32,6 +32,7 @@ from app.declarations.settlement import (
     TERMINAL, EffectiveGraph, PropertyScale, denominator_values, duplicate_values, effective_value,
     has_conflict, open_conflict_targets, open_issues, total_values,
 )
+from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
 from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
 from app.models.declaration_candidate import (
     DeclarationCandidate,
@@ -50,7 +51,6 @@ _PROPERTY_FIELDS = frozenset({"name", "street", "zip_code", "city", "management_
 _UNIT_FIELDS = frozenset({"number", "location", "building_part", "area", "heated_area", "usage_type", "mea"})
 _LEGAL_FIELDS = frozenset({"reference_type", "district", "cadastral_district", "field_number", "parcel", "sheet", "details"})
 _ASSIGNMENT_FIELDS = frozenset({"assignment_type", "designation", "location", "description", "unit_subject_key", "details"})
-_MAX_MEA_DENOMINATOR = 1_000_000_000_000
 
 
 class ApprovalConflict(Exception):
@@ -1223,30 +1223,30 @@ def _build_rule(item: DeclarationImport, property_id: uuid.UUID, candidate: Decl
     )
 
 
+def project_fact_evidence(
+    field: str, evidence: Iterable[EvidencePlan],
+) -> Iterable[tuple[int, EvidencePlan]]:
+    """Choose one citation per document page, preserving its original index for the source ID."""
+    selected: dict[tuple[uuid.UUID, int], tuple[int, EvidencePlan]] = {}
+    for index, citation in enumerate(evidence):
+        page = (citation.document_id, citation.pdf_page)
+        if page not in selected or (citation.field_path == field and selected[page][1].field_path != field):
+            selected[page] = (index, citation)
+    return selected.values()
+
+
 def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subject_kind: str, subject_ref: str, field: str, value: dict[str, Any], evidence: Iterable[EvidencePlan]) -> list[FactSourcePlan]:
     fingerprint = value_fingerprint(value)
-    entries = list(evidence)
     # A rule has one generic fact citation, while its complete, field-specific
     # evidence remains lossless in PropertyRuleSource rows.
     if subject_kind == "RULE":
-        entries = entries[:1]
-    indexed_entries = list(enumerate(entries))
-    if subject_kind == "UNIT" and candidate.candidate_type == "UNIT_CREATE":
-        # Composite proposals retain each original field-path citation. The
-        # canonical fact-source projection has no field_path, so equivalent
-        # physical citations map to one source per approved field. Keep the
-        # original index for stable IDs and every candidate citation unchanged.
-        projected = {}
-        for index, entry in indexed_entries:
-            identity = (entry.document_id, entry.pdf_page, entry.printed_page, entry.section, entry.quote)
-            projected.setdefault(identity, (index, entry))
-        indexed_entries = list(projected.values())
+        evidence = list(evidence)[:1]
     return [
         FactSourcePlan(
             deterministic_id(item.organization_id, item.id, "fact_source", f"{candidate.stable_key}:{field}:{fingerprint}:{entry.document_id}:{entry.pdf_page}:{index}"),
             subject_kind, subject_ref, field, value, entry,
         )
-        for index, entry in indexed_entries
+        for index, entry in project_fact_evidence(field, evidence)
     ]
 
 

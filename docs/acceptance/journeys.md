@@ -390,6 +390,8 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
 
 **Checked by:** agent
 **Also at 360 px:** result page, AI settings and the review with a missing passage
+If apartment 2 is missing, Sabine sees „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ above the budget. With no units she sees „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both notices fit at 360 px. Two spellings of Obergeschoss give one location with both passages and allow creation.
+
 **Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). The twin also checks keyboard navigation to a missing passage using `--core-answer passage-not-on-page` and the import into an existing property with an unconfirmed MEA scale. Live model discovery and import require the separate authorized user check.
 
 ## Operating cost draft acceptance check

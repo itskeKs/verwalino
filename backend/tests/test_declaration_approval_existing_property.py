@@ -370,7 +370,7 @@ def _reviewed_candidate(
 
 
 @pytest_asyncio.fixture
-async def reviewed_existing_property_import(seed_data: dict):
+async def reviewed_existing_property_import(seed_data: dict, request):
     """A synthetic Talstraße amendment with an already-provenanced target graph."""
     from app.core.config import settings
     from app.declarations.approval import value_fingerprint
@@ -443,6 +443,14 @@ async def reviewed_existing_property_import(seed_data: dict):
                 _reviewed_candidate(item, stable_key="relation:amends", candidate_type="DOCUMENT_RELATION", subject_key=str(amendment.id), operation="CREATE", value={"relation_type": "AMENDS", "target_document_key": str(main.id)}),
                 _reviewed_candidate(item, stable_key="rule:elevator-v2", candidate_type="RULE", subject_key="rule:elevator-v2", operation="CREATE", value={"title": "Aufzug", "topic": "elevator", "summary": "Kosten zu einem Siebtel.", "scope": {"all_units": True}, "effect": {"allocation_formula": {"declared_complete": False, "parts": [{"label": "Aufzug", "basis": "MEA", "share": {"kind": "FRACTION", "numerator": 1, "denominator": 7}}]}}, "proposed_status": "EFFECTIVE", "supersedes_subject_keys": [old_rule.stable_key], "conflicts_with_subject_keys": [], "clarification_needed": False}),
             ]
+            if getattr(request, "param", False):
+                units[0].location = "EG"
+                candidates.append(_reviewed_candidate(
+                    item, stable_key="unit:1:location", candidate_type="UNIT_FIELD", subject_key="unit:1",
+                    field_key="location", previous=_fact("TEXT", "EG"), value=_fact("TEXT", "EG links"),
+                ))
+                created = next(candidate for candidate in candidates if candidate.stable_key == "unit:3")
+                created.proposed_value_json = {**created.proposed_value_json, "location": _fact("TEXT", "OG rechts")}
             session.add_all(candidates)
             await session.flush()
             for candidate in candidates:
@@ -451,6 +459,12 @@ async def reviewed_existing_property_import(seed_data: dict):
                     document_id=amendment.id, pdf_page=1, quote="Nachtrag § 8",
                     field_path=candidate.field_key,
                 ))
+                if getattr(request, "param", False) and candidate.stable_key in {"unit:1:location", "unit:3"}:
+                    for page, quote in [(1, "Beleg zur Lage"), (2, "Lage im Grundriss")]:
+                        session.add(DeclarationCandidateEvidence(
+                            organization_id=item.organization_id, candidate_id=candidate.id,
+                            document_id=amendment.id, pdf_page=page, quote=quote, field_path="location",
+                        ))
             session.add(ApprovedFactSource(
                 organization_id=item.organization_id, property_id=property_row.id,
                 subject_kind="PROPERTY", subject_id=property_row.id, field_key="street",
@@ -467,7 +481,8 @@ async def reviewed_existing_property_import(seed_data: dict):
                 pdf_page=2, quote="Passender Altbestand", source_import_id=item.id,
             ))
             await session.commit()
-            yield SimpleNamespace(item=item, property=property_row, main=main, amendment=amendment, units=units, old_rule=old_rule)
+            yield SimpleNamespace(item=item, property=property_row, main=main, amendment=amendment, units=units,
+                                  old_rule=old_rule, passages=getattr(request, "param", False))
     finally:
         await engine.dispose()
         if item is not None:
@@ -505,6 +520,8 @@ async def reviewed_existing_property_import(seed_data: dict):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reviewed_existing_property_import", [False, True], indirect=True,
+                         ids=["single-citations", "two-passages"])
 async def test_existing_property_approval_is_atomic_traceable_and_idempotent(
     client_a_clerk, reviewed_existing_property_import, seed_data
 ) -> None:
@@ -541,7 +558,24 @@ async def test_existing_property_approval_is_atomic_traceable_and_idempotent(
                 .where(PropertyRuleRelation.property_id == property_row.id)
             ) == 1
             street_sources = [fact for fact in facts if fact.field_key == "street"]
-            from app.declarations.approval import value_fingerprint
+            from app.declarations.approval import deterministic_id, value_fingerprint
+
+            street = next(source for source in street_sources if source.quote == "Nachtrag § 8")
+            assert street.id == deterministic_id(item.organization_id, item.id, "fact_source",
+                f"existing:PROPERTY:{property_row.id}:street:{street.value_fingerprint}:{street.property_document_id}:1:0")
+            if reviewed_existing_property_import.passages:
+                for unit, key, expected in [(units[0], "unit:1:location", "EG links"), (units[2], "unit:3", "OG rechts")]:
+                    assert unit.location == expected
+                    location = [fact for fact in facts if fact.subject_id == unit.id and fact.field_key == "location"]
+                    assert sorted((source.pdf_page, source.quote) for source in location) == [
+                        (1, "Beleg zur Lage"), (2, "Lage im Grundriss"),
+                    ]
+                    citations = (await session.scalars(select(DeclarationCandidateEvidence).join(
+                        DeclarationCandidate, DeclarationCandidate.id == DeclarationCandidateEvidence.candidate_id,
+                    ).where(DeclarationCandidate.import_id == item.id, DeclarationCandidate.stable_key == key))).all()
+                    assert sorted((source.pdf_page, source.quote) for source in citations) == [
+                        (1, "Beleg zur Lage"), (1, "Nachtrag § 8"), (2, "Lage im Grundriss"),
+                    ]
             matching = next(source for source in street_sources if source.value_fingerprint == value_fingerprint(_fact("TEXT", "Talstraße 111")))
             mismatching = next(source for source in street_sources if source.value_fingerprint == "0" * 64)
             assert matching.status == "SUPERSEDED" and matching.valid_to is not None

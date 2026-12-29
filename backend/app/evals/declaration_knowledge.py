@@ -1060,7 +1060,7 @@ class SyntheticFakeEvaluationAdapter:
             DocumentInventoryItem,
             DocumentInventoryOutput,
             EvidencePayload,
-            ReconciliationOutput,
+            ReconciliationAnswer,
             RuleEffect,
             RuleExtractionOutput,
             RulePayload,
@@ -1084,7 +1084,16 @@ class SyntheticFakeEvaluationAdapter:
                 quote="synthetic-evidence",
             )
 
+        from app.declarations.pipeline import _assemble_reconciliation
+        from app.declarations.schemas import UnitRecord
+
         core_items = tuple(_coerce_fact(item) for item in observed.get("core_facts", ()))
+        # Synthetic subjects double as printed identifiers. These cases score only the share.
+        unit_records = [
+            UnitRecord(number=item.subject_id, usage_type="SONSTIGE", share=f"{item.numerator}/{item.denominator}",
+                       confidence=1, evidence=[evidence(document_keys[0])])
+            for item in core_items if item.field_key == "mea"
+        ]
         additional_facts = [
             AdditionalFactPayload(
                 subject_key=f"eval-fact-{index}",
@@ -1095,7 +1104,7 @@ class SyntheticFakeEvaluationAdapter:
                 confidence=1,
                 clarification_needed=False,
             )
-            for index, item in enumerate(core_items, start=1)
+            for index, item in enumerate(core_items, start=1) if item.field_key != "mea"
         ]
         observed_rules = _rule_index(observed.get("rules", ()))
         rule_items = []
@@ -1137,13 +1146,12 @@ class SyntheticFakeEvaluationAdapter:
                 for document_key in document_keys
             ]
         )
-        core_output = CoreExtractionOutput(facts=[], additional_facts=additional_facts)
+        core_output = CoreExtractionOutput(units=unit_records, facts=[], additional_facts=additional_facts)
         rules_output = RuleExtractionOutput(rules=rule_items)
-        reconciliation_output = ReconciliationOutput(
+        reconciliation_output = ReconciliationAnswer(
             facts=[],
             rules=rule_items,
             additional_facts=additional_facts,
-            mea_set_status="COMPLETE" if any(item.field_key == "mea" for item in core_items) else "UNKNOWN",
         )
         extraction_provider = FakeDeclarationProvider(
             inventory_output=inventory_output,
@@ -1174,15 +1182,21 @@ class SyntheticFakeEvaluationAdapter:
         rules_result = await extraction_provider.extract_rules(documents, max_output_tokens=1_000)
         reconciliation_result = await extraction_provider.reconcile(
             inventory_result.output,
-            core_result.output,
+            core_result.output.model_copy(update={"units": []}),
             rules_result.output,
             max_output_tokens=1_000,
         )
 
+        assembled, _ = _assemble_reconciliation(core_result.output, reconciliation_result.output, "NEW_PROPERTY")
         roundtrip_core = [
             _as_mapping(json.loads(item.value), label="fake core fact")
-            for item in reconciliation_result.output.additional_facts
+            for item in assembled.additional_facts
         ]
+        roundtrip_core.extend(
+            mea_fact(fact.subject_key.removeprefix("unit:"), fact.normalized_value.numerator,
+                     fact.normalized_value.denominator).as_dict()
+            for fact in assembled.facts if fact.field == "mea"
+        )
         roundtrip_rules = [
             {
                 "id": item.subject_key,
@@ -1193,7 +1207,7 @@ class SyntheticFakeEvaluationAdapter:
                     for item in item.evidence
                 ],
             }
-            for item in reconciliation_result.output.rules
+            for item in assembled.rules
         ]
         observed_quote_hashes = {
             (str(rule["id"]), source_id, page): quote_hash
@@ -1857,7 +1871,7 @@ class BoundedProductionDeclarationPipelineAdapter:
             _declared_denominator,
             _merge_core,
             _merge_inventory,
-            _merge_recheck,
+            _assemble_reconciliation,
             _merge_rules,
             _page_quality,
             _validate_inventory_documents,
@@ -1991,10 +2005,11 @@ class BoundedProductionDeclarationPipelineAdapter:
                 ]
                 core = _merge_core(cores)
                 rules = _merge_rules(rulesets)
-                output = await pipeline._reconcile_bounded(inventory, core, rules, ledger)
+                answer = await pipeline._reconcile_bounded(inventory, core, rules, ledger)
+                output, share_issues = _assemble_reconciliation(core, answer, "NEW_PROPERTY")
                 page_counts = {entry.case_id: result.page_count}
                 issues = [
-                    *_validate_inventory_evidence(
+                    *share_issues, *_validate_inventory_evidence(
                         inventory, page_counts, evidence_index=evidence_index
                     ),
                     *validate_reconciliation(
@@ -2031,9 +2046,9 @@ class BoundedProductionDeclarationPipelineAdapter:
                             }:
                                 raise
                         else:
-                            output = _merge_recheck(output, recheck)
+                            output, share_issues = _assemble_reconciliation(core, answer, "NEW_PROPERTY", recheck)
                             issues = [
-                                *_validate_inventory_evidence(
+                                *share_issues, *_validate_inventory_evidence(
                                     inventory, page_counts, evidence_index=evidence_index
                                 ),
                                 *validate_reconciliation(
