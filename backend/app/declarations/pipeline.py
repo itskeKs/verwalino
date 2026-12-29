@@ -361,6 +361,8 @@ class DeclarationPipeline:
             if not batches:
                 raise PipelineFailure("IMPORT_REQUIRES_DOCUMENT")
 
+            # Preflight and recheck rendering share a local deadline. Pause it for the model stages between them.
+            extraction_started = time.monotonic()
             inventories: list[DocumentInventoryOutput] = []
             cores: list[CoreExtractionOutput] = []
             rulesets: list[RuleExtractionOutput] = []
@@ -386,6 +388,7 @@ class DeclarationPipeline:
             await self._transition(lease, {"EXTRACTING"}, "RECONCILING", {"current_stage": "reconciling"})
             reconciliation = await self._reconcile_bounded(inventory, core, rules, ledger)
 
+            preflight_budget.exclude_wait(time.monotonic() - extraction_started)
             stage = "validate"
             declared_denominator = _declared_denominator(reconciliation)
             issues = [

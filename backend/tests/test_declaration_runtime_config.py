@@ -216,6 +216,11 @@ def _declaration_defaults_stated_for_deployments() -> list[tuple[str, str, str]]
     return stated
 
 
+@pytest.mark.no_db
+def test_default_provider_request_timeout() -> None:
+    assert Settings.model_fields["declaration_provider_timeout_seconds"].default == 600
+
+
 def test_every_declaration_default_in_the_deployment_files_is_the_settings_default() -> None:
     stated = _declaration_defaults_stated_for_deployments()
     assert {name for _file, name, _default in stated} >= _DECLARATION_EXTRACTION_ENVIRONMENT | _DECLARATION_QA_ENVIRONMENT
