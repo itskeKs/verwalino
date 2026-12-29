@@ -469,9 +469,10 @@ async def test_the_csv_preview_reports_the_postal_code_of_a_line(client_a_admin)
 # #1401: the bank data and postal code of a person, the bank account label, a cost entry
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(("field", "value", "sentence"), [
-    ("iban", "abc", "Die IBAN ist ungültig."),
+    ("iban", "abc", "Die IBAN ist ungültig. Eine IBAN beginnt mit zwei Buchstaben und zwei Prüfziffern und hat 15 bis 34 Zeichen."),
     ("iban", "DE00 1234", "Die IBAN ist ungültig."),
     ("iban", "DE89370400440532013001", "Die Prüfziffer der IBAN ist ungültig."),
+    ("iban", "TR330006100519786457841327", "Die Prüfziffer der IBAN ist ungültig."),
     ("bic", "xx", "BIC ungültig:"),
     ("zip_code", "ABCDE", "PLZ ungültig:"),
     ("zip_code", "1011_5", "PLZ ungültig:"),
@@ -498,6 +499,27 @@ async def test_valid_foreign_and_empty_person_values_are_stored(client_a_admin, 
     response = await client_a_admin.post("/api/persons", json={"last_name": "Gültig", field: value})
     assert response.status_code == 201, response.text
     assert response.json()[field] == value
+
+
+async def test_persons_accept_a_non_sepa_iban_but_bank_accounts_require_sepa(client_a_admin, refusal_seed):
+    iban = "TR330006100519786457841326"
+    created = await client_a_admin.post("/api/persons", json={"last_name": "Ausland", "iban": iban})
+    assert created.status_code == 201, created.text
+    assert created.json()["iban"] == iban
+    path = f"/api/persons/{created.json()['id']}"
+    assert (await client_a_admin.put(path, json={"iban": ""})).status_code == 200
+    edited = await client_a_admin.put(path, json={"iban": iban})
+    assert edited.status_code == 200 and edited.json()["iban"] == iban
+    bank = await client_a_admin.post("/api/bank-accounts", json=account_body(refusal_seed, iban=iban))
+    assert bank.status_code == 422 and bank.json()["detail"]["code"] == "bank_account_iban_invalid"
+
+
+async def test_grouped_ibans_accept_unicode_whitespace(client_a_admin, refusal_seed):
+    iban = "DE89\u00a03704 0044 0532 0130 00"
+    person = await client_a_admin.post("/api/persons", json={"last_name": "Gruppiert", "iban": iban})
+    assert person.status_code == 201, person.text
+    bank = await client_a_admin.post("/api/bank-accounts", json=account_body(refusal_seed, iban=iban))
+    assert bank.status_code == 201, bank.text
 
 
 async def test_a_value_saved_before_the_rule_may_stay_until_it_is_changed(client_a_admin):
@@ -578,7 +600,7 @@ DATE_ORDER_WITHOUT_SENTENCE = {
     "ck_dunning_notice_period": "an empty period holds no overdue item, so no notice is stored",
     "dunning_scope_context_check1": "an empty period holds no overdue item, so no notice is stored",
     "ck_coverage_declaration_coverage_known_evidence": "the period is copied from a stored record",
-    "sepa_mandate_check": "the last use is written by the SEPA export",
+    "sepa_mandate_check": "the user types „Tatsächlicher vorheriger Einzug (neues Mandat)“ and MandateRequest.validate_mandate refuses reversed dates",
     "ck_approved_fact_source_validity": "the validity starts at the approval",
     "ck_property_assignment_validity": "the validity starts at the approval",
     "ck_property_legal_reference_validity": "the validity starts at the approval",

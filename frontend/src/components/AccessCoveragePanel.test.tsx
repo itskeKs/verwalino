@@ -4,9 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AccessCoveragePanel } from "./AccessCoveragePanel";
+import { AccessGrantProposalPanel } from "./AccessGrantProposalPanel";
+import { AccessDispositionPanel } from "./AccessDispositionPanel";
 
-vi.mock("./AccessDispositionPanel",()=>({AccessDispositionPanel:()=>null}));
-vi.mock("./AccessGrantProposalPanel",()=>({AccessGrantProposalPanel:()=>null}));
+vi.mock("./AccessDispositionPanel",()=>({AccessDispositionPanel:vi.fn(()=>null)}));
+vi.mock("./AccessGrantProposalPanel",()=>({AccessGrantProposalPanel:vi.fn(()=>null)}));
 
 const snapshot = { id:"snapshot-1",generated_at:"2026-10-02T15:00:00Z",manifest_digest:"a".repeat(64),item_count:1,finding_count:1,review:null };
 const item = { id:"property:property-1",kind:"property",resource_id:"property-1",label:"Lindenweg 4",references:{},findings:["DOMAIN_REQUIRED"],audience:[] };
@@ -148,4 +150,18 @@ it("confirms nothing while the team's names could not be read", async () => {
   expect(screen.getByText("Teammitglied nicht verfügbar: Lesen")).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox"));
   expect(screen.getByRole("button",{name:"Stand als geprüft vermerken"})).toBeDisabled();
+  expect(vi.mocked(AccessGrantProposalPanel).mock.lastCall?.[0].complete).toBe(false);
+  expect(vi.mocked(AccessDispositionPanel).mock.lastCall?.[0].complete).toBe(false);
+  expect(vi.mocked(AccessDispositionPanel).mock.lastCall?.[0].memberLoaded("team-1")).toBe(false);
+});
+
+it("distinguishes a missing member from a loaded name in a successful users list", async () => {
+  await open([{ ...item, audience: [grant("grant-1", "missing", ["read"])] }]);
+  await screen.findByText("Teammitglied nicht verfügbar: Lesen");
+  await waitFor(() => expect(vi.mocked(AccessGrantProposalPanel).mock.lastCall?.[0].complete).toBe(true));
+  for (const panel of [AccessGrantProposalPanel, AccessDispositionPanel]) {
+    const props = vi.mocked(panel).mock.lastCall![0];
+    expect(props.memberLoaded("missing")).toBe(false);
+    expect(props.memberLoaded("team-1")).toBe(true);
+  }
 });

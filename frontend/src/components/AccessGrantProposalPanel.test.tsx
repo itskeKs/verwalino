@@ -10,7 +10,7 @@ const items=[{id:"scope:s",kind:"accounting_scope",resource_id:"s",label:"WEG-Kr
 const change={domain_kind:"financial",audience_id:"s",user_id:"u",expected_grant_id:"old",capabilities:["read","export"],expires_at:null};
 const proposal={id:"p",proposal_digest:"b".repeat(64),changes:[change],acceptance:null};
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
-function panel(complete=true,reviewed=true){return <AccessGrantProposalPanel snapshotId="s1" digest={"a".repeat(64)} items={items} complete={complete} reviewed={reviewed} memberName={()=>"Anna Weber"} />;}
+function panel(complete=true,reviewed=true){return <AccessGrantProposalPanel snapshotId="s1" digest={"a".repeat(64)} items={items} complete={complete} reviewed={reviewed} memberName={()=>"Anna Weber"} memberLoaded={()=>true} />;}
 
 it("rejects a partial expiry instead of proposing an unlimited grant", async () => {
   vi.spyOn(api, "get").mockResolvedValue(null);
@@ -42,6 +42,22 @@ it("says a saved change by the names of the record and the member, not by their 
   expect(screen.getByText((_, line) => line?.textContent === "Kontaktdaten · Eintrag noch nicht geladen · Anna Weber")).toBeVisible();
   expect(screen.getByText("Bisherige Freigabe: Lesen, Vorbereiten")).toBeVisible();
   expect(screen.queryByText(/old|elsewhere/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(screen.getByRole("button", { name: "Freigabevorschlag verbindlich annehmen" })).toBeDisabled();
+  expect(screen.getByText(/Annehmen ist erst möglich/)).toBeVisible();
+});
+
+it("waits for the entries and member names, including when a loaded area is unreadable", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(proposal);
+  const { rerender } = render(panel(false));
+  const accept = await screen.findByRole("button", { name: "Freigabevorschlag verbindlich annehmen" });
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(accept).toBeDisabled();
+  rerender(<AccessGrantProposalPanel {...panel().props} memberLoaded={()=>false} memberName={()=>"Teammitglied nicht verfügbar"} />);
+  expect(accept).toBeDisabled();
+  rerender(<AccessGrantProposalPanel {...panel().props} items={[{ ...items[0], label: null }, items[1]]} />);
+  expect(screen.getByText(/Bezeichnung nicht verfügbar/)).toBeVisible();
+  expect(accept).toBeEnabled();
 });
 
 it("gates drafts on reviewed complete evidence and preserves the request after response loss",async()=>{

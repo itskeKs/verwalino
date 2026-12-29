@@ -57,7 +57,7 @@ function useMemberNames() {
     if (!user) return "Teammitglied nicht verfügbar";
     return users.some(row => row.id !== id && called(row) === called(user)) ? `${called(user)} (${user.email})` : called(user);
   }
-  return { name, failed, loading: !users && !failed, reload: () => { setFailed(false); setRevision(value => value + 1); } };
+  return { name, memberLoaded: (id: string) => !!users?.some(user => user.id === id), failed, loading: !users && !failed, reload: () => { setFailed(false); setRevision(value => value + 1); } };
 }
 
 function proposal(kind: string): [string,string] | null {
@@ -136,8 +136,8 @@ function SnapshotDetail({ snapshot, onReviewed, onDecisionSelected }: { snapshot
         {page.nextCursor && <p>Vor dem Prüfvermerk alle Einträge laden.</p>}
       </div>}
     {error && <Notice tone="error" inView>{error}</Notice>}
-    <AccessDispositionPanel snapshotId={snapshot.id} generatedAt={snapshot.generated_at} memberName={team.name} onDecisionSelected={onDecisionSelected} />
-    <AccessGrantProposalPanel snapshotId={snapshot.id} digest={snapshot.manifest_digest} items={page.items} complete={complete} reviewed={!!reviewed} memberName={team.name} />
+    <AccessDispositionPanel snapshotId={snapshot.id} generatedAt={snapshot.generated_at} complete={complete} memberName={team.name} memberLoaded={team.memberLoaded} onDecisionSelected={onDecisionSelected} />
+    <AccessGrantProposalPanel snapshotId={snapshot.id} digest={snapshot.manifest_digest} items={page.items} complete={complete} reviewed={!!reviewed} memberName={team.name} memberLoaded={team.memberLoaded} />
   </section>;
 }
 

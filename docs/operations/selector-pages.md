@@ -238,8 +238,9 @@ before the rule stays as it is until it is changed (`PUT` with the unchanged val
 reports a wrong PLZ on its line in the preview (`zip_code`); street and city are not checked.
 
 A **person** is checked too: the PLZ needs at least one digit and only letters, digits, spaces and hyphens (a person has
-no country field, so foreign postal codes pass), an IBAN must be a SEPA IBAN with a correct check digit, a BIC has 8 or
-11 characters; each may be empty. `POST /api/persons` and `PUT /api/persons/{id}` answer 422 with
+no country field, so foreign postal codes pass). A person's IBAN can come from any country. Ignoring whitespace, it
+must have 15 to 34 characters, begin with two letters and two check digits and pass the mod-97 check. A German IBAN
+has 22 characters and only digits after DE. A BIC has 8 or 11 characters; each may be empty. `POST /api/persons` and `PUT /api/persons/{id}` answer 422 with
 `{code: "person_<field>_invalid", field, message}` and the form shows the message under the field. A value saved before
 the rule stays until it is changed. The CSV master data import carries no IBAN or BIC and reports a wrong PLZ of a
 person on its line.

@@ -20,9 +20,11 @@ NAMED_BY_THE_PAGE = {"member", "knowledge_budget_policy"}
 
 async def records(db, seed):
     ids = await financial_fixture(db, seed)
-    ids.update({key: uuid.uuid4() for key in ("unit", "person", "tenant", "lease", "payment", "rent_account")})
+    ids.update({key: uuid.uuid4() for key in ("unit", "person", "tenant", "lease", "payment", "rent_account", "mandate")})
     await db.execute(text("UPDATE property SET name='Lindenweg 4' WHERE id=:property"), ids)
     for statement in (
+        "INSERT INTO management_mandate(id,organization_id,mandate_type,label,start_date)"
+        " VALUES(:mandate,:org,'MIET','Vertrag','2025-01-01')",
         "INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES(:unit,:org,:property,'3','WOHNUNG')",
         "INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) VALUES(:person,:org,'Erika','Mustermann','','','')",
         "INSERT INTO tenant_profile(id,organization_id,person_id) VALUES(:tenant,:org,:person)",
@@ -57,6 +59,7 @@ async def test_entries_are_named_as_the_administrator_knows_them(migrator_sessio
         report = await capture(admin)
         path = f"/api/access-preparation/snapshots/{report['id']}"
         names = await entries(admin, f"{path}/items")
+        assert names[key("management_mandate", "mandate")] == "Vertrag · Mietobjekt · ab 01.01.2025"
         assert names[key("property", "property")] == "Lindenweg 4"
         assert names[key("unit", "unit")] == "Lindenweg 4 · Einheit 3"
         assert names[key("person", "person")] == "Erika Mustermann"

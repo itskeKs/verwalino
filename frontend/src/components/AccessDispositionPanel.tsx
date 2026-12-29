@@ -18,8 +18,8 @@ interface Status {
 interface Item { id: string; kind: string; resource_id: string; label?: string | null; findings: string[]; disposition: "READY" | "RETAIN_BLOCKED" | "TEAM_REVIEW" | "BLOCKED" }
 const labels = { READY: "Keine zusätzliche Entscheidung erforderlich", RETAIN_BLOCKED: "Nach Umstellung weiterhin gesperrt aufbewahren", TEAM_REVIEW: "Teamzuordnung ausdrücklich prüfen", BLOCKED: "Vor einer Entscheidung zu klären" };
 
-export function AccessDispositionPanel({ snapshotId, generatedAt, memberName, onDecisionSelected }: {
-  snapshotId: string; generatedAt: string; memberName: (id: string) => string; onDecisionSelected?: (decision: ActivationDecision) => void;
+export function AccessDispositionPanel({ snapshotId, generatedAt, complete, memberName, memberLoaded, onDecisionSelected }: {
+  snapshotId: string; generatedAt: string; complete: boolean; memberName: (id: string) => string; memberLoaded: (id: string) => boolean; onDecisionSelected?: (decision: ActivationDecision) => void;
 }) {
   const path = `/api/access-preparation/snapshots/${snapshotId}/disposition`;
   const page = usePagedList<Item>(`${path}/items`);
@@ -56,8 +56,9 @@ export function AccessDispositionPanel({ snapshotId, generatedAt, memberName, on
   }
   const allLoaded = state && !page.loading && !page.error && !page.nextCursor
     && page.items.length === state.ready_count + state.retained_count + state.team_count + state.blocker_count;
+  const namesLoaded = complete && allLoaded && page.items.every(item => item.kind !== "member" || memberLoaded(item.resource_id));
   async function accept() {
-    if (inFlight.current || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()) return;
+    if (inFlight.current || loading || !verified || !state?.acceptance_available || !namesLoaded || !team || !retention || !reason.trim()) return;
     const body = { manifest_digest: state.manifest_digest, assessment_digest: state.assessment_digest, reason: reason.trim(), team_acknowledged: true, retention_acknowledged: true };
     const serialized = JSON.stringify(body);
     if (request.current?.body !== serialized) request.current = { body: serialized, key: crypto.randomUUID() };
@@ -108,9 +109,9 @@ export function AccessDispositionPanel({ snapshotId, generatedAt, memberName, on
       <label className="select-caption-stack">Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
       <label className="choice-hang"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
       <label className="choice-hang"><input type="checkbox" checked={retention} disabled={busy || loading || !verified} onChange={event => setRetention(event.target.checked)} /><span>Ich bestätige, dass die aufgeführten Altbestände nach der Umstellung gesperrt aufbewahrt werden und hierfür keine Freigaben erteilt werden.</span></label>
-      {!allLoaded && <p>Vor der Entscheidung alle Einträge laden und prüfen.</p>}
+      {!namesLoaded && <p>Speichern ist erst möglich, wenn alle Einträge und Teammitglieder mit Namen geladen sind. Bitte laden Sie die restlichen Einträge.</p>}
       <div className="actions">
-        <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>
+        <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !namesLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>
       </div>
     </>}
     {choice && onDecisionSelected && <div className="actions">

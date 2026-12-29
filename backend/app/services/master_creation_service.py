@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.iban import validate_iban
+from app.core.iban import validate_person_iban
 from app.core.mea_notation import THOUSANDS_NOTATION
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.review_schemas import NewPropertyAudience
@@ -56,7 +56,7 @@ def person_refusal(field: str, value: str | None) -> str | None:
         return None if PERSON_ZIP_PATTERN.fullmatch(value.strip()) else PERSON_ZIP_MESSAGE
     if field == "iban":
         try:
-            validate_iban(value)
+            validate_person_iban(value)
         except ValueError as exc:
             return str(exc)
     if field == "bic":

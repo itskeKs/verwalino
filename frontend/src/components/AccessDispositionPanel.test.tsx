@@ -13,7 +13,7 @@ const receipt = { id: "accepted", accepted_at: "2026-10-02T21:00:00Z", reason: "
 // A failed request answers in a later task than the press, as on a network.
 const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-const panel = (chosen?: (decision: unknown) => void) => <AccessDispositionPanel snapshotId="snapshot" generatedAt="2026-10-02T20:00:00Z" memberName={id => id === "two" ? "Anna Weber" : id} onDecisionSelected={chosen} />;
+const panel = (chosen?: (decision: unknown) => void, loaded = true) => <AccessDispositionPanel snapshotId="snapshot" generatedAt="2026-10-02T20:00:00Z" complete memberName={() => loaded ? "Anna Weber" : "Teammitglied nicht verfügbar"} memberLoaded={() => loaded} onDecisionSelected={chosen} />;
 const button = () => screen.getByRole("button", { name: "Altbestandsentscheidung speichern" });
 async function fill() {
   await screen.findByText("Nach Umstellung weiterhin gesperrt aufbewahren");
@@ -36,6 +36,18 @@ it("requires both explicit acknowledgments and every page", async () => {
   await waitFor(() => expect(button()).toBeEnabled());
   fireEvent.click(screen.getAllByRole("checkbox")[0]);
   expect(button()).toBeDisabled();
+});
+
+it("requires the member names even after all pages have loaded", async () => {
+  getMock();
+  const { rerender } = render(panel(undefined, false));
+  await fill();
+  expect(button()).toBeDisabled();
+  expect(screen.getByText(/Speichern ist erst möglich/)).toBeVisible();
+  rerender(<AccessDispositionPanel {...panel().props} complete={false} />);
+  expect(button()).toBeDisabled();
+  rerender(panel());
+  expect(button()).toBeEnabled();
 });
 
 it("retains the exact decision after response loss and returns its saved receipt", async () => {

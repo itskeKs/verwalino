@@ -56,6 +56,7 @@ from app.models.vendor import Vendor
 from app.repositories.person_repo import person_name
 
 BERLIN = ZoneInfo('Europe/Berlin')
+MANAGEMENT = {'MIET': 'Mietobjekt', 'WEG': 'WEG', 'SEV': 'SEV', 'MISCH': 'Mischobjekt'}
 ACCOUNTS = {'LAUFEND': 'Laufendes Konto', 'RUECKLAGE': 'Rücklage', 'KAUTION': 'Kaution'}
 RUNS = {'BK_MIETER': 'Betriebskostenabrechnung', 'WEG_JAHRESABRECHNUNG': 'WEG-Jahresabrechnung',
         'VERMOEGENSBERICHT': 'Vermögensbericht'}
@@ -150,7 +151,8 @@ def _named(kind):
         return model, [*joins, *_unit(model)], [name, Property.name, ('Einheit ', Unit.number), ('ab ', model.valid_from)]
     if kind == 'management_mandate':
         return ManagementMandate, [], [
-            ManagementMandate.label, ManagementMandate.mandate_type, ('ab ', ManagementMandate.start_date)]
+            ManagementMandate.label,
+            case(MANAGEMENT, value=ManagementMandate.mandate_type, else_='Unbekannte Verwaltungsart'), ('ab ', ManagementMandate.start_date)]
     if kind == 'dunning_notice':
         tenant_joins, tenant = _person(DunningNotice, TenantProfile, DunningNotice.tenant_profile_id)
         owner_joins, owner = _person(DunningNotice, OwnerProfile, DunningNotice.owner_profile_id)

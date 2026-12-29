@@ -1983,6 +1983,11 @@ The entries of a versioned coverage stand, of its decision and of a grant propos
 team members by name, never by id or raw JSON: a record the administrator may not read shows
 „Bezeichnung nicht verfügbar“, and a member has one line with the rights of all grants together
 („Freigabe widerrufen“ when every grant is revoked). The chosen stand is named by its date.
+„Freigabevorschlag verbindlich annehmen“ and „Altbestandsentscheidung speichern“ stay disabled until
+all pages of the stand and the names of the referenced team members have loaded. Acceptance also
+requires every proposed area to be present. Saving requires all pages of the decision. A loaded
+record marked „Bezeichnung nicht verfügbar“ counts as present. A message next to each disabled
+action asks the administrator to load the remaining entries.
 The legacy-source page and declaration publication dialog read the same live admin
 status and shared state descriptions as the overview, with loading and unavailable states.
 Clerks see no admin review link; the combined reviews list omits its self-link.
@@ -5100,7 +5105,8 @@ Bezeichnung is refused with „Bitte geben Sie eine Bezeichnung ein.“ (#1401).
 „Neue Person anlegen“ and „Person bearbeiten“ show a refusal of the PLZ, the IBAN or the BIC under that field, wired like
 the IBAN of the bank account form (`aria-invalid`, `aria-describedby`, a `role="alert"` `error-text` paragraph); it
 disappears when the field is edited, and no notice stands above the buttons. Every other refusal of the save keeps its
-notice there.
+notice there. A person's IBAN may come from any country. The check ignores whitespace and verifies
+the structure and check digits. Bank accounts still require a SEPA IBAN.
 
 ### Property form: the PLZ (#611) and deleting a planned meeting (#529)
 
