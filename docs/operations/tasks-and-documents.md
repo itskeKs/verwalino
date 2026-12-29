@@ -154,7 +154,8 @@ Under **Briefe** (letters), plain-text templates with `{{mieter.name}}`,
 saved and edited. Explicitly choose property, template, and reference date and
 confirm „Jetzt erstellen“ (create now): all tenants current on that day each receive their own
 PDF per person, even with multiple leases only once. Unknown
-placeholders are rejected; HTML and scripts remain printed plain text.
+placeholders are rejected, and the form names the refused one at „Betreff“ or „Text“ before it
+sends; HTML and scripts remain printed plain text.
 
 Complete property/history and contact export permissions are required;
 a hidden recipient blocks the entire issuance. Readers cannot change a

@@ -2670,6 +2670,8 @@ and footer outside the scrollable `.dialog-body`. Put the primary action first
 in DOM order in the sticky `DialogFooter`. The close control is 44 × 44 px, centred on the first line of the title. The
 body starts 8 px under the title or description; the footer sits 16 px below what comes before it, also in a dialog
 without a body. A long body scrolls, with its scrollbar in the dialog padding, clear of the fields.
+The heading never scrolls, so a form dialog keeps only a short line there: the long legal introduction of „Indexmiete
+berechnen“ and „Staffelmiete anlegen“ is the first paragraph of the form, under the contract named in the heading.
 Native dialogs share the surface and insets and retain their own content structure.
 
 Deviation: the archive form's "Abbrechen" in `MandateDetailPage.tsx` uses the default `primary` variant.
