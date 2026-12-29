@@ -1,3 +1,5 @@
+import { mapUnitReference } from "../../lib/candidateDisplay";
+import { hasUnitSuffix } from "../../lib/ruleDisplay";
 import { Notice } from "../ui/notice";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage } from "../../api/client";
@@ -18,19 +20,48 @@ export interface DecisionLock {
 interface CandidateDecisionProps {
   importId: string;
   candidate: DeclarationCandidate;
+  unitName: (key: string) => string;
   draftRevision: number;
   decisionLock: DecisionLock;
   onSaved: (result: CandidateReviewResult) => Promise<void> | void;
   onStale: () => Promise<void> | void;
 }
 
-function initialCorrection(candidate: DeclarationCandidate): string {
-  return JSON.stringify(candidate.corrected_value_json ?? candidate.proposed_value_json ?? {}, null, 2);
+// Use the same field selection for the JSON editor and the submitted correction.
+function unitReferences(convert: (key: string) => string) {
+  return (field: string, value: unknown) => {
+    if (field === "unit_subject_keys" && Array.isArray(value)) {
+      return value.map(key => typeof key === "string" ? convert(key) : key);
+    }
+    if (field === "unit_subject_key") return mapUnitReference(value, convert);
+    return value;
+  };
 }
 
-/** Whether two JSON texts hold the same value, whatever their spacing; text that is not JSON counts as changed. */
-function sameJson(left: string, right: string): boolean {
-  try { return JSON.stringify(JSON.parse(left)) === JSON.stringify(JSON.parse(right)); } catch { return false; }
+function correctionEditor(candidate: DeclarationCandidate, unitName: (key: string) => string) {
+  const keys = new Map<string, string>();
+  const labels = new Map<string, string>();
+  const display = unitReferences(key => {
+    if (!hasUnitSuffix(key)) return key;
+    const existing = labels.get(key);
+    if (existing) return existing;
+    const name = unitName(key);
+    let label = name;
+    for (let index = 2; keys.has(label); index++) label = `${name} (${index})`;
+    keys.set(label, key);
+    labels.set(key, label);
+    return label;
+  });
+  const initial = JSON.stringify(candidate.corrected_value_json ?? candidate.proposed_value_json ?? {}, display, 2);
+  return { initial, restore: unitReferences(label => keys.get(label) ?? label) };
+}
+
+function matchesRecordedValue(text: string, restore: ReturnType<typeof unitReferences>, candidate: DeclarationCandidate): boolean {
+  try {
+    return JSON.stringify(JSON.parse(text, restore)) === JSON.stringify(candidate.corrected_value_json ?? candidate.proposed_value_json ?? {});
+  } catch {
+    return false;
+  }
 }
 
 function riskText(candidate: DeclarationCandidate): string {
@@ -40,8 +71,10 @@ function riskText(candidate: DeclarationCandidate): string {
   return "Niedriges Risiko";
 }
 
-export function CandidateDecision({ importId, candidate, draftRevision, decisionLock, onSaved, onStale }: CandidateDecisionProps) {
-  const [correction, setCorrection] = useState(() => initialCorrection(candidate));
+export function CandidateDecision({ importId, candidate, unitName, draftRevision, decisionLock, onSaved, onStale }: CandidateDecisionProps) {
+  // Keep the draft and its reference mapping together across stale reloads.
+  const [editor] = useState(() => correctionEditor(candidate, unitName));
+  const [correction, setCorrection] = useState(editor.initial);
   const [comment, setComment] = useState(candidate.review_comment ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +101,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
   // The decision on record stays as it is until the comment (or, for a correction, the corrected value) changes.
   const unchanged = comment.trim() === (candidate.review_comment ?? "").trim();
   const recorded = (decision: DeclarationCandidate["review_status"]) => candidate.review_status === decision && unchanged
-    && (decision !== "CORRECTED" || sameJson(correction, initialCorrection(candidate)));
+    && (decision !== "CORRECTED" || matchesRecordedValue(correction, editor.restore, candidate));
 
   const submit = async (decision: "ACCEPTED" | "CORRECTED" | "REJECTED" | "NEEDS_CLARIFICATION") => {
     setError(null);
@@ -76,7 +109,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
     let correctedValue: NonNullJsonValue | undefined;
     if (decision === "CORRECTED") {
       try {
-        const parsed: unknown = JSON.parse(correction);
+        const parsed: unknown = JSON.parse(correction, editor.restore);
         if (parsed === null || typeof parsed === "undefined") throw new Error();
         correctedValue = parsed as NonNullJsonValue;
       } catch {

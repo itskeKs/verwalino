@@ -15,6 +15,15 @@ const texts = (value: unknown): string[] => (Array.isArray(value) ? value : [val
 /** The model's subject keys read `unit:1` or `rule:heating`: the part after the colon names the thing. */
 const keyName = (key: string) => key.includes(":") ? key.slice(key.indexOf(":") + 1) : key;
 
+const unitSuffix = /#\d+$/;
+
+export const hasUnitSuffix = (key: string) => unitSuffix.test(key);
+
+export function unitDisplayName(key: string, number?: string, usage?: string): string {
+  const label = number ?? keyName(key).replace(unitSuffix, "");
+  return usage && hasUnitSuffix(key) ? `${label} (${usage})` : label;
+}
+
 /** Any stored value as German words, for what the schema does not name: nothing is dropped and a key keeps a label. */
 export function plainText(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -43,11 +52,11 @@ function share(value: unknown): string {
 const SCOPE_KEYS = ["all_units", "unit_subject_keys", "building_parts", "participant_groups", "additional_scope"] as const;
 
 /** Who a rule applies to, as one sentence fragment list instead of the stored flags. */
-export function ruleScopeText(scope: Json | null | undefined): string {
+export function ruleScopeText(scope: Json | null | undefined, unitName: (key: string) => string = unitDisplayName): string {
   if (!scope) return "Nicht angegeben";
   const parts = [
     scope.all_units === true ? "Alle Einheiten" : "",
-    texts(scope.unit_subject_keys).length ? `Einheiten ${texts(scope.unit_subject_keys).map(keyName).join(", ")}` : "",
+    texts(scope.unit_subject_keys).length ? `Einheiten ${texts(scope.unit_subject_keys).map(key => unitName(key)).join(", ")}` : "",
     texts(scope.building_parts).length ? `Gebäudeteile ${texts(scope.building_parts).join(", ")}` : "",
     texts(scope.participant_groups).length ? `Betrifft ${texts(scope.participant_groups).join(", ")}` : "",
     texts(scope.additional_scope).length ? `Außerdem ${texts(scope.additional_scope).join(", ")}` : "",

@@ -169,7 +169,59 @@ describe("Teilungserklärung review", () => {
     renderReview();
     await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
     expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/1#\d/);
+    expect(document.body.textContent).not.toMatch(/\d#\d/);
+  });
+
+  it("names new units consistently in headings, assignments and rule scopes", async () => {
+    const text = (value: string) => ({ kind: "TEXT", value });
+    mockReviewData([
+      ...["WOHNUNG", "STELLPLATZ"].map((usage, index) => candidate({
+        id: usage, candidate_type: "UNIT_CREATE", subject_key: `unit:1#${index + 1}`, field_key: null,
+        proposed_value_json: { number: text("1"), usage_type: text(usage) },
+      })),
+      candidate({ id: "assignment", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        unit_subject_key: text("unit:1#2"),
+      } }),
+      candidate({ id: "other", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        designation: text("Keller"), unit_subject_key: { alternatives: [text("unit:1#1"), text("unit:1#2")] },
+      } }),
+      candidate({ id: "rule", candidate_type: "RULE", proposed_value_json: {
+        scope: { unit_subject_keys: ["unit:1#2"] },
+      } }),
+    ]);
+    renderReview();
+    await screen.findByText("Geltungsbereich");
+    const assignment = cardOf("Zuordnung");
+    expect(assignment.getByLabelText("Korrigierter JSON-Wert")).toHaveValue(
+      JSON.stringify({ unit_subject_key: text("1 (Stellplatz)") }, null, 2),
+    );
+    expect(document.body.textContent).not.toMatch(/\d#\d/);
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Wohnung)" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz)" })).toBeVisible();
+    expect(screen.getByText("1 (Wohnung) oder 1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("Einheiten 1 (Stellplatz)")).toBeVisible();
+  });
+
+  it("round trips equal unit labels in a corrected scope without rewriting the summary", async () => {
+    const keys = ["unit:1#2", "unit:1#3"];
+    const rule = candidate({ candidate_type: "RULE", proposed_value_json: {
+      title: "Zufahrt", scope: { unit_subject_keys: keys },
+    } });
+    mockReviewData([rule]);
+    const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockResolvedValue({
+      draft_revision: 4, candidate: null, candidates: [rule],
+    });
+    renderReview();
+    const editor = await screen.findByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
+    const value = JSON.parse(editor.value);
+    expect(value.scope.unit_subject_keys).toEqual(["1", "1 (2)"]);
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...value, summary: "1" }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith("import-1", "candidate-1", {
+      draft_revision: 3, decision: "CORRECTED",
+      corrected_value: { title: "Zufahrt", scope: { unit_subject_keys: keys }, summary: "1" },
+    }, expect.any(String)));
   });
 
   it("groups candidates and renders source-first review metadata", async () => {

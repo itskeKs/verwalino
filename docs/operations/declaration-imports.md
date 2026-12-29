@@ -1016,7 +1016,12 @@ Records with the same normalized number and kind merge unless different named bu
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
-Rules and assignments resolve unambiguous unit numbers.
+Rules and assignments resolve unambiguous unit numbers. Review labels distinguish repeated numbers by
+usage when available. The correction editor maps those labels back to the original unit references on save.
+Approved rule scopes show only the number when usage is unavailable.
+
+The share reader accepts a single final full stop on any recognized form. Definite shares above the
+declared total block approval even when another unit has alternative readings.
 
 Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
 multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable

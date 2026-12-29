@@ -5716,6 +5716,15 @@ These captures use synthetic review responses.
 | Before | [view](docs/assets/design/declaration-status/unit-field-before-1280.png) | [view](docs/assets/design/declaration-status/unit-field-before-360.png) |
 | After | [view](docs/assets/design/declaration-status/unit-field-after-1280.png) | [view](docs/assets/design/declaration-status/unit-field-after-360.png) |
 
+New unit headings, assignment references and rule scopes use the same labels. The correction editor
+uses those labels for suffixed references and numbers repeated labels within a proposal so that
+saving retains the exact unit. Approved rule cards show the number alone when usage is unavailable.
+
+| Synthetic review and approved rule | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/declaration-unit-scope-before-1280.png) | [view](docs/assets/design/declaration-unit-scope-before-360.png) |
+| After | [view](docs/assets/design/declaration-unit-scope-after-1280.png) | [view](docs/assets/design/declaration-unit-scope-after-360.png) |
+
 The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
 run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der

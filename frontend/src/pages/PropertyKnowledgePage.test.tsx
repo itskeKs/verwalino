@@ -94,7 +94,7 @@ describe("Dokumente & Wissen", () => {
     const rule = (id: string, topic: string, extra = {}) => ({
       ...overview.rules_by_topic.REPAIRS[0], id, topic, title: `Titel ${id}`, ...extra,
     });
-    const scope = { all_units: true, unit_subject_keys: [], building_parts: ["Haus A"], participant_groups: ["Eigentümer"], additional_scope: [] };
+    const scope = { all_units: true, unit_subject_keys: ["unit:1#2"], building_parts: ["Haus A"], participant_groups: ["Eigentümer"], additional_scope: [] };
     vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({
       ...overview,
       rules_by_topic: {
@@ -112,7 +112,8 @@ describe("Dokumente & Wissen", () => {
     const topics = screen.getAllByRole("heading", { level: 3 }).filter(heading => heading.id.startsWith("knowledge-topic-")).map(heading => heading.textContent);
     expect(topics).toEqual(["Heizung", "Verteilerschlüssel", "Aufzug", "Weitere Regelungen", "Hausordnung"]);
     const card = screen.getByRole("article", { name: "Regel Titel a" });
-    expect(within(card).getByText("Alle Einheiten · Gebäudeteile Haus A · Betrifft Eigentümer")).toBeVisible();
+    expect(card.textContent).not.toMatch(/\d#\d/);
+    expect(within(card).getByText("Alle Einheiten · Einheiten 1 · Gebäudeteile Haus A · Betrifft Eigentümer")).toBeVisible();
     expect(within(card).getByText("Nach Verbrauch")).toBeVisible();
     expect(within(card).getByText("Leerstand; Stellplätze")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/all_units|exceptions:|[a-z]+_[a-z]+|ALLOCATION/);
