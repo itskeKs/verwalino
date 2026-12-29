@@ -100,8 +100,8 @@ export function PaymentsPage() {
   // The result of discarding a draft on its detail page arrives with the navigation and is not kept in the history entry.
   const [notice, setNotice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
   useEffect(() => {
-    if ((location.state as { notice?: string } | null)?.notice) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-  }, [location, navigate]);
+    if ((location.state as { notice?: string } | null)?.notice) navigate(location, { replace: true, state: listReturnState?.listSearch ? listReturnState : null });
+  }, [location, navigate, listReturnState]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
