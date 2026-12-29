@@ -10,6 +10,7 @@ import shutil
 import tarfile
 import uuid
 import zlib
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
@@ -25,6 +26,7 @@ from app.core.quotas import get_quota_plan
 from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
+from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size, settlement_block_references
 from app.services.organization_export_service import import_store, inventory
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
@@ -40,6 +42,8 @@ NOT_RESTORED_ENTITIES = frozenset({'legal_document_assent', 'organization_ai_con
 # their primary key in the organization, so the request key names the row. A test fails when a setting name appears in any
 # other file under `backend/app`.
 ARCHIVED_ACTOR_MARKERS = {
+    'reserve_ledger_entry': ('app.organization_import_reserve_ledger_entry', 'created_by', ('id', 'entry_id')),
+    'payment': ('app.organization_import_reserve_payout', None, ('id', 'payment_id')),
     'dunning_scope_context': ('app.organization_import_dunning_context', 'created_by', ('dunning_notice_id', 'notice_id')),
     'accounting_scope_binding': ('app.organization_import_scope_binding', 'reviewed_by', ('id', 'binding_id')),
     'person_data_domain': ('app.organization_import_person_data_domain', 'created_by', ('id', 'domain_id')),
@@ -50,7 +54,11 @@ ARCHIVED_ACTOR_MARKERS = {
 # A grant is restored as the archive has it (ADR 0016): besides its grantor the setting names its grantee, and every grant
 # is named, because a grant by the importing administrator may still be a grant to a placeholder, revoked, or expired.
 # Table: the further columns its setting names, by key.
-ARCHIVED_ROW_MARKERS = {'person_data_grant': {'user_id': 'user_id'}}
+ARCHIVED_ROW_MARKERS = {
+    'person_data_grant': {'user_id': 'user_id'},
+    'reserve_ledger_entry': {},
+    'payment': {'cost_entry_id': 'reserve_cost_entry_id'},
+}
 
 # Archive-facing keys for restored entities that do not have an id column.
 ARCHIVE_WRITE_KEYS = {
@@ -120,13 +128,17 @@ def refuse_database_error(message, entity=None, original=None, archived_rows=())
 def archived_actor_marker(name, row, importer):
     """(setting, JSON) that names the row of `name` about to be inserted and its archived actor; None when the
     importer is that actor, the table has no such guard or an identifier the setting needs is not valid. The row of a
-    table in `ARCHIVED_ROW_MARKERS` is always named."""
+    table in `ARCHIVED_ROW_MARKERS` is always named when its identifiers are present."""
     setting, column, (identity, key) = ARCHIVED_ACTOR_MARKERS.get(name, (None, None, (None, None)))
+    if name == 'payment' and row.get('reserve_cost_entry_id') is None:
+        return None
     further = ARCHIVED_ROW_MARKERS.get(name, {})
-    if setting is None or (row.get(column) in (None, str(importer)) and not further):
+    if setting is None or (row.get(column) in (None, str(importer)) and name not in ARCHIVED_ROW_MARKERS):
         return None
     try:
-        named = {key: str(uuid.UUID(row[identity])), column: str(uuid.UUID(row[column]))}
+        named = {key: str(uuid.UUID(row[identity]))}
+        if column:
+            named[column] = str(uuid.UUID(row[column]))
         named.update({setting_key: str(uuid.UUID(row[source])) for setting_key, source in further.items()})
     except (KeyError, TypeError, ValueError, AttributeError):
         # A null, missing or malformed identifier names no row. The row is inserted like any other row, the database
@@ -357,6 +369,88 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
+def reserve_chain_bounds(costs, referenced):
+    """Fold predecessor bounds into each successor once, including all branches of a merge.
+
+    Start at the leaves so even a long chain needs no Python recursion. Only a
+    chain carrying a movement needs a funding check at its last item.
+    """
+    waiting = Counter(item.superseded_by_id for item in costs.values() if item.superseded_by_id is not None)
+    ready = [key for key in costs if not waiting[key]]
+    totals = defaultdict(Decimal)
+    involved = set(referenced)
+    bounds = {}
+    while ready:
+        key = ready.pop()
+        item = costs[key]
+        bound = max(totals[key], item.gross_amount if item.status == 'confirmed' else Decimal(0))
+        successor = item.superseded_by_id
+        if successor is not None:
+            totals[successor] += bound
+            waiting[successor] -= 1
+            if not waiting[successor] and successor in costs:
+                ready.append(successor)
+            if key in involved:
+                involved.add(successor)
+        elif key in involved:
+            bounds[key] = bound
+        involved.discard(key)
+    if involved:
+        refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+    return bounds
+
+
+async def check_reserve_history(repo, id_map, payouts):
+    def reject(entity, failed, sentence):
+        if failed:
+            ids = sorted(source for source, target in id_map[entity].items() if uuid.UUID(target) in failed)
+            refuse(f'{sentence} Der Import wurde nicht ausgeführt; es wurde nichts geändert.',
+                   code='IMPORT_RESERVE_LEDGER_STATE', entity=entity, source_ids=ids, count=len(ids))
+
+    ledger = 'reserve_ledger_entry'
+    entries, payments = await repo.restored_history()
+    if (len(entries) != len(id_map.get(ledger, {}))
+            or any(uuid.UUID(id_map['payment'][key]) not in payments for key in payouts)):
+        refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+    reject(ledger, {row.id for row in entries.values() if not row.listed},
+           'Das Archiv enthält zu einer finalisierten Abrechnung eine Rücklagenbewegung, die diese Abrechnung nicht ausweist.')
+    changes = defaultdict(Decimal)
+    referenced = {cost for cost in payments.values() if cost is not None}
+    for row in entries.values():
+        if row.payment_id is not None and row.payment_id not in payments:
+            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        if row.cost_entry_id is not None:
+            referenced.add(row.cost_entry_id)
+        if row.reverses_entry_id is not None:
+            changes[row.reverses_entry_id] += row.amount
+    invalid = set()
+    for key, delta in changes.items():
+        original = entries.get(key)
+        if original is None:
+            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        net = original.amount + delta
+        if original.component == 'CONTRIBUTION':
+            if not 0 <= net <= original.amount:
+                invalid.add(key)
+        elif net not in (0, original.amount):
+            invalid.add(key)
+    reject(ledger, invalid,
+           'Im Archiv passt die Rücknahme einer Rücklagenkorrektur nicht zu ihrem ursprünglichen Betrag.')
+    if referenced:
+        bounds = reserve_chain_bounds(await repo.restored_costs(), referenced)
+        # Bound the number of bind parameters even for a large organization.
+        funding = {}
+        keys = list(bounds)
+        for start in range(0, len(keys), 10000):
+            funding.update(await repo.funded_amounts(keys[start:start + 10000]))
+        if funding.keys() != bounds.keys() or None in funding.values():
+            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        reject('cost_entry', {key for key in bounds if funding[key] > bounds[key]},
+               'Im Archiv sind einem Kostenbeleg mehr Rücklagenentnahmen zugeordnet, als sein Betrag zulässt.')
+        reject('cost_entry', {key for key in bounds if funding[key] < 0},
+               'Im Archiv übersteigen die Korrekturen eines Kostenbelegs seine Rücklagenentnahmen.')
+
+
 def refuse_payment_units(entities):
     """Refuse an archive in which a payment names a unit that does not fit it, before any row is inserted (#1154).
 
@@ -510,6 +604,21 @@ def remap_row(name, row, identities):
     the `id` beside it names a record. A key that happens to spell an identifier the import renews, the id of a record or
     a request key, stays as archived, so a restored batch shows exactly what the clerk typed."""
     mapped = remap(row, identities)
+    # A reserve reason is literal evidence, including in the frozen statement.
+    if name == 'reserve_ledger_entry' and 'reason' in row:
+        mapped['reason'] = row['reason']
+    if (name == 'audit_event' and row.get('entity_type') == 'settlement_run'
+            and row.get('action') in ('reserve.override_added', 'reserve.override_reversed',
+                                      'reserve.contribution_reduced', 'reserve.contribution_restored')
+            and 'reason' in (row.get('payload_diff') or {})):
+        mapped['payload_diff']['reason'] = row['payload_diff']['reason']
+    if name == 'settlement_run' and isinstance(row.get('snapshot_payload'), dict):
+        ledger = row['snapshot_payload'].get('reserve_ledger')
+        if isinstance(ledger, dict) and isinstance(ledger.get('entries'), list):
+            restored = mapped['snapshot_payload']['reserve_ledger']['entries']
+            for archived, entry in zip(ledger['entries'], restored):
+                if isinstance(archived, dict) and 'reason' in archived:
+                    entry['reason'] = archived['reason']
     if name == 'master_import_batch':
         for item, archived in zip(mapped['result']['rows'], row['result']['rows']):
             if 'key' in archived:
@@ -912,7 +1021,10 @@ async def import_organization(db, auth, source):
             scope_grants.setdefault(('scope_grant', 'of scope', grant['scope_id']), []).append(('scope_grant', grant['id']))
         all_rules = ('commercial_preallocation', 'all', None)
         rules = [('commercial_preallocation', rule['id']) for rule in entities.get('commercial_preallocation', [])]
-        groups = {**scope_grants, all_rules: rules}
+        reserve_sources = ('reserve_ledger_entry', 'sources', None)
+        groups = {**scope_grants, all_rules: rules, reserve_sources: [
+            (table, row['id']) for table in ('settlement_run', 'accounting_scope_binding', 'payment')
+            for row in entities.get(table, [])]}
 
         def dependencies_of(position):
             name, original = pending[position]
@@ -925,6 +1037,9 @@ async def import_organization(db, auth, source):
                 # `protect_dunning_context` refuses a context whose notice already exists,
                 # so the context goes first and the notice waits for it.
                 dependencies.append(('dunning_scope_context', original['id']))
+            if name == 'reserve_ledger_entry':
+                # Opening-period and Storno-link guards must never meet half a ledger.
+                dependencies.append(reserve_sources)
             if name == 'settlement_run' and rules:
                 # Snapshot cost references are not foreign keys. Rules
                 # must precede finalized runs even after FK retry passes.
@@ -1034,6 +1149,8 @@ async def import_organization(db, auth, source):
                 # `property_creation_insert` and `master_import_insert` accept it only for an inactive placeholder of
                 # this organization that the marker names together with this row. A contact data grant also keeps
                 # its grantee, its revocation and the time it was made, which the marker of that row opens.
+                # Name even the administrator's own reserve entries and every payout with cost evidence.
+                # Their guards defer order-dependent checks until the complete history is available.
                 marker = archived_actor_marker(name, row, auth.user_id)
                 if marker:
                     await db.execute(text('SELECT set_config(:setting,:marker,true)'),
@@ -1064,6 +1181,9 @@ async def import_organization(db, auth, source):
                                **archive_write_details(name, archived_payment, entities[name]))
         if unresolved:
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        payouts = [row['id'] for row in entities.get('payment', []) if row.get('reserve_cost_entry_id')]
+        if entities.get('reserve_ledger_entry') or payouts:
+            await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts)
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
                       for name, rows in entities.items() if name in id_map}
         with refuse_database_error('Der Abschluss des Archivimports konnte nicht protokolliert werden.'):

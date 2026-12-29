@@ -1417,8 +1417,8 @@ with the `stop` command.
 It copies the input to private staging, requires all three regular archive members,
 checks the manifest marker and format version, and refuses a schema newer than
 the selected image's `app.deployment.TARGET`, read inside the helper container,
-naming both: „Das Backup hat den Datenbankstand 0253, das gewählte Image reicht nur bis 0252.
-Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0253 hat.“
+naming both: „Das Backup hat den Datenbankstand 0254, das gewählte Image reicht nur bis 0253.
+Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0254 hat.“
 Unknown/ambiguous heads,
 unsafe document paths, links, special files and invalid document archives are
 refused before the database starts. An older numeric schema head is allowed;
@@ -2303,11 +2303,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0253
+## Migration compatibility: 0029–0254
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0253 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0254 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -2427,25 +2427,26 @@ before that release is declared done.
 | 0250 (accepted source; parent 0249) | Extends record and person deadlines for retained allocation costs to at least those of their source invoice and its replacements (#1465). No stored rows change. Downgrade restores the 0249 retention function. |
 | 0251 (accepted source; parent 0250) | Adds the nullable `(addressee_unit_id, addressee_since)` address of a WEG statement block (#1128 E1), with the paired check and organization-bound unit FK. The finalized-line guard covers both columns. Retention and access read co-owners from frozen blocks. No data backfill. Downgrade refuses populated block addresses and restores the 0250 SQL bodies. |
 | 0252 (accepted source; parent 0251) | Caps a raising take-back at the largest of the current countable gross (zero if absent), the highest historical funding capped at each step by withdrawals, negative corrections and payouts then present that still stand, and the funding without any ledger row that any draft still holds or payout such a draft linked, counted only up to the larger of the countable gross and the gross of the item the adjustment names (#1167). `reserve_take_back_ceiling` groups simultaneous movements and leaves existing rows unchanged. Downgrade restores the 0227 guard and drops the reader. |
-| 0253 (head; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0253 (accepted source; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0254 (head; parent 0253) | Allows the organization import to restore named reserve movements and payouts under the two existing guards (#1506). No data changes. Downgrade restores both guard definitions and removes the private marker function. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0253 rehearsal compares every old table column/row except the column
+0028→0254 rehearsal compares every old table column/row except the column
 that 0253 drops, and the retained RLS flags;
-the 0122→0253, 0139→0253 and accepted-source 0140→0253, 0141→0253 and
-0142→0253, 0143→0253, 0144→0253, 0145→0253, 0146→0253, 0147→0253, 0148→0253, 0149→0253, 0150→0253, 0151→0253, 0152→0253, 0153→0253, 0154→0253, 0155→0253, 0159→0253, 0160→0253, 0161→0253, 0162→0253, 0163→0253, 0164→0253, 0165→0253, 0166→0253, 0167→0253, 0168→0253, 0169→0253, 0170→0253, 0171→0253, 0172→0253, 0173→0253, 0174→0253, 0175→0253, 0176→0253, 0177→0253, 0178→0253, 0179→0253, 0180→0253, 0181→0253 and 0182→0253 (accepted sources), 0183→0253, 0184→0253 and 0185→0253 rehearsals, and the 0187→0188 rehearsal of the new tables, also
+the 0122→0254, 0139→0254 and accepted-source 0140→0254, 0141→0254 and
+0142→0254, 0143→0254, 0144→0254, 0145→0254, 0146→0254, 0147→0254, 0148→0254, 0149→0254, 0150→0254, 0151→0254, 0152→0254, 0153→0254, 0154→0254, 0155→0254, 0159→0254, 0160→0254, 0161→0254, 0162→0254, 0163→0254, 0164→0254, 0165→0254, 0166→0254, 0167→0254, 0168→0254, 0169→0254, 0170→0254, 0171→0254, 0172→0254, 0173→0254, 0174→0254, 0175→0254, 0176→0254, 0177→0254, 0178→0254, 0179→0254, 0180→0254, 0181→0254 and 0182→0254 (accepted sources), 0183→0254, 0184→0254 and 0185→0254 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
-The 0251→0253 rehearsal checks existing rows and table security.
-The 0252→0253 rehearsal stores `warm` first, checks that column and constraint are
+The 0251→0254 and 0253→0254 rehearsals check existing rows and table security.
+The 0252→0254 rehearsal stores `warm` first, checks that column and constraint are
 gone and every other `user` column is unchanged, and that the downgrade reads `klar`.
-The 0239→0253 and 0240→0253 rehearsals also check that the settlement and economic
+The 0239→0254 and 0240→0254 rehearsals also check that the settlement and economic
 plan trigger changes, respectively, preserve privileges and restore their prior
 definition on downgrade.
-The 0241→0253 rehearsal also checks the lease-end reader's owner, security
+The 0241→0254 rehearsal also checks the lease-end reader's owner, security
 settings and runtime grants, then drops and recreates it with no change to
 existing rows.
 The 0242→0243 rehearsal compares the live content reader definition, security
@@ -2529,11 +2530,11 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0253**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0254**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0253**,
-**0122 → 0253**, **0139 → 0253**, **0140 → 0253**, **0141 → 0253**, **0142 → 0253**, **0143 → 0253**, **0144 → 0253**, **0145 → 0253**, **0146 → 0253**, **0147 → 0253**, **0148 → 0253**, **0149 → 0253**, **0150 → 0253**, **0151 → 0253**, **0152 → 0253**, **0153 → 0253**, **0154 → 0253**, **0155 → 0253**, **0159 → 0253**, **0160 → 0253**, **0161 → 0253**, **0162 → 0253**, **0163 → 0253**, **0164 → 0253**, **0165 → 0253**, **0166 → 0253** (accepted sources), **0167 → 0253** (accepted source), **0168 → 0253** (accepted source), **0169 → 0253** (accepted source), **0170 → 0253** (accepted source), **0171 → 0253** (accepted source), **0172 → 0253** (accepted source), **0173 → 0253** (accepted source), **0174 → 0253** (accepted source), **0175 → 0253** (accepted source), **0176 → 0253** (accepted source), **0177 → 0253**, **0178 → 0253**, **0179 → 0253**, **0180 → 0253**, **0181 → 0253**, **0182 → 0253**, **0183 → 0253**, **0184 → 0253**, **0185 → 0253**, **0186 → 0253** and subsequent sources in `SUPPORTED` through
-**0240 → 0253**, **0241 → 0253**, **0242 → 0253**, **0243 → 0253**, **0244 → 0253**, **0245 → 0253**, **0246 → 0253**, **0247 → 0253**, **0248 → 0253**, **0249 → 0253**, **0250 → 0253**, **0251 → 0253** and **0252 → 0253**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
+by the migration rehearsals. Those checks accept measured **0028 → 0254**,
+**0122 → 0254**, **0139 → 0254**, **0140 → 0254**, **0141 → 0254**, **0142 → 0254**, **0143 → 0254**, **0144 → 0254**, **0145 → 0254**, **0146 → 0254**, **0147 → 0254**, **0148 → 0254**, **0149 → 0254**, **0150 → 0254**, **0151 → 0254**, **0152 → 0254**, **0153 → 0254**, **0154 → 0254**, **0155 → 0254**, **0159 → 0254**, **0160 → 0254**, **0161 → 0254**, **0162 → 0254**, **0163 → 0254**, **0164 → 0254**, **0165 → 0254**, **0166 → 0254** (accepted sources), **0167 → 0254** (accepted source), **0168 → 0254** (accepted source), **0169 → 0254** (accepted source), **0170 → 0254** (accepted source), **0171 → 0254** (accepted source), **0172 → 0254** (accepted source), **0173 → 0254** (accepted source), **0174 → 0254** (accepted source), **0175 → 0254** (accepted source), **0176 → 0254** (accepted source), **0177 → 0254**, **0178 → 0254**, **0179 → 0254**, **0180 → 0254**, **0181 → 0254**, **0182 → 0254**, **0183 → 0254**, **0184 → 0254**, **0185 → 0254**, **0186 → 0254** and subsequent sources in `SUPPORTED` through
+**0240 → 0254**, **0241 → 0254**, **0242 → 0254**, **0243 → 0254**, **0244 → 0254**, **0245 → 0254**, **0246 → 0254**, **0247 → 0254**, **0248 → 0254**, **0249 → 0254**, **0250 → 0254**, **0251 → 0254**, **0252 → 0254** and **0253 → 0254**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
 The portable installer and hosted workflow run the selected image's
@@ -3377,7 +3378,7 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0180 is an accepted source for upgrades to 0253 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0254 alongside the
 previous sources; production moves only through a reviewed release.
 
 ### Document reading and extraction models (0196)

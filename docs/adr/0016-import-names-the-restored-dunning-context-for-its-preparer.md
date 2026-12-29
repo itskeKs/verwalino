@@ -1,8 +1,8 @@
 # ADR 0016: The import names the row it restores, so its guard accepts the archived preparer, reviewer, creator or grantor
 
-- Status: accepted for the preparer of a dunning context, the reviewer of a scope binding, the creator of a contact data domain and the grantor of its grants, the grantee, the revocation and the creation time of a contact data grant, and the actor of a property creation receipt and of a CSV master-data import batch
-- Date: 2026-11-20 (reviewed scope bindings: 2026-11-22; contact data domains and grants: 2026-11-23; their grantee, revocation and creation time: 2026-11-23; creation receipts and CSV import batches: 2026-12-10)
-- Issues: [#694](https://github.com/itskeKs/verwalino/issues/694) (dunning context), [#716](https://github.com/itskeKs/verwalino/issues/716) (scope binding), [#817](https://github.com/itskeKs/verwalino/issues/817) (contact data domain and grant, creator and grantor), [#851](https://github.com/itskeKs/verwalino/issues/851) (contact data grant, grantee, revocation and creation time), [#750](https://github.com/itskeKs/verwalino/issues/750) (creation receipt and CSV import batch); first bullet of "Where the rule does not carry over by itself" in [ADR 0015](0015-import-writes-the-importer-into-actor-bound-columns.md)
+- Status: accepted for the preparer of a dunning context, the reviewer of a scope binding, the creator of a contact data domain and the grantor of its grants, the grantee, the revocation and the creation time of a contact data grant, and the actor of a property creation receipt and of a CSV master-data import batch, and for reserve movements and payouts
+- Date: 2026-11-20 (reviewed scope bindings: 2026-11-22; contact data domains and grants: 2026-11-23; their grantee, revocation and creation time: 2026-11-23; creation receipts and CSV import batches: 2026-12-10, reserve movements and payouts: 2026-12-29)
+- Issues: [#694](https://github.com/itskeKs/verwalino/issues/694) (dunning context), [#716](https://github.com/itskeKs/verwalino/issues/716) (scope binding), [#817](https://github.com/itskeKs/verwalino/issues/817) (contact data domain and grant, creator and grantor), [#851](https://github.com/itskeKs/verwalino/issues/851) (contact data grant, grantee, revocation and creation time), [#750](https://github.com/itskeKs/verwalino/issues/750) (creation receipt and CSV import batch), [#1506](https://github.com/itskeKs/verwalino/issues/1506) (reserve ledger); first bullet of "Where the rule does not carry over by itself" in [ADR 0015](0015-import-writes-the-importer-into-actor-bound-columns.md)
 
 ## Context
 
@@ -126,9 +126,24 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
    the rows (without their CSV line numbers) and recounted counts of the records the archive holds,
    instead of being left out with the refusal of all its records.
 
+7. The import names every reserve ledger entry in `app.organization_import_reserve_ledger_entry`
+   (`entry_id`, `created_by`) and each payment carrying reserve cost evidence in
+   `app.organization_import_reserve_payout` (`payment_id`, `cost_entry_id`). Each setting lasts for
+   one insert. Only that row can defer decisions that depend on the period's later state, subsequent
+   corrections or the order of siblings. After statements, bindings and payments come the ledger rows.
+   Before completion the import checks [frozen listings, counter-entries and funding](../operations/organization-export.md).
+
 ## What a guard must still check
 
-The setting is a promise of the code, not of a user. A guard that accepts it checks that:
+For reserves the signed-in user must be an active administrator of this organization. The entry's
+creator must be that administrator or a same-organization inactive placeholder with password `!`.
+The statement for an entry or cost for a payout must belong to this organization and carry the
+current transaction's `xmin`. A marker cannot open a previously committed finalized statement.
+RLS, scope access, property, period dates, component and counter-entry shape, payment facts,
+confirmed cost, individual gross limits and accepted registered resolution checks remain in force.
+Only the guards can execute the private definer function. A missing or malformed marker grants nothing.
+
+For the other archived actors the guard checks the following conditions.
 - it names this row and this actor, not merely that an import is running;
 - the actor is an account of the same organization that cannot act: inactive with the unusable
   password `!` the import writes (a colleague deactivated in the user list keeps their password);
@@ -145,6 +160,10 @@ The setting is a promise of the code, not of a user. A guard that accepts it che
   refused.
 
 ## What it does not cover
+
+- Reserve markers do not authorize updates, deletions or changes to Storno links. The import cannot
+  reconstruct the original unit headroom or first ledger year after later reversals, plan changes,
+  missing cash from another scope or a newly classified earlier statement. Live checks still apply.
 
 - Scope grants and attachments still take only the importer's own account; each needs its own guard
   under the checks above.

@@ -6205,6 +6205,8 @@ async def test_revision_0252_reads_legacy_funding_without_rewriting_entries(clie
     session = migrator_session
     savepoint = await session.begin_nested()
     try:
+        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        await session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         captured = await take_back_rows(session, w['draft'])
         await session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
         legacy = await take_back_rows(session, w['draft'])
@@ -6227,6 +6229,8 @@ async def test_revision_0252_puts_the_0227_guard_text_back_and_changes_neither_p
     params = {'signature': signature}
     savepoint = await migrator_session.begin_nested()
     try:
+        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         current = await migrator_session.scalar(definition, params)
         assert 'GREATEST(gross,cost.gross_amount)' not in current
         assert 'IF funded+delta>ceiling THEN' in current
@@ -6263,6 +6267,8 @@ async def test_revision_0252_refuses_a_guard_text_that_is_not_its_own_and_writes
     params = {'signature': signature}
     savepoint = await migrator_session.begin_nested()
     try:
+        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         migration = import_module('migrations.versions.0252_reserve_take_back_bound')
         if direction == 'upgrade':
             await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
@@ -6290,6 +6296,8 @@ async def test_revision_0227_puts_the_previous_function_texts_back_and_changes_n
     signatures = [f'public.{name}' for name in (migration.GUARD, migration.AUDIT_GUARD, migration.ERASURE)]
     savepoint = await migrator_session.begin_nested()
     try:
+        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         await migrator_session.run_sync(lambda sync: run_revision_step(bound.downgrade, sync))
         current = {name: await migrator_session.scalar(definition, {'signature': name}) for name in signatures}
         kept = {name: (await migrator_session.execute(properties, {'signature': name})).one() for name in signatures}
@@ -6324,6 +6332,8 @@ async def test_revision_0227_refuses_a_function_text_that_is_not_its_own_and_wri
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     savepoint = await migrator_session.begin_nested()
     try:
+        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         await migrator_session.run_sync(lambda sync: run_revision_step(bound.downgrade, sync))
         altered_state = await migrator_session.begin_nested()
         await migrator_session.run_sync(lambda sync: project_reserve_take_backs(sync.connection()))
@@ -6496,7 +6506,7 @@ async def teil_post(api, path, payload, **kwargs):
     return answer.json()
 
 
-async def teil_world(api, seed):
+async def teil_world(api, seed, *, export=False):
     """The Teil-Abrechnungskreis: property, unit 1 (MEA 1000 of 1000), owner Anna, the scope with the administrator's grants, its account."""
     from uuid import uuid4
     prop = await teil_post(api, '/api/properties', {'name': 'WEG Teilkreis', 'management_type': 'WEG', 'mea_denominator': 1000})
@@ -6509,7 +6519,7 @@ async def teil_world(api, seed):
         'whole_property': False, 'units': [{'unit_id': unit['id'], 'owner_profile_id': owner['id']}]},
         headers={'Idempotency-Key': str(uuid4())})
     await teil_post(api, f"/api/accounting-scopes/{scope['id']}/grants", {
-        'user_id': str(seed['user_a_admin_id']), 'capabilities': ['read', 'prepare', 'confirm', 'approve'],
+        'user_id': str(seed['user_a_admin_id']), 'capabilities': ['read', 'prepare', 'confirm', 'approve'] + (['export'] if export else []),
         'reason': 'Synthetic Teil-Abrechnungskreis'}, headers={'Idempotency-Key': str(uuid4())})
     bank = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'LAUFEND',
         'iban': 'DE89370400440532013000', 'label': 'WEG Giro', 'accounting_scope_id': scope['id']})

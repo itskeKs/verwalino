@@ -26,6 +26,13 @@ Feature: Organization export import
     And the archive is imported into an empty organization after its source organization was deleted
     Then the imported organization has equal entity counts and normalized content
 
+  @engine_m4_20
+  Scenario: The 2025 Jahresabrechnung keeps the WEG reserve movements and Endbestand after a restore
+    Given a separate organization has a finalized 2025 Jahresabrechnung with a reserve withdrawal on a corrected Kostenbeleg and a booked reserve payout
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported reserve ledger shows the same movements and Endbestand
+
   Scenario: A reversed payment and its Storno are restored linked and unchanged
     Given a separate organization has a booked payment and its Storno for export
     When its administrator downloads the organization archive

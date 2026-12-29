@@ -195,5 +195,7 @@ deactivated placeholder gives no access until an administrator reactivates the a
 #851, [details](operations/organization-export.md)). Property creation receipts and CSV master-data
 import batches of every member are exported and restored with their archived actor, so a restored
 property, unit or contact they name keeps the deletion refusal of the source (#750,
-[details](operations/organization-export.md)). A real fresh-install import is maintainer
+[details](operations/organization-export.md)). Reserve movements and payouts retain their history across
+finalization, corrections and reversals. The import checks frozen entries, counter-entry totals
+and funding before committing (#1506). A real fresh-install import is maintainer
 acceptance; local validation uses two synthetic organizations in the test DB.

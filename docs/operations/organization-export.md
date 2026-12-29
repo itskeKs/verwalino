@@ -553,6 +553,19 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
+**Reserve ledger (#1506).** The import restores each movement and payout with its archived amount,
+component, date, reason, creation time, mapped actor and links, including individual counter-entries.
+After all inserts it checks each non-payment movement of a finalized statement against that statement's
+frozen list by ID, component and amount. A unit contribution must finish between zero and its original
+amount. A withdrawal or adjustment must stand in full or be cancelled in full. Net funding must be
+nonnegative and within the cost chain's historical limit. At each item that limit is the larger of its
+confirmed gross (zero otherwise) and the sum of the limits of the items it replaces. This allows later
+reductions and mergers. A violation rolls back the import with `IMPORT_RESERVE_LEDGER_STATE` and the
+affected archive IDs. The import does not recalculate contribution headroom. A reversal or plan
+correction can lower it later, and another accounting scope's cash may be absent without export rights.
+The next live change checks headroom again. An opening's first-year eligibility is historical too,
+because an earlier statement can be added or classified later.
+
 **The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
 `entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit
 and before the payment (the composite key of the payment, so the unit must belong to the payment's property),

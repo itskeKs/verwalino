@@ -251,6 +251,27 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             Resolution.organization_id == self._org_id, Resolution.id == register.resolution_id)) if register else None
         return cost, register, result
 
+    async def restored_history(self):
+        """Read the inserted facts under the importing administrator's RLS, including missing joins."""
+        rows = await self._session.execute(text("""
+            SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id,
+                   r.id IS NOT NULL AND (r.status <> 'finalized' OR e.payment_id IS NOT NULL OR
+                     (r.snapshot_payload->'reserve_ledger'->'entries') @> jsonb_build_array(
+                       jsonb_build_object('id',e.id::text,'component',e.component,'amount',e.amount::text))) AS listed
+              FROM reserve_ledger_entry e LEFT JOIN settlement_run r
+                ON r.organization_id=e.organization_id AND r.id=e.settlement_run_id
+             WHERE e.organization_id=:org
+        """), {'org': self._org_id})
+        payments = await self._session.execute(select(Payment.id, Payment.reserve_cost_entry_id).where(
+            Payment.organization_id == self._org_id))
+        return {row.id: row for row in rows}, dict(payments.all())
+
+    async def restored_costs(self):
+        rows = await self._session.execute(select(
+            CostEntry.id, CostEntry.superseded_by_id, CostEntry.status, CostEntry.gross_amount
+        ).where(CostEntry.organization_id == self._org_id))
+        return {row.id: row for row in rows}
+
     async def funded_amount(self, cost_id, exclude_payment_id=None):
         return await self._session.scalar(text('SELECT reserve_funded_amount(:org,:cost,:payment)'),
             {'org': self._org_id, 'cost': cost_id, 'payment': exclude_payment_id})
