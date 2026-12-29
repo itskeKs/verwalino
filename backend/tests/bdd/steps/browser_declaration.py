@@ -262,7 +262,7 @@ def pending_scale(browser_world):
         await expect(approval.get_by_role("button", name="Übernahme vorbereiten")).to_be_disabled()
         line = approval.get_by_role("listitem").filter(has_text="MEA-Skala bestätigen")
         await expect(line.get_by_role("button", name="MEA-Nenner", exact=True)).to_be_visible()
-        await expect(line).to_contain_text("Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“")
+        await expect(line).to_contain_text("Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“")
         await b.page.set_viewport_size({"width": 360, "height": 800})
         await _fits_the_width(b.page)
 

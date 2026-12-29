@@ -438,7 +438,7 @@ the recorded decision.
 | `EFFECTIVE_RULE_CONFLICT_UNRESOLVED` | Reject or correct a rule so the conflict clears. Every variant of a referenced rule must be rejected or corrected for that reference to clear. |
 | `ASSIGNMENT_UNIT_REFERENCE_INVALID` | Reject the assignment, remove the reference or correct it to an active unit in the import. |
 | `AMBIGUOUS_UNIT_MATCH` | Reject the unit or correct its number to a free number. Approval checks availability against existing units. |
-| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept a single denominator, correct competing values to one valid denominator or reject the proposal. The reviewer can also confirm the scale at the property or reject all proposals affecting shares. |
+| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept or correct the denominator, confirm the scale at the property where available, or reject all proposals affecting shares. To confirm at the property with an undecided denominator, first reject that proposal. |
 | `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
 | `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
 | `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
@@ -447,11 +447,14 @@ the recorded decision.
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
 | `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
 | `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
-| `MEA_DECLARED_DENOMINATOR_INVALID` | Correct a proposal with alternatives to one valid denominator or reject it. For separate proposals, keep one valid denominator and reject the others. An existing property's confirmed denominator counts when there is no active denominator proposal. A new property requires a denominator. |
+| `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
-A proposal with competing values always requires correction to one valid value
-or rejection. This also applies to the evidence and duplicate rule hints.
+The hint reflects the current decisions and the property scale. It names only
+decisions the review accepts, that are not already on record and that settle
+the blocker, together where necessary. For scale confirmation it points to
+the denominator proposal or the property, never the share carrying the notice.
+If no decision helps, the hint says so.
 
 For an existing property, the three checks on the declared denominator, mixed
 denominators and the total clear when no active proposal affects shares.

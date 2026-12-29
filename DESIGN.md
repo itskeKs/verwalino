@@ -5729,7 +5729,9 @@ into view and focuses it. A scale mismatch links to the affected share or new un
 required denominator, for example „Einheit 1: 95.464/2.000.000. MEA-Nenner für das Objekt: 1.000.000.“
 A scale change with missing shares links to the scale proposal and lists the units and both denominators.
 A duplicate number shows each spelling once, as in „Mehrfach vorhanden: G1, g1.“
-For competing values the hint asks for one valid correction or rejection, including for „MEA-Nenner“.
+Hints use the current decisions and property scale to show only available decisions that still settle
+the blocker or explain when none can help, so after rejection of „MEA-Nenner“ the scale notice points
+to „MEA-Skala bestätigen“ where available, never to a correction of the share carrying the notice.
 A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.

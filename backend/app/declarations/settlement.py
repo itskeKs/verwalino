@@ -6,7 +6,8 @@ import json
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from functools import cached_property
 
 from pydantic import ValidationError
@@ -23,6 +24,27 @@ TERMINAL = frozenset({"ACCEPTED", "CORRECTED", "REJECTED"})
 class PropertyScale:
     confirmed: bool
     denominator: int | None
+    confirmable: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    decisions: dict[uuid.UUID, tuple[str, object]]
+    confirm: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Decision:
+    id: uuid.UUID
+    candidate_type: str
+    subject_key: str
+    field_key: str | None
+    proposed_value_json: object
+    review_status: str
+    corrected_value_json: object
+
+
+type Candidate = DeclarationCandidate | _Decision
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,64 +56,94 @@ class _EffectiveFact:
 
 
 @dataclass(frozen=True)
+class _Entry:
+    candidate: Candidate
+
+    @cached_property
+    def facts(self) -> tuple[_EffectiveFact, ...]:
+        candidate = self.candidate
+        if candidate.review_status == "REJECTED":
+            return ()
+        value = effective_value(candidate)
+        if candidate.candidate_type in {"PROPERTY_FIELD", "UNIT_FIELD", "MEA_RESCALE"}:
+            if candidate.field_key is not None:
+                return (_EffectiveFact(candidate.id, candidate.subject_key, candidate.field_key, value),)
+        elif candidate.candidate_type in {"UNIT_CREATE", "LEGAL_REFERENCE", "ASSIGNMENT"} and isinstance(value, dict):
+            return tuple(
+                _EffectiveFact(candidate.id, candidate.subject_key, field, field_value)
+                for field, field_value in value.items() if isinstance(field, str)
+            )
+        return ()
+
+    @cached_property
+    def rule(self) -> RulePayload | None:
+        return _rule_from_effective_value(self.candidate, effective_value(self.candidate))
+
+    @cached_property
+    def allocation(self) -> dict[str, ValidationIssue] | None:
+        if self.rule is None:
+            return None
+        return {
+            result.code: result
+            for result in validate_allocation_formulas([self.rule])
+            if result.severity == "BLOCKER"
+        }
+
+
+@dataclass(frozen=True)
 class EffectiveGraph:
     """The deterministic review graph, except for explicit review-choice blockers."""
 
     mode: str
     scale: PropertyScale | None
-    candidates_by_id: dict[uuid.UUID, DeclarationCandidate]
-    facts: tuple[_EffectiveFact, ...]
-    rules: tuple[tuple[DeclarationCandidate, object], ...]
+    entries: dict[uuid.UUID, _Entry]
 
     @classmethod
     def from_candidates(
         cls, candidates: Sequence[DeclarationCandidate], *, mode: str, scale: PropertyScale | None
     ) -> "EffectiveGraph":
-        facts: list[_EffectiveFact] = []
-        rules: list[tuple[DeclarationCandidate, object]] = []
-        by_id = {candidate.id: candidate for candidate in candidates}
-        for candidate in candidates:
-            if candidate.review_status == "REJECTED":
-                continue
-            value = effective_value(candidate)
-            if candidate.candidate_type in {"PROPERTY_FIELD", "UNIT_FIELD", "MEA_RESCALE"}:
-                if candidate.field_key is not None:
-                    facts.append(_EffectiveFact(candidate.id, candidate.subject_key, candidate.field_key, value))
-            elif candidate.candidate_type in {"UNIT_CREATE", "LEGAL_REFERENCE", "ASSIGNMENT"}:
-                if isinstance(value, dict):
-                    facts.extend(
-                        _EffectiveFact(candidate.id, candidate.subject_key, field, field_value)
-                        for field, field_value in value.items()
-                        if isinstance(field, str)
-                    )
-            elif candidate.candidate_type == "RULE":
-                rules.append((candidate, value))
-        return cls(mode, scale, by_id, tuple(facts), tuple(rules))
+        return cls(mode, scale, {candidate.id: _Entry(candidate) for candidate in candidates})
+
+    @cached_property
+    def candidates_by_id(self) -> dict[uuid.UUID, Candidate]:
+        return {key: entry.candidate for key, entry in self.entries.items()}
+
+    @cached_property
+    def facts(self) -> tuple[_EffectiveFact, ...]:
+        return tuple(fact for entry in self.entries.values() for fact in entry.facts)
+
+    def after(self, step: Step) -> "EffectiveGraph":
+        """Share unchanged entries and their parsed values across hypothetical decisions."""
+        entries = self.entries.copy()
+        for key, (status, value) in step.decisions.items():
+            row = entries[key].candidate
+            entries[key] = _Entry(_Decision(
+                key, row.candidate_type, row.subject_key, row.field_key, row.proposed_value_json,
+                status, value if status == "CORRECTED" else None,
+            ))
+        scale = self.scale
+        if step.confirm and scale:
+            denominators = {denominator for _, denominator in EffectiveGraph(self.mode, scale, entries)._mea_values()}
+            common = next(iter(denominators)) if len(denominators) == 1 else None
+            scale = replace(scale, confirmed=True, denominator=scale.denominator or common or 1000)
+        return EffectiveGraph(self.mode, scale, entries)
+
+    @cached_property
+    def rules(self) -> dict[uuid.UUID, RulePayload | None]:
+        return {
+            key: entry.rule for key, entry in self.entries.items()
+            if entry.candidate.candidate_type == "RULE" and entry.candidate.review_status != "REJECTED"
+        }
 
     @cached_property
     def allocation_issues(self) -> dict[uuid.UUID, dict[str, ValidationIssue] | None]:
-        """Return every current deterministic allocation blocker per rule.
-
-        ``None`` means the historical payload is malformed and therefore cannot
-        justify resolving an existing blocker.
-        """
-        values: dict[uuid.UUID, dict[str, ValidationIssue] | None] = {}
-        for candidate, value in self.rules:
-            rule = _rule_from_effective_value(candidate, value)
-            if rule is None:
-                values[candidate.id] = None
-                continue
-            values[candidate.id] = {
-                result.code: result
-                for result in validate_allocation_formulas([rule])
-                if result.severity == "BLOCKER"
-            }
-        return values
+        """Malformed historical rules cannot justify resolving an existing blocker."""
+        return {key: self.entries[key].allocation for key in self.rules}
 
     def all_decided(self) -> bool:
         return all(candidate.review_status in TERMINAL for candidate in self.candidates_by_id.values())
 
-    def mea_proposals(self) -> Iterator[DeclarationCandidate]:
+    def mea_proposals(self) -> Iterator[Candidate]:
         return (
             candidate for candidate in self.candidates_by_id.values()
             if candidate.review_status != "REJECTED"
@@ -102,20 +154,24 @@ class EffectiveGraph:
     def touches_mea(self) -> bool:
         return any(self.mea_proposals())
 
-    def denominator_proposals(self) -> Iterable[DeclarationCandidate]:
+    def denominator_proposals(self) -> Iterable[Candidate]:
         return (
             candidate for candidate in self.candidates_by_id.values()
-            if candidate.candidate_type == "PROPERTY_FIELD"
-            and candidate.field_key == "mea_denominator"
+            if _is_denominator(candidate)
             and candidate.review_status != "REJECTED"
         )
 
     def has_confirmation(self) -> bool:
-        return any(candidate.review_status in {"ACCEPTED", "CORRECTED"} for candidate in self.denominator_proposals())
+        # A rescale changes an already confirmed denominator. Only a property
+        # field can supply the original confirmation for a legacy property.
+        return any(
+            row.candidate_type == "PROPERTY_FIELD" and row.review_status in {"ACCEPTED", "CORRECTED"}
+            for row in self.denominator_proposals()
+        )
 
     def _issue_candidate(
         self, issue: DeclarationCandidateIssue
-    ) -> DeclarationCandidate | None:
+    ) -> Candidate | None:
         return self.candidates_by_id.get(issue.candidate_id) if issue.candidate_id else None
 
     def _fact_group_has_conflict(self, subject_key: str, field: str) -> bool:
@@ -227,7 +283,7 @@ class EffectiveGraph:
         ) <= 1
 
 
-def effective_value(candidate: DeclarationCandidate) -> object:
+def effective_value(candidate: Candidate) -> object:
     if candidate.review_status == "CORRECTED" and candidate.corrected_value_json is not None:
         return candidate.corrected_value_json
     return candidate.proposed_value_json
@@ -279,7 +335,7 @@ def _text_value(value: object) -> str | None:
 
 
 def _rule_from_effective_value(
-    candidate: DeclarationCandidate, value: object
+    candidate: Candidate, value: object
 ) -> RulePayload | None:
     if not isinstance(value, dict):
         return None
@@ -302,7 +358,7 @@ def has_conflict(value: object) -> bool:
 
 
 
-def open_conflict_targets(targets: Iterable[str], candidates: Iterable[DeclarationCandidate]) -> list[str]:
+def open_conflict_targets(targets: Iterable[str], candidates: Iterable[Candidate]) -> list[str]:
     """An absent target is still unresolved. Every variant of a known target needs a decision."""
     resolved = set()
     unresolved = set()
@@ -333,7 +389,7 @@ def _known_targets(graph, issue):
     candidate = graph._issue_candidate(issue)
     if candidate is None:
         return False
-    rule = _rule_from_effective_value(candidate, effective_value(candidate))
+    rule = graph.entries[candidate.id].rule
     if rule is None:
         return False
     subjects = {
@@ -348,7 +404,7 @@ def _rule_conflict(graph, issue):
     candidate = graph._issue_candidate(issue)
     if candidate is None:
         return False
-    rule = _rule_from_effective_value(candidate, effective_value(candidate))
+    rule = graph.entries[candidate.id].rule
     return rule is not None and (
         rule.proposed_status != "EFFECTIVE"
         or not open_conflict_targets(rule.conflicts_with_subject_keys, graph.candidates_by_id.values())
@@ -419,7 +475,10 @@ def _mea_type(graph, issue):
 
 
 def _allocation(graph, issue):
-    current = graph.allocation_issues.get(issue.candidate_id)
+    entry = graph.entries.get(issue.candidate_id)
+    if entry is None or entry.candidate.candidate_type != "RULE":
+        return False
+    current = entry.allocation
     return current is not None and issue.code not in current
 
 
@@ -428,53 +487,18 @@ def _unique_numbers(graph, issue):
     return len(values) == len(set(values))
 
 
-def _has_alternatives(graph, issue):
-    candidate = graph._issue_candidate(issue)
-    return candidate is not None and has_conflict(candidate.proposed_value_json)
+def accept_refusal(candidate: Candidate) -> str | None:
+    return "PROPOSAL_HAS_ALTERNATIVES" if has_conflict(candidate.proposed_value_json) else None
 
 
-def _quote_hint(graph, issue):
-    if _has_alternatives(graph, issue):
-        return "Bitte vergleichen Sie die Werte mit der Seite. " + _ALTERNATIVES_HINT
-    return "Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
+def _is_denominator(row: Candidate) -> bool:
+    return row.candidate_type in {"PROPERTY_FIELD", "MEA_RESCALE"} and row.field_key == "mea_denominator"
 
 
-def _duplicate_rule_hint(graph, issue):
-    target = graph._issue_candidate(issue)
-    if _has_alternatives(graph, issue) or (target and any(
-        candidate.subject_key == target.subject_key and candidate.review_status != "REJECTED"
-        and has_conflict(candidate.proposed_value_json) for candidate, _ in graph.rules
-    )):
-        return "Bitte korrigieren Sie höchstens eine dieser Regeln auf eine gültige Fassung und lehnen Sie die anderen ab."
-    return "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."
-
-
-def _scale_hint(graph, issue):
-    proposals = list(graph.denominator_proposals())
-    if any(has_conflict(candidate.proposed_value_json) for candidate in proposals):
-        return _denominator_hint(graph, issue)
-    if _has_alternatives(graph, issue):
-        return _ALTERNATIVES_HINT
-    if proposals:
-        return "Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“ oder bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
-    return "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
-
-
-def _denominator_hint(graph, issue):
-    proposals = list(graph.denominator_proposals())
-    if len(proposals) > 1:
-        return "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab."
-    if proposals and has_conflict(proposals[0].proposed_value_json):
-        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner oder lehnen Sie ihn ab."
-    if proposals:
-        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
-    if graph.mode == "EXISTING_PROPERTY":
-        return _scale_hint(graph, issue)
-    return "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
-
-
-def _number(value: int) -> str:
-    return f"{value:,}".replace(",", ".")
+def _number(value: int | Decimal) -> str:
+    whole, _, fraction = format(value, ",f" if isinstance(value, Decimal) else ",d").partition(".")
+    fraction = fraction.rstrip("0")
+    return whole.replace(",", ".") + ("," + fraction if fraction else "")
 
 
 def _total_values(graph, issue):
@@ -523,81 +547,560 @@ def _page_values(graph, issue):
 
 type Condition = Callable[[EffectiveGraph, DeclarationCandidateIssue], bool]
 type Message = Callable[[EffectiveGraph, DeclarationCandidateIssue], str]
+type Steps = Callable[[EffectiveGraph, DeclarationCandidateIssue], dict[str, list[Step]]]
+type Say = Callable[[EffectiveGraph, DeclarationCandidateIssue, set[str]], str]
+
+_NO_FIX = "Der Hinweis lässt sich mit den Vorschlägen dieses Imports nicht beheben."
+_ALL_DECIDED = "Der Hinweis entfällt, sobald alle Vorschläge entschieden sind."
+_REJECT_RULE = "Bitte lehnen Sie die Regel ab."
+_REJECT_PROPOSAL = "Bitte lehnen Sie den Vorschlag ab."
 
 
 @dataclass(frozen=True, slots=True)
 class Settlement:
     settled: Condition
-    hint: str | Message
+    steps: Steps
+    say: Say
+    otherwise: str | Message = _NO_FIX
     values: Message | None = None
+    prerequisite: Condition | None = None
+
+
+def _can_confirm(graph: EffectiveGraph) -> bool:
+    return bool(graph.mode == "EXISTING_PROPERTY" and graph.scale
+                and not graph.scale.confirmed and graph.scale.confirmable)
+
+
+def _changes(graph: EffectiveGraph, step: Step) -> Step | None:
+    if step.confirm and not _can_confirm(graph):
+        return None
+    changes = {}
+    for key, (status, value) in step.decisions.items():
+        row = graph.candidates_by_id[key]
+        if status == row.review_status and (status != "CORRECTED" or value == row.corrected_value_json):
+            continue
+        if status == "ACCEPTED" and accept_refusal(row):
+            return None
+        if status == "CORRECTED" and (value is None or has_conflict(value)):
+            return None
+        changes[key] = (status, value)
+    return Step(changes, step.confirm) if changes or step.confirm else None
+
+
+def settlement_hint(graph: EffectiveGraph, issue: DeclarationCandidateIssue) -> str:
+    settlement = SETTLEMENTS[issue.code]
+    if settlement.prerequisite and not settlement.prerequisite(graph, issue):
+        settlement = SETTLEMENTS["MEA_DECLARED_DENOMINATOR_INVALID"]
+    surviving = set()
+    for kind, steps in settlement.steps(graph, issue).items():
+        for step in steps:
+            changes = _changes(graph, step)
+            if changes and settlement.settled(graph.after(changes), issue):
+                if kind == "decide":
+                    return settlement.say(graph, issue, {kind})
+                surviving.add(kind)
+                break
+    if surviving:
+        return settlement.say(graph, issue, surviving)
+    return settlement.otherwise(graph, issue) if callable(settlement.otherwise) else settlement.otherwise
 
 
 def _or_rejected(check: Condition) -> Condition:
     return lambda graph, issue: _rejected(graph, issue) or check(graph, issue)
 
 
+def _collapse(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("alternatives"), list) and value["alternatives"]:
+            return _collapse(value["alternatives"][0])
+        return {key: _collapse(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_collapse(item) for item in value]
+    return value
+
+
+def _correct(row, value):
+    return Step({row.id: ("CORRECTED", value)})
+
+
+def _reject(rows):
+    return Step({row.id: ("REJECTED", None) for row in rows})
+
+
+def _take(row):
+    if accept_refusal(row):
+        return ("CORRECTED", _collapse(row.proposed_value_json))
+    return ("ACCEPTED", None)
+
+
+def _decide_all(graph, issue):
+    return {"decide": [Step({
+        row.id: _take(row) for row in graph.candidates_by_id.values() if row.review_status not in TERMINAL
+    })]}
+
+
+def _quote_steps(graph, issue):
+    if issue.candidate_id is None:
+        return _decide_all(graph, issue)
+    if row := graph._issue_candidate(issue):
+        return {
+            "accept": [Step({row.id: ("ACCEPTED", None)})],
+            "correct": [_correct(row, _collapse(row.proposed_value_json))],
+            "reject": [_reject([row])],
+        }
+    return {}
+
+
+def _reject_only(graph, issue):
+    row = graph._issue_candidate(issue)
+    return {"reject": [_reject([row])]} if row else {}
+
+
+def _rule_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    steps = {"reject": [_reject([row])]}
+    value = _collapse(effective_value(row))
+    if not isinstance(value, dict):
+        return steps
+    if issue.code == "UNKNOWN_RULE_RELATION_TARGET":
+        if isinstance(value.get("scope"), dict):
+            value["scope"]["unit_subject_keys"] = []
+        value["supersedes_subject_keys"] = []
+    elif rule := graph.entries[row.id].rule:
+        targets = set(rule.conflicts_with_subject_keys)
+        steps["opposite"] = [_reject([
+            other for other in graph.candidates_by_id.values()
+            if other.candidate_type == "RULE" and other.subject_key in targets
+            and other.review_status not in {"CORRECTED", "REJECTED"}
+        ])]
+    value["conflicts_with_subject_keys"] = []
+    steps["correct"] = [_correct(row, value)]
+    return steps
+
+
+def _assignment_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    steps = {"reject": [_reject([row])]}
+    value = _collapse(effective_value(row))
+    if isinstance(value, dict):
+        for other in graph.candidates_by_id.values():
+            if other.candidate_type in {"UNIT_CREATE", "UNIT_FIELD"} and other.review_status != "REJECTED":
+                steps["correct"] = [_correct(row, {**value, "unit_subject_key": {"kind": "TEXT", "value": other.subject_key}})]
+                break
+    return steps
+
+
+def _free_numbers(graph):
+    used = {normalize_unit_number(number) for number in graph._unit_numbers()}
+    index = 1
+    while True:
+        number = str(index)
+        if normalize_unit_number(number) not in used:
+            yield {"kind": "TEXT", "value": number}
+        index += 1
+
+
+def _ambiguous_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    steps = {"reject": [_reject([row])]}
+    value = _collapse(effective_value(row))
+    if isinstance(value, dict) and _text_value(value.get("number")):
+        steps["correct"] = [_correct(row, {**value, "number": next(_free_numbers(graph))})]
+    return steps
+
+
+def _field_value(row, field, value):
+    if row.candidate_type == "UNIT_CREATE":
+        current = _collapse(effective_value(row))
+        return {**(current if isinstance(current, dict) else {}), field: value}
+    return value
+
+
+def _alternatives_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    if issue.code == "CONFLICTING_ALTERNATIVES" or has_conflict(row.proposed_value_json):
+        return {"correct": [_correct(row, _collapse(row.proposed_value_json))], "reject": [_reject([row])]}
+    groups = {}
+    for fact in graph.facts:
+        if fact.subject_key == row.subject_key:
+            groups.setdefault(fact.field, []).append(fact)
+    corrections = {}
+    surplus = set()
+    for field, facts in groups.items():
+        if not graph._fact_group_has_conflict(row.subject_key, field):
+            continue
+        value = _collapse(facts[0].value)
+        for fact in facts:
+            candidate = graph.candidates_by_id[fact.candidate_id]
+            if fact != facts[0] or has_conflict(fact.value):
+                surplus.add(candidate.id)
+            if fact.value != value:
+                corrections[candidate.id] = ("CORRECTED", _field_value(candidate, field, value))
+    return {
+        "other": [Step(corrections)],
+        "reject": [_reject([graph.candidates_by_id[key] for key in surplus]), _reject([row])],
+    }
+
+
+def _share(numerator, denominator):
+    return {"kind": "MEA", "numerator": numerator, "denominator": denominator}
+
+
+def _mea_type_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    invalid = [
+        graph.candidates_by_id[fact.candidate_id] for fact in graph.facts
+        if fact.subject_key == row.subject_key and fact.field == "mea" and _mea_value(fact.value) is None
+    ]
+    if not invalid:
+        invalid = [row] if row.candidate_type == "UNIT_CREATE" or row.field_key == "mea" else []
+    share = _share(0, graph._declared_denominator() or 1000)
+    kind = "correct" if any(other.id == row.id for other in invalid) else "other"
+    return {
+        kind: [Step({other.id: ("CORRECTED", _field_value(other, "mea", share)) for other in invalid})],
+        "reject": [_reject(invalid or [row])],
+    }
+
+
+def _allocation_steps(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None:
+        return {}
+    steps = {"reject": [_reject([row])]}
+    rule = graph.entries[row.id].rule
+    if rule is None or rule.effect.allocation_formula is None:
+        return steps
+    value = rule.model_dump(mode="json", exclude={"subject_key", "confidence", "evidence"})
+    parts = value["effect"]["allocation_formula"]["parts"]
+    for part in parts:
+        part["share"] = {"kind": "FRACTION", "numerator": 1, "denominator": len(parts)}
+    steps["correct"] = [_correct(row, value)]
+    return steps
+
+
+def _duplicate_number_steps(graph, issue):
+    seen = set()
+    surplus = []
+    for fact in graph.facts:
+        if fact.field != "number" or core_subject_prefix(fact.subject_key) != "unit":
+            continue
+        if number := _text_value(fact.value):
+            key = normalize_unit_number(number)
+            if key in seen:
+                surplus.append(graph.candidates_by_id[fact.candidate_id])
+            seen.add(key)
+    numbers = _free_numbers(graph)
+    return {
+        "correct": [Step({row.id: ("CORRECTED", _field_value(row, "number", next(numbers))) for row in surplus})],
+        "reject": [_reject(surplus)],
+    }
+
+
+def _colliding_rules(graph, issue):
+    row = graph._issue_candidate(issue)
+    if row is None or row.candidate_type != "RULE":
+        return []
+    return [
+        other for other in graph.candidates_by_id.values()
+        if other.candidate_type == "RULE" and other.subject_key == row.subject_key
+        and other.review_status != "REJECTED"
+    ]
+
+
+def _duplicate_rule_steps(graph, issue):
+    rows = _colliding_rules(graph, issue)
+    if not rows:
+        return {}
+    # Any one variant can stand for keeping one. Prefer a decision already made.
+    kept = next((row for row in rows if row.review_status in TERMINAL), None)
+    chosen = kept or rows[0]
+    others = _reject(row for row in rows if row.id != chosen.id).decisions
+    steps = {"reject": [_reject(rows)]}
+    if kept:
+        steps["keep"] = [Step(others)]
+    else:
+        steps["correct"] = [Step({**others, chosen.id: ("CORRECTED", _collapse(chosen.proposed_value_json))})]
+        if all(accept_refusal(row) is None for row in rows):
+            steps["accept"] = [Step({**others, chosen.id: ("ACCEPTED", None)})]
+    return steps
+
+
+def _denominator_steps(graph, issue):
+    active = list(graph.denominator_proposals())
+    if not active and _can_confirm(graph):
+        return {"confirm": [Step({}, confirm=True)]}
+    rows = active or [row for row in graph.candidates_by_id.values() if _is_denominator(row)]
+    if not rows:
+        if graph.mode == "NEW_PROPERTY":
+            return {}
+        return {"reject_shares": [_reject(graph.mea_proposals())]}
+    steps = {"accept": [], "correct": []}
+    if active:
+        steps["reject"] = [_reject(active)]
+        steps["reject_confirm"] = [Step(_reject(active).decisions, confirm=True)]
+    # Keeping one valid denominator and dropping its competitors is a single decision set.
+    for row in rows:
+        decisions = _reject(other for other in active if other.id != row.id).decisions
+        if (value := _integer_value(row.proposed_value_json)) and value > 0:
+            steps["accept"].append(Step({**decisions, row.id: ("ACCEPTED", None)}))
+        steps["correct"].append(Step({**decisions, row.id: ("CORRECTED", {"kind": "INTEGER", "value": 1000})}))
+        if len(active) > 1:
+            break
+    return steps
+
+
+def _shares(graph):
+    for fact in graph.facts:
+        if fact.field == "mea" and (share := _mea_value(fact.value)):
+            yield graph.candidates_by_id[fact.candidate_id], share
+
+
+def _mixed_steps(graph, issue):
+    declared = graph._declared_denominator()
+    shares = list(_shares(graph))
+    deviating = [(row, numerator) for row, (numerator, denominator) in shares if denominator != declared]
+    steps = {
+        "correct": [Step({
+            row.id: ("CORRECTED", _field_value(row, "mea", _share(numerator, declared)))
+            for row, numerator in deviating
+        })],
+        "reject": [_reject(row for row, _ in deviating)],
+    }
+    denominators = {denominator for _, (_, denominator) in shares}
+    if len(denominators) == 1:
+        steps["denominator"] = [Step({
+            row.id: ("CORRECTED", {"kind": "INTEGER", "value": next(iter(denominators))})
+            for row in graph.denominator_proposals()
+        })]
+    return steps
+
+
+def _total_steps(graph, issue):
+    steps = {}
+    if graph.mode == "EXISTING_PROPERTY" and not graph.all_decided():
+        steps.update(_decide_all(graph, issue))
+    denominator = graph._declared_denominator()
+    rows = [row for row in graph.mea_proposals() if row.candidate_type != "MEA_RESCALE"]
+    steps["correct"] = [Step({
+        row.id: ("CORRECTED", _field_value(row, "mea", _share(denominator if index == 0 else 0, denominator)))
+        for index, row in enumerate(rows)
+    })]
+    total = sum(numerator for numerator, _ in graph._mea_values())
+    if total > denominator:
+        # Removing less than the excess cannot clear even a partial total.
+        steps["reject"] = [
+            _reject([row]) for row, (numerator, _) in _shares(graph) if numerator >= total - denominator
+        ]
+    elif total < denominator:
+        rejected = [
+            row for row in graph.candidates_by_id.values()
+            if row.review_status == "REJECTED" and (
+                row.candidate_type == "UNIT_CREATE" or row.candidate_type == "UNIT_FIELD" and row.field_key == "mea"
+            )
+        ]
+        steps["restore"] = [Step({row.id: _take(row)}) for row in rejected]
+        if len(rejected) > 1:
+            steps["restore_all"] = [Step({row.id: _take(row) for row in rejected})]
+    return steps
+
+
+def _quote_say(graph, issue, kinds):
+    if issue.candidate_id is None:
+        return _ALL_DECIDED
+    if "accept" not in kinds:
+        return "Bitte vergleichen Sie die Werte mit der Seite. " + _ALTERNATIVES_HINT
+    return "Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
+
+
+def _conflict_say(graph, issue, kinds):
+    if "correct" not in kinds:
+        if "opposite" in kinds:
+            return "Bitte lehnen Sie diese oder die widersprechende Regel ab."
+        return _REJECT_RULE
+    if "opposite" in kinds:
+        return ("Bitte lehnen Sie diese oder die widersprechende Regel ab, oder korrigieren Sie diese Regel "
+                "so, dass der Widerspruch entfällt.")
+    return "Bitte korrigieren Sie diese Regel so, dass der Widerspruch entfällt, oder lehnen Sie sie ab."
+
+
+def _alternatives_say(graph, issue, kinds):
+    if "other" in kinds:
+        suffix = " oder lehnen Sie sie ab" if "reject" in kinds else ""
+        return "Bitte korrigieren Sie die Vorschläge mit abweichenden Fassungen auf einen Wert" + suffix + "."
+    return _ALTERNATIVES_HINT if "correct" in kinds else _REJECT_PROPOSAL
+
+
+def _mea_type_say(graph, issue, kinds):
+    if "other" in kinds:
+        suffix = " oder lehnen Sie ihn ab" if "reject" in kinds else ""
+        return "Bitte korrigieren Sie den Vorschlag „Miteigentumsanteil“ dieser Einheit auf Zähler und Nenner" + suffix + "."
+    if "correct" not in kinds:
+        return _REJECT_PROPOSAL
+    return "Bitte korrigieren Sie den Miteigentumsanteil auf Zähler und Nenner oder lehnen Sie den Vorschlag ab."
+
+
+def _duplicate_rule_say(graph, issue, kinds):
+    rows = _colliding_rules(graph, issue)
+    kept = sum(row.review_status in {"ACCEPTED", "CORRECTED"} for row in rows)
+    if kept > 1:
+        return "Bitte behalten Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."
+    if kept == 1:
+        return "Bitte lehnen Sie die übrigen dieser Regeln ab."
+    if "accept" not in kinds:
+        return "Bitte korrigieren Sie höchstens eine dieser Regeln auf eine gültige Fassung und lehnen Sie die anderen ab."
+    return "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."
+
+
+_NEW_PROPERTY = "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
+_CONFIRM = "bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“"
+
+
+def _denominator_otherwise(graph, issue):
+    return _NEW_PROPERTY if graph.mode == "NEW_PROPERTY" else _NO_FIX
+
+
+def _denominator_title(row):
+    return "Neue MEA-Skala" if row.candidate_type == "MEA_RESCALE" else "MEA-Nenner"
+
+
+def _denominator_say(graph, issue, kinds):
+    active = list(graph.denominator_proposals())
+    if len(active) > 1:
+        return "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab."
+    if "confirm" in kinds:
+        return "Bitte " + _CONFIRM + "."
+    if "reject_shares" in kinds:
+        return "Das Objekt hat keinen bestätigten MEA-Nenner. Bitte lehnen Sie alle Vorschläge mit einem Miteigentumsanteil ab."
+    row = active[0] if active else next(row for row in graph.candidates_by_id.values() if _is_denominator(row))
+    title = _denominator_title(row)
+    proposal = f"den {'abgelehnten ' if not active else ''}Vorschlag „{title}“"
+    prefix = _NEW_PROPERTY + " " if not active and graph.mode == "NEW_PROPERTY" else ""
+    if "accept" in kinds and "correct" in kinds:
+        message = f"Bitte akzeptieren oder korrigieren Sie {proposal}"
+    elif "accept" in kinds:
+        message = f"Bitte akzeptieren Sie {proposal}"
+    elif "correct" in kinds:
+        message = f"Bitte korrigieren Sie {proposal} auf einen gültigen Nenner"
+    elif "reject_confirm" in kinds:
+        return f"Bitte lehnen Sie {proposal} ab und " + _CONFIRM + "."
+    else:
+        return f"Bitte lehnen Sie {proposal} ab."
+    if "reject_confirm" in kinds:
+        message += ", oder lehnen Sie ihn ab und " + _CONFIRM
+    elif "reject" in kinds:
+        message += " oder lehnen Sie ihn ab"
+    return prefix + message + "."
+
+
+def _mixed_say(graph, issue, kinds):
+    declared = _number(graph._declared_denominator())
+    if "denominator" in kinds:
+        common = _number(next(iter(graph._mea_values()))[1])
+        suffix = f" oder die Anteile auf den Nenner {declared}" if "correct" in kinds else ""
+        title = _denominator_title(next(iter(graph.denominator_proposals())))
+        return f"Bitte korrigieren Sie den Vorschlag „{title}“ auf {common}{suffix}."
+    if "correct" not in kinds:
+        return "Bitte lehnen Sie die abweichenden Vorschläge ab."
+    suffix = " oder lehnen Sie diese Vorschläge ab" if "reject" in kinds else ""
+    return f"Bitte korrigieren Sie die abweichenden Anteile auf den Nenner {declared}{suffix}."
+
+
+def _total_say(graph, issue, kinds):
+    if "decide" in kinds:
+        return _ALL_DECIDED
+    actions = []
+    if "correct" in kinds:
+        actions.append("korrigieren Sie falsch gelesene oder fehlende Anteile")
+    if "reject" in kinds:
+        actions.append("lehnen Sie einen überzähligen Vorschlag ab")
+    if "restore" in kinds or "restore_all" in kinds:
+        units = "eine abgelehnte Einheit" if "restore" in kinds else "die abgelehnten Einheiten"
+        actions.append(f"nehmen Sie {units} wieder auf")
+    return "Bitte " + " oder ".join(actions) + "."
+
+
+def _correction_or_rejection(both, reject):
+    return lambda graph, issue, kinds: both if "correct" in kinds else reject
+
+
 _ALTERNATIVES_HINT = "Bitte speichern Sie die richtige Fassung als Korrektur oder lehnen Sie den Vorschlag ab."
 
+
 SETTLEMENTS: dict[str, Settlement] = {
-    "EVIDENCE_QUOTE_NOT_FOUND": Settlement(
-        _quote, _quote_hint,
-        _page_values,
-    ),
+    "EVIDENCE_QUOTE_NOT_FOUND": Settlement(_quote, _quote_steps, _quote_say, values=_page_values),
     "EVIDENCE_PAGE_OUT_OF_RANGE": Settlement(
-        _rejected, "Bitte lehnen Sie den Vorschlag ab. Ohne gültige Fundstelle kann er nicht übernommen werden.",
-        _page_values,
+        _rejected, _reject_only,
+        lambda graph, issue, steps: "Bitte lehnen Sie den Vorschlag ab. Ohne gültige Fundstelle kann er nicht übernommen werden.",
+        values=_page_values,
     ),
     "UNKNOWN_RULE_RELATION_TARGET": Settlement(
-        _or_rejected(_known_targets), "Bitte korrigieren Sie die Regel auf vorhandene Ziele oder lehnen Sie sie ab.",
+        _or_rejected(_known_targets), _rule_steps,
+        _correction_or_rejection("Bitte korrigieren Sie die Regel auf vorhandene Ziele oder lehnen Sie sie ab.", _REJECT_RULE),
     ),
-    "EFFECTIVE_RULE_CONFLICT_UNRESOLVED": Settlement(
-        _or_rejected(_rule_conflict),
-        "Bitte lehnen Sie eine der beiden Regeln ab oder korrigieren Sie sie so, dass der Widerspruch entfällt.",
-    ),
+    "EFFECTIVE_RULE_CONFLICT_UNRESOLVED": Settlement(_or_rejected(_rule_conflict), _rule_steps, _conflict_say),
     "ASSIGNMENT_UNIT_REFERENCE_INVALID": Settlement(
-        _or_rejected(_assignment),
-        "Bitte korrigieren Sie die Zuordnung auf eine Einheit dieses Imports oder lehnen Sie sie ab.",
+        _or_rejected(_assignment), _assignment_steps,
+        _correction_or_rejection(
+            "Bitte korrigieren Sie die Zuordnung auf eine Einheit dieses Imports oder lehnen Sie sie ab.",
+            "Bitte lehnen Sie die Zuordnung ab.",
+        ),
     ),
     "AMBIGUOUS_UNIT_MATCH": Settlement(
-        _or_rejected(_changed_number),
-        "Bitte korrigieren Sie die Nummer auf eine freie Nummer oder lehnen Sie den Vorschlag ab.",
+        _or_rejected(_changed_number), _ambiguous_steps,
+        _correction_or_rejection(
+            "Bitte korrigieren Sie die Nummer auf eine freie Nummer oder lehnen Sie den Vorschlag ab.", _REJECT_PROPOSAL,
+        ),
     ),
-    "MEA_CANONICAL_SCALE_UNCONFIRMED": Settlement(_scale, _scale_hint),
+    "MEA_CANONICAL_SCALE_UNCONFIRMED": Settlement(_scale, _denominator_steps, _denominator_say, _denominator_otherwise),
     "VISION_RENDER_UNAVAILABLE": Settlement(
-        lambda graph, issue: graph.all_decided(), "Der Hinweis entfällt, sobald alle Vorschläge entschieden sind.",
+        lambda graph, issue: graph.all_decided(), _decide_all, lambda graph, issue, steps: _ALL_DECIDED,
     ),
-    "CONFLICTING_ALTERNATIVES": Settlement(_or_rejected(_alternatives), _ALTERNATIVES_HINT),
-    "CONFLICTING_FACT_ALTERNATIVES": Settlement(_fact_alternatives, _ALTERNATIVES_HINT),
-    "MEA_VALUE_TYPE_INVALID": Settlement(
-        _mea_type,
-        "Bitte korrigieren Sie den Miteigentumsanteil auf Zähler und Nenner oder lehnen Sie den Vorschlag ab.",
-    ),
+    "CONFLICTING_ALTERNATIVES": Settlement(_or_rejected(_alternatives), _alternatives_steps, _alternatives_say),
+    "CONFLICTING_FACT_ALTERNATIVES": Settlement(_fact_alternatives, _alternatives_steps, _alternatives_say),
+    "MEA_VALUE_TYPE_INVALID": Settlement(_mea_type, _mea_type_steps, _mea_type_say),
     "ALLOCATION_TOTAL_INVALID": Settlement(
-        _or_rejected(_allocation),
-        "Bitte korrigieren Sie die Anteile, sodass sie zusammen 100 Prozent ergeben, oder lehnen Sie die Regel ab.",
+        _or_rejected(_allocation), _allocation_steps,
+        _correction_or_rejection(
+            "Bitte korrigieren Sie die Anteile, sodass sie zusammen 100 Prozent ergeben, oder lehnen Sie die Regel ab.",
+            _REJECT_RULE,
+        ),
     ),
     "ALLOCATION_SHARE_TYPE_INVALID": Settlement(
-        _or_rejected(_allocation),
-        "Bitte korrigieren Sie den Anteil auf einen Bruch oder einen Prozentwert oder lehnen Sie die Regel ab.",
+        _or_rejected(_allocation), _allocation_steps,
+        _correction_or_rejection(
+            "Bitte korrigieren Sie den Anteil auf einen Bruch oder einen Prozentwert oder lehnen Sie die Regel ab.",
+            _REJECT_RULE,
+        ),
     ),
     "DUPLICATE_UNIT_NUMBER": Settlement(
-        _unique_numbers, "Bitte korrigieren Sie eine der Nummern oder lehnen Sie einen der Vorschläge ab.",
-        _duplicate_values,
+        _unique_numbers, _duplicate_number_steps,
+        lambda graph, issue, steps: "Bitte korrigieren Sie die doppelten Nummern oder lehnen Sie die überzähligen Vorschläge ab.",
+        values=_duplicate_values,
     ),
     "MIXED_MEA_DENOMINATOR": Settlement(
-        EffectiveGraph._mea_validator_has_no_blocker,
-        "Bitte korrigieren Sie die Anteile auf denselben Nenner oder lehnen Sie die abweichenden Vorschläge ab.",
-        _denominator_values,
+        EffectiveGraph._mea_validator_has_no_blocker, _mixed_steps, _mixed_say, values=_denominator_values,
+        prerequisite=lambda graph, issue: graph._declared_denominator() is not None,
     ),
     "MEA_TOTAL_INVALID": Settlement(
-        EffectiveGraph._mea_validator_has_no_blocker,
-        "Bitte prüfen Sie die Anteile und die abgelehnten Einheiten.", _total_values,
+        EffectiveGraph._mea_validator_has_no_blocker, _total_steps, _total_say,
+        otherwise="Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen.",
+        values=_total_values, prerequisite=lambda graph, issue: graph._declared_denominator() is not None,
     ),
     "MEA_DECLARED_DENOMINATOR_INVALID": Settlement(
-        EffectiveGraph._has_denominator, _denominator_hint,
+        EffectiveGraph._has_denominator, _denominator_steps, _denominator_say, otherwise=_denominator_otherwise,
     ),
     "DUPLICATE_RULE_SUBJECT": Settlement(
-        EffectiveGraph._duplicate_rule_subject_is_resolved, _duplicate_rule_hint,
+        EffectiveGraph._duplicate_rule_subject_is_resolved, _duplicate_rule_steps, _duplicate_rule_say,
     ),
 }
 
