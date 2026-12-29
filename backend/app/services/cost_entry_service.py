@@ -55,6 +55,13 @@ def _compute_retention_until(invoice_date: date) -> date:
     return year_end.replace(year=year_end.year + 8)
 
 
+def _require_vat_within_gross(entry: CostEntry) -> None:
+    """The VAT is a part of the gross amount, also of a negative one (the rule invoice reviews have in the database)."""
+    if entry.vat_amount is not None and abs(entry.vat_amount) > abs(entry.gross_amount):
+        raise HTTPException(422, {"code": "cost_vat_above_gross", "field": "vat_amount",
+                                  "message": "Der „USt-Betrag“ darf nicht höher sein als der „Bruttobetrag“."})
+
+
 class CostEntryService:
     def __init__(
         self,
@@ -126,6 +133,7 @@ class CostEntryService:
             if doc.status != "active" or doc.released_at or doc.cost_entry_id:
                 raise HTTPException(409, "Der Beleg ist bereits zugeordnet, freigegeben oder durch eine neue Version ersetzt. Bitte laden Sie die Seite neu.")
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).prepare_new(entry, accounting_scope_id)
+        _require_vat_within_gross(entry)
         entry.organization_id = self._org_id
         entry = await self._repo.create(entry)
         if doc:
@@ -205,6 +213,8 @@ class CostEntryService:
 
         with self._session.no_autoflush:
             await self._validate_scope(entry, selecting_vendor=selecting_vendor)
+        if updates.keys() & {"gross_amount", "vat_amount"}:
+            _require_vat_within_gross(entry)
         entry = await self._save_update(entry)
 
         if changed:
@@ -491,6 +501,7 @@ class CostEntryService:
         )
         await self._validate_scope(new_entry, selecting_vendor=True)
         await scope.prepare_new(new_entry)
+        _require_vat_within_gross(new_entry)
         new_entry = await self._repo.create(new_entry)
 
         # Link the end of the chain to the new version: the confirmed item itself (the only allowed mutation on a

@@ -23,7 +23,7 @@ from app.models.person import Person
 
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
 
-from app.services.master_creation_service import PersonCreate, create_person as create_person_record
+from app.services.master_creation_service import PersonCreate, create_person as create_person_record, require_person_values
 
 router = APIRouter(prefix="/api/persons", tags=["persons"])
 
@@ -118,6 +118,9 @@ async def update_person(
         raise HTTPException(status_code=404, detail="Person nicht gefunden.")
 
     await require_person_prepare(db, auth.organization_id, person_id)
+    # Only what changes is checked: the form sends the stored values back, also ones saved before the rule.
+    require_person_values({field: value for field in ("zip_code", "iban", "bic")
+                           if (value := getattr(body, field)) is not None and value != getattr(person, field)})
     for field in (
         "first_name", "last_name", "company_name", "email", "phone",
         "street", "zip_code", "city", "iban", "bic", "bank_name",

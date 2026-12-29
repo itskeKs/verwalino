@@ -11,11 +11,16 @@ import os
 import uuid
 from collections import namedtuple
 from datetime import date
+from decimal import Decimal
 
 import psycopg2
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
+from app.core.database_refusal import CONSTRAINT_REFUSALS
+from app.models.cost_entry import CostEntry
+from app.services.cost_entry_service import _require_vat_within_gross
 from tests.meeting_helpers import enter_while_planned
 from tests.test_m6_zahlungen import _payment_row, _put, _set_org, _storno_row, m6_seed as m6_seed
 
@@ -232,6 +237,54 @@ async def bank_account_iban_35(client, seed):
     return await client.post("/api/bank-accounts", json=account_body(seed, iban="D" * 35))
 
 
+async def bank_account_iban_checksum(client, seed):
+    return await client.post("/api/bank-accounts", json=account_body(seed, iban="DE89370400440532013001"))
+
+
+async def bank_account_label_blank(client, seed):
+    return await client.post("/api/bank-accounts", json=account_body(seed, label="   "))
+
+
+async def mandate_end_before_start(client, seed):
+    return await client.post("/api/mandates", json={
+        "mandate_type": "MIET", "label": "Refusal", "start_date": "2026-02-01", "end_date": "2026-01-31"})
+
+
+async def lease_end_before_start(client, seed):
+    tenant = await client.post("/api/tenant-profiles", json={"person_id": str(seed["person"])})
+    assert tenant.status_code == 201, tenant.text
+    return await client.post("/api/leases", json={
+        "unit_id": await new_unit(client, seed), "tenant_profile_id": tenant.json()["id"], "valid_from": "2026-02-01",
+        "valid_to": "2026-01-31", "base_rent": "500.00", "advance_payment": "100.00"})
+
+
+async def ownership_end_before_start(client, seed):
+    unit = await new_unit(client, seed)
+    return await client.post("/api/ownership", json=ownership_body(seed, unit, valid_from="2026-02-01", valid_to="2026-01-31"))
+
+
+async def cost_body(client, seed, **fields):
+    category = (await client.get("/api/cost-categories")).json()[0]["id"]
+    return {"property_id": str(seed["prop"]), "cost_category_id": category, "cost_category_plan_version": 1,
+            "invoice_date": "2026-03-01", "service_period_from": "2026-01-01", "service_period_to": "2026-12-31",
+            "gross_amount": "100.00", "tenant_apportionable": "UMLAGEFAEHIG", "source": "MANUAL",
+            "status": "needs_review", **fields}
+
+
+async def cost_service_period_reversed(client, seed):
+    body = await cost_body(client, seed, service_period_from="2026-02-01", service_period_to="2026-01-31")
+    return await client.post("/api/cost-entries", json=body)
+
+
+async def cost_vat_above_gross(client, seed):
+    return await client.post("/api/cost-entries", json=await cost_body(client, seed, vat_amount="100.01"))
+
+
+async def asset_report_period_reversed(client, seed):
+    return await client.post("/api/weg-settlements/asset-reports", json={
+        "property_id": str(seed["prop"]), "period_start": "2026-01-01", "period_end": "2025-12-31"})
+
+
 async def bank_account_bic_12(client, seed):
     return await client.post("/api/bank-accounts", json=account_body(seed, bic="B" * 12))
 
@@ -268,7 +321,19 @@ PROBES = [
     Probe("ownership-overlap", "PR #672", ownership_overlap, 409, ("ownership_overlap",), "überschneidet"),
     Probe("bank-account-label-256", "PR #673", bank_account_label_256, 422, ("value_too_long",), "zu lang"),
     Probe("bank-account-label-255", "PR #673 control", bank_account_label_255, 201, (), ""),
-    Probe("bank-account-iban-35", "PR #938", bank_account_iban_35, 422, ("value_too_long",), "zu lang"),
+    Probe("bank-account-iban-35", "PR #938", bank_account_iban_35, 422, ("bank_account_iban_invalid",), "IBAN"),
+    Probe("bank-account-iban-checksum", "#1401", bank_account_iban_checksum, 422, ("bank_account_iban_invalid",), "Prüfziffer"),
+    Probe("bank-account-label-blank", "#1401", bank_account_label_blank, 422, ("bank_account_label_missing",), "Bezeichnung"),
+    Probe("mandate-end-before-start", "#1401", mandate_end_before_start, 422, ("mandate_end_before_start",),
+          "Das Ende darf nicht vor dem Beginn liegen."),
+    Probe("lease-end-before-start", "#1401 sweep", lease_end_before_start, 422, ("lease_end_before_start",), "Vertragsende"),
+    Probe("ownership-end-before-start", "#1401 sweep", ownership_end_before_start, 422, ("ownership_end_before_start",),
+          "Eigentums"),
+    Probe("cost-service-period-reversed", "#1401", cost_service_period_reversed, 422, ("cost_service_period_reversed",),
+          "„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen."),
+    Probe("cost-vat-above-gross", "#1401", cost_vat_above_gross, 422, ("cost_vat_above_gross",), "„USt-Betrag“"),
+    Probe("asset-report-period-reversed", "#1401", asset_report_period_reversed, 422, ("asset_report_period_reversed",),
+          "„Stichtag (bis)“"),
     Probe("bank-account-bic-12", "PR #938", bank_account_bic_12, 422, ("value_too_long",), "zu lang"),
     Probe("second-factor-reset-of-a-deactivated-user", "PR #656", second_factor_reset_of_a_deactivated_user, 204, (), ""),
 ]
@@ -398,6 +463,136 @@ async def test_the_csv_preview_reports_the_postal_code_of_a_line(client_a_admin)
         "csv_text": "\r\n".join([header, *rows]) + "\r\n", "data_audience": None})
     assert response.status_code == 200, response.text
     assert [(error["line"], error["field"]) for error in response.json()["errors"]] == [(3, "zip_code")]
+
+
+# ---------------------------------------------------------------------------
+# #1401: the bank data and postal code of a person, the bank account label, a cost entry
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(("field", "value", "sentence"), [
+    ("iban", "abc", "Die IBAN ist ungültig."),
+    ("iban", "DE00 1234", "Die IBAN ist ungültig."),
+    ("iban", "DE89370400440532013001", "Die Prüfziffer der IBAN ist ungültig."),
+    ("bic", "xx", "BIC ungültig:"),
+    ("zip_code", "ABCDE", "PLZ ungültig:"),
+    ("zip_code", "1011_5", "PLZ ungültig:"),
+])
+async def test_a_persons_bank_data_and_postal_code_are_refused_at_the_field(client_a_admin, field, value, sentence):
+    name = f"Feld {uuid.uuid4().hex[:8]}"
+    created = await client_a_admin.post("/api/persons", json={"last_name": name})
+    assert created.status_code == 201, created.text
+    for response in (await client_a_admin.post("/api/persons", json={"last_name": f"{name} neu", field: value}),
+                     await client_a_admin.put(f"/api/persons/{created.json()['id']}", json={field: value})):
+        assert response.status_code == 422, response.text
+        detail = response.json()["detail"]
+        assert (detail["code"], detail["field"]) == (f"person_{field}_invalid", field)
+        assert detail["message"].startswith(sentence)
+    assert sql("SELECT count(*) FROM person WHERE last_name=%s", f"{name} neu") == [(0,)]
+    assert (await client_a_admin.get(f"/api/persons/{created.json()['id']}")).json()[field] in ("", None)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("iban", "DE89 3704 0044 0532 0130 00"), ("iban", ""), ("bic", "COBADEFFXXX"), ("bic", ""),
+    ("zip_code", "10115"), ("zip_code", "SW1A 1AA"), ("zip_code", "00-950"), ("zip_code", ""),
+])
+async def test_valid_foreign_and_empty_person_values_are_stored(client_a_admin, field, value):
+    response = await client_a_admin.post("/api/persons", json={"last_name": "Gültig", field: value})
+    assert response.status_code == 201, response.text
+    assert response.json()[field] == value
+
+
+async def test_a_value_saved_before_the_rule_may_stay_until_it_is_changed(client_a_admin):
+    person = (await client_a_admin.post("/api/persons", json={"last_name": "Altbestand"})).json()["id"]
+    sql("UPDATE person SET zip_code='ABCDE', iban='DE00 1234', bic='xx' WHERE id=%s", person)
+    kept = await client_a_admin.put(f"/api/persons/{person}", json={
+        "last_name": "Umbenannt", "zip_code": "ABCDE", "iban": "DE00 1234", "bic": "xx"})
+    assert kept.status_code == 200, kept.text
+    refused = await client_a_admin.put(f"/api/persons/{person}", json={"iban": "DE00 5678"})
+    assert refused.status_code == 422 and refused.json()["detail"]["field"] == "iban"
+
+
+async def test_the_csv_preview_reports_the_postal_code_of_a_person(client_a_admin):
+    header = ("kind;key;property_key;name;street;zip_code;city;management_type;number;area;heated_area;usage_type;"
+              "first_name;last_name;email;phone;company_name")
+    rows = [f"person;C{index};;;;{zip_code};;;;;;;;Name{index};;;"
+            for index, zip_code in enumerate(["10115", "ABCDE", "", "SW1A 1AA"], start=1)]
+    response = await client_a_admin.post("/api/properties/import/preview", json={
+        "csv_text": "\r\n".join([header, *rows]) + "\r\n", "data_audience": None})
+    assert response.status_code == 200, response.text
+    errors = response.json()["errors"]
+    assert [(error["line"], error["field"]) for error in errors] == [(3, "zip_code")]
+    assert errors[0]["message"].startswith("PLZ ungültig:")
+
+
+async def test_the_label_of_a_bank_account_cannot_be_emptied(client_a_admin, refusal_seed):
+    created = await client_a_admin.post("/api/bank-accounts", json=account_body(refusal_seed, label="Rücklage Name"))
+    assert created.status_code == 201, created.text
+    account = created.json()["id"]
+    for blank in ("", "   "):
+        refused = await client_a_admin.patch(f"/api/bank-accounts/{account}", json={"label": blank})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == {
+            "code": "bank_account_label_missing", "field": "label", "message": "Bitte geben Sie eine Bezeichnung ein."}
+    assert sql("SELECT label FROM bank_account WHERE id=%s", account) == [("Rücklage Name",)]
+
+
+async def test_a_cost_entry_refuses_vat_above_gross_and_a_reversed_period_on_every_write(client_a_admin, refusal_seed):
+    async def post(path, body):
+        return await client_a_admin.post(f"/api/cost-entries{path}", json=body)
+
+    entry = await post("", await cost_body(client_a_admin, refusal_seed, vat_amount="15.97"))
+    assert entry.status_code == 201, entry.text
+    path = f"/api/cost-entries/{entry.json()['id']}"
+    for change, code in (({"vat_amount": "100.01"}, "cost_vat_above_gross"), ({"gross_amount": "15.00"}, "cost_vat_above_gross"),
+                         ({"service_period_to": "2025-12-31"}, "cost_service_period_reversed")):
+        response = await client_a_admin.patch(path, json=change)
+        assert response.status_code == 422 and response.json()["detail"]["code"] == code, response.text
+    assert (await client_a_admin.get(path)).json()["gross_amount"] == "100.00"
+
+    confirmed = await client_a_admin.post(f"{path}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    for change, code in (({"gross_amount": "15.00"}, "cost_vat_above_gross"),
+                         ({"service_period_to": "2025-12-31"}, "cost_service_period_reversed")):
+        response = await post(f"/{entry.json()['id']}/correction", change)
+        assert response.status_code == 422 and response.json()["detail"]["code"] == code, response.text
+
+
+@pytest.mark.no_db
+def test_the_vat_of_a_negative_cost_is_compared_without_the_sign():
+    """No form takes a negative amount; a stored credit note keeps its VAT within its gross amount."""
+    _require_vat_within_gross(CostEntry(gross_amount=Decimal("-119.00"), vat_amount=Decimal("-19.00")))
+    with pytest.raises(HTTPException) as refused:
+        _require_vat_within_gross(CostEntry(gross_amount=Decimal("-100.00"), vat_amount=Decimal("-119.00")))
+    assert refused.value.detail["code"] == "cost_vat_above_gross"
+
+
+# Date-order check constraints without an entry in CONSTRAINT_REFUSALS, each with why none is needed.
+DATE_ORDER_WITHOUT_SENTENCE = {
+    "accounting_scope_check": "the request schema refuses it",
+    "invoice_review_revision_check": "IntakeService.call words it (test_invoice_reviews.py)",
+    "ck_economic_plan_ck_economic_plan_period": "validate_settlement_period refuses it",
+    "ck_settlement_run_ck_settlement_run_period": "the period checks of the three statement kinds refuse it",
+    "mapping_version_check": "activate_context_mapping refuses it",
+    "scope_grant_check1": "a grant that has already expired is refused",
+    "person_data_grant_check1": "a grant that has already expired is refused",
+    "property_data_grant_check1": "a grant that has already expired is refused",
+    "ck_dunning_notice_period": "an empty period holds no overdue item, so no notice is stored",
+    "dunning_scope_context_check1": "an empty period holds no overdue item, so no notice is stored",
+    "ck_coverage_declaration_coverage_known_evidence": "the period is copied from a stored record",
+    "sepa_mandate_check": "the last use is written by the SEPA export",
+    "ck_approved_fact_source_validity": "the validity starts at the approval",
+    "ck_property_assignment_validity": "the validity starts at the approval",
+    "ck_property_legal_reference_validity": "the validity starts at the approval",
+    "ck_property_rule_validity": "the validity starts at the approval",
+}
+
+
+def test_every_date_order_constraint_has_a_sentence_or_a_reason(run_migrations):
+    """A reversed pair of dates must not read „Die Eingabe verstößt gegen eine Regel der Daten“ (#1401)."""
+    found = {name for (name,) in sql(
+        "SELECT conname FROM pg_constraint c WHERE contype='c' AND connamespace='public'::regnamespace AND "
+        "(SELECT count(*) FROM pg_attribute a WHERE a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) AND a.atttypid "
+        "IN ('date'::regtype,'timestamp'::regtype,'timestamptz'::regtype)) >= 2")}
+    assert found - CONSTRAINT_REFUSALS.keys() == DATE_ORDER_WITHOUT_SENTENCE.keys()
 
 
 # ---------------------------------------------------------------------------
