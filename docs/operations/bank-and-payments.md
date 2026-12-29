@@ -423,11 +423,12 @@ The statutory base-rate table is seeded from the Bundesbank and ends with the la
 published half-year. **Every half-year release** (by 1 January and 1 July), compare the
 table against the published schedule at
 [bundesbank.de](https://www.bundesbank.de/de/bundesbank/organisation/agb-und-regelungen/basiszinssatz-607820)
-and add the new row in a migration taking the next free revision, citing the source like
+and confirm the rate in the corresponding Bundesbank press release. Add the new row
+in a migration taking the next free revision, citing the source like
 `0174_dunning_settings.py`; never estimate an unpublished rate. Until the row lands,
 reminders with interest are refused with 409 for the uncovered half-year, and the
 **Mahneinstellungen** card shows administrators a notice from 60 days before the stored
-table ends.
+table ends. Revision 0254 adds 2.02% from 1 January through 30 June 2027.
 
 ## Due date of money booked without a year (#1187)
 

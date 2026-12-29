@@ -497,10 +497,10 @@ def open_dunning_settings(world):
     world.act("GET", "/api/dunning/settings")
 
 
-@then("the settings report the base rate is covered until the end of 2026")
+@then("the settings report the base rate is covered until 30 June 2027")
 def base_rate_coverage(world):
     assert world.response.status_code == 200, world.describe_response()
-    assert world.response.json()["base_rate_covered_until"] == "2026-12-31"
+    assert world.response.json()["base_rate_covered_until"] == "2027-06-30"
 
 
 @when("the administrator saves reminder fees of 0, 3 and 4 EUR and enables interest")

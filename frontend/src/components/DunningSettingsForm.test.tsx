@@ -29,7 +29,10 @@ afterEach(() => {
 it("warns administrators once fewer than 60 days of base-rate coverage remain", async () => {
   vi.mocked(getDunningSettings).mockResolvedValue(settings("2026-12-31"));
   render(<DunningSettingsForm editable />);
-  expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+  expect(await screen.findByText(
+    "Der amtliche Basiszinssatz ist nur bis 31.12.2026 hinterlegt. " +
+    "Mahnungen mit Verzugszinsen sind danach erst mit dem nächsten Update möglich.",
+  )).toBeInTheDocument();
 });
 
 it("starts the warning exactly 60 days before the covered-until date", async () => {
