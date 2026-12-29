@@ -156,7 +156,8 @@ Each item becomes an issue only when the owner picks it up:
 - #459 reconcile
 - #484 reconcile
 - #487 reconcile
-- #488 requires #489 #490
+- #1596 requires #1594 #1593
+- #1597 requires #1594
 
 ### tenant-settlement: A manager calculates, finalizes and corrects the operating-cost statements of tenants with every share and cent right, and the rent account agrees with them. [release-critical]
 
@@ -237,6 +238,11 @@ Each item becomes an issue only when the owner picks it up:
 - #1327 requires #1323 #1326
 - #1328 requires #1320 #1322
 - #1329 requires #1324 #1327
+
+### ai-assistance: A manager gets proposals from documents and from last year's figures (a task with its deadline from a letter or contract, a tenancy from a lease contract, an agenda and old resolutions for a meeting, deviations before a cost or statement is confirmed), and nothing is saved before the manager confirms it.
+
+- #1587 requires #1585
+- #1588 requires #1585 #1098
 
 ## Open decisions
 

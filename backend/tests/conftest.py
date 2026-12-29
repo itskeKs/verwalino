@@ -225,7 +225,7 @@ def pytest_runtest_makereport(item, call):
     yield
 
 
-ENGINE_PINS = {"engine_m4_19": "m4.19.0", "engine_m4_20": "m4.20.0"}
+ENGINE_PINS = {"engine_m4_19": "m4.19.1", "engine_m4_20": "m4.20.0"}
 UNPINNED_STATEMENT = "WEG statement requires engine_m4_19 or engine_m4_20"
 
 
