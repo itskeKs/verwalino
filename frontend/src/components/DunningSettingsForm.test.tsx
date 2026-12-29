@@ -26,7 +26,7 @@ afterEach(() => {
   vi.mocked(saveDunningSettings).mockReset();
 });
 
-it("warns administrators once fewer than 60 days of base-rate coverage remain", async () => {
+it("warns every member once fewer than 60 days of base-rate coverage remain", async () => {
   vi.mocked(getDunningSettings).mockResolvedValue(settings("2026-12-31"));
   render(<DunningSettingsForm editable />);
   expect(await screen.findByText(

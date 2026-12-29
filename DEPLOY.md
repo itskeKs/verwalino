@@ -2727,7 +2727,7 @@ This local validation does not change the production gate or authorize deploymen
 ### Dunning settings and statutory base rates
 
 Administrators manage fees and automatic interest under **Mahnungen → Mahneinstellungen**.
-The runtime reads the global statutory catalog seeded by migration 0174. Each release that
+The runtime reads the global statutory catalog seeded by migration 0174 and extended by later revisions (0254). Each release that
 adds a half-year rate verifies it against the Bundesbank publication. See
 [Default interest on dunning notices](docs/m6-zahlungen-mietkonto.md#default-interest-on-dunning-notices).
 
