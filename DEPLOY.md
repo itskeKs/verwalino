@@ -3351,7 +3351,9 @@ Administrators can save an optional **Zeitlimit pro Anfrage** for the selected
 provider endpoint. The database stores whole seconds from 1 to 3600. An empty value
 uses 180 seconds for compatible APIs. For OpenAI and Anthropic, declaration imports,
 invoices and inbox extraction default to 600 seconds per request
-(`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`). Property Q&A defaults to 30 seconds. Explicit
+(`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`). An environment file copied from an older
+`.env.example` still sets that key to 60 and keeps 60 after the upgrade: remove the line
+or raise it. Property Q&A defaults to 30 seconds. Explicit
 values apply to extraction and property Q&A from the next request, without a
 container restart or operator environment change. Changing provider or API address
 resets the form to the new endpoint's default. This timeout bounds one request;
