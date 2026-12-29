@@ -28,7 +28,7 @@ import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MasterDataEditor } from "../components/MasterDataEditor";
-import { PersonForm } from "../components/PersonForm";
+import { PersonForm, type PersonSaveRefusal } from "../components/PersonForm";
 import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
@@ -61,7 +61,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const [success, setSuccess] = useState<{ text: string; at: "page" | "roles" | "vendor" } | null>(null);
   // „Bearbeiten“: the number of the opening, 0 while the form is closed (a new opening starts from the saved values).
   const [editOpening, setEditOpening] = useState(0);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<PersonSaveRefusal | null>(null);
   const { formRef, press: pressOpener } = useFormOpener(editOpening > 0);
 
   // Vendor form state
@@ -149,7 +149,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       setSuccess({ text: "Person gespeichert.", at: "page" });
       reload();
     } catch (err) {
-      setSaveError(errorMessage(err));
+      setSaveError({ message: errorMessage(err), field: err instanceof ApiError ? (err.payload as { field?: string } | undefined)?.field : undefined });
     } finally {
       setActionLoading(false);
     }

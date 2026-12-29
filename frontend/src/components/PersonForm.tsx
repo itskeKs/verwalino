@@ -22,6 +22,15 @@ interface PersonFormData {
   bank_name: string;
 }
 
+/** Why the last save was refused, and the field the server named for it. */
+export interface PersonSaveRefusal {
+  message: string;
+  field?: string;
+}
+
+/** The fields a refusal of the server can name. */
+const CHECKED_FIELDS = ["zip_code", "iban", "bic"] as const;
+
 const EMPTY_FORM: PersonFormData = {
   first_name: "",
   last_name: "",
@@ -57,15 +66,18 @@ export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
   /** The person to edit, or `null` for a new one. */
   person: Person | null;
   saving: boolean;
-  /** Why the last save was refused. */
-  error: string | null;
+  /** A refusal that names the PLZ, IBAN or BIC is shown at that field, any other one above the buttons. */
+  error: PersonSaveRefusal | null;
   onSubmit: (body: PersonCreate) => void;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState<PersonFormData>(() => formOf(person));
+  const [corrected, setCorrected] = useState(false);
+  const refusedField = CHECKED_FIELDS.find(field => field === error?.field);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setCorrected(false);
     onSubmit({
       first_name: form.first_name,
       last_name: form.last_name,
@@ -79,6 +91,29 @@ export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
       bic: form.bic || undefined,
       bank_name: form.bank_name || undefined,
     });
+  }
+
+  /** A field the server checks: its refusal stands under it until the entry is edited. */
+  function checkedField(field: typeof CHECKED_FIELDS[number], label: string) {
+    const invalid = refusedField === field && !corrected;
+    return (
+      <div>
+        <label>
+          {label}
+          <input
+            type="text"
+            aria-invalid={invalid}
+            aria-describedby={invalid ? `person-${field}-error` : undefined}
+            value={form[field]}
+            onChange={(e) => {
+              if (refusedField === field) setCorrected(true);
+              setForm({ ...form, [field]: e.target.value });
+            }}
+          />
+        </label>
+        {invalid && <p id={`person-${field}-error`} role="alert" className="error-text">{error?.message}</p>}
+      </div>
+    );
   }
 
   return (
@@ -134,14 +169,7 @@ export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
             onChange={(e) => setForm({ ...form, street: e.target.value })}
           />
         </label>
-        <label>
-          PLZ
-          <input
-            type="text"
-            value={form.zip_code}
-            onChange={(e) => setForm({ ...form, zip_code: e.target.value })}
-          />
-        </label>
+        {checkedField("zip_code", "PLZ")}
         <label>
           Stadt
           <input
@@ -154,22 +182,8 @@ export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
         <div className="form-full-width border-t pt-4">
           <strong className="text-sm text-muted-foreground">Bankdaten (optional)</strong>
         </div>
-        <label>
-          IBAN
-          <input
-            type="text"
-            value={form.iban}
-            onChange={(e) => setForm({ ...form, iban: e.target.value })}
-          />
-        </label>
-        <label>
-          BIC
-          <input
-            type="text"
-            value={form.bic}
-            onChange={(e) => setForm({ ...form, bic: e.target.value })}
-          />
-        </label>
+        {checkedField("iban", "IBAN")}
+        {checkedField("bic", "BIC")}
         <label>
           Bankname
           <input
@@ -179,7 +193,7 @@ export function PersonForm({ person, saving, error, onSubmit, onCancel }: {
           />
         </label>
 
-        {error && <div className="form-full-width"><Notice tone="error" inView>{error}</Notice></div>}
+        {error && !refusedField && <div className="form-full-width"><Notice tone="error" inView>{error.message}</Notice></div>}
         <div className="actions form-full-width">
           <button type="submit" className="btn btn--primary" disabled={saving}>
             {saving ? "Speichern…" : "Speichern"}

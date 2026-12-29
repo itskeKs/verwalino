@@ -23,7 +23,10 @@ entries. „Rücklage“ (`RUECKLAGE`) and „Kaution“ (`KAUTION`) accounts st
 
 For every type an IBAN that is sent is stored without leading and trailing whitespace, and one that
 is empty or only whitespace is refused on create and on update (`PATCH /api/bank-accounts/{id}`) with
-the same 422 shape. No checksum is checked here.
+the same 422 shape. An IBAN that is sent must also be a SEPA IBAN with a correct check digit (`app/core/iban.py`, the
+check of the SEPA export), otherwise 422 with the code `bank_account_iban_invalid` and the reason; an account saved
+before keeps its IBAN until that is changed. The Bezeichnung must not be empty, on create and on update (422
+`bank_account_label_missing`, „Bitte geben Sie eine Bezeichnung ein.“).
 
 The update asks the same rule as create, with the type the account has (the type cannot be edited,
 so an update never turns an account into a Laufendes Konto): a request that names the IBAN of a

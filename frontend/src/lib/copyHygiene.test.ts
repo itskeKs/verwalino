@@ -51,6 +51,8 @@ const oldPaymentTypeWord = /Zahlungsart/;
 // A label that reads like a field name of the code (“Mahngebühr (Override)”) is English text in a German product.
 const englishLabelWord = /\bOverride\b/;
 const englishStockWord = /\bLegacy\b/;
+// The calculation engine version is technical and stays off the page (DESIGN.md); the PDFs carry it.
+const engineVersionLabel = /Engine-Version/;
 // Rules about what a string or a text in the markup says. They are read from the syntax tree, so that code such as `f(e)` is no copy.
 const copyRules: [string, RegExp][] = [
   ["a law cited without „§ “ before the number", /§(?=\d)|\bsection \d/],
@@ -64,7 +66,7 @@ const punctuationRules: [string, RegExp][] = [
 ];
 
 function rules(path: string): [string, RegExp][] {
-  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord], ["English word “Override”", englishLabelWord], ["English word “Legacy”", englishStockWord]];
+  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord], ["English word “Override”", englishLabelWord], ["English word “Legacy”", englishStockWord], ["the engine version stays off the page", engineVersionLabel]];
   if (!reservedForPunctuation.some((file) => path.endsWith(file))) found.push(...punctuationRules);
   if (!path.endsWith("/roles.ts")) found.push(["role named outside lib/roles.ts", roleWordings]);
   return found;
@@ -154,6 +156,7 @@ describe("visible German copy", () => {
     ["a role named by hand", '<span>Sachbearbeiter</span>', "role named outside lib/roles.ts"],
     ["an English word in a label", '<label>Mahngebühr (Override)</label>', "English word “Override”"],
     ["the English word for old stock", '<p>Legacy-Betrag</p>', "English word “Legacy”"],
+    ["the engine version on a page", '<th scope="row">Engine-Version</th>', "the engine version stays off the page"],
     ["a law without the space", '<p>Die BK-Frist (§556 III BGB)</p>', "a law cited without „§ “ before the number"],
     ["an English citation", 'const basis = "Vermögensbericht (section 28 IV WEG)";', "a law cited without „§ “ before the number"],
     ["a plural with brackets in the markup", '<span>{count} Datei(en)</span>', "a plural written with brackets"],

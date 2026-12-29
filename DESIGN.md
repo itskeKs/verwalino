@@ -2417,6 +2417,8 @@ The six WEG lists and their detail pages use `DataTable`. Below 900 px each row
 stacks its labels and values. The wide individual statement stacks below 1024 px.
 Plan, meeting and asset report overviews use row headings. The owner balance wraps
 its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
+The overviews of a Wirtschaftsplan, a WEG-Abrechnung and a Vermögensbericht show no engine version; their PDFs do.
+A „Stichtag (bis)“ before „Zeitraum von“ is refused under that field in „Neuen Vermögensbericht anlegen“ (#1401).
 
 The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
 „← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
@@ -5085,6 +5087,17 @@ the list shows the IBAN.
 | Before | [view](docs/assets/design/bank-account-iban/edit-before-1280.png) | [view](docs/assets/design/bank-account-iban/edit-before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/edit-after-1280.png) | [view](docs/assets/design/bank-account-iban/edit-after-360.png) |
 
+An IBAN that is no SEPA IBAN or has a wrong check digit is refused the same way, under the field on creation and as the
+dialog's alert on edit (for example „Die Prüfziffer der IBAN ist ungültig. Bitte prüfen Sie die IBAN.“). An empty
+Bezeichnung is refused with „Bitte geben Sie eine Bezeichnung ein.“ (#1401).
+
+### Person form: PLZ, IBAN and BIC (#1401)
+
+„Neue Person anlegen“ and „Person bearbeiten“ show a refusal of the PLZ, the IBAN or the BIC under that field, wired like
+the IBAN of the bank account form (`aria-invalid`, `aria-describedby`, a `role="alert"` `error-text` paragraph); it
+disappears when the field is edited, and no notice stands above the buttons. Every other refusal of the save keeps its
+notice there.
+
 ### Property form: the PLZ (#611) and deleting a planned meeting (#529)
 
 In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
@@ -5152,6 +5165,10 @@ the one above), so a click on “Finalisieren” never fails off screen. When th
 three buttons are disabled and a second alert in the group says “Berechnen, Vorschau und Finalisieren sind
 gesperrt, solange die Zählerbasis nicht geladen ist.” followed by the server's reason and “Zählerbasis erneut
 laden”, whether or not “Strukturierte Eingaben” is open. Both alerts are one card wide at 360 px.
+The button “Strukturierte Eingaben anzeigen” appears only when the draft has something to enter there (an external or a
+manual amount, a meter value or a Personenzahl). “Datengrundlage speichern” of a draft without an advance payment names
+the missing one and points at “Ändern”: „Die Betriebskosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über
+„Ändern“ ein, auch wenn er 0,00 ist.“ (likewise for the Heizkosten, or one sentence for both).
 
 | Account scope | Desktop | 360 px |
 | --- | --- | --- |
