@@ -50,6 +50,7 @@ def test_equivalent_printed_shares_use_the_declared_denominator(printed):
 @pytest.mark.parametrize("printed", [
     "450 ⁄ 1 000-stel MEA", "450/1.000tel Miteigentumsanteile", "450.0/1000",
     "450/1.000 Miteigentumsanteilen", "450/1.000 MEA.",
+    "450/1.000 Miteigentumsanteilen.", "450/1.000.", "450/1.000stel.",
 ])
 def test_undeclared_shares_keep_the_printed_denominator(printed):
     assert unit_share(printed, None) == MeaFraction(numerator=450, denominator=1000)

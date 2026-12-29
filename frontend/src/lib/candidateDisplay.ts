@@ -2,7 +2,7 @@ import type { DeclarationCandidate } from "../api/types";
 import { formatDate, formatDecimal } from "./format";
 import { formatMeaFraction, formatMeaNumber } from "./mea";
 import { knowledgeStatusLabels, managementLabel, masterImportLabel, ruleTopicLabel, usageLabel } from "./domainLabels";
-import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, type DisplayRow } from "./ruleDisplay";
+import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, unitDisplayName, type DisplayRow } from "./ruleDisplay";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,12 +60,22 @@ export interface CandidateView {
   rows: DisplayRow[];
 }
 
+/** An assignment can hold a single reference or several conflicting readings. */
+export function mapUnitReference(value: unknown, convert: (key: string) => string): unknown {
+  if (typeof value === "string") return convert(value);
+  if (!isObject(value)) return value;
+  if (Array.isArray(value.alternatives)) {
+    return { ...value, alternatives: value.alternatives.map(item => mapUnitReference(item, convert)) };
+  }
+  return typeof value.value === "string" ? { ...value, value: convert(value.value) } : value;
+}
+
 /** The listed fields in their order, then every other field of the proposal under its own label: nothing is dropped. */
 function factRows(value: Json, order: string[], unitName: (key: string) => string): DisplayRow[] {
   const fields = [...order, ...Object.keys(value).filter(field => !order.includes(field))];
   return fields.filter(field => value[field] !== undefined && value[field] !== null).map(field => ({
     label: masterImportLabel(field),
-    value: field === "unit_subject_key" ? unitName(factText(field, value[field])) : factText(field, value[field]),
+    value: factText(field, field === "unit_subject_key" ? mapUnitReference(value[field], unitName) : value[field]),
   }));
 }
 
@@ -75,7 +85,7 @@ const RULE_KEYS = [
 ] as const;
 
 /** The rows of one rule (or of one alternative of it). A key the schema does not know follows, under its own label. */
-function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRow[] {
+function ruleRows(rule: Json, subjectKey: string, withTitle: boolean, unitName: (key: string) => string): DisplayRow[] {
   const rows: DisplayRow[] = [];
   const handled = new Set<string>();
   const take = (key: string, ok: boolean) => { if (ok) handled.add(key); return ok; };
@@ -86,7 +96,7 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRo
   if (take("subject_key", text("subject_key")) && keyName(String(rule.subject_key)) !== keyName(subjectKey)) rows.push({ label: masterImportLabel("subject_key"), value: keyName(String(rule.subject_key)) });
   if (take("topic", text("topic"))) rows.push({ label: masterImportLabel("topic"), value: ruleTopicLabel(String(rule.topic)) });
   if (take("summary", text("summary"))) rows.push({ label: masterImportLabel("summary"), value: String(rule.summary) });
-  if (take("scope", isObject(rule.scope))) rows.push({ label: masterImportLabel("scope"), value: ruleScopeText(rule.scope as Json) });
+  if (take("scope", isObject(rule.scope))) rows.push({ label: masterImportLabel("scope"), value: ruleScopeText(rule.scope as Json, unitName) });
   if (take("effect", isObject(rule.effect))) rows.push(...ruleEffectRows(rule.effect as Json));
   const validity = ruleValidityText(rule.proposed_status, rule.valid_from, rule.valid_to);
   if (validity) rows.push({ label: masterImportLabel("proposed_status"), value: validity });
@@ -102,9 +112,6 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRo
   return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
-const unitSuffix = /#\d+$/;
-const fallbackUnitName = (key: string) => keyName(key).replace(unitSuffix, "");
-
 // Matched units carry number and usage in separate proposals under the same subject.
 export function unitNameLookup(candidates: DeclarationCandidate[]) {
   const numbers = new Map<string, string>();
@@ -112,25 +119,22 @@ export function unitNameLookup(candidates: DeclarationCandidate[]) {
   for (const { candidate_type, subject_key, field_key, proposed_value_json } of candidates) {
     if (candidate_type === "UNIT_CREATE") {
       numbers.set(subject_key, factText("number", proposed_value_json?.number));
+      if (proposed_value_json?.usage_type) usages.set(subject_key, factText("usage_type", proposed_value_json.usage_type));
     } else if (candidate_type === "UNIT_FIELD") {
       if (field_key === "number") numbers.set(subject_key, factText(field_key, proposed_value_json));
       if (field_key === "usage_type") usages.set(subject_key, factText(field_key, proposed_value_json));
     }
   }
-  return (key: string) => {
-    const number = numbers.get(key) ?? fallbackUnitName(key);
-    const usage = usages.get(key);
-    return usage && unitSuffix.test(key) ? `${number} (${usage})` : number;
-  };
+  return (key: string) => unitDisplayName(key, numbers.get(key), usages.get(key));
 }
 
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
-export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = fallbackUnitName): CandidateView {
+export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = unitNameLookup([candidate])): CandidateView {
   const proposed = candidate.proposed_value_json ?? {};
   const base = { single: false, previous: "—", proposed: "—", rows: [] as DisplayRow[] };
   switch (candidate.candidate_type) {
     case "UNIT_CREATE": {
-      const number = factText("number", proposed.number);
+      const number = unitName(candidate.subject_key);
       const location = proposed.location ? factText("location", proposed.location) : "";
       return { ...base, heading: `Einheit ${number}${location ? ` · ${location}` : ""}`.replace("Einheit —", "Einheit"),
         rows: factRows(proposed, ["number", "location", "building_part", "usage_type", "type", "area", "heated_area", "mea"], unitName) };
@@ -155,12 +159,12 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
     case "RULE": {
       const { alternatives, ...rest } = proposed;
       if (!Array.isArray(alternatives)) {
-        return { ...base, heading: typeof proposed.title === "string" ? `Regel: ${proposed.title}` : "Regel", rows: ruleRows(proposed, candidate.subject_key, false) };
+        return { ...base, heading: typeof proposed.title === "string" ? `Regel: ${proposed.title}` : "Regel", rows: ruleRows(proposed, candidate.subject_key, false, unitName) };
       }
       // Conflicting readings of one rule: every reading is a block of rows of its own, so that none is hidden behind the first.
       const rows = alternatives.flatMap((item, index): DisplayRow[] => {
         const prefix = (row: DisplayRow) => ({ label: `Fassung ${index + 1} · ${row.label}`, value: row.value });
-        return isObject(item) ? ruleRows(item, candidate.subject_key, true).map(prefix) : [prefix({ label: "Angabe", value: plainText(item) })];
+        return isObject(item) ? ruleRows(item, candidate.subject_key, true, unitName).map(prefix) : [prefix({ label: "Angabe", value: plainText(item) })];
       });
       const first = alternatives.find(isObject);
       return { ...base, heading: `${typeof first?.title === "string" ? `Regel: ${first.title}` : "Regel"} · ${alternatives.length} abweichende Fassungen`,

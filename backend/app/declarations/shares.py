@@ -19,7 +19,7 @@ _DOT_GROUPS = r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+"
 _NUMBER = rf"(?:{_DOT_GROUPS}|[0-9]{{1,3}}(?: [0-9]{{3}})+|[0-9]+)(?:,[0-9]+)?|[0-9]+\.[0-9]+"
 _SHARE = re.compile(
     rf"(?P<amount>{_NUMBER})(?:\s*(?P<percent>%)|\s*[/⁄]\s*(?P<base>{_NUMBER})"
-    r"(?:\s*-?\s*(?:stel|tel))?)?(?:\s*(?:MEA\.?|Miteigentumsanteil(?:en?)?))?",
+    r"(?:\s*-?\s*(?:stel|tel))?)?(?:\s*(?:MEA|Miteigentumsanteil(?:en?)?))?\.?",
     re.IGNORECASE,
 )
 

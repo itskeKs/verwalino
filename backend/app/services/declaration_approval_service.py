@@ -98,13 +98,13 @@ class DeclarationApprovalService:
         if item.mode != "EXISTING_PROPERTY":
             return build_approval_plan(item, candidates, evidence, issues, documents), documents
         if item.target_property_id is None:
-            raise ApprovalConflict("EXISTING_PROPERTY_TARGET_REQUIRED")
+            raise ApprovalConflict("EXISTING_PROPERTY_TARGET_REQUIRED", values="Im Import fehlt die Auswahl des Zielobjekts.")
         properties = PropertyRepository(self._session, self._organization_id)
         units = UnitRepository(self._session, self._organization_id)
         get_property = properties.get_by_id_for_update if for_update else properties.get_by_id
         property_row = await get_property(item.target_property_id)
         if property_row is None:
-            raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND")
+            raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND", values="Das ausgewählte Zielobjekt ist nicht mehr verfügbar.")
         list_units = units.list_by_property_for_update if for_update else units.list_by_property
         property_units = await list_units(property_row.id)
         rules = await properties.list_effective_rules(property_row.id, for_update=for_update)
@@ -176,7 +176,7 @@ class DeclarationApprovalService:
         try:
             plan, documents = await self.load_plan(item, candidates, evidence, issues, for_update=True)
         except ApprovalConflict as exc:
-            raise _conflict(exc.code) from exc
+            raise _conflict(exc.code, exc.values) from exc
 
         await require_counts(self._session, self._organization_id,
                              properties=plan.summary['properties_created'],
@@ -240,9 +240,9 @@ class DeclarationApprovalService:
         return result
 
 
-def conflict_message(code: str) -> str:
-    return _CONFLICT_MESSAGES.get(code, _CONFLICT_MESSAGE)
+def conflict_message(code: str, values: str | None = None) -> str:
+    return " ".join(filter(None, (_CONFLICT_MESSAGES.get(code, _CONFLICT_MESSAGE), values)))
 
 
-def _conflict(code: str) -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": code, "message": conflict_message(code)})
+def _conflict(code: str, values: str | None = None) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code, "message": conflict_message(code, values)})

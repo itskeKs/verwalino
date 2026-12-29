@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
@@ -110,10 +111,11 @@ def validate_mea_totals(
             )
         ]
 
-    numerator_total = sum(numerator for _, numerator, _ in mea_values)
-    # Missing shares cannot reduce an excess. Alternative readings of one unit cannot be added.
-    has_alternatives = len({key for key, _, _ in mea_values}) != len(mea_values)
-    if not has_alternatives and numerator_total > declared_mea_denominator:
+    # Only unambiguous shares count toward a definite excess.
+    counts = Counter(key for key, _, _ in mea_values)
+    has_alternatives = len(counts) != len(mea_values)
+    numerator_total = sum(numerator for key, numerator, _ in mea_values if counts[key] == 1)
+    if numerator_total > declared_mea_denominator:
         return [ValidationIssue(
             code="MEA_TOTAL_INVALID", severity="BLOCKER",
             message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",

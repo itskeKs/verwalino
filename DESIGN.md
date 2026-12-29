@@ -5723,6 +5723,15 @@ These captures use synthetic review responses.
 | Before | [view](docs/assets/design/declaration-status/unit-field-before-1280.png) | [view](docs/assets/design/declaration-status/unit-field-before-360.png) |
 | After | [view](docs/assets/design/declaration-status/unit-field-after-1280.png) | [view](docs/assets/design/declaration-status/unit-field-after-360.png) |
 
+New unit headings, assignment references and rule scopes use the same labels. The correction editor
+uses those labels for suffixed references and numbers repeated labels within a proposal so that
+saving retains the exact unit. Approved rule cards show the number alone when usage is unavailable.
+
+| Synthetic review and approved rule | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/declaration-unit-scope-before-1280.png) | [view](docs/assets/design/declaration-unit-scope-before-360.png) |
+| After | [view](docs/assets/design/declaration-unit-scope-after-1280.png) | [view](docs/assets/design/declaration-unit-scope-after-360.png) |
+
 The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
 run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
@@ -5741,8 +5750,12 @@ Under „Übernahme“ a closed approval shows the number of undecided proposals
 line for each rule that still needs clarification. A line about a proposal starts with its card heading, as in
 „Einheit 2 · Obergeschoss: Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.“
 The underlined heading wraps on narrow screens. Clicking it or pressing Enter or Space scrolls the card heading
-into view and focuses it. A line without a proposal shows the message alone, including the relevant values
-when available. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
+into view and focuses it. A scale mismatch links to the affected share or new unit and shows the fraction and
+required denominator, for example „Einheit 1: 95.464/2.000.000. MEA-Nenner für das Objekt: 1.000.000.“
+A scale change with missing shares links to the scale proposal and lists the units and both denominators.
+A duplicate number shows each spelling once, as in „Mehrfach vorhanden: G1, g1.“
+For competing values the hint asks for one valid correction or rejection, including for „MEA-Nenner“.
+A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.

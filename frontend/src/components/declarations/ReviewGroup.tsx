@@ -99,7 +99,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
               {openIssues.length > 0 && <ul className="declaration-issues">{openIssues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
-              <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
+              <CandidateDecision unitName={unitName} importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>
           );
         })}

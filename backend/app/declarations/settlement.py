@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -91,13 +91,16 @@ class EffectiveGraph:
     def all_decided(self) -> bool:
         return all(candidate.review_status in TERMINAL for candidate in self.candidates_by_id.values())
 
-    def touches_mea(self) -> bool:
-        return any(
-            candidate.review_status != "REJECTED"
+    def mea_proposals(self) -> Iterator[DeclarationCandidate]:
+        return (
+            candidate for candidate in self.candidates_by_id.values()
+            if candidate.review_status != "REJECTED"
             and (candidate.candidate_type in {"MEA_RESCALE", "UNIT_CREATE"}
                  or (candidate.candidate_type == "UNIT_FIELD" and candidate.field_key == "mea"))
-            for candidate in self.candidates_by_id.values()
         )
+
+    def touches_mea(self) -> bool:
+        return any(self.mea_proposals())
 
     def denominator_proposals(self) -> Iterable[DeclarationCandidate]:
         return (
@@ -425,8 +428,34 @@ def _unique_numbers(graph, issue):
     return len(values) == len(set(values))
 
 
+def _has_alternatives(graph, issue):
+    candidate = graph._issue_candidate(issue)
+    return candidate is not None and has_conflict(candidate.proposed_value_json)
+
+
+def _quote_hint(graph, issue):
+    if _has_alternatives(graph, issue):
+        return "Bitte vergleichen Sie die Werte mit der Seite. " + _ALTERNATIVES_HINT
+    return "Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
+
+
+def _duplicate_rule_hint(graph, issue):
+    target = graph._issue_candidate(issue)
+    if _has_alternatives(graph, issue) or (target and any(
+        candidate.subject_key == target.subject_key and candidate.review_status != "REJECTED"
+        and has_conflict(candidate.proposed_value_json) for candidate, _ in graph.rules
+    )):
+        return "Bitte korrigieren Sie höchstens eine dieser Regeln auf eine gültige Fassung und lehnen Sie die anderen ab."
+    return "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."
+
+
 def _scale_hint(graph, issue):
-    if any(graph.denominator_proposals()):
+    proposals = list(graph.denominator_proposals())
+    if any(has_conflict(candidate.proposed_value_json) for candidate in proposals):
+        return _denominator_hint(graph, issue)
+    if _has_alternatives(graph, issue):
+        return _ALTERNATIVES_HINT
+    if proposals:
         return "Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“ oder bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
     return "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
 
@@ -435,7 +464,7 @@ def _denominator_hint(graph, issue):
     proposals = list(graph.denominator_proposals())
     if len(proposals) > 1:
         return "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab."
-    if proposals and has_conflict(effective_value(proposals[0])):
+    if proposals and has_conflict(proposals[0].proposed_value_json):
         return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner oder lehnen Sie ihn ab."
     if proposals:
         return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
@@ -477,13 +506,13 @@ def _duplicate_values(graph, issue):
 
 
 def duplicate_values(numbers: Iterable[str]) -> str:
-    spellings: dict[str, str] = {}
+    spellings: dict[str, set[str]] = {}
     counts: Counter[str] = Counter()
     for number in numbers:
         key = normalize_unit_number(number)
-        spellings.setdefault(key, number)
+        spellings.setdefault(key, set()).add(number)
         counts[key] += 1
-    duplicates = [spellings[key] for key in sorted(counts) if counts[key] > 1]
+    duplicates = [number for key in sorted(counts) if counts[key] > 1 for number in sorted(spellings[key])]
     return f"Mehrfach vorhanden: {', '.join(duplicates)}." if duplicates else ""
 
 
@@ -511,7 +540,7 @@ _ALTERNATIVES_HINT = "Bitte speichern Sie die richtige Fassung als Korrektur ode
 
 SETTLEMENTS: dict[str, Settlement] = {
     "EVIDENCE_QUOTE_NOT_FOUND": Settlement(
-        _quote, "Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab.",
+        _quote, _quote_hint,
         _page_values,
     ),
     "EVIDENCE_PAGE_OUT_OF_RANGE": Settlement(
@@ -568,8 +597,7 @@ SETTLEMENTS: dict[str, Settlement] = {
         EffectiveGraph._has_denominator, _denominator_hint,
     ),
     "DUPLICATE_RULE_SUBJECT": Settlement(
-        EffectiveGraph._duplicate_rule_subject_is_resolved,
-        "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab.",
+        EffectiveGraph._duplicate_rule_subject_is_resolved, _duplicate_rule_hint,
     ),
 }
 

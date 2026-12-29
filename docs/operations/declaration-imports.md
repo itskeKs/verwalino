@@ -439,7 +439,7 @@ the recorded decision.
 | `EFFECTIVE_RULE_CONFLICT_UNRESOLVED` | Reject or correct a rule so the conflict clears. Every variant of a referenced rule must be rejected or corrected for that reference to clear. |
 | `ASSIGNMENT_UNIT_REFERENCE_INVALID` | Reject the assignment, remove the reference or correct it to an active unit in the import. |
 | `AMBIGUOUS_UNIT_MATCH` | Reject the unit or correct its number to a free number. Approval checks availability against existing units. |
-| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept or correct the denominator, confirm the scale at the property or reject all proposals affecting shares. |
+| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept a single denominator, correct competing values to one valid denominator or reject the proposal. The reviewer can also confirm the scale at the property or reject all proposals affecting shares. |
 | `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
 | `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
 | `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
@@ -450,6 +450,9 @@ the recorded decision.
 | `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
 | `MEA_DECLARED_DENOMINATOR_INVALID` | Correct a proposal with alternatives to one valid denominator or reject it. For separate proposals, keep one valid denominator and reject the others. An existing property's confirmed denominator counts when there is no active denominator proposal. A new property requires a denominator. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
+
+A proposal with competing values always requires correction to one valid value
+or rejection. This also applies to the evidence and duplicate rule hints.
 
 For an existing property, the three checks on the declared denominator, mixed
 denominators and the total clear when no active proposal affects shares.
@@ -465,11 +468,15 @@ current property, units, rules, assignments and document relations without writi
 A refusal appears with its German explanation and the proposal when the plan can
 identify one. For example, rejecting a unit can leave the shares at 550 of 1,000
 even after the last open proposal has been decided. The preview reports both values.
-Duplicate numbers appear in their stored spelling. If a previously matched unit
-can no longer be identified uniquely, the preview links to a proposal for that
-unit. Reject its proposals or reload after the property changes. For a new unit
-whose share uses a different denominator, the link leads to the unit to correct
-or reject.
+The preview lists each distinct spelling of a duplicate number, including both
+G1 and g1 when they compare equal. If a previously matched unit can no longer
+be identified uniquely, the preview links to a proposal for that unit. Reject
+its proposals or reload after the property changes. A share on a different scale
+shows the unit, fraction and required denominator. The link opens the share
+proposal for a matched unit or the creation proposal for a new unit. If a scale
+change lacks shares, the link opens the scale proposal and the message lists the
+missing units and both denominators. Publication includes the same values in
+its refusal.
 Publication repeats the checks with row locks and enforces the current permissions,
 audience and quotas.
 
@@ -1038,7 +1045,12 @@ Records with the same normalized number and kind merge unless different named bu
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
-Rules and assignments resolve unambiguous unit numbers.
+Rules and assignments resolve unambiguous unit numbers. Review labels distinguish repeated numbers by
+usage when available. The correction editor maps those labels back to the original unit references on save.
+Approved rule scopes show only the number when usage is unavailable.
+
+The share reader accepts a single final full stop on any recognized form. Definite shares above the
+declared total block approval even when another unit has alternative readings.
 
 Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
 multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
