@@ -5,11 +5,10 @@ from __future__ import annotations
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +20,7 @@ from app.core.auth_db import (
     validate_session_principal,
 )
 from app.core.deployment_policy import get_deployment_policy
-from app.core.live_principal import get_live_member_db, require_live_principal
+from app.core.live_principal import require_live_principal
 from app.core.config import settings
 from app.core.db import get_session_factory, set_tenant_context
 from app.core.security import (
@@ -40,7 +39,6 @@ from app.models.user import User
 from app.models.user_recovery_code import UserRecoveryCode
 from app.models.user_second_factor import UserSecondFactor
 from app.services import second_factor_service
-from app.services.user_preferences_service import UserPreferencesService
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 _DUMMY_PASSWORD_HASH = hash_password("runtime-auth-dummy-password")
@@ -75,31 +73,6 @@ class LoginResponse(BaseModel):
     second_factor_required: bool = False
     second_factor_enrolment_required: bool = False
     pending_token: str | None = None
-
-
-class UserPreferences(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    design_theme: Literal['klar', 'warm']
-
-
-@router.get('/preferences', response_model=UserPreferences)
-async def preferences(
-    auth: AuthContext = Depends(get_current_user),
-    db: AsyncSession = Depends(get_live_member_db),
-):
-    return await UserPreferencesService(db, auth).get()
-
-
-@router.patch('/preferences', response_model=UserPreferences)
-async def update_preferences(
-    body: UserPreferences,
-    auth: AuthContext = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db, scope="function"),
-):
-    # Every user UPDATE acquires the exclusive ACL lock (migration 0138).
-    # Acquire it before any user row lock, including for personal read-only users.
-    await require_live_principal(db, auth, writer=False, exclusive=True)
-    return await UserPreferencesService(db, auth).update(body.design_theme)
 
 
 class PasswordChangeRequest(BaseModel):

@@ -2,7 +2,6 @@ import { ConfirmProvider } from "./ui/confirm-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useDesignTheme } from "../design/useDesignTheme";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 import { Topbar } from "./Topbar";
@@ -20,7 +19,6 @@ export function AppShell({ children }: Props) {
 
 function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { theme } = useDesignTheme();
   const [desktop, setDesktop] = useState(() => !window.matchMedia(TODAY_MOBILE_QUERY).matches);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const desktopNavRef = useRef<HTMLDivElement>(null);
@@ -65,7 +63,6 @@ function AppFrame({ children }: Props) {
     <Dialog.Root open={!desktop && sidebarOpen} onOpenChange={setSidebarOpen}>
       <div
         className="app-layout"
-        data-design-theme={theme}
         data-navigation={desktop ? "desktop" : "mobile"}
         onFocusCapture={(event: FocusEvent<HTMLElement>) => {
           navigationHadFocus.current = event.target === toggleRef.current

@@ -58,7 +58,7 @@ function violations() {
     root.walkRules(rule => {
       for (const selector of rule.selectors) {
         const subject = subjects(parseSelector().astSync(selector).first);
-        if (/\[data-(page|design-theme)|\.app-layout--|\.mobile-shortcuts|\.topbar-context/.test(selector)) fail(selector, "frame");
+        if (/\[data-page|\.app-layout--|\.mobile-shortcuts|\.topbar-context/.test(selector)) fail(selector, "frame");
         if (/\.today(?![\w-])/.test(selector) && subject.some(name => generic.test(name))) fail(selector, "today");
         const local = /^(pages|components)\//.test(file) && !/^components\/(ui\/|PublicAuthLayout\.css$)/.test(file);
         rule.walkDecls(({ prop, value }) => {
@@ -253,7 +253,7 @@ it("keeps structural defaults weak and limits important declarations", () => {
     });
     if (file === "../index.css") for (const selector of rule.selectors) {
       // `a:where(...)` has the specificity of the preflight reset it has to beat, and no more.
-      if (/^(?:[a-z]+)?:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
+      if (/^(?:[a-z]+)?:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-/.test(selector)) continue;
       const nodes = parseSelector().astSync(selector).first.nodes;
       if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
         issues.push(selector);
@@ -273,11 +273,7 @@ it("keeps literal text sizes at 14px even in unseeded states", () => {
         issues.push(file + " " + value);
     }
   }
-  for (const [file, css] of Object.entries(styles)) postcss.parse(css).walkDecls(/^font(-size)?$/, d => {
-    if (file === "../index.css" && d.parent?.type === "rule" &&
-        [":where(.theme-mini-nav span)", ":where(.theme-option--warm .theme-mini-nav span)"].includes(d.parent.selector)) return;
-    check(file, d.value);
-  });
+  for (const [file, css] of Object.entries(styles)) postcss.parse(css).walkDecls(/^font(-size)?$/, d => check(file, d.value));
   for (const [file, source] of Object.entries(sources)) {
     if (/\b(?:fontSize|font-size|font)\b/.test(source)) {
       const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -324,10 +320,6 @@ it("marks every invalid text field in the error colour, not only a refused one",
 // `anywhere` lets the layout squeeze a word of an ordinary sentence; a long token still breaks with `break-word`.
 it("breaks only an over-long word on the settlement and WEG pages", () => {
   for (const selector of [".settlement-detail", ".weg-page"]) expect(declarationsFor(selector).get("overflow-wrap"), selector).toBe("break-word");
-});
-
-it("gives the settings cards one width", () => {
-  for (const selector of [".personal-design", ".second-factor-settings"]) expect(declarationsFor(selector).has("max-width"), selector).toBe(false);
 });
 
 it("breaks the manual key of the second factor only where its line is full, and lets its column shrink", () => {

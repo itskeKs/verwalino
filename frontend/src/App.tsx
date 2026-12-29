@@ -10,7 +10,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { isStandaloneAuthPath } from "./auth/publicAuthPaths";
 import { AuthProvider } from "./auth/AuthContext";
-import { DesignThemeProvider } from "./design/DesignThemeContext";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAuth } from "./auth/useAuth";
 import { AppShell } from "./components/AppShell";
@@ -242,7 +241,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <DesignThemeProvider><AppRoutes /></DesignThemeProvider>
+        <AppRoutes />
       </AuthProvider>
     </BrowserRouter>
   );

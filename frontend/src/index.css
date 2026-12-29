@@ -169,32 +169,6 @@
 }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 27px; }
 .section-label { color: hsl(var(--muted-foreground)); font-size: 14px; letter-spacing: .09em; text-transform: uppercase; font-weight: 600; }
-.theme-options { border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0; min-width: 0; }
-.theme-options:disabled { opacity: .65; }
-.theme-option { display: block; min-width: 0; border: 1px solid hsl(var(--ui-border)); border-radius: 0; overflow: hidden; cursor: pointer; background: hsl(var(--card)); }
-.theme-option:has(input:checked) { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
-.theme-mini { height: 165px; padding: 14px; display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 10px; background: #f5f7fb; border-bottom: 1px solid hsl(var(--ui-border)); color: #2156ca; }
-.theme-mini-nav { display: flex; flex-direction: column; gap: 11px; background: #e8edf7; border-radius: 6px; padding: 10px; }
-:where(.theme-mini-nav span) { font-size: 8px; font-weight: 650; letter-spacing: -.04em; margin-left: -5px; }
-.theme-mini-work { min-width: 0; padding-top: 7px; }
-.theme-mini-title { display: block; width: 65%; height: 7px; background: #a8b6cb; border-radius: 2px; margin: 4px 0 15px; }
-.theme-mini-columns { display: grid; grid-template-columns: 1.3fr 1fr; gap: 9px; }
-:where(.theme-mini-columns > div) { display: grid; gap: 10px; padding: 12px; background: #fff; border: 1px solid #dce3ec; border-radius: 7px; }
-:where(.theme-mini-columns span) { display: block; width: 100%; height: 12px; background: #eaf0fd; border-radius: 3px; }
-.theme-option--warm .theme-mini { background: #f5f3ee; color: #fff; grid-template-columns: 1fr; grid-template-rows: 29px 1fr; padding: 0; gap: 8px; }
-.theme-option--warm .theme-mini-nav { background: #123f40; border-radius: 0; flex-direction: row; align-items: center; padding: 5px 13px; gap: 12px; }
-:where(.theme-option--warm .theme-mini-nav span) { font-size: 9px; margin-left: -5px; margin-right: 10px; }
-.theme-option--warm .theme-mini-work { padding: 12px 17px; }
-:where(.theme-option--warm .theme-mini-columns > div:last-child) { background: #e8ece2; }
-:where(.theme-option--warm .theme-mini-columns span) { background: #dce6da; }
-.theme-option-caption { display: flex; align-items: flex-start; gap: 10px; padding: 18px; }
-:where(.theme-option-caption input) { margin-top: 5px; width: 16px; height: 16px; flex-shrink: 0; }
-:where(.theme-option-caption > div) { flex: 1; min-width: 0; }
-:where(.theme-option-caption strong) { font-size: 1rem; font-weight: 650; }
-:where(.theme-option-caption p) { color: hsl(var(--muted-foreground)); font-size: 14px; margin-top: 5px; line-height: 1.6; }
-:where(.theme-option-caption svg) { margin-top: 3px; flex-shrink: 0; }
-.theme-save-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-:where(.theme-save-row p) { font-size: 14px; color: hsl(var(--muted-foreground)); }
 .property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
 .list-search { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 :where(.list-search label) { flex: 1; min-width: min(100%,200px); }
@@ -207,12 +181,6 @@
 @media (max-width: 899.98px) {
   :root :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root :is(textarea), :root .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), :root .form-grid :is(textarea) { font-size: 16px; min-width: 0; }
   .form-grid > *, :where(.form-grid label) { min-width: 0; }
-  .theme-options { grid-template-columns: 1fr; gap: 16px; }
-  .theme-mini { height: 148px; }
-  .theme-option-caption { padding: 16px; }
-  .theme-save-row { align-items: flex-start; gap: 16px; }
-  .theme-save-row > .actions { width: 100%; }
-  .personal-design { padding: 20px 17px; }
 }
 
 
@@ -1259,5 +1227,5 @@ dialog, .dialog-content {
 .recovery-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(12rem, calc((100% - 24px) / 2)), 1fr)); gap: 6px 24px; padding-left: 20px; margin: 0; }
 :where(.recovery-codes code) { font-size: 14px; letter-spacing: .06em; }
 @media print {
-  .second-factor-recovery .theme-save-row { display: none; }
+  .second-factor-recovery .actions { display: none; }
 }

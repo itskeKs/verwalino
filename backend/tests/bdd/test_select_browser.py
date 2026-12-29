@@ -246,7 +246,8 @@ async def document_fits_viewport(page):
 @browser_step
 async def document_height_stable(browser_world, width):
     page = browser_world.page
-    await resize_window(page, width, 800)
+    # Short enough that the first select of the settings page starts below the fold.
+    await resize_window(page, width, 400)
     await browser_world.visit("/einstellungen")
     trigger = page.get_by_role("combobox", name="Anbieter", exact=True)
     await expect(trigger).to_be_visible()

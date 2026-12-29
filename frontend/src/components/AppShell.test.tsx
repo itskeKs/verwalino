@@ -4,8 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
-import { DesignThemeCtx } from "../design/useDesignTheme";
-import type { DesignTheme } from "../api/types";
 import { AppShell } from "./AppShell";
 import { TODAY_BAR_MIN_WIDTH } from "./navigation";
 import routes from "../App.tsx?raw";
@@ -23,7 +21,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-function shell(desktop = false, path = "/", theme: DesignTheme = "klar") {
+function shell(desktop = false, path = "/") {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
   let query = "";
   const media = {
@@ -33,9 +31,7 @@ function shell(desktop = false, path = "/", theme: DesignTheme = "klar") {
   };
   vi.stubGlobal("matchMedia", vi.fn((value: string) => { query = value; return media; }));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
-    <DesignThemeCtx.Provider value={{ theme, loading: false, loaded: true, saving: false, error: null, reload: () => {}, save: async () => false }}>
-      <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
-    </DesignThemeCtx.Provider>
+    <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
   </AuthCtx.Provider>);
   return (nextDesktop: boolean) => act(() => {
     desktop = nextDesktop;
@@ -92,23 +88,20 @@ it("dismisses an immediate backdrop click before outside pointer handling is reg
 const paths = [...new Set(Array.from(routes.matchAll(/path="([^"]+)"/g), match =>
   match[1].replace(/:\w+/g, "example").replace("*", "/unknown")))];
 
-it.each(paths)("uses the same frame at both widths and both stored preferences on %s", path => {
+it.each(paths)("uses the same frame at both widths on %s", path => {
   vi.spyOn(endpoints, "listMeldungen").mockResolvedValue({ items: [] });
   expect(TODAY_BAR_MIN_WIDTH).toBe(900);
-  for (const theme of ["klar", "warm"] as const) {
-    for (const width of [1280, 360]) {
-      const desktop = width >= 900;
-      shell(desktop, path, theme);
-      expect(document.querySelectorAll(".app-topbar")).toHaveLength(1);
-      expect(document.querySelector(".app-layout")).toHaveAttribute("data-navigation", desktop ? "desktop" : "mobile");
-      expect(document.querySelector(".app-layout")).toHaveAttribute("data-design-theme", theme);
-      expect(document.querySelectorAll(".app-desktop-nav")).toHaveLength(desktop ? 1 : 0);
-      if (!desktop) expect(document.querySelector(".app-menu-button")).toBeInTheDocument();
-      expect(new Set(vi.mocked(window.matchMedia).mock.calls.map(([query]) => query)))
-        .toEqual(new Set(["not all and (min-width: 900px)"]));
-      expect(document.querySelector("[data-page], .mobile-shortcuts, [aria-label='Schnellnavigation']")).toBeNull();
-      cleanup();
-    }
+  for (const width of [1280, 360]) {
+    const desktop = width >= 900;
+    shell(desktop, path);
+    expect(document.querySelectorAll(".app-topbar")).toHaveLength(1);
+    expect(document.querySelector(".app-layout")).toHaveAttribute("data-navigation", desktop ? "desktop" : "mobile");
+    expect(document.querySelectorAll(".app-desktop-nav")).toHaveLength(desktop ? 1 : 0);
+    if (!desktop) expect(document.querySelector(".app-menu-button")).toBeInTheDocument();
+    expect(new Set(vi.mocked(window.matchMedia).mock.calls.map(([query]) => query)))
+      .toEqual(new Set(["not all and (min-width: 900px)"]));
+    expect(document.querySelector("[data-page], .mobile-shortcuts, [aria-label='Schnellnavigation']")).toBeNull();
+    cleanup();
   }
 });
 
@@ -176,13 +169,13 @@ function emulateDetailsVisibility() {
 }
 
 it.each([
-  ["klar", true, "/bankkonten/a/umsaetze"],
-  ["klar", false, "/bankkonten/a/umsaetze/"],
-  ["warm", true, "/bankkonten/a/umsaetze/"],
-  ["warm", false, "/bankkonten/a/umsaetze"],
-] as const)("opens the active group only in the drawer on the bank work page (%s, desktop: %s, %s)", async (theme, desktop, path) => {
+  [true, "/bankkonten/a/umsaetze"],
+  [false, "/bankkonten/a/umsaetze/"],
+  [true, "/bankkonten/a/umsaetze/"],
+  [false, "/bankkonten/a/umsaetze"],
+] as const)("opens the active group only in the drawer on the bank work page (desktop: %s, %s)", async (desktop, path) => {
   emulateDetailsVisibility();
-  shell(desktop, path, theme);
+  shell(desktop, path);
   const user = userEvent.setup();
   const toggle = screen.getByRole("button", { name: "Navigation umschalten" });
   if (!desktop) await user.click(toggle);

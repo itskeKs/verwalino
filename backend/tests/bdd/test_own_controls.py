@@ -104,17 +104,6 @@ async def controls(browser_world):
     await expect(upload).to_have_css("opacity", "0")
     failures.extend(await audit(page, "ownControls"))
 
-    await browser_world.visit("/einstellungen")
-    theme = page.locator(".theme-option :checked")
-    await expect(theme).to_be_enabled()
-    await theme.focus()
-    await page.keyboard.press("Tab")
-    await page.keyboard.press("Shift+Tab")
-    await expect(theme).to_be_focused()
-    await expect(page.locator(".theme-option:has(:checked)")).to_have_css("outline-style", "solid")
-    await expect(page.locator(".theme-option:has(:checked)")).to_have_css("outline-width", "3px")
-    await capture("theme-focus")
-
     await browser_world.visit("/posteingang")
     await page.get_by_label("Dokumente", exact=True).wait_for(state="attached")
     await page.wait_for_load_state("networkidle")

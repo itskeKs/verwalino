@@ -8,11 +8,6 @@ Feature: Organization isolation
     And each organization has a property, a person and a bank account of its own
     And an administrator of "Verwaltung Alpha" is signed in
 
-  Scenario: Personal appearance cannot change another organization's users
-    Given the organizations have independent personal designs
-    When Verwaltung Alpha changes its personal design
-    Then Verwaltung Beta keeps its personal design
-
   Scenario: Reusing another organization's sign-in address is refused exactly like an own-organization duplicate
     When the administrator of "Verwaltung Beta" tries to create one user with an own-organization address and one with Alpha's administrator address
     Then both attempts are refused with the same generic receipt

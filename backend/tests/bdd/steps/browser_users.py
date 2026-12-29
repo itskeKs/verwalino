@@ -125,19 +125,12 @@ def second_edit(page):
     return button(page, "Benutzer bearbeiten").nth(1)
 
 
-@when(parsers.parse("the administrator tabs to the second user edit button in {design} at {width:d} pixels"))
-def tab_to_second_user(browser_world, world, request, design, width):
-    client = world.actor
-    original = world.look(client, "/api/auth/preferences")
-    assert original.status_code == 200
-    request.addfinalizer(lambda: world.run(client.patch("/api/auth/preferences", json=original.json())))
-    assert world.act("PATCH", "/api/auth/preferences", json={"design_theme": design}).status_code == 200
-
+@when(parsers.parse("the administrator tabs to the second user edit button at {width:d} pixels"))
+def tab_to_second_user(browser_world, width):
     async def run():
         page = browser_world.page
         await page.set_viewport_size({"width": width, "height": 900})
         await browser_world.visit("/users")
-        await expect(page.locator(".app-layout")).to_have_attribute("data-design-theme", design)
         await expect(second_edit(page)).to_be_enabled()
         await button(page, "Zweiten Faktor zurücksetzen").first.focus()
         await page.keyboard.press("Tab")
