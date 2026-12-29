@@ -1213,7 +1213,7 @@ class DeclarationPipeline:
                     quality=page.quality,
                     # Structural preflight accepted the page. Only the bounded
                     # renderer decides whether it can become a vision input;
-                    # failure there is converted into a human-review blocker.
+                    # a rendering failure produces a warning for human review.
                     renderable=True,
                     cited=(page.document_key, page.pdf_page) in cited,
                     has_blocker=(page.document_key, page.pdf_page) in blockers,

@@ -626,11 +626,15 @@ def build_existing_approval_plan(
     units_by_id = {unit.id: unit for unit in units}
     unit_subject_ids: dict[str, uuid.UUID] = {}
     for subject_key, subject_candidates in sorted(by_subject.items()):
-        if any(
-            candidate.candidate_type == "UNIT_FIELD"
-            and candidate.review_status != "REJECTED"
-            for candidate in subject_candidates
-        ):
+        active = [
+            candidate for candidate in subject_candidates
+            if candidate.candidate_type == "UNIT_FIELD" and candidate.review_status != "REJECTED"
+        ]
+        if not active:
+            continue
+        # Point to an actionable change when the number itself is only a KEEP proposal.
+        proposal = next((candidate for candidate in active if candidate.operation != "KEEP"), active[0])
+        with _at_candidate(proposal):
             unit_subject_ids[subject_key] = _resolve_existing_unit(
                 subject_key, subject_candidates, units_by_number
             ).id
@@ -643,6 +647,7 @@ def build_existing_approval_plan(
     property_updates: list[ExistingFieldUpdate] = []
     unit_updates: list[ExistingFieldUpdate] = []
     new_units: list[PlannedUnit] = []
+    new_unit_ids: dict[str, uuid.UUID] = {}
     legal_references: list[PlannedLegalReference] = []
     assignments: list[PlannedAssignment] = []
     assignment_ids: dict[str, uuid.UUID] = {}
@@ -753,6 +758,7 @@ def build_existing_approval_plan(
                 values = _parse_composite_fact(candidate, value, _UNIT_FIELDS)
                 planned = _build_unit(item, candidate, values, evidence)
                 new_units.append(planned)
+                new_unit_ids[planned.stable_key] = candidate.id
             elif candidate.candidate_type == "LEGAL_REFERENCE" and candidate.operation == "CREATE":
                 values = _parse_composite_fact(candidate, value, _LEGAL_FIELDS)
                 reference_type = _required_text_value(values.get("reference_type"))
@@ -878,7 +884,7 @@ def build_existing_approval_plan(
     if final_denominator is not None:
         for planned in new_units:
             if planned.mea_denominator != final_denominator:
-                raise ApprovalConflict("MIXED_MEA_SCALE")
+                raise ApprovalConflict("MIXED_MEA_SCALE", candidate_id=new_unit_ids[planned.stable_key])
 
     final_property = {
         field: getattr(property_row, field, None)
@@ -910,18 +916,18 @@ def build_existing_approval_plan(
         if not isinstance(number, str) or not number.strip():
             raise ApprovalConflict("INCOMPLETE_UNIT")
         normalized = normalize_unit_number(number)
-        final_numbers.append(normalized)
+        final_numbers.append(number)
         if normalized != normalize_unit_number(unit.number):
             changed_numbers.add(normalized)
     for planned in new_units:
         normalized = normalize_unit_number(planned.number)
-        final_numbers.append(normalized)
+        final_numbers.append(planned.number)
         changed_numbers.add(normalized)
-    counts = Counter(final_numbers)
+    counts = Counter(normalize_unit_number(number) for number in final_numbers)
     duplicates = [number for number in changed_numbers if counts[number] > 1]
     if duplicates:
         raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", values=duplicate_values(
-            number for number in final_numbers if number in duplicates
+            number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
     final_numerators: list[int] = []
     if final_denominator is None:
@@ -1322,7 +1328,7 @@ def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
         raise ApprovalConflict("DUPLICATE_UNIT_SUBJECT")
     normalized_numbers = [normalize_unit_number(unit.number) for unit in units]
     if len(normalized_numbers) != len(set(normalized_numbers)):
-        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", values=duplicate_values(normalized_numbers))
+        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", values=duplicate_values(unit.number for unit in units))
     if any(unit.mea_denominator != denominator for unit in units):
         raise ApprovalConflict("MIXED_MEA_DENOMINATOR", values=denominator_values(
             [denominator, *(unit.mea_denominator for unit in units)]

@@ -260,7 +260,8 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
      "wenn die MEA-Skala bestätigt ist oder der Import den MEA-Nenner zugleich bestätigt."),
     ("MIXED_MEA_SCALE",
      "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. Wird der MEA-Nenner geändert, "
-     "müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein."),
+     "müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein. "
+     "Bitte korrigieren Sie die abweichenden Anteile oder lehnen Sie die betroffenen Vorschläge ab."),
     ("MIXED_MEA_DENOMINATOR", "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts."),
     ("MEA_TOTAL_INVALID", "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein."),
     ("INCOMPLETE_UNIT", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),

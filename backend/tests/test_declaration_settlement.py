@@ -138,6 +138,29 @@ def test_declared_denominator_requires_a_valid_proposal_for_a_new_property():
     assert settled(blocker, unit(), scale())
 
 
+@pytest.mark.parametrize("mode", ["NEW_PROPERTY", "EXISTING_PROPERTY"])
+@pytest.mark.parametrize("alternatives", [True, False])
+def test_conflicting_denominators_require_correction_or_rejection(mode, alternatives):
+    first, second = scale(), scale()
+    second.proposed_value_json = {"kind": "INTEGER", "value": 10000}
+    if alternatives:
+        first.proposed_value_json = {"alternatives": [first.proposed_value_json, second.proposed_value_json]}
+        second.review_status = "REJECTED"
+    blocker = issue("MEA_DECLARED_DENOMINATOR_INVALID")
+    graph = EffectiveGraph.from_candidates([unit(), first, second], mode=mode, scale=None)
+    settlement = SETTLEMENTS[blocker.code]
+    assert not settlement.settled(graph, blocker)
+    hint = settlement.hint(graph, blocker)
+    assert "korrigieren" in hint and "lehnen Sie" in hint and "akzeptieren" not in hint
+    if alternatives:
+        first.review_status = "CORRECTED"
+        first.corrected_value_json = {"kind": "INTEGER", "value": 1000}
+    else:
+        assert "lehnen Sie die übrigen Vorschläge ab" in hint
+        second.review_status = "REJECTED"
+    assert settled(blocker, unit(), first, second, mode=mode)
+
+
 @pytest.mark.parametrize("code", ["MEA_TOTAL_INVALID", "MIXED_MEA_DENOMINATOR"])
 def test_share_checks_require_a_known_coverage_status(code):
     blocker = issue(code)
@@ -297,6 +320,14 @@ def test_reading_current_issues_does_not_change_the_recorded_resolution():
     assert reopened.resolution_status == "RESOLVED"
 
 
+@pytest.mark.parametrize("number", ["G1", "ß"])
+def test_duplicate_numbers_use_the_stored_spelling(number):
+    graph = EffectiveGraph.from_candidates([unit(number), unit(number)], mode="NEW_PROPERTY", scale=None)
+    settlement = SETTLEMENTS["DUPLICATE_UNIT_NUMBER"]
+    assert not settlement.settled(graph, None)
+    assert settlement.values(graph, None) == f"Mehrfach vorhanden: {number}."
+
+
 def test_lines_show_the_current_numbers_and_page():
     first, second = unit("2", 550), unit("2", 1000, 10000)
     graph = EffectiveGraph.from_candidates([first, second, scale()], mode="NEW_PROPERTY", scale=None)
@@ -406,7 +437,7 @@ def test_denominator_guidance_depends_on_the_property_and_the_available_proposal
     hint = SETTLEMENTS[blocker.code].hint
     existing = EffectiveGraph.from_candidates(candidates, mode="EXISTING_PROPERTY", scale=None)
     assert hint(existing, blocker) == (
-        "Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“ oder bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
+        "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
     )
     denominator.review_status = "CORRECTED"
     denominator.corrected_value_json = {"kind": "INTEGER", "value": 1000}

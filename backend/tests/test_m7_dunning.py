@@ -1862,7 +1862,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
     from tests.migration_rehearsal import (
         project_dunning_periods, project_legacy_advance_modes, project_payment_units, project_reserve_take_backs,
         project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units,
-        project_legacy_settlement_block_addresses)
+        project_legacy_settlement_block_addresses, project_legacy_declaration_passes)
 
     client, seed = isolated_batch_seed
     payload = TestT35Interest.tenant_body(seed)
@@ -1908,6 +1908,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     # Nor the notices of a unit (#1127).
                     project_dunning_units(connection)
                     project_legacy_settlement_block_addresses(connection)
+                    project_legacy_declaration_passes(connection)
                     # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
                     # leave some (frozen evidence); they go after the levy allocations that name them.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))

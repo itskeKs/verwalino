@@ -287,7 +287,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     from tests.migration_rehearsal import (
         lock_for_rehearsal, project_dunning_periods, project_legacy_advance_modes, project_payment_units,
         project_reserve_take_backs, project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units,
-        project_legacy_settlement_block_addresses)
+        project_legacy_settlement_block_addresses, project_legacy_declaration_passes)
     from tests.test_letters import contract_body, create_template, issue_body
     from tests.test_reserve_ledger import reserve_world, finalize
     from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
@@ -486,6 +486,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 # Nor the notices of a unit (#1127).
                 project_dunning_units(connection)
                 project_legacy_settlement_block_addresses(connection)
+                project_legacy_declaration_passes(connection)
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
                 # The downgrades below pass revisions that probe their tables with NOWAIT (0224, 0225, 0227, ...): wait for a
@@ -816,6 +817,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 # Nor the notices of a unit (#1127).
                 project_dunning_units(connection)
                 project_legacy_settlement_block_addresses(connection)
+                project_legacy_declaration_passes(connection)
                 assert _chain_snapshot(connection) == retained
             finally:
                 restored.rollback()

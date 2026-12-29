@@ -48,6 +48,10 @@ _CONFLICT_MESSAGES = {
                          "Der Import kann deshalb nicht übernommen werden.",
     "TARGET_CHANGED": "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
                       "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.",
+    "UNIT_MATCH_NOT_FOUND": "Die Einheit mit dieser Nummer ist im Objekt nicht mehr zu finden. "
+        "Bitte lehnen Sie die Vorschläge für diese Einheit ab oder laden Sie die Seite nach einer Änderung am Objekt neu.",
+    "AMBIGUOUS_UNIT_MATCH": "Die Nummer gehört im Objekt zu mehreren Einheiten. "
+        "Bitte lehnen Sie die Vorschläge für diese Einheit ab oder laden Sie die Seite nach einer Änderung am Objekt neu.",
     "DUPLICATE_UNIT_NUMBER": "Eine Einheitsnummer kommt mehrfach vor oder ist im Objekt bereits vergeben. "
                              "Bitte prüfen Sie die Nummern der vorgeschlagenen Einheiten.",
     "INVALID_MEA": "Mindestens ein Miteigentumsanteil fehlt oder ist ungültig. "
@@ -60,7 +64,8 @@ _CONFLICT_MESSAGES = {
         "Miteigentumsanteile und neue Einheiten können erst übernommen werden, wenn die MEA-Skala bestätigt ist "
         "oder der Import den MEA-Nenner zugleich bestätigt.",
     "MIXED_MEA_SCALE": "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. "
-        "Wird der MEA-Nenner geändert, müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein.",
+        "Wird der MEA-Nenner geändert, müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein. "
+        "Bitte korrigieren Sie die abweichenden Anteile oder lehnen Sie die betroffenen Vorschläge ab.",
     "MIXED_MEA_DENOMINATOR": "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts.",
     "INCOMPLETE_UNIT": "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil.",
     "INCOMPLETE_PROPERTY": "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner.",

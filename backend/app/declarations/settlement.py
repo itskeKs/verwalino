@@ -200,7 +200,7 @@ class EffectiveGraph:
             if key in seen:
                 continue
             seen.add(key)
-            values.append(normalize_unit_number(parsed))
+            values.append(parsed)
         return values
 
     def _duplicate_rule_subject_is_resolved(
@@ -421,7 +421,7 @@ def _allocation(graph, issue):
 
 
 def _unique_numbers(graph, issue):
-    values = graph._unit_numbers()
+    values = [normalize_unit_number(number) for number in graph._unit_numbers()]
     return len(values) == len(set(values))
 
 
@@ -432,10 +432,15 @@ def _scale_hint(graph, issue):
 
 
 def _denominator_hint(graph, issue):
+    proposals = list(graph.denominator_proposals())
+    if len(proposals) > 1:
+        return "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab."
+    if proposals and has_conflict(effective_value(proposals[0])):
+        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner oder lehnen Sie ihn ab."
+    if proposals:
+        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
     if graph.mode == "EXISTING_PROPERTY":
         return _scale_hint(graph, issue)
-    if any(graph.denominator_proposals()):
-        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
     return "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
 
 
@@ -472,7 +477,13 @@ def _duplicate_values(graph, issue):
 
 
 def duplicate_values(numbers: Iterable[str]) -> str:
-    duplicates = sorted(value for value, count in Counter(numbers).items() if count > 1)
+    spellings: dict[str, str] = {}
+    counts: Counter[str] = Counter()
+    for number in numbers:
+        key = normalize_unit_number(number)
+        spellings.setdefault(key, number)
+        counts[key] += 1
+    duplicates = [spellings[key] for key in sorted(counts) if counts[key] > 1]
     return f"Mehrfach vorhanden: {', '.join(duplicates)}." if duplicates else ""
 
 
