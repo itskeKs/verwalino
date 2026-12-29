@@ -52,7 +52,9 @@ if name == "uv":
     for tool in ("python", "uvicorn", "alembic"):
         target = venv / "bin" / tool
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(pathlib.Path(__file__).read_text())
+        # As in a real venv the interpreter is named directly: behind `#!/usr/bin/env`, macOS drops DYLD_*.
+        source = pathlib.Path(__file__).read_text().split("\n", 1)[1]
+        target.write_text(f"#!{sys.executable}\n{source}")
         target.chmod(0o755)
 elif name == "npm":
     log()
@@ -81,7 +83,7 @@ elif name == "alembic":
         sys.exit(98)
 elif name == "uvicorn":
     from http.server import BaseHTTPRequestHandler, HTTPServer
-    log(env={k: v for k, v in os.environ.items() if k.startswith(("HV_", "VERWALINO_"))})
+    log(env={k: v for k, v in os.environ.items() if k.startswith(("HV_", "VERWALINO_", "DYLD_"))})
     write("uvicorn.pid", str(os.getpid()))
     port = int(args[args.index("--port") + 1])
 
@@ -170,6 +172,7 @@ class AcceptanceEnvCase(unittest.TestCase):
         self.acceptance_lock = self.base / "acceptance.lock"
         self.testdb_lock = self.base / "testdb.lock"
         self.scratch_prefix = self.base / "scratch"
+        self.homebrew_lib = self.base / "homebrew-lib"  # absent unless a test creates it
         self.bin = self.base / "bin"
         self.bin.mkdir()
         for tool in ("uv", "npm", "npx"):
@@ -186,9 +189,10 @@ class AcceptanceEnvCase(unittest.TestCase):
 
     def make_checkout(self):
         text = SCRIPT.read_text()
-        # The script keeps its four fixed locations in constants; the sandbox rewrites exactly those lines.
+        # The script keeps its five fixed locations in constants; the sandbox rewrites exactly those lines.
         for name, value in (("ACCEPTANCE_LOCK", self.acceptance_lock), ("TESTDB_LOCK", self.testdb_lock),
-                            ("SCRATCH_PREFIX", self.scratch_prefix), ("PORT", TEST_PORT)):
+                            ("SCRATCH_PREFIX", self.scratch_prefix), ("PORT", TEST_PORT),
+                            ("HOMEBREW_LIB", self.homebrew_lib)):
             text, replaced = re.subn(rf"^{name}=.*$", lambda _: f"{name}={shlex.quote(str(value))}", text, flags=re.M)
             self.assertEqual(replaced, 1, name)
         self.script_path = self.checkout / "scripts/acceptance-env.sh"
@@ -345,6 +349,19 @@ class StartStopTests(AcceptanceEnvCase):
         self.assertIn(f"port {TEST_PORT} is free", stopped.stdout)
         self.assertFalse(self.alive(pid))
         self.assertNothingLeft()
+
+    def test_the_app_process_gets_the_homebrew_library_directory_only_when_it_exists(self):
+        # WeasyPrint opens its libraries by name, and macOS does not search Homebrew's directory by itself. It also
+        # drops DYLD_* when a protected program starts (env, bash, /usr/bin/python3): only the environment the app
+        # process itself is started with counts.
+        self.assertRegex(SCRIPT.read_text(), r"(?m)^HOMEBREW_LIB=/opt/homebrew/lib$")
+        self.start()
+        self.assertNotIn("DYLD_FALLBACK_LIBRARY_PATH", self.calls("uvicorn")[-1]["env"])
+        self.assertEqual(self.script("stop").returncode, 0)
+        self.homebrew_lib.mkdir()
+        self.start()
+        self.assertEqual(self.calls("uvicorn")[-1]["env"].get("DYLD_FALLBACK_LIBRARY_PATH"), str(self.homebrew_lib))
+        self.assertEqual(self.script("stop").returncode, 0)
 
     def test_start_is_refused_while_either_lock_is_held_and_leaves_the_foreign_lock_alone(self):
         for held, taken in ((self.acceptance_lock, self.testdb_lock), (self.testdb_lock, self.acceptance_lock)):
