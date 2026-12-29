@@ -100,7 +100,7 @@ from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPerio
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.19.0"
+ENGINE_VERSION = "m4.19.1"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',

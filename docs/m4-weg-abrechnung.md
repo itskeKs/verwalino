@@ -332,7 +332,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 ### 2.4 Origin of Expected Advances, Booked Hausgeld and the Payment Amount
 
-The block calculation in #1128 E3a is dormant. The service still runs `m4.19.0`.
+The block calculation in #1128 E3a is dormant. The service still runs `m4.19.1`.
 With block inputs, each continuous ownership group has one account per unit.
 Its payment amount is its Abrechnungsspitze plus Hausgeld Soll less paid Hausgeld
 plus levy Soll less paid levies. Missing payments count as zero. Only the group
@@ -982,7 +982,7 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
   times: one pure function (`app.engine.reserve_ledger.record_ledger`) over the record, the standing ledgers of the other periods of
   its reserve (one statement per period, the standing member, [below](#which-statement-stands-for-a-period-of-a-reserve-1067)) and the
   reserve cash `λ`, fed by the same record that gives the paid Hausgeld, the levy figures and the frozen snapshot
-  (`ReserveLedgerService.read_with_record`; the statement's engine version is `m4.19.0`). `λ` is what a movement brings into the
+  (`ReserveLedgerService.read_with_record`; the statement's engine version is `m4.19.0`, since #466 `m4.19.1`). `λ` is what a movement brings into the
   reserve: a Rücklagenanteil and a withdrawal its signed amount, a Sonderzahlung 0,00 €, a Hausgeld payment the earliest row of a
   finalized ledger that lists it, else its reserve assignment, else its plan share, else it is `UNASSIGNED` and the calculation
   refuses until it is assigned (an assignment of 0,00 € books 0,00 €), a Storno the negated `λ` of its payment. `L` is what the standing
@@ -1102,6 +1102,44 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
   take-back row of 2026 and the opening line of 2027), the ledger columns of `backend/tests/weg_record_rows.py` over the fixtures of
   `backend/tests/weg_older/`, `backend/tests/engine/test_reserve_ledger.py`, `backend/tests/engine/test_payment_pair_reading_grid.py` and
   the property test `backend/tests/test_weg_record_property.py`.
+
+- **An asset report measures the Rücklagenanteile against whole plan years (`m4.19.1`, #466,
+  [ADR 0018](adr/0018-frozen-payment-record.md)).** The split rule needs the Soll of a plan of exactly the statement's period, so a
+  Vermögensbericht of a part of a year, or of a calendar year over a plan of another year, counted a split payment twice. By hand,
+  plan 2025 with Soll 7.800,00 € and planned reserve 3.600,00 €, Hausgeld 4.200,00 € and Rücklagenanteil 3.600,00 € received in
+  February: the Vermögensbericht 01.01.–30.06.2025 closed at 5.538,46 € and closes at 3.600,00 €; the one of 01.07.–31.12.2025
+  after it opens and closes at 3.600,00 €.
+  - Today's ledger (rules 1 to 4 above) is computed first and unchanged. The rule applies to a Vermögensbericht that computes its
+    own ledger, with an engine before `m4.20.0`, where the history of the reserve is plain; an annual statement never takes it.
+  - For each open plan year (the standing Wirtschaftsplan on each day of this report and of the standing asset reports) a payment
+    record of the whole plan year, up to the end of the report, gives what leaves the reserve for each owner's shares (`out`). What
+    exceeds the split rows of the period ledgers is one row „Rücklagenanteil bereits im Hausgeld-Soll enthalten“ per owner
+    (`SPLIT_RESERVE`, marked `plan_year`), dated the last day of the report. A later report of the year books the change only, and
+    opens lower by what the report before it held out.
+  - The frozen ledger keeps the balances without these rows and what they hold out per owner (`period_only`). Every reserve history
+    (`frozen_ledger`) reads the ledger without them, so a later Jahresabrechnung, correction or report computes from what the
+    periods booked. Where its opening then differs from the closing a report printed, `opening_corrections` names the difference
+    („Anpassung aus Korrekturen früherer Abrechnungen“): the Jahresabrechnung 2026 after the two reports above opens at
+    5.538,46 € with +1.938,46 €.
+  - A report that shows its opening lower by the amount held out takes that figure typed back as „Anfangsbestand“ as no change.
+  - **A history is plain when all of this holds.** The standing statements of the other periods end before the report, follow each
+    other without gap or overlap, and none was finalized after the one that follows it; no member of their chains or of this
+    report's chain is older than `m4.19.0`; one standing Wirtschaftsplan covers each open day and no version of a plan was
+    finalized after a ledger of its year; neither this ledger nor a standing one holds a hand entry other than the typed opening
+    (which counts as real money), and no Hausgeld reserve part was assigned by hand; no Rücklagenanteil refund or
+    Rücklagenentnahme has a value date after the first open plan year; no owner payment of the days up to a standing
+    Jahresabrechnung was booked after that statement; a reserve that begins inside a plan year has neither a typed opening nor an
+    earlier payment of that year; each payer of a Rücklagenanteil held his units through all of the plan year, his planned charges
+    equal the dated instalments, and the plan's due amounts can be followed. A missing time counts as not plain. Otherwise the
+    report shows today's ledger, also where that counts a split payment twice (a unit sold inside the plan year, #492, among
+    others).
+  - **Blocks.** A block ledger (`m4.20.0`) names its split by unit, which the rule does not read. The release that activates
+    `m4.20.0` has to carry the rule to blocks first; otherwise every report whose period is not a plan year shows the old figure
+    again. The test of the example runs on the released engine version and fails on that activation.
+
+  Executable acceptance: [maintenance_reserve_ledger.feature](../features/maintenance_reserve_ledger.feature) (half-year report),
+  `backend/tests/test_reserve_plan_year.py` (each condition, the review sequences and the comparison with today's ledger over
+  random histories).
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186, #1126)
 
@@ -2525,7 +2563,8 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   2,938.46; R 6,000.00 alone gives 3,600.00 because its covered part is capped
   at planned reserve (Soll 7,800.00, planned reserve 3,600.00).
   No such plan, missing owner Soll or `R_c = 0` means no correction, including
-  Hausgeld-only overpayments and negative net reserve. Frozen ledgers retain
+  Hausgeld-only overpayments and negative net reserve. A Vermögensbericht also measures
+  the Rücklagenanteile against whole plan years where its history is plain (§2.4, #466). Frozen ledgers retain
   their stored amounts, including historical overcounts. Up to `m4.18.0`, late cash against a
   frozen period with a plan added `stored correction − correction(N)` as a separate
   `LATE_CASH` contribution at that period's end. The stored correction was the

@@ -637,3 +637,22 @@ The unit result freezes that group's start and no recipients. The key-date group
 Co-owner shares still undergo validation. They divide no statement amount.
 
 For reserve paid, count only in-period `CONTRIBUTION` rows. A split row belongs to the block it names. A cash row of 0,00 adds nothing. Any other cash row is the whole reserve cash of its movement, because the ledger lists a movement's reserve cash once or not at all. Each block of the movement's decided credits then receives the movement's decided reserve there: the reserve per block of a Hausgeld payment, the credit per block of a Rücklagenanteil, negated for a Storno. This holds with or without a record entry. The ledger also lists cash that a finalized member of the statement's own chain listed, and cash of a movement the record counts without an entry. Such cash lands where the movement's credits are decided, in a group that includes the payer. A movement whose credits no unit of the statement can take refuses with `weg_payment_unit_unknown`. A cash row that differs from its movement's decided reserve is an internal error. The block figures equal the ledger rows to the cent by construction. Earlier statements retain their per-owner snapshots and hashes.
+
+## Amendment 2026-12-29: an asset report against whole plan years (engine m4.19.1, #466)
+
+A Vermögensbericht whose period is not the period of a plan found no Soll and counted a split payment twice. Owner decision of
+2026-12-29 on #466: correct it only where the history of the reserve is plain, and keep today's figures everywhere else.
+
+- **Overlay, not a new computation.** The ledger of rules 1 to 4 is computed first. The rule only adds `SPLIT_RESERVE` rows
+  marked `plan_year`, from a payment record of the whole plan year up to the report's end.
+- **Histories read the periods.** A frozen ledger with such rows keeps `period_only` (opening and closing without them, the
+  amount held out per owner). `frozen_ledger`, the one reader every history goes through, drops the rows and reads those
+  balances. No statement, correction or later report computes from the rule of an earlier one.
+- **Plain history.** The conditions are in [M4 §2.4](../m4-weg-abrechnung.md#24-origin-of-expected-advances-booked-hausgeld-and-the-payment-amount).
+  A condition that cannot be judged (a missing time, a plan whose dues cannot be followed) means not plain. The typed opening
+  counts as real money, since it cannot be changed once the first ledger is final; every other hand entry means not plain.
+- **Binding on block ledgers.** The rule reads the split per owner. The release that activates `m4.20.0` has to carry it to the
+  split per block first.
+- **Alternatives.** Measuring against the dues up to the report's last day was rejected: a report of January to June counts
+  the split payment twice again. Correcting every history was tried and refuted in review, because the split of one plan year
+  is spread over several ledgers.

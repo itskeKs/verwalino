@@ -206,6 +206,15 @@ class WegPaymentYearRepository:
             plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
             levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"))
 
+    async def owner_payments(self, property_id: uuid.UUID) -> list:
+        """The booked owner payments of the property: every one a payment record can count."""
+        return (await self._session.execute(text(
+            "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
+            "p.value_date, p.status, p.booked_at, p.reversed_by_id, p.reverses_id FROM payment p "
+            "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
+            "AND p.status='booked' AND p.payment_type = ANY(:types)"),
+            {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
+
     async def payment_record(
         self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
         unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal], scope_id: uuid.UUID | None,
@@ -231,12 +240,7 @@ class WegPaymentYearRepository:
         and returns the total in the record. The roster needs neither input. A statement that cannot be placed
         on top of an older one is refused (422) naming the older statement (`refused_type`: the run type of the refused one).
         """
-        rows = (await self._session.execute(text(
-            "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
-            "p.value_date, p.status, p.booked_at, p.reversed_by_id, p.reverses_id FROM payment p "
-            "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
-            "AND p.status='booked' AND p.payment_type = ANY(:types)"),
-            {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
+        rows = await self.owner_payments(property_id)
         statements = await self.statements(property_id, scope_id, mandate_id, engine=engine)
         chain = None if run_id is None else await self._session.scalar(
             text(f"SELECT {chain_root_sql(':run', ':org')}"), {"run": run_id, "org": self._org_id})
