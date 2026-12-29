@@ -83,6 +83,10 @@ and filter. Under „Zugeordnet“, the file shows the saved assignment and link
 to the account's payments, or names the linkage to an existing cost. Read-only
 users can inspect these details and have no allocation actions.
 
+In „Neue Zahlung“ the select „Eigentümer“ lists only owners who ever held a unit (an uncorrected ownership
+entry of any date) in the property of the chosen account. When the property has none, the form says „Im Objekt
+dieses Bankkontos ist kein Eigentum erfasst. Tragen Sie es unter „Objekte“ bei der Einheit ein.“
+
 An owner payment names the unit it pays. When an owner holds more than one unit of a WEG, the payer
 decides with the purpose of the transfer which unit a payment is for, so every owner line of the split
 dialog and the form „Neue Zahlung“ have a select „Einheit“. It lists the units of the payment's

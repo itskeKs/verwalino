@@ -5,7 +5,7 @@ import { AuthCtx } from "../auth/useAuth";
 import { api, ApiError } from "../api/client";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { PaymentDetailPage } from './PaymentDetailPage';
 
 const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
@@ -213,4 +213,19 @@ it('names an unreachable server in German when booking fails', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Buchen' }));
   await confirmInApp('Buchen');
   expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.');
+});
+
+it('returns to the payment list after „Entwurf verwerfen“ and hands it the confirmation', async () => {
+  const payment = { id: 'draft', bank_account_id: 'bank', property_id: 'property', payment_type: 'KALTMIETE', amount: '700.00',
+    direction: 'IN', value_date: '2026-03-02', status: 'draft' };
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'DELETE'
+    ? new Response(null, { status: 204 }) : json(url === '/api/payments/draft' ? payment : [])));
+  function List() { return <p>Liste: {(useLocation().state as { notice?: string } | null)?.notice}</p>; }
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/draft']}><Routes>
+    <Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} />
+    <Route path="/zahlungen" element={<List />} />
+  </Routes></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Entwurf verwerfen' }));
+  await confirmInApp('Entwurf verwerfen');
+  expect(await screen.findByText('Liste: Der Zahlungsentwurf wurde verworfen und aus den Entwürfen entfernt.')).toBeInTheDocument();
 });

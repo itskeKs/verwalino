@@ -849,7 +849,8 @@ with 6 px from caption to field and 8 px between related controls. „Listensald
 and its explanation form one group. The reminder run separates the preview,
 selection controls and table. Its confirmation puts „Mahnentwürfe anlegen“ first.
 Booking, reversing, releasing or discarding a payment and issuing or discarding a
-reminder use the app confirmation dialog. A booked payment explains the GoBD
+reminder use the app confirmation dialog. „Entwurf verwerfen“ returns to the payment list, which says
+„Der Zahlungsentwurf wurde verworfen und aus den Entwürfen entfernt.“ in a closable success notice. A booked payment explains the GoBD
 restriction in a warning notice. Save notices with „Schließen“ clear on the next edit.
 The line under a heading's title („Offene Posten“: property, unit and contract date) is
 a line of its own 8 px under the title; the audit check `headings` keeps it. The notice
@@ -4064,8 +4065,8 @@ corrections fit one screen; the page shows them.
 | After a take-back: counter-entry row and „Zurückgenommen“ | [Desktop](docs/assets/design/reserve-take-back/taken-back-1280.png) | [Phone](docs/assets/design/reserve-take-back/taken-back-360.png) |
 | A refused take-back keeps the reason | [Desktop](docs/assets/design/reserve-take-back/refusal-1280.png) | [Phone](docs/assets/design/reserve-take-back/refusal-360.png) |
 
-Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang”,
-and requires a confirmed cost receipt AND an accepted resolution before booking.
+Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang” (leaving the type sets
+“Eingang” again), and requires a confirmed cost receipt AND an accepted resolution before booking.
 Its manual form bypasses native browser constraint bubbles so the app's German
 missing-evidence message and structured server refusals reach the alert surface,
 with entered values retained. Other payment types retain HTML constraints with the shared German feedback.
