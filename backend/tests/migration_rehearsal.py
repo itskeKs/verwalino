@@ -32,6 +32,12 @@ def lock_for_rehearsal(db, *tables):
         db.execute(text(f'LOCK TABLE {relations} IN ACCESS EXCLUSIVE MODE'))
 
 
+def project_legacy_declaration_passes(connection):
+    """Omit synthetic pass records that cannot cross 0196 or 0178 in a rollback-only rehearsal."""
+    connection.execute(text("""DELETE FROM public.declaration_import_pass
+        WHERE safe_metadata->>'pass_id'='read_page' OR safe_metadata->>'reasoning_effort'='default'"""))
+
+
 def project_payment_units(connection):
     """Clear `payment.unit_id` for a rollback-only historical projection (#1124).
 

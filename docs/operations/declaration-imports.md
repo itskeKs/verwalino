@@ -447,7 +447,7 @@ the recorded decision.
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
 | `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
 | `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
-| `MEA_DECLARED_DENOMINATOR_INVALID` | Supply a valid denominator. An existing property's confirmed denominator counts when there is no active denominator proposal. A new property requires a denominator. |
+| `MEA_DECLARED_DENOMINATOR_INVALID` | Correct a proposal with alternatives to one valid denominator or reject it. For separate proposals, keep one valid denominator and reject the others. An existing property's confirmed denominator counts when there is no active denominator proposal. A new property requires a denominator. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
 For an existing property, the three checks on the declared denominator, mixed
@@ -464,6 +464,11 @@ current property, units, rules, assignments and document relations without writi
 A refusal appears with its German explanation and the proposal when the plan can
 identify one. For example, rejecting a unit can leave the shares at 550 of 1,000
 even after the last open proposal has been decided. The preview reports both values.
+Duplicate numbers appear in their stored spelling. If a previously matched unit
+can no longer be identified uniquely, the preview links to a proposal for that
+unit. Reject its proposals or reload after the property changes. For a new unit
+whose share uses a different denominator, the link leads to the unit to correct
+or reject.
 Publication repeats the checks with row locks and enforces the current permissions,
 audience and quotas.
 

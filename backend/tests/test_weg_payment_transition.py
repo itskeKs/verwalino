@@ -813,7 +813,7 @@ async def test_a_payer_with_a_caught_up_payment_belongs_to_the_statement_and_the
     assert _figures(statement, w['anna']) == ('0.00', '600.00', '-600.00')
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == ('m4.19.0' if engine == 'owner-walk' else 'm4.20.0')
+    assert finalized['engine_version'] == ('m4.19.1' if engine == 'owner-walk' else 'm4.20.0')
     assert finalized['payment_transition'] == {'previous_period_start': '2025-01-01', 'previous_period_end': '2025-12-31'}
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT snapshot_payload->'inputs'->'payment_transition' FROM settlement_run WHERE id=%s", (run_2026,))

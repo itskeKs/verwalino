@@ -19,11 +19,6 @@ class PropertyRepository(TenantRepository[Property]):
         return bool(await self._session.scalar(text('SELECT financial_property_exists(:org,:property)'),
             {'org': self._org_id, 'property': property_id}))
 
-    async def list_effective_rules_for_update(
-        self, property_id: uuid.UUID
-    ) -> tuple[PropertyRule, ...]:
-        return await self.list_effective_rules(property_id, for_update=True)
-
     async def list_effective_rules(
         self, property_id: uuid.UUID, *, for_update: bool = False
     ) -> tuple[PropertyRule, ...]:
@@ -39,11 +34,6 @@ class PropertyRepository(TenantRepository[Property]):
         result = await self._session.execute(statement)
         return tuple(result.scalars().all())
 
-    async def list_assignments_for_update(
-        self, property_id: uuid.UUID
-    ) -> tuple[PropertyAssignment, ...]:
-        return await self.list_assignments(property_id, for_update=True)
-
     async def list_assignments(
         self, property_id: uuid.UUID, *, for_update: bool = False
     ) -> tuple[PropertyAssignment, ...]:
@@ -57,11 +47,6 @@ class PropertyRepository(TenantRepository[Property]):
             statement = statement.with_for_update()
         result = await self._session.execute(statement)
         return tuple(result.scalars().all())
-
-    async def list_document_relations_for_update(
-        self, property_id: uuid.UUID
-    ) -> tuple[PropertyDocumentRelation, ...]:
-        return await self.list_document_relations(property_id, for_update=True)
 
     async def list_document_relations(
         self, property_id: uuid.UUID, *, for_update: bool = False
