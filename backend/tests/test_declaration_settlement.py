@@ -328,6 +328,36 @@ def test_duplicate_numbers_use_the_stored_spelling(number):
     assert settlement.values(graph, None) == f"Mehrfach vorhanden: {number}."
 
 
+def test_duplicate_rule_hint_accounts_for_alternatives_on_the_other_rule():
+    first, second = rule(), rule()
+    second.proposed_value_json = {
+        "alternatives": [rule().proposed_value_json, rule(title="Hausgeld").proposed_value_json]
+    }
+    graph = EffectiveGraph.from_candidates([first, second], mode="NEW_PROPERTY", scale=None)
+    blocker = issue("DUPLICATE_RULE_SUBJECT", first)
+    assert "akzeptieren" not in SETTLEMENTS[blocker.code].hint(graph, blocker)
+
+
+def test_comparison_collision_shows_both_spellings_once():
+    graph = EffectiveGraph.from_candidates([unit("G1"), unit("g1"), unit("G1")], mode="NEW_PROPERTY", scale=None)
+    assert SETTLEMENTS["DUPLICATE_UNIT_NUMBER"].values(graph, None) == "Mehrfach vorhanden: G1, g1."
+
+
+@pytest.mark.parametrize("code", sorted(SETTLEMENTS))
+def test_no_settlement_hint_offers_acceptance_of_two_values(code):
+    target = scale()
+    target.review_status = "PENDING"
+    target.proposed_value_json = {"alternatives": [target.proposed_value_json, {"kind": "INTEGER", "value": 10000}]}
+    graph = EffectiveGraph.from_candidates([target, unit()], mode="EXISTING_PROPERTY", scale=None)
+    blocker = issue(code, target)
+    hint = SETTLEMENTS[code].hint
+    message = hint(graph, blocker) if callable(hint) else hint
+    assert "akzeptieren" not in message.lower()
+    if code == "MEA_CANONICAL_SCALE_UNCONFIRMED":
+        assert not SETTLEMENTS[code].settled(graph, blocker)
+        assert "korrigieren" in message and "lehnen Sie" in message and "gültigen Nenner" in message
+
+
 def test_lines_show_the_current_numbers_and_page():
     first, second = unit("2", 550), unit("2", 1000, 10000)
     graph = EffectiveGraph.from_candidates([first, second, scale()], mode="NEW_PROPERTY", scale=None)
@@ -339,6 +369,78 @@ def test_lines_show_the_current_numbers_and_page():
     second.review_status = "REJECTED"
     graph = EffectiveGraph.from_candidates([first, second, scale()], mode="NEW_PROPERTY", scale=None)
     assert SETTLEMENTS["MEA_TOTAL_INVALID"].values(graph, None) == "Die Anteile ergeben 550 von 1.000."
+
+
+def test_every_approval_refusal_points_to_a_card_or_names_the_global_problem():
+    """Follow both planners from load_plan, including helpers called outside a card context."""
+    app = Path(__file__).resolve().parents[1] / "app"
+    functions = {}
+    for path in (app / "declarations/approval.py", app / "services/declaration_approval_service.py"):
+        tree = ast.parse(path.read_text())
+        functions.update({
+            node.name: node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        })
+
+    global_reasons = {
+        ("build_approval_plan", "TARGET_PROPERTY_NOT_ALLOWED"): "The import has a target in creation mode.",
+        ("build_approval_plan", "EXISTING_PROPERTY_APPROVAL_UNSUPPORTED"): "The wrong planner was called.",
+        ("_validate_documents", "IMPORT_DOCUMENT_REFERENCE_INVALID"): "The document set is missing or inconsistent.",
+        ("_validate_documents", "DOCUMENT_ARCHIVED"): "The import document is archived.",
+        ("_validate_documents", "DOCUMENT_ALREADY_BOUND"): "The import document belongs to another property.",
+        ("_validate_review", "OPEN_BLOCKER"): "An import-wide issue may have no proposal.",
+        ("_validate_property", "INCOMPLETE_PROPERTY"): "A required field can have no proposal.",
+        ("_validate_property", "INVALID_MEA_DENOMINATOR"): "A stored denominator may be invalid.",
+        ("_validate_property", "APPROVAL_SCHEMA_UNSUPPORTED"): "The stored management type may be invalid.",
+        ("_validate_string_lengths", "APPROVAL_VALUE_TOO_LONG"): "An untouched stored field may exceed its limit.",
+        ("_validate_units", "INCOMPLETE_UNIT"): "There may be no unit proposal.",
+        ("build_existing_approval_plan", "INCOMPLETE_UNIT"): "A stored number may be missing.",
+        ("_checked_numerator", "INVALID_MEA"): "An untouched stored share may be invalid.",
+        ("_validate_units", "MEA_TOTAL_INVALID"): "The sum spans all units.",
+        ("build_existing_approval_plan", "MEA_TOTAL_INVALID"): "The sum includes untouched units.",
+    }
+    for planner in ("load_plan", "build_existing_approval_plan"):
+        global_reasons[planner, "EXISTING_PROPERTY_TARGET_REQUIRED"] = "The import lacks a target."
+        global_reasons[planner, "TARGET_PROPERTY_NOT_FOUND"] = "The target is unavailable."
+    missing = []
+    seen = set()
+
+    def visit(node, function, linked):
+        if isinstance(node, ast.With) and any(
+            isinstance(item.context_expr, ast.Call) and ast.unparse(item.context_expr.func) == "_at_candidate"
+            for item in node.items
+        ):
+            linked = True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name == "ApprovalConflict" and not linked:
+                code = ast.literal_eval(node.args[0])
+                fields = {keyword.arg: keyword.value for keyword in node.keywords}
+                candidate = fields.get("candidate_id")
+                # Only a direct ID, a required lookup or the planner's unpacked IDs
+                # establish a link. Optional lookups and unknown helpers need values.
+                required = (
+                    isinstance(candidate, ast.Attribute) and candidate.attr in {"id", "candidate_id"}
+                    or isinstance(candidate, ast.Subscript)
+                    or isinstance(candidate, ast.Name) and function == "build_existing_approval_plan"
+                    and candidate.id in {"candidate_id", "scale_id"}
+                    or isinstance(candidate, ast.Call) and ast.unparse(candidate.func) == "next"
+                    and len(candidate.args) == 1
+                )
+                if not required and (
+                    (function, code) not in global_reasons or "values" not in fields
+                    or isinstance(fields["values"], ast.Constant) and not fields["values"].value
+                ):
+                    missing.append(f"{function}:{node.lineno} {code}")
+            elif name in functions and (name, linked) not in seen:
+                seen.add((name, linked))
+                visit(functions[name], name, linked)
+        for child in ast.iter_child_nodes(node):
+            visit(child, function, linked)
+
+    visit(functions["load_plan"], "load_plan", False)
+    assert {name for name, _ in seen} >= {"build_approval_plan", "build_existing_approval_plan"}
+    assert not missing, missing
 
 
 def _blocker_codes(source):

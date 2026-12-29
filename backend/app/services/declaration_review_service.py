@@ -210,7 +210,7 @@ class DeclarationReviewService:
                 lines.append(IssueOut(
                     id=f"preview-approval:{exc.code}", code=exc.code, severity="BLOCKER", resolution_status="OPEN",
                     candidate_id=str(exc.candidate_id) if exc.candidate_id else None,
-                    message=" ".join(filter(None, (conflict_message(exc.code), exc.values))),
+                    message=conflict_message(exc.code, exc.values),
                 ))
         return ApprovalPreviewOut(
             import_id=str(item.id), draft_revision=item.draft_revision,
