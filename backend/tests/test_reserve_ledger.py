@@ -949,6 +949,40 @@ def asset_report_values(w):
             'receivables': [], 'payables': []}
 
 
+@pytest.mark.engine_m4_19
+@pytest.mark.asyncio
+async def test_a_plan_correction_draft_leaves_the_open_asset_report_without_a_standing_plan(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await reserve_world(api, seed_data)
+    plan = await _create_and_finalize_plan(api, w, plan_year=2026)
+    # Round each 2025 receipt separately: 484.62 + 484.62 + 969.23 = 1,938.47. In 2026 one receipt gives 1,938.46.
+    for year, amounts in [(2025, ['1050.00', '1050.00', '2100.00']), (2026, ['4200.00'])]:
+        for day, amount in enumerate(amounts, 1):
+            await payment(api, w, amount, kind='HAUSGELD_VORSCHUSS', when=f'{year}-02-{day:02d}')
+        await payment(api, w, '3600.00', when=f'{year}-02-04')
+
+    async def report(start, end):
+        response = await api.post('/api/weg-settlements/asset-reports', json={
+            'property_id': w['property'], 'period_start': start, 'period_end': end})
+        assert response.status_code == 201, response.text
+        return response.json()['id']
+
+    values = asset_report_values(w)
+    for start, end in [('2025-01-01', '2025-06-30'), ('2025-07-01', '2025-12-31')]:
+        run = await report(start, end)
+        await attest_fixture(api, 'settlement', run, values)
+        response = await api.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=values)
+        assert response.status_code == 200, response.text
+
+    draft = await report('2026-01-01', '2026-06-30')
+    before = await ledger_of(api, draft)
+    assert (before['opening_balance'], before['closing_balance']) == ('3600.00', '7200.00')
+    correction = await api.post(f'/api/economic-plans/{plan}/correction')
+    assert correction.status_code == 201, correction.text
+    after = await ledger_of(api, draft)
+    assert (after['opening_balance'], after['closing_balance']) == ('5538.47', '11076.93')
+
+
 async def asset_report_of(api, w, year):
     """The draft asset report of `year`, after the finalized (empty) reports of the years from 2026 to the one before, which leave no
     gap in the reserve: a Storno counts in the year of its booking day (Europe/Berlin), which is the year the test runs in."""
