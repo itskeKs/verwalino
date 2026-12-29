@@ -14,8 +14,8 @@ contract. All screens use one light design; there is no appearance choice.
 
 Most captures are written by the capture scenarios: the browser journeys save pictures of synthetic
 records on the shared test database when `VERWALINO_CAPTURE_DESIGN=1` is set. The mail previews, the
-AI settings captures, the PDF pages and the knowledge refusal were made by their own procedures,
-named at their sections. `make screenshots`
+AI settings captures, three PDF pages of the dated rent documents and the knowledge refusal were
+made by other procedures. `make screenshots`
 runs the foundation scenarios, which write `docs/assets/design/foundation/`; other scenarios
 write their own folders under `docs/assets/`. The [reference captures](#reference-captures)
 list the foundation set, and the sections below link captures of other pages.
@@ -2572,9 +2572,6 @@ An empty list reads „Keine Personen vorhanden.“ and a search miss reads „K
 diese Suche gefunden.“ An optional action follows the empty sentence. Retrying preserves
 the search. The older page-specific states below remain during conversion.
 
-Captures of the shared states (dispatch history, dispatch confirmation, the four notice tones and
-the offline people search) are taken once at the full walk of #1401, not per change.
-
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
 The shared errorMessage helper displays „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
@@ -3377,7 +3374,7 @@ Captures with synthetic data on the disposable test database. Desktop is 1280 or
 | Screen | Page | Desktop | 360 px |
 |---|---|---|---|
 | Permissions | `/berechtigungen` | [view](docs/assets/design/foundation/berechtigungen-1280.png) | [view](docs/assets/design/foundation/berechtigungen-360.png) |
-| Dashboard rent KPI selector | `/`, long property option | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
+| Dashboard rent KPI selector | `/` | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
 | List | `/objekte` | [`list-objekte-desktop.png`](docs/assets/design/list-objekte-desktop.png) | [`list-objekte-360.png`](docs/assets/design/list-objekte-360.png) |
 | Detail | `/objekte/:id` | [`detail-objekt-desktop.png`](docs/assets/design/detail-objekt-desktop.png) | [`detail-objekt-360.png`](docs/assets/design/detail-objekt-360.png) |
 | Detail upload | `/objekte/:id`, documents card | [`detail-upload-desktop.png`](docs/assets/design/detail-upload-desktop.png) | [`detail-upload-360.png`](docs/assets/design/detail-upload-360.png) |
@@ -4323,7 +4320,7 @@ In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five d
 API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not above the form: „PLZ ungültig: Eine
 Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
 input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
-stays in the open form, scrolled to its heading. Any other refusal of the save keeps its place above the form. No new
+stays in the open form. Any other refusal of the save keeps its place above the form. No new
 component or colour; the message wraps inside the field's grid cell at 360 px.
 
 The captures use synthetic data on the test database (PLZ „abc“): the form stays open and the refusal sits
