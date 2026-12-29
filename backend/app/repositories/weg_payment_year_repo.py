@@ -212,8 +212,18 @@ class WegPaymentYearRepository:
             "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
             "p.value_date, p.status, p.booked_at, p.reversed_by_id, p.reverses_id FROM payment p "
             "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
-            "AND p.status='booked' AND p.payment_type = ANY(:types)"),
+            "AND p.status='booked' AND p.payment_type = ANY(:types) "
+            "ORDER BY p.value_date, p.booked_at NULLS FIRST, p.id"),
             {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
+
+    def plan_year_record(
+        self, known, plan, *, engine, statements, plan_soll, lam, planned, unit_owners,
+    ) -> PaymentRecord:
+        """Replay a whole plan year with only payments known through the report end and the report's reserve cash."""
+        return build_payment_record(
+            known, plan.period_start, plan.period_end, engine=engine, statements=statements, plan_soll=plan_soll, lam=lam,
+            planned={uuid.UUID(owner): amount for owner, amount in planned.items()},
+            unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()})
 
     async def payment_record(
         self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
@@ -224,7 +234,7 @@ class WegPaymentYearRepository:
     ) -> PaymentRecord:
         """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
-        The one function that feeds `app.engine.payment_record.build_payment_record`: it reads the booked owner payments
+        This reads the booked owner payments
         of the property once, whatever the number of owners and payments, and the finalized statements of the reserve of
         the statement once (`statements`), and the engine says which of them the statement counts and with how much cash.
         `previous` is the statement that closes the day before if it counted by the assigned month (#907), else None;

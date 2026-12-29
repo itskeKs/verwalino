@@ -4,7 +4,6 @@ Today's ledger is computed first and unchanged. Where the history of the reserve
 Hausgeld Soll of the open plan years (those no annual statement closed) covers already (`app.engine.reserve_ledger.with_plan_years`);
 a history that is not plain keeps today's ledger. Every reserve history reads a ledger without those rows (`without_plan_years`).
 """
-import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -13,7 +12,6 @@ from fastapi import HTTPException
 
 from app.engine.payment_blocks import PaymentUnitUnknown, UnitOwnersUnknown
 from app.engine.payment_placement import BLOCKS_FROM, RecordRefusal, at_least
-from app.engine.payment_record import build_payment_record
 from app.engine.reserve_ledger import held_out, planned_reserve_per_owner, split_taken, with_plan_years
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.repositories.settlement_repo import SettlementRunRepository
@@ -158,11 +156,9 @@ async def _left_the_reserve(service, run, ledger, record, others, entries, payme
         holders = await CoverageDeclarationRepository(service.session, service.org_id).unit_owners(
             SimpleNamespace(property_id=run.property_id, period_start=plan.period_start, period_end=plan.period_end))
         try:
-            year = build_payment_record(
-                known, plan.period_start, plan.period_end, engine=ENGINE_VERSION, statements=statements,
-                plan_soll=dated_plan_soll(shares), lam=cash,
-                planned={uuid.UUID(owner): amount for owner, amount in planned.items()},
-                unit_owners={uuid.UUID(owner): holds for owner, holds in holders.items()})
+            year = years.plan_year_record(
+                known, plan, engine=ENGINE_VERSION, statements=statements, plan_soll=dated_plan_soll(shares),
+                lam=cash, planned=planned, unit_owners=holders)
         except (PaymentUnitUnknown, UnitOwnersUnknown, RecordRefusal):
             return None
         for entry in year.entries:

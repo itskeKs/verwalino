@@ -16,7 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.engine.payment_placement import R6, REMAINDER, RecordRefusal
-from app.services import reserve_plan_year
+from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 from app.services.payment_service import PaymentService
 from app.services.reserve_ledger_service import ReserveLedgerService
 from tests.reserve_history import (
@@ -376,11 +376,11 @@ async def test_a_simulated_whole_year_record_refusal_keeps_todays_ledger(monkeyp
     _, today = await play(monkeypatch, *steps, rule=False)
     calls = []
 
-    def refuse(known, start, end, *, statements, **kwargs):
-        calls.append((start, end))
+    def refuse(repo, known, plan, *, statements, **kwargs):
+        calls.append((plan.period_start, plan.period_end))
         raise RecordRefusal(R6, statements[0], field='paid_advances', owner_id=uid('Anna'), reason=REMAINDER)
 
-    monkeypatch.setattr(reserve_plan_year, 'build_payment_record', refuse)
+    monkeypatch.setattr(WegPaymentYearRepository, 'plan_year_record', refuse)
     _, shown = await play(monkeypatch, *steps)
 
     assert calls == [Y26]
@@ -398,21 +398,21 @@ async def test_one_of_two_open_plan_years_refusing_keeps_todays_ledger(monkeypat
     history = History(monkeypatch)
     await history.play(*steps)
     calls = []
-    build = reserve_plan_year.build_payment_record
+    build = WegPaymentYearRepository.plan_year_record
     totals = PaymentService.owner_plan_charge_totals
 
-    def refuse(known, start, end, *, statements, **kwargs):
-        calls.append((start, end))
-        if (start, end) == year(2027) and branch == 'record':
+    def refuse(repo, known, plan, *, statements, **kwargs):
+        calls.append((plan.period_start, plan.period_end))
+        if (plan.period_start, plan.period_end) == year(2027) and branch == 'record':
             raise RecordRefusal(R6, statements[0], field='paid_advances', owner_id=uid('Anna'), reason=REMAINDER)
-        return build(known, start, end, statements=statements, **kwargs)
+        return build(repo, known, plan, statements=statements, **kwargs)
 
     async def charges(service, plan, start, end):
         if (start, end) == year(2027) and branch == 'charges':
             raise HTTPException(422, {'code': 'RESERVE_PLAN_REQUIRED'})
         return await totals(service, plan, start, end)
 
-    monkeypatch.setattr(reserve_plan_year, 'build_payment_record', refuse)
+    monkeypatch.setattr(WegPaymentYearRepository, 'plan_year_record', refuse)
     monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', charges)
     shown, = await history.play(report(H27))
 

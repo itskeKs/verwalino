@@ -113,7 +113,6 @@ UNORDERED = {
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.funded_amounts
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.cash_plans_on:2
         repositories/settlement_repo.py:SettlementRunRepository.frozen_advance_windows
-        repositories/weg_payment_year_repo.py:WegPaymentYearRepository.payment_record
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.takeback_facts
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.late_booking_facts
         repositories/weg_payment_year_repo.py:
