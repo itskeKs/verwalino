@@ -627,17 +627,19 @@ application opens. In the settings card, “Fertig” shows the status line “D
 Faktor ist eingerichtet.” until the status reloads, never the set-up intro again.
 
 The user administration adds “Zweiten Faktor zurücksetzen” per row, opening a
-kit confirm dialog that names the person and states that the factor and the recovery
-codes are removed, the person enrols again at the next sign-in, hosted sessions
-end immediately and the action is recorded in the audit log. The dialog footer puts the
+kit confirm dialog that names the person and states that a factor the person had set up is
+removed with its recovery codes and that the action is recorded in the audit log; the hosted offer
+adds that the person sets up a new factor at the next sign-in and that the sessions end
+immediately. The dialog promises nothing the account may not have: it can be without a factor. The dialog footer puts the
 primary “Abbrechen” before the destructive “Zweiten Faktor zurücksetzen”, like every
 destructive decision; a failure shows `role="alert"` inside the open dialog. After success the page shows a `role="status"`
-line above the list (“Der zweite Faktor von … wurde zurückgesetzt. Die Person richtet
-ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too:
-its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich erst nach einer
-Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.” and the
-status line says “Das Konto ist deaktiviert; die Person richtet ihn nach einer
-Reaktivierung bei der nächsten Anmeldung neu ein.”
+line above the list (“Für … ist jetzt kein zweiter Faktor eingerichtet.”, in the hosted offer
+followed by “Die Person richtet bei der nächsten Anmeldung einen ein.”). A deactivated user's
+factor can be reset too: its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich
+erst nach einer Reaktivierung wieder anmelden.” (hosted: “… wieder anmelden und den zweiten
+Faktor dann neu einrichten.”) and the status line adds “Das Konto ist deaktiviert.” (hosted:
+“Das Konto ist deaktiviert; die Person richtet nach einer Reaktivierung bei der nächsten
+Anmeldung einen ein.”).
 
 Synthetic captures on the test database (1280 px and 360 px) live in
 [docs/assets/design/issue-208-second-factor/](docs/assets/design/issue-208-second-factor/).
