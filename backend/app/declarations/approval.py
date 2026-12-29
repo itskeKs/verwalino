@@ -29,7 +29,7 @@ from app.declarations.schemas import (
     RulePayload,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, denominator_values, duplicate_values, effective_value,
+    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
     has_conflict, open_conflict_targets, open_issues, total_values,
 )
 from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
@@ -1017,8 +1017,10 @@ def _checked_numerator(value: object, number: str, denominator: int, candidate_i
         or Decimal(value) != Decimal(value).to_integral_value() or not 0 <= value <= denominator
     ):
         share = "fehlt" if value is None else str(value).replace(".", ",")
+        if isinstance(value, (int, Decimal)) and not isinstance(value, bool):
+            share = _number(value)
         raise ApprovalConflict(
-            "INVALID_MEA", candidate_id=candidate_id, values=f"Einheit {number}: Anteil {share} von {denominator}."
+            "INVALID_MEA", candidate_id=candidate_id, values=f"Einheit {number}: Anteil {share} von {_number(denominator)}."
         )
     return int(value)
 

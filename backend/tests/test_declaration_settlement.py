@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.models.declaration_candidate import DeclarationCandidate, DeclarationCandidateIssue
-from app.declarations.settlement import EffectiveGraph, PropertyScale, SETTLEMENTS, open_issues
+from app.declarations.settlement import EffectiveGraph, PropertyScale, SETTLEMENTS, Step, open_issues, settlement_hint
 
 pytestmark = pytest.mark.no_db
 
@@ -150,8 +150,8 @@ def test_conflicting_denominators_require_correction_or_rejection(mode, alternat
     graph = EffectiveGraph.from_candidates([unit(), first, second], mode=mode, scale=None)
     settlement = SETTLEMENTS[blocker.code]
     assert not settlement.settled(graph, blocker)
-    hint = settlement.hint(graph, blocker)
-    assert "korrigieren" in hint and "lehnen Sie" in hint and "akzeptieren" not in hint
+    hint = settlement_hint(graph, blocker)
+    assert "korrigieren" in hint and "akzeptieren" not in hint
     if alternatives:
         first.review_status = "CORRECTED"
         first.corrected_value_json = {"kind": "INTEGER", "value": 1000}
@@ -335,7 +335,7 @@ def test_duplicate_rule_hint_accounts_for_alternatives_on_the_other_rule():
     }
     graph = EffectiveGraph.from_candidates([first, second], mode="NEW_PROPERTY", scale=None)
     blocker = issue("DUPLICATE_RULE_SUBJECT", first)
-    assert "akzeptieren" not in SETTLEMENTS[blocker.code].hint(graph, blocker)
+    assert "akzeptieren" not in settlement_hint(graph, blocker)
 
 
 def test_comparison_collision_shows_both_spellings_once():
@@ -343,19 +343,113 @@ def test_comparison_collision_shows_both_spellings_once():
     assert SETTLEMENTS["DUPLICATE_UNIT_NUMBER"].values(graph, None) == "Mehrfach vorhanden: G1, g1."
 
 
-@pytest.mark.parametrize("code", sorted(SETTLEMENTS))
-def test_no_settlement_hint_offers_acceptance_of_two_values(code):
-    target = scale()
-    target.review_status = "PENDING"
-    target.proposed_value_json = {"alternatives": [target.proposed_value_json, {"kind": "INTEGER", "value": 10000}]}
-    graph = EffectiveGraph.from_candidates([target, unit()], mode="EXISTING_PROPERTY", scale=None)
-    blocker = issue(code, target)
-    hint = SETTLEMENTS[code].hint
-    message = hint(graph, blocker) if callable(hint) else hint
-    assert "akzeptieren" not in message.lower()
-    if code == "MEA_CANONICAL_SCALE_UNCONFIRMED":
-        assert not SETTLEMENTS[code].settled(graph, blocker)
-        assert "korrigieren" in message and "lehnen Sie" in message and "gültigen Nenner" in message
+CONFIRM = "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
+JOINT = ", oder lehnen Sie ihn ab und bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
+VALID = "Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“"
+INVALID = "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner"
+
+
+def competing_denominator(status):
+    row = scale()
+    row.review_status = status
+    row.proposed_value_json = {"alternatives": [row.proposed_value_json, {"kind": "INTEGER", "value": 10000}]}
+    return row
+
+
+def test_rejected_competing_denominator_points_to_the_property():
+    row = competing_denominator("REJECTED")
+    graph = EffectiveGraph.from_candidates([row, unit()], mode="EXISTING_PROPERTY", scale=PropertyScale(False, None))
+    assert settlement_hint(graph, issue("MEA_CANONICAL_SCALE_UNCONFIRMED", row)) == CONFIRM
+
+
+@pytest.mark.parametrize("status", ["PENDING", "CORRECTED"])
+@pytest.mark.parametrize("state,expected", [
+    ("single", VALID + JOINT), ("two", INVALID + JOINT), ("rejected", CONFIRM), ("absent", CONFIRM),
+])
+def test_matched_share_never_supplies_the_scale_decision(status, state, expected):
+    first = unit(numerator=450).proposed_value_json["mea"]
+    share = proposal("UNIT_FIELD", "unit:1", {"alternatives": [first, {**first, "numerator": 500}]},
+                     field="mea", status=status)
+    if status == "CORRECTED":
+        share.corrected_value_json = first
+    denominator = scale() if state == "single" else competing_denominator("PENDING")
+    denominator.review_status = "REJECTED" if state == "rejected" else "PENDING"
+    rows = [share] if state == "absent" else [share, denominator]
+    graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=PropertyScale(False, 1000))
+    hint = settlement_hint(graph, issue("MEA_CANONICAL_SCALE_UNCONFIRMED", share))
+    assert hint == expected and "Fassung" not in hint
+
+
+@pytest.mark.parametrize("status", ["PENDING", "REJECTED"])
+def test_new_property_cannot_drop_its_only_denominator(status):
+    row = competing_denominator(status)
+    graph = EffectiveGraph.from_candidates([row, unit()], mode="NEW_PROPERTY", scale=None)
+    hint = settlement_hint(graph, issue("MEA_DECLARED_DENOMINATOR_INVALID", row))
+    assert hint == (INVALID + "." if status == "PENDING" else (
+        "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. "
+        "Bitte korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“ auf einen gültigen Nenner."
+    ))
+
+
+@pytest.mark.parametrize("state", ["PENDING", "REJECTED", "absent"])
+def test_rental_property_without_existing_shares_has_no_confirmation(state):
+    rows = [unit()]
+    if state != "absent":
+        rows.append(competing_denominator(state))
+    graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=PropertyScale(False, None, False))
+    for code in ("MEA_CANONICAL_SCALE_UNCONFIRMED", "MEA_DECLARED_DENOMINATOR_INVALID",
+                 "MIXED_MEA_DENOMINATOR", "MEA_TOTAL_INVALID"):
+        assert "MEA-Skala bestätigen" not in settlement_hint(graph, issue(code, rows[0]))
+
+
+def test_absent_targets_are_never_offered():
+    assignment = proposal("ASSIGNMENT", "assignment:1", {"unit_subject_key": text("unit:missing")})
+    conflict = rule(conflicts_with_subject_keys=["rule:missing"])
+    graph = EffectiveGraph.from_candidates([assignment, conflict], mode="NEW_PROPERTY", scale=None)
+    assert settlement_hint(graph, issue("ASSIGNMENT_UNIT_REFERENCE_INVALID", assignment)) == (
+        "Bitte lehnen Sie die Zuordnung ab."
+    )
+    assert settlement_hint(graph, issue("EFFECTIVE_RULE_CONFLICT_UNRESOLVED", conflict)) == (
+        "Bitte korrigieren Sie diese Regel so, dass der Widerspruch entfällt, oder lehnen Sie sie ab."
+    )
+
+
+@pytest.mark.parametrize("kept,expected", [
+    (0, "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."),
+    (1, "Bitte lehnen Sie die übrigen dieser Regeln ab."),
+    (2, "Bitte behalten Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab."),
+])
+def test_duplicate_rule_hint_counts_kept_variants(kept, expected):
+    rows = [rule(), rule()]
+    for row in rows[kept:]:
+        row.review_status = "PENDING"
+    graph = EffectiveGraph.from_candidates(rows, mode="NEW_PROPERTY", scale=None)
+    assert settlement_hint(graph, issue("DUPLICATE_RULE_SUBJECT", rows[0])) == expected
+
+
+def test_incomplete_total_distinguishes_rejected_and_absent_units():
+    rejected = unit("2", 450)
+    rejected.review_status = "REJECTED"
+    active = [unit("1", 450), unit("3", 100)]
+
+    def hint(rows):
+        graph = EffectiveGraph.from_candidates([scale(), *rows], mode="NEW_PROPERTY", scale=None)
+        return settlement_hint(graph, issue("MEA_TOTAL_INVALID"))
+
+    correct = "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile"
+    assert hint([*active, rejected]) == correct + " oder nehmen Sie eine abgelehnte Einheit wieder auf."
+    assert hint(active) == correct + "."
+    assert hint([]) == "Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen."
+
+
+def test_trying_a_decision_preserves_the_original_candidates():
+    row = unit()
+    graph = EffectiveGraph.from_candidates([row], mode="EXISTING_PROPERTY", scale=PropertyScale(False, None))
+    before = graph.facts
+    changed = graph.after(Step({row.id: ("REJECTED", None)}, confirm=True))
+    assert not changed.facts and changed.scale.confirmed
+    assert row.review_status == "ACCEPTED" and row.corrected_value_json is None
+    assert graph.facts == before and not graph.scale.confirmed
 
 
 def test_lines_show_the_current_numbers_and_page():
@@ -522,6 +616,13 @@ def test_rejecting_an_unrelated_legacy_attachment_cannot_hide_an_active_error(co
     assert settled(blocker, first, second)
 
 
+def test_a_rescale_is_not_the_original_confirmation_of_a_legacy_property():
+    row = scale()
+    row.candidate_type = "MEA_RESCALE"
+    assert not settled(issue("MEA_CANONICAL_SCALE_UNCONFIRMED", row), row, unit(),
+                       mode="EXISTING_PROPERTY", scale=PropertyScale(False, None))
+
+
 def test_correcting_the_denominator_also_confirms_the_scale():
     denominator, candidate = scale(), unit()
     denominator.review_status = "CORRECTED"
@@ -536,10 +637,10 @@ def test_denominator_guidance_depends_on_the_property_and_the_available_proposal
     denominator = scale()
     denominator.proposed_value_json = {"kind": "INTEGER", "value": 0}
     candidates = [unit(), denominator]
-    hint = SETTLEMENTS[blocker.code].hint
+    hint = settlement_hint
     existing = EffectiveGraph.from_candidates(candidates, mode="EXISTING_PROPERTY", scale=None)
     assert hint(existing, blocker) == (
-        "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
+        "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner."
     )
     denominator.review_status = "CORRECTED"
     denominator.corrected_value_json = {"kind": "INTEGER", "value": 1000}
@@ -547,7 +648,10 @@ def test_denominator_guidance_depends_on_the_property_and_the_available_proposal
     denominator.review_status = "REJECTED"
     new = EffectiveGraph.from_candidates(candidates, mode="NEW_PROPERTY", scale=None)
     assert not settled(blocker, *candidates)
-    assert hint(new, blocker) == "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
+    assert hint(new, blocker) == (
+        "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. "
+        "Bitte korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“ auf einen gültigen Nenner."
+    )
     assert settled(blocker, *candidates, mode="EXISTING_PROPERTY", scale=PropertyScale(True, 1000))
 
 

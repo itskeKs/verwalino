@@ -32,7 +32,8 @@ from app.declarations.schemas import (
     core_subject_prefix,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, effective_value, has_conflict, open_issues,
+    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, accept_refusal, effective_value, has_conflict, open_issues,
+    settlement_hint,
 )
 from app.models.declaration_candidate import (
     DeclarationCandidate,
@@ -41,6 +42,7 @@ from app.models.declaration_candidate import (
 )
 from app.repositories.declaration_review_repo import DeclarationReviewRepository
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.unit_repo import UnitRepository
 from app.services.declaration_approval_service import DeclarationApprovalService, conflict_message
 from app.services.idempotency_service import IdempotencyService
 
@@ -226,7 +228,11 @@ class DeclarationReviewService:
             prop = await PropertyRepository(self._session, self._organization_id).get_by_id(item.target_property_id)
             if prop is None:
                 raise _not_found()
-            scale = PropertyScale(prop.mea_scale_status == "CONFIRMED", prop.mea_denominator)
+            confirmable = prop.mea_scale_status == "LEGACY_UNCONFIRMED"
+            if confirmable and prop.management_type == "MIET":
+                units = await UnitRepository(self._session, self._organization_id).list_by_property(prop.id)
+                confirmable = any(unit.mea is not None for unit in units)
+            scale = PropertyScale(prop.mea_scale_status == "CONFIRMED", prop.mea_denominator, confirmable)
         return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale)
 
     async def approval_not_implemented(self, import_id: uuid.UUID) -> None:
@@ -321,8 +327,8 @@ class DeclarationReviewService:
         raise _refused(422, "INVALID_CORRECTION_VALUE")
 
     def _validate_decision(self, candidate, decision, comment, evidence, issues) -> None:
-        if decision == "ACCEPTED" and has_conflict(candidate.proposed_value_json):
-            raise _refused(422, "PROPOSAL_HAS_ALTERNATIVES")
+        if decision == "ACCEPTED" and (refusal := accept_refusal(candidate)):
+            raise _refused(422, refusal)
         policy = _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []))
         if decision in {"ACCEPTED", "CORRECTED"} and policy.risk_class == "CRITICAL" and not evidence.get(candidate.id):
             raise _refused(422, "EVIDENCE_REQUIRED")
@@ -469,7 +475,7 @@ def _evaluated_issue(issue: DeclarationCandidateIssue, graph: EffectiveGraph, *,
     if preview and issue.candidate_id is not None and issue.code != "MEA_CANONICAL_SCALE_UNCONFIRMED":
         return line
     values = settlement.values(graph, issue) if preview and settlement.values else None
-    hint = settlement.hint(graph, issue) if callable(settlement.hint) else settlement.hint
+    hint = settlement_hint(graph, issue)
     line.message = " ".join(filter(None, (issue.message, values, hint)))
     return line
 

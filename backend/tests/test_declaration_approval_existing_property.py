@@ -1018,7 +1018,7 @@ async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_ap
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["changed", "confirmed"])
+@pytest.mark.parametrize("case", ["changed", "confirmed", "rejected_alternatives"])
 async def test_existing_property_preview_rechecks_live_property_and_approval(
     client_a_clerk, reviewed_existing_property_import, migrator_session, case,
 ):
@@ -1051,7 +1051,13 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
             field_key="mea_denominator", previous=None, value=_fact("INTEGER", 1_000_000),
         )
         denominator.review_status = "REJECTED"
+        if case == "rejected_alternatives":
+            denominator.proposed_value_json = {"alternatives": [_fact("INTEGER", n) for n in (1000000, 10000)]}
         migrator_session.add(denominator)
+        await migrator_session.flush()
+        if case == "rejected_alternatives":
+            candidate = denominator
+            candidate_id = str(candidate.id)
         migrator_session.add(DeclarationCandidateIssue(
             organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
             code="MEA_CANONICAL_SCALE_UNCONFIRMED", severity="BLOCKER", resolution_status="OPEN",
@@ -1066,7 +1072,14 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
     if case == "changed":
         assert line["code"] == "TARGET_CHANGED" and "aktuellen Stand des Objekts" in line["message"]
     else:
-        assert line["code"] == "MEA_CANONICAL_SCALE_UNCONFIRMED" and "MEA-Skala bestätigen" in line["message"]
+        assert line["code"] == "MEA_CANONICAL_SCALE_UNCONFIRMED"
+        assert line["message"] == (
+            "Die vorhandene Miteigentumsskala ist nicht bestätigt. "
+            "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
+        )
+        cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+        card = next(row for row in cards if row["id"] == candidate_id)
+        assert card["issues"][0]["message"] == line["message"]
         async with get_tenant_session(item.organization_id) as session:
             await session.execute(
                 text("""UPDATE property SET mea_scale_status='CONFIRMED',mea_denominator=1000000
@@ -1089,3 +1102,16 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
         assert approved.status_code == 409 and approved.json()["detail"]["code"] == "TARGET_CHANGED"
     else:
         assert approved.status_code == 200
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("share,denominator,expected", [
+    ("1500000.000000", 1000000, "Einheit 2: Anteil 1.500.000 von 1.000.000."),
+    ("12.500000", 1000, "Einheit 2: Anteil 12,5 von 1.000."),
+])
+def test_invalid_share_uses_german_number_format(share, denominator, expected):
+    from app.declarations.approval import ApprovalConflict, _checked_numerator
+
+    with pytest.raises(ApprovalConflict) as error:
+        _checked_numerator(Decimal(share), "2", denominator, None)
+    assert error.value.values == expected
