@@ -145,6 +145,18 @@ def block_reserve(parts: Mapping[Block, Decimal | None], frozen: Decimal | None,
     return total, spread(total, weights)
 
 
+def override_row(entry, current_amount):
+    """The immutable entry plus its balance as of this particular statement."""
+    return {'kind': 'OVERRIDE', 'component': entry.component, 'date': str(entry.entry_date),
+            'amount': format(entry.amount, '.2f'), 'reason': entry.reason, 'id': str(entry.id),
+            **({'reverses_entry_id': str(entry.reverses_entry_id)} if entry.reverses_entry_id else {}),
+            **({'current_amount': format(current_amount, '.2f')}
+               if entry.component == 'CONTRIBUTION' and entry.unit_id and not entry.reverses_entry_id else {}),
+            **({'unit_id': str(entry.unit_id)} if entry.unit_id else {}),
+            **({'cost_entry_id': str(entry.cost_entry_id), 'register_entry_id': str(entry.register_entry_id)}
+               if entry.cost_entry_id else {})}
+
+
 def reserve_totals(opening, contributions, withdrawals, overrides, late_cash=Decimal('0.00')):
     opening, contributions, withdrawals, overrides = map(money, (opening, contributions, withdrawals, overrides))
     late_cash = money(late_cash)

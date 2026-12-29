@@ -15,7 +15,7 @@ from app.engine.payment_blocks import Planned
 from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal, at_least, engine_version
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
-    SPLIT_RESERVE, Booked, chain_listed, money, planned_reserve_per_owner,
+    SPLIT_RESERVE, Booked, chain_listed, money, planned_reserve_per_owner, override_row,
     hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part, without_plan_years,
 )
 from app.models.audit_event import AuditEvent
@@ -347,13 +347,7 @@ class ReserveLedgerService:
                 withdrawals += entry.amount
             else:
                 overrides += entry.amount
-            rows.append({'kind': 'OVERRIDE', 'component': entry.component, 'date': str(entry.entry_date),
-                         'amount': format(entry.amount, '.2f'), 'reason': entry.reason, 'id': str(entry.id),
-                         **({'reverses_entry_id': str(entry.reverses_entry_id)} if entry.reverses_entry_id else {}),
-                         **({'current_amount': format(entry.amount + reversed_amounts.get(entry.id, ZERO), '.2f')}
-                            if entry.component == 'CONTRIBUTION' and entry.unit_id and not entry.reverses_entry_id else {}),
-                         **({'unit_id': str(entry.unit_id)} if entry.unit_id else {}),
-                         **({'cost_entry_id': str(entry.cost_entry_id), 'register_entry_id': str(entry.register_entry_id)} if entry.cost_entry_id else {})})
+            rows.append(override_row(entry, entry.amount + reversed_amounts.get(entry.id, ZERO)))
         created_at = {str(source.id): source.created_at.isoformat() for source in [*entries, *payments]
                       if getattr(source, 'created_at', None) is not None}
         ledger = {**reserve_totals(opening, contributions, withdrawals, overrides, late_cash),

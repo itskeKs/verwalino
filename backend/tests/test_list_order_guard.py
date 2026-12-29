@@ -66,7 +66,6 @@ UNORDERED = {
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.hausgeld_shares:2
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.owner_units:2
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_costs
-        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_contribution_limits
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_history:3
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.statements_missing_entries
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.takeable_entries
@@ -116,6 +115,7 @@ UNORDERED = {
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.chain_members:2
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.funded_amounts
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.cash_plans_on:2
+        repositories/reserve_ledger_repo.py:ReserveLedgerRepository.restored_contribution_limits:3
         repositories/settlement_repo.py:SettlementRunRepository.frozen_advance_windows
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.takeback_facts
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.late_booking_facts

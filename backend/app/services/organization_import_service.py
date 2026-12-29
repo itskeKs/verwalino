@@ -26,7 +26,7 @@ from app.core.quotas import get_quota_plan
 from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
-from app.engine.reserve_restore import Movement, unreachable_funding
+from app.engine.reserve_restore import Movement, excess_contributions, unreachable_funding
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size, settlement_block_references
 from app.services.organization_export_service import import_store, inventory
@@ -370,7 +370,7 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
-async def check_reserve_history(repo, id_map, payouts):
+async def check_reserve_history(repo, id_map, payouts, entities):
     def reject(entity, failed, sentence):
         if failed:
             ids = sorted(source for source, target in id_map[entity].items() if uuid.UUID(target) in failed)
@@ -386,7 +386,7 @@ async def check_reserve_history(repo, id_map, payouts):
         refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
     reject(ledger, {row.id for row in entries.values() if row.unlisted},
            'Das Archiv enthält zu einer finalisierten Abrechnung eine Rücklagenbewegung, die diese Abrechnung nicht ausweist.')
-    reject('settlement_run', await repo.statements_missing_entries(),
+    reject('settlement_run', await repo.statements_missing_entries(entries, payments),
            'Eine finalisierte Abrechnung im Archiv weist eine Rücklagenbewegung aus, die im Archiv fehlt oder abweicht.')
     reject(ledger, {row.id for row in entries.values() if row.not_first},
            'Das Archiv enthält einen Anfangsbestand der Rücklage, der nicht im ersten Zeitraum steht.')
@@ -415,15 +415,27 @@ async def check_reserve_history(repo, id_map, payouts):
         if row.unit_id is not None:
             units[(row.property_id, row.period_start, row.period_end, row.unit_id)].append(key)
     if units:
-        limits = await repo.restored_contribution_limits()
+        # Unit and owner IDs break cent ties in the original plan. Allocate in the
+        # archive's identity space and check the resulting room on the restored units.
+        original_units = {new: old for old, new in id_map.get('unit', {}).items() if old != new}
+        changed_owners = any(old != new for old, new in id_map.get('owner_profile', {}).items())
+        plans = {}
+        if original_units or changed_owners:
+            plans = {id_map['economic_plan'][row['id']]: row['snapshot_payload']
+                     for row in entities.get('economic_plan', []) if row.get('snapshot_payload')}
+        limits, pools = await repo.restored_contribution_limits(original_units, plans)
+        amounts = {unit: sum(net[key] for key in keys) for unit, keys in units.items()}
         invalid = set()
         for unit, keys in units.items():
             if unit not in limits:
                 refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            if sum(net[key] for key in keys) > limits[unit]:
+            if amounts[unit] > limits[unit]:
                 invalid.update(keys)
             else:
                 invalid.update(key for key in keys if entries[key].amount > limits[unit])
+        if not invalid:
+            for unit in excess_contributions(amounts, pools):
+                invalid.update(units[unit])
         reject(ledger, invalid,
                'Im Archiv übersteigt eine Zuführungskorrektur den Rücklagenanteil des gebuchten Hausgelds ihrer Einheit.')
 
@@ -608,6 +620,8 @@ def remap_row(name, row, identities):
     # A reserve reason is literal evidence, including in the frozen statement.
     if name == 'reserve_ledger_entry' and 'reason' in row:
         mapped['reason'] = row['reason']
+    if name == 'payment' and row.get('payment_type') == 'RUECKLAGENENTNAHME' and 'note' in row:
+        mapped['note'] = row['note']
     if (name == 'audit_event' and row.get('entity_type') == 'settlement_run'
             and row.get('action') in ('reserve.override_added', 'reserve.override_reversed',
                                       'reserve.contribution_reduced', 'reserve.contribution_restored')
@@ -1184,7 +1198,7 @@ async def import_organization(db, auth, source):
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
         payouts = [row['id'] for row in entities.get('payment', []) if row.get('reserve_cost_entry_id')]
         if entities.get('reserve_ledger_entry') or entities.get('settlement_run') or payouts:
-            await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts)
+            await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts, entities)
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
                       for name, rows in entities.items() if name in id_map}
         with refuse_database_error('Der Abschluss des Archivimports konnte nicht protokolliert werden.'):

@@ -1,4 +1,5 @@
 """Explicit property/scope source queries for reserve development."""
+from collections import defaultdict
 import json
 from decimal import Decimal
 from sqlalchemy import select, text, and_, or_, func, bindparam
@@ -19,7 +20,11 @@ from app.repositories.base import TenantRepository
 from app.repositories.person_repo import person_name
 from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
-from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
+from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries, override_row
+
+
+def matches_frozen_override(line, entry, current_amount):
+    return line == override_row(entry, current_amount)
 
 
 class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
@@ -258,7 +263,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         scope match, and booking dates reproduce the live late-cash test.
         """
         rows = await self._session.execute(text("""
-            WITH deleted_draft AS (
+            WITH RECURSIVE deleted_draft AS (
               SELECT DISTINCT a.entity_id AS id FROM audit_event a WHERE a.organization_id=:org
                  AND a.entity_type='settlement_run' AND a.action='settlement.superseded'
                  AND a.payload_diff->>'superseded_by_id' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM settlement_run r
@@ -270,6 +275,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 FROM settlement_run r LEFT JOIN deleted_draft d ON d.id=r.id LEFT JOIN accounting_scope_binding b
                   ON b.organization_id=r.organization_id AND b.settlement_run_id=r.id
                WHERE r.organization_id=:org AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+            ), lineage(head,id) AS (
+              SELECT id,id FROM run
+              UNION
+              SELECT l.head,p.id FROM lineage l JOIN run p ON p.superseded_by_id=l.id
             ), statement AS MATERIALIZED (
               SELECT s.*, next.created_at AS corrected_at, s.run_type='VERMOEGENSBERICHT' AND EXISTS(
                        SELECT 1 FROM run j WHERE j.reopened AND j.status='finalized' AND j.run_type='WEG_JAHRESABRECHNUNG'
@@ -285,17 +294,21 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                WHERE r.organization_id=:org AND r.status='finalized'
                  AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
             ), held AS MATERIALIZED (
-              -- FUNDING has no entry id in a snapshot. Its payment and both evidence links identify it.
-              SELECT entry_id, array_agg(DISTINCT statement_id) AS statements FROM (
-                SELECT e.id AS entry_id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
-                    AND l.id=e.id::text AND l.amount=e.amount::text
-                    AND (e.payment_id IS NULL AND l.component=e.component OR l.payment_id=e.payment_id::text)
-                 WHERE e.organization_id=:org AND e.component<>'FUNDING'
-                UNION ALL
-                SELECT e.id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
-                    AND l.payment_id=e.payment_id::text AND l.cost_entry_id=e.cost_entry_id::text
-                    AND l.register_entry_id=e.register_entry_id::text
-                 WHERE e.organization_id=:org AND e.component='FUNDING') named GROUP BY entry_id
+              -- A payment link is named through the cash row, not by an override ID.
+              SELECT e.id AS entry_id, array_agg(DISTINCT l.statement_id) AS statements
+                FROM reserve_ledger_entry e JOIN statement own ON own.id=e.settlement_run_id
+                LEFT JOIN payment cash ON cash.organization_id=e.organization_id AND COALESCE(cash.reverses_id,cash.id)=e.payment_id
+                JOIN line l ON l.property_id=e.property_id AND (
+                    e.component<>'FUNDING' AND l.id=e.id::text
+                      AND (e.payment_id IS NULL AND l.component=e.component AND l.amount=e.amount::text
+                           OR l.payment_id=cash.id::text AND l.amount=(CASE WHEN cash.reverses_id IS NULL THEN e.amount ELSE -e.amount END)::text)
+                    OR e.component='FUNDING' AND l.payment_id=cash.id::text
+                      AND l.cost_entry_id=e.cost_entry_id::text AND l.register_entry_id=e.register_entry_id::text)
+                JOIN statement s ON s.id=l.statement_id AND s.period_start=own.period_start AND s.period_end=own.period_end
+                  AND reserve_ledger_scope_matches(:org,s.scope_id,own.scope_id,s.management_mandate_id,own.management_mandate_id)
+                  AND (own.run_type<>s.run_type OR EXISTS(
+                    SELECT 1 FROM lineage p WHERE (p.head,p.id) IN ((s.id,own.id),(own.id,s.id))))
+               WHERE e.organization_id=:org GROUP BY e.id
             ), entry AS (
               SELECT e.*, own.status, own.period_start, own.period_end, own.scope_id, own.bound_at, own.management_mandate_id,
                      COALESCE(h.statements,'{}') AS held, COALESCE(first.statements,'{}') AS original_held,
@@ -329,7 +342,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 FROM entry e JOIN statement s ON s.property_id=e.property_id GROUP BY e.id
             )
             SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id, e.unit_id, e.property_id,
-                   e.period_start, e.period_end, pair.not_first, e.status='draft' AND NOT pair.counted AS drafted,
+                   e.period_start, e.period_end, e.entry_date, e.reason, e.register_entry_id, e.held, pair.not_first, e.status='draft' AND NOT pair.counted AS drafted,
                    e.status='finalized' AND NOT COALESCE(e.held_by_own OR e.cash_held,false) OR pair.late
                      OR NOT e.original_held<@e.held
                      OR COALESCE(e.value_date NOT BETWEEN e.period_start AND e.period_end,false) AND pair.linkable IS NOT TRUE AS unlisted
@@ -337,27 +350,80 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         """), {'org': self._org_id})
         payments = await self._session.execute(select(
             Payment.id, Payment.reserve_cost_entry_id, Payment.amount, Payment.status, Payment.reverses_id, Payment.reversed_by_id,
+            Payment.reserve_register_entry_id, Payment.payment_type, Payment.direction, Payment.note, Payment.value_date, Payment.property_id,
         ).where(Payment.organization_id == self._org_id))
         return {row.id: row for row in rows}, {row.id: row for row in payments}
 
-    async def statements_missing_entries(self):
-        """Frozen overrides must survive export even when the last ledger row was dropped."""
-        rows = await self._session.scalars(text("""
-            SELECT DISTINCT r.id FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
-                CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries')='array'
-                     THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]' END) x
-             WHERE r.organization_id=:org AND r.status='finalized' AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
-               AND x->>'kind'='OVERRIDE' AND NOT EXISTS(SELECT 1 FROM reserve_ledger_entry e
-                 WHERE e.organization_id=:org AND e.property_id=r.property_id AND e.id::text=x->>'id'
-                   AND e.component=x->>'component' AND e.amount::text=x->>'amount')
+    async def statements_missing_entries(self, entries, payments):
+        """Check each frozen movement against its archived source, including replaced statements."""
+        rows = await self._session.execute(text("""
+            SELECT r.id AS statement_id, r.property_id, x AS line,
+                   CASE WHEN COALESCE(x->>'component',x->>'kind')='WITHDRAWAL' THEN EXISTS(
+                     SELECT 1 FROM audit_event a JOIN settlement_run owner
+                       ON owner.organization_id=a.organization_id AND owner.id=a.entity_id
+                     WHERE a.organization_id=r.organization_id AND a.entity_type='settlement_run'
+                       AND a.action='reserve.override_added' AND a.payload_diff->>'component'='FUNDING'
+                       AND a.payload_diff->>'reason'=x->>'reason' AND owner.property_id=r.property_id
+                       AND owner.period_start=r.period_start AND owner.period_end=r.period_end
+                       AND NOT EXISTS(SELECT 1 FROM reserve_ledger_entry e WHERE e.organization_id=r.organization_id
+                         AND e.id::text=a.payload_diff->>'entry_id' AND e.component='FUNDING')
+                   ) END AS missing_funding
+            FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
+              CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries')='array'
+                   THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]' END) x
+            WHERE r.organization_id=:org AND r.status='finalized' AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+              AND (x->>'kind'='OVERRIDE' OR x ? 'id' OR x ? 'payment_id')
         """), {'org': self._org_id})
-        return set(rows)
+        by_id = {str(entry.id): entry for entry in entries.values()}
+        cash = {str(payment.id): payment for payment in payments.values()}
+        funding = {entry.payment_id: entry for entry in entries.values() if entry.component == 'FUNDING'}
+        counters = defaultdict(list)
+        for entry in entries.values():
+            if entry.reverses_entry_id:
+                counters[entry.reverses_entry_id].append(entry)
+        failed = set()
+        for statement_id, property_id, line, missing_funding in rows:
+            if missing_funding:
+                # The funding link may have the same reason as the payment note.
+                failed.add(statement_id)
+                continue
+            if line.get('kind') == 'OVERRIDE':
+                entry = by_id.get(str(line.get('id')))
+                if not entry or statement_id not in entry.held:
+                    failed.add(statement_id)
+                    continue
+                current = entry.amount + sum(c.amount for c in counters[entry.id] if statement_id in c.held)
+                if not matches_frozen_override(line, entry, current):
+                    failed.add(statement_id)
+            elif 'id' in line:
+                entry = by_id.get(str(line['id']))
+                payment = cash.get(str(line.get('payment_id')))
+                if (not entry or not payment or statement_id not in entry.held or entry.component != 'CONTRIBUTION'
+                        or entry.payment_id != (payment.reverses_id or payment.id)
+                        or line.get('amount') != format(-entry.amount if payment.reverses_id else entry.amount, '.2f')
+                        or line.get('reason') != entry.reason or line.get('date') != str(payment.value_date)
+                        or line.get('component', line.get('kind')) != entry.component):
+                    failed.add(statement_id)
+            elif line.get('component', line.get('kind')) == 'WITHDRAWAL' and (payment := cash.get(str(line.get('payment_id')))):
+                link = funding.get(payment.reverses_id or payment.id)
+                amount = payment.amount if payment.direction == 'OUT' else -payment.amount
+                if line.get('kind') == 'LATE_CASH':
+                    amount = -amount
+                if (payment.property_id != property_id or payment.payment_type != 'RUECKLAGENENTNAHME'
+                        or line.get('amount') != format(amount, '.2f') or line.get('date') != str(payment.value_date)
+                        or line.get('cost_entry_id') != str(payment.reserve_cost_entry_id)
+                        or line.get('register_entry_id') != str(payment.reserve_register_entry_id)
+                        or link and (statement_id not in link.held or line.get('reason') != link.reason)
+                        or not link and line.get('reason') != payment.note):
+                    failed.add(statement_id)
+        return failed
 
-    async def restored_contribution_limits(self):
+    async def restored_contribution_limits(self, original_units=None, original_plans=None):
         """Bound historical headroom by payment, including replaced plans and former owners.
 
-        Unassigned cash consumes its entire share. For assigned cash a multi-unit
-        share is a mean, so take the best single unit plus the possible rounding cent.
+        Unassigned cash consumes its entire share. Split assigned cash and its
+        reserve share across all units held at booking, using the live cent allocation.
+        Keep positive historical room even if a later Storno consumed it.
         """
         rows = await self._session.execute(text("""
             WITH needed AS (
@@ -372,29 +438,54 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                  AND p.status='booked'
                WHERE a.organization_id=:org AND a.component='CONTRIBUTION'
             ), plan AS MATERIALIZED (
-              SELECT s.id, s.property_id, s.period_start, s.period_end, s.snapshot_payload->'result'->'owners' AS owners,
-                     reserve_plan_cells(s.snapshot_payload,s.reserve_contribution_total,s.period_start) AS planned
-                FROM economic_plan s WHERE s.organization_id=:org AND s.status='finalized'
+              SELECT s.id, s.property_id, s.period_start, s.period_end, original.payload->'result'->'owners' AS owners,
+                     reserve_plan_cells(original.payload,s.reserve_contribution_total,s.period_start) AS planned
+                FROM economic_plan s CROSS JOIN LATERAL (
+                  SELECT COALESCE(CAST(:plans AS jsonb)->s.id::text,s.snapshot_payload) AS payload
+                ) original WHERE s.organization_id=:org AND s.status='finalized'
                  AND EXISTS(SELECT 1 FROM assigned p WHERE p.property_id=s.property_id
                    AND p.value_date BETWEEN s.period_start AND s.period_end)
             ), held AS (
-              SELECT DISTINCT u.property_id, h.owner_profile_id, h.unit_id::text AS unit_id FROM ownership_history h
-                JOIN unit u ON u.organization_id=h.organization_id AND u.id=h.unit_id WHERE h.organization_id=:org
-            ), room AS (
+              SELECT p.*, ARRAY(
+                SELECT DISTINCT COALESCE(CAST(:units AS jsonb)->>h.unit_id::text,h.unit_id::text)
+                FROM ownership_history h JOIN unit u
+                  ON u.organization_id=h.organization_id AND u.id=h.unit_id
+                WHERE h.organization_id=:org AND u.property_id=p.property_id AND h.owner_profile_id=p.owner_profile_id
+                  AND h.valid_from<=p.value_date AND (h.valid_to IS NULL OR h.valid_to>p.value_date)
+              ) AS units FROM assigned p
+            ), split AS (
               SELECT n.property_id, n.period_start, n.period_end, n.unit_id, p.id AS payment_id,
-                     GREATEST(max(reserve_hausgeld_share(p.signed,ARRAY[held.unit_id],plan.planned,plan.owners)-p.credited),0)
-                       + CASE WHEN count(DISTINCT held.unit_id)>2 THEN 0.01 ELSE 0 END AS amount
-                FROM needed n JOIN assigned p ON p.property_id=n.property_id AND p.value_date BETWEEN n.period_start AND n.period_end
+                     plan.id AS plan_id, GREATEST(booked.amount-credited.amount,0) AS amount
+                FROM needed n JOIN held p ON p.property_id=n.property_id AND p.value_date BETWEEN n.period_start AND n.period_end
                 JOIN plan ON plan.property_id=p.property_id AND p.value_date BETWEEN plan.period_start AND plan.period_end
-                JOIN held ON held.property_id=p.property_id AND held.owner_profile_id=p.owner_profile_id
-               WHERE EXISTS(SELECT 1 FROM held own WHERE own.property_id=p.property_id AND own.owner_profile_id=p.owner_profile_id
-                 AND own.unit_id=n.unit_id::text)
-               GROUP BY 1,2,3,4,5
+                CROSS JOIN LATERAL reserve_unit_cash(p.signed,p.units,plan.planned,plan.owners) booked
+                JOIN LATERAL reserve_unit_cash(p.credited,p.units,plan.planned,
+                  (SELECT jsonb_agg(jsonb_build_object('unit_id',c->>'unit_id','annual_advance',c->>'amount'))
+                     FROM jsonb_array_elements(plan.planned) c)) credited ON credited.unit_id=booked.unit_id
+               WHERE booked.unit_id=COALESCE(CAST(:units AS jsonb)->>n.unit_id::text,n.unit_id::text)
+            ), totals AS (
+              SELECT *, sum(amount) OVER (PARTITION BY property_id,period_start,period_end,payment_id,plan_id) AS total
+                FROM split
+            ), room AS (
+              SELECT property_id, period_start, period_end, unit_id, payment_id, max(amount) AS amount, max(total) AS total
+                FROM totals GROUP BY 1,2,3,4,5
             )
-            SELECT n.property_id, n.period_start, n.period_end, n.unit_id, COALESCE(sum(room.amount),0) AS ceiling
-              FROM needed n LEFT JOIN room USING (property_id,period_start,period_end,unit_id) GROUP BY 1,2,3,4
-        """), {'org': self._org_id})
-        return {tuple(row[:4]): row.ceiling for row in rows}
+            SELECT n.property_id, n.period_start, n.period_end, n.unit_id, room.payment_id, room.amount, room.total
+              FROM needed n LEFT JOIN room USING (property_id,period_start,period_end,unit_id)
+        """), {'org': self._org_id, 'units': json.dumps(original_units or {}), 'plans': json.dumps(original_plans or {})})
+        limits = defaultdict(Decimal)
+        shares = defaultdict(dict)
+        totals = {}
+        for row in rows:
+            unit = tuple(row[:4])
+            limits[unit] += row.amount or Decimal(0)
+            if row.payment_id:
+                payment = (*unit[:3], row.payment_id)
+                shares[payment][unit] = row.amount
+                totals[payment] = row.total
+        # The best room for each unit may come from different versions of the
+        # plan. A payment must also fit within its largest whole split.
+        return limits, [(totals[payment], room) for payment, room in shares.items()]
 
     async def restored_costs(self):
         rows = await self._session.execute(select(

@@ -562,15 +562,26 @@ A finalized Jahresabrechnung or Vermögensbericht names its own movements in its
 A standing statement must also list movements in the same period and Abrechnungskreis. A deleted
 correction draft can explain a later movement, including one omitted from a Vermögensbericht that
 copied the Jahresabrechnung. The check accounts for runs that belonged to separate scopes at the
-time. Any finalized statement of the property can document a payment assignment or funding link.
+time. A frozen movement must belong to the statement's period and accounting scope. Corrections
+can carry entries forward from earlier members of the same chain.
 Late cash for an earlier year must have been booked after finalization and before correction began.
-Every frozen override must exist with its ID, component and amount. Even a replaced statement
-that lists an original must list all its counter-entries. An opening belongs only in the first
+Every frozen override must match its archived entry, including date, reason, signed amount, unit,
+counter-entry and evidence links. The import checks the remaining amount against the counters
+listed in that statement. A frozen payment assignment or funding link must survive a correction.
+For a payout still present in the archive, the import checks the payment amount and the cost and
+resolution references against the statement. A frozen payout can outlive its payment record.
+Even a replaced statement that lists an original must list all its counter-entries.
+An opening belongs only in the first
 ledger period and a deleted draft cannot excuse a missing opening.
 
 Export with access to **all Abrechnungskreise of the property**. An archive missing the payments
 or plans needed to support a unit contribution is refused. Each original and the unit's combined
-net contributions must fit the reserve share left by assigned Hausgeld payments. Later reversals
+net contributions must fit the reserve share left by assigned Hausgeld payments. The import uses
+the live allocation of the payment and its assigned amount across the payer's units. Tied cents
+follow the archived unit IDs, even if the import renews them. The combined amount across the
+units cannot exceed the largest total that payment could have supplied under one plan.
+For example, a remaining €1,100 split by weights of 50%, 30% and 20% gives limits
+of €550, €330 and €220 respectively. Later reversals
 (Storno), plan corrections and sales do not reduce that historical limit. A counter-entry cannot
 exceed its original and the net must stay between zero and the original amount.
 
@@ -581,7 +592,10 @@ within the larger of the confirmed gross (zero otherwise) and the combined limit
 items. A ledger where v0.6.0 allowed a cancelled adjustment to raise funding above today's
 take-back ceiling (#1167) is refused.
 
-**Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
+**Known limits.** The frozen payout names the payment and its evidence. If both a funding link
+and its audit event are removed and the payment note equals the link's reason, that payout
+looks identical to a directly evidenced payment. The checks use totals and individual amounts.
+Some indivisible amounts may
 require a different split to reach the same standing withdrawals, payouts and net funding.
 The import cannot distinguish a genuine history from a coherent forgery that also changes the
 supporting audit events, times or snapshots and checksums.
