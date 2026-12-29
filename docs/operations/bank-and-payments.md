@@ -324,7 +324,8 @@ a payment list balance of 650 EUR and a cost gross total of 125 EUR including ex
 
 ## From an open rent item to a draft
 
-Choose the rental accounting scope and dates in **Offene Posten** and select
+**Offene Posten** lists items of tenancies only, and the page says so: owners' Hausgeld arrears are in
+**Mietkonto** under the view „Einheit (Hausgeld)“. Choose the rental accounting scope and dates in **Offene Posten** and select
 „Offene Posten laden“. „Zeitraumsaldo“ sums the open amounts in that period,
 including rent due later; it reads „Offen 755,40 €“ or, for a credit, „Guthaben 144,60 €“. Use „Zum Mietkonto“ and „Fällig am“ to distinguish
 „davon fällig“ from „noch nicht fällig“. Readers can inspect the account.

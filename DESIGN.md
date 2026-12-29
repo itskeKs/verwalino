@@ -986,6 +986,10 @@ capture is the same page resized after the save. The source and saved captures s
 
 ### From open rent items to a reminder draft (#1403)
 
+Under its heading „Offene Posten“ says in one muted line that it lists items of tenancies only, not the owners'
+Hausgeld, and links to „Mietkonto“ and its view „Einheit (Hausgeld)“. The owner form of a reminder offers only
+finalized Wirtschaftspläne under „Wirtschaftsplan“, as „Mietkonto“ does.
+
 „Offene Posten“, „Mietkonto“, „Mahnungen“ and the notice detail use the
 Heute shell and Source Sans 3. The form grids use two columns from 1024 px
 and one below it. Controls have a minimum height of 44 px.
