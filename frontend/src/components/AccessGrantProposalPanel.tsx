@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { BreakableText } from "./ui/BreakableText";
 import { ListState } from "./ui/list-state";
+import { entryName } from "./accessCoverageLabels";
 import { Notice } from "./ui/notice";
 
 export interface CoverageGrantItem {
-  id: string; kind: string; resource_id: string; references: Record<string, unknown>;
+  id: string; kind: string; resource_id: string; label?: string|null; references: Record<string, unknown>;
   audience: {grant_id: string; user_id: string; capabilities: string[]; revoked_at?: string|null}[];
 }
 interface Change { domain_kind: string; audience_id: string; user_id: string; expected_grant_id: string|null; capabilities: string[]; expires_at: string|null }
@@ -23,8 +24,8 @@ function target(item: CoverageGrantItem) {
   return null;
 }
 
-export function AccessGrantProposalPanel({snapshotId,digest,items,complete,reviewed}: {
-  snapshotId:string; digest:string; items:CoverageGrantItem[]; complete:boolean; reviewed:boolean;
+export function AccessGrantProposalPanel({snapshotId,digest,items,complete,reviewed,memberName}: {
+  snapshotId:string; digest:string; items:CoverageGrantItem[]; complete:boolean; reviewed:boolean; memberName:(id:string)=>string;
 }) {
   const [proposal,setProposal] = useState<Proposal|null>(null);
   const [loaded,setLoaded] = useState(false);
@@ -90,10 +91,13 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     finally{inFlight.current=false;setBusy(false);}
   }
   function summary(c:Change) {
-    return <><p>{labels[c.domain_kind]} · Bereich <BreakableText>{c.audience_id}</BreakableText> · Team <BreakableText>{c.user_id}</BreakableText></p>
+    // A saved proposal names ids; the entries of the stand say what they are called, as far as they are loaded.
+    const area = items.find(item=>{const t=target(item);return t?.kind===c.domain_kind && t.id===c.audience_id;});
+    const replaced = items.flatMap(item=>item.audience).find(grant=>grant.grant_id===c.expected_grant_id);
+    return <><p>{labels[c.domain_kind]} · <BreakableText>{(area && entryName(area,memberName)) || "Eintrag noch nicht geladen"}</BreakableText> · <BreakableText>{memberName(c.user_id)}</BreakableText></p>
       <p>{c.capabilities.length ? `${c.expected_grant_id ? "Ersetzen" : "Neu erteilen"}: ${c.capabilities.map(cap=>labels[cap]).join(", ")}` : "Bestehende Freigabe widerrufen"}</p>
       <p>{c.expires_at ? `Gültig bis ${formatDateTime(c.expires_at)}` : "Ohne Ablaufdatum"}</p>
-      {c.expected_grant_id && <p>Bisherige Freigabe: <BreakableText>{c.expected_grant_id}</BreakableText></p>}</>;
+      {replaced && <p>Bisherige Freigabe: {replaced.capabilities.map(cap=>labels[cap]).join(", ")}</p>}</>;
   }
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabevorschlag">
     <div className="grid gap-2 [&>*]:!my-0">
@@ -117,8 +121,8 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
       {(!complete || !reviewed) && <p>Alle Einträge laden und den Prüfstand als geprüft vermerken, bevor Änderungen vorgeschlagen werden.</p>}
       <form onSubmit={event => event.preventDefault()}>
       <fieldset disabled={busy || !complete || !reviewed} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
-        <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=>{const t=target(item)!;return <option key={item.id} value={item.id}>{labels[t.kind]} · {item.resource_id}</option>;})}</Select></label>
-        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {item.references.role ? roleLabel(String(item.references.role)) : "Ohne Rolle"}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
+        <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=><option key={item.id} value={item.id}>{labels[target(item)!.kind]} · {entryName(item,memberName)}</option>)}</Select></label>
+        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{memberName(item.resource_id)} · {item.references.role ? roleLabel(String(item.references.role)) : "Ohne Rolle"}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
         {action==="set" && <><div className="scope-capabilities flex [&>*]:!my-0">{choices.map(cap=><label key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>

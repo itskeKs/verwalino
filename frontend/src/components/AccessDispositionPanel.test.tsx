@@ -4,7 +4,7 @@ import { api, ApiError } from "../api/client";
 import { AccessDispositionPanel } from "./AccessDispositionPanel";
 
 const items = [
-  { id: "invoice_document:one", kind: "invoice_document", resource_id: "one", findings: ["UNKNOWN_CUSTODY"], disposition: "RETAIN_BLOCKED" },
+  { id: "invoice_document:one", kind: "invoice_document", resource_id: "one", label: "Hochgeladen am 02.10.2026, 12:00", findings: ["UNKNOWN_CUSTODY"], disposition: "RETAIN_BLOCKED" },
   { id: "member:two", kind: "member", resource_id: "two", findings: ["EXPLICIT_TEAM_ASSIGNMENT_REVIEW"], disposition: "TEAM_REVIEW" },
 ];
 const state = { manifest_digest: "a".repeat(64), assessment_digest: "b".repeat(64), current: true, reviewed: true, acceptance_available: true,
@@ -13,9 +13,10 @@ const receipt = { id: "accepted", accepted_at: "2026-10-02T21:00:00Z", reason: "
 // A failed request answers in a later task than the press, as on a network.
 const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const panel = (chosen?: (decision: unknown) => void) => <AccessDispositionPanel snapshotId="snapshot" generatedAt="2026-10-02T20:00:00Z" memberName={id => id === "two" ? "Anna Weber" : id} onDecisionSelected={chosen} />;
 const button = () => screen.getByRole("button", { name: "Altbestandsentscheidung speichern" });
 async function fill() {
-  await screen.findByText(/Rechnungsoriginal · Nach Umstellung/);
+  await screen.findByText("Nach Umstellung weiterhin gesperrt aufbewahren");
   fireEvent.change(screen.getByLabelText("Begründung der Altbestandsentscheidung"), { target: { value: receipt.reason } });
   for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
 }
@@ -26,7 +27,7 @@ function getMock(status = state) {
 it("requires both explicit acknowledgments and every page", async () => {
   const get = vi.spyOn(api, "get").mockImplementation(async url => url.includes("/items") ? { items: [items[0]], next_cursor: "next" } : state);
   const post = vi.spyOn(api, "post");
-  render(<AccessDispositionPanel snapshotId="snapshot" />);
+  render(panel());
   await fill();
   expect(button()).toBeDisabled();
   expect(post).not.toHaveBeenCalled();
@@ -40,7 +41,7 @@ it("requires both explicit acknowledgments and every page", async () => {
 it("retains the exact decision after response loss and returns its saved receipt", async () => {
   const get = getMock();
   const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce(receipt);
-  render(<AccessDispositionPanel snapshotId="snapshot" />);
+  render(panel());
   await fill(); fireEvent.click(button());
   await screen.findByText(/Entscheidung nicht bestätigt/);
   expect(screen.getByLabelText("Begründung der Altbestandsentscheidung")).toHaveValue(receipt.reason);
@@ -54,7 +55,7 @@ it("retains the exact decision after response loss and returns its saved receipt
 it("requires fresh acknowledgment after stale evidence", async () => {
   getMock();
   vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "stale"));
-  render(<AccessDispositionPanel snapshotId="snapshot" />);
+  render(panel());
   await fill(); fireEvent.click(button());
   await screen.findByText(/Die Grundlage ist veraltet/);
   expect(button()).toBeDisabled();
@@ -64,9 +65,24 @@ it("requires fresh acknowledgment after stale evidence", async () => {
   expect(screen.getByLabelText("Begründung der Altbestandsentscheidung")).toHaveValue(receipt.reason);
 });
 
+it("names each entry and hands the chosen decision on with the date of its stand", async () => {
+  getMock({ ...state, acceptance: receipt, acceptance_available: false } as unknown as typeof state);
+  const chosen = vi.fn();
+  render(panel(chosen));
+  expect(await screen.findByText("Anna Weber")).toBeVisible();
+  expect(screen.getByText("Hochgeladen am 02.10.2026, 12:00")).toBeVisible();
+  expect(screen.queryByText(/Kennung/)).not.toBeInTheDocument();
+  const choose = screen.getByRole("button", { name: "Als Grundlage für die Umstellung auswählen" });
+  await waitFor(() => expect(choose).toBeEnabled());
+  fireEvent.click(choose); fireEvent.click(choose);
+  expect(chosen.mock.calls[0][0]).toMatchObject({ id: "accepted", generated_at: "2026-10-02T20:00:00Z" });
+  // The same decision is the same object: choosing it again does not start the access mode over.
+  expect(chosen.mock.calls[1][0]).toBe(chosen.mock.calls[0][0]);
+});
+
 it("blocks unresolved resources and work even after acknowledgment", async () => {
   getMock({ ...state, blocker_count: 1, active_work_count: 1, acceptance_available: false });
-  render(<AccessDispositionPanel snapshotId="snapshot" />);
+  render(panel());
   await fill();
   expect(button()).toBeDisabled();
   expect(screen.getByText(/Offene Einträge und laufende Vorgänge müssen/)).toBeInTheDocument();
@@ -75,7 +91,7 @@ it("blocks unresolved resources and work even after acknowledgment", async () =>
 it("never treats receipt replay as a verified current assessment", async () => {
   const get = getMock();
   vi.spyOn(api, "post").mockResolvedValue(receipt);
-  render(<AccessDispositionPanel snapshotId="snapshot" />);
+  render(panel());
   await fill();
   get.mockRejectedValue(new Error("status unavailable"));
   fireEvent.click(button());
@@ -93,7 +109,7 @@ it.each([
       if (url.endsWith(failing) || url.includes(`${failing}?`)) return later(new Error("lost"));
       return url.includes("/items") ? { items, next_cursor: null } : state;
     });
-    render(<AccessDispositionPanel snapshotId="snapshot" />);
+    render(panel());
     await screen.findByRole("alert");
     expect(scroll).not.toHaveBeenCalled();
     for (const times of [1, 2]) {

@@ -1,9 +1,9 @@
 import { countOf, formatDateTime } from "../lib/format";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { usePagedList } from "../hooks/usePagedList";
 import { MoreResults } from "./ListSearch";
-import { coverageFindings, coverageKinds } from "./accessCoverageLabels";
+import { coverageFindings, coverageKinds, entryName } from "./accessCoverageLabels";
 import { BreakableText } from "./ui/BreakableText";
 import { ListState } from "./ui/list-state";
 import { Notice } from "./ui/notice";
@@ -15,10 +15,12 @@ interface Status {
   manifest_digest: string; assessment_digest: string; current: boolean; reviewed: boolean; acceptance_available: boolean;
   ready_count: number; retained_count: number; team_count: number; blocker_count: number; active_work_count: number; acceptance: Receipt | null;
 }
-interface Item { id: string; kind: string; resource_id: string; findings: string[]; disposition: "READY" | "RETAIN_BLOCKED" | "TEAM_REVIEW" | "BLOCKED" }
+interface Item { id: string; kind: string; resource_id: string; label?: string | null; findings: string[]; disposition: "READY" | "RETAIN_BLOCKED" | "TEAM_REVIEW" | "BLOCKED" }
 const labels = { READY: "Keine zusätzliche Entscheidung erforderlich", RETAIN_BLOCKED: "Nach Umstellung weiterhin gesperrt aufbewahren", TEAM_REVIEW: "Teamzuordnung ausdrücklich prüfen", BLOCKED: "Vor einer Entscheidung zu klären" };
 
-export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { snapshotId: string; onDecisionSelected?: (decision: ActivationDecision) => void }) {
+export function AccessDispositionPanel({ snapshotId, generatedAt, memberName, onDecisionSelected }: {
+  snapshotId: string; generatedAt: string; memberName: (id: string) => string; onDecisionSelected?: (decision: ActivationDecision) => void;
+}) {
   const path = `/api/access-preparation/snapshots/${snapshotId}/disposition`;
   const page = usePagedList<Item>(`${path}/items`);
   const [state, setState] = useState<Status | null>(null);
@@ -73,6 +75,8 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
     } finally { inFlight.current = false; setBusy(false); }
   }
   const saved = state?.acceptance ?? receipt;
+  // One object per decision, so that choosing it again does not start the access mode over.
+  const choice = useMemo(() => saved && { ...saved, generated_at: generatedAt }, [saved, generatedAt]);
   return <section className="card grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Entscheidung über Altbestände">
     <div className="grid gap-2 [&>*]:!my-0">
       <h3>Entscheidung über Altbestände und Teamzuordnung</h3>
@@ -90,11 +94,15 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       {(state.blocker_count > 0 || state.active_work_count > 0) && <p>Offene Einträge und laufende Vorgänge müssen vor der Entscheidung geklärt werden.</p>}
     </div>}
     {page.error && !page.items.length && <Notice tone="error" inView={retried}><div className="grid gap-2 [&>*]:!my-0"><p>Entscheidungseinträge nicht verfügbar.</p><div className="actions"><button className="btn" type="button" disabled={busy || page.loading} onClick={() => { page.reload(); setTimeout(() => setRetried(true)); }}>Entscheidungseinträge erneut laden</button></div></div></Notice>}
-    {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
-      <h4>{coverageKinds[item.kind] ?? "Quellenbezug"} · {labels[item.disposition]}</h4>
-      <p>Kennung: <BreakableText>{item.resource_id}</BreakableText></p>
-      {item.findings.length > 0 && <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{coverageFindings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>}
-    </article>)}</div>}
+    {page.items.length > 0 && <div className="grid gap-4 [&>*]:!my-0">{page.items.map(item => {
+      const name = entryName(item, memberName);
+      return <article key={item.id} className="card grid gap-2 [&>*]:!my-0">
+        <h4>{coverageKinds[item.kind] ?? "Quellenbezug"}</h4>
+        {name && <p><BreakableText>{name}</BreakableText></p>}
+        <p>{labels[item.disposition]}</p>
+        {item.findings.length > 0 && <ul className="list-disc pl-5">{item.findings.map(code => <li key={code}>{coverageFindings[code] ?? "Dieser Eintrag benötigt eine gesonderte Prüfung."}</li>)}</ul>}
+      </article>;
+    })}</div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length && page.error ? "Entscheidungseinträge nicht verfügbar." : null} />
     {saved ? <Notice tone="success">Entscheidung gespeichert · {formatDateTime(saved.accepted_at)} · <BreakableText>{saved.reason}</BreakableText>. Diese Entscheidung erteilt keine Freigaben.</Notice> : <>
       <label className="select-caption-stack">Begründung der Altbestandsentscheidung<textarea className="w-full" value={reason} maxLength={2000} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
@@ -105,9 +113,9 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
         <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>
       </div>
     </>}
-    {saved && onDecisionSelected && <div className="actions">
+    {choice && onDecisionSelected && <div className="actions">
       <button className="btn" type="button" disabled={busy || loading || !verified || !state?.current || !allLoaded || !!state.blocker_count || !!state.active_work_count}
-        onClick={() => { onDecisionSelected(saved); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>
+        onClick={() => { onDecisionSelected(choice); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>
     </div>}
     {error && <Notice tone="error" inView>{error}</Notice>}
   </section>;

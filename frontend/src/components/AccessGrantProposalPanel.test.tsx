@@ -5,12 +5,12 @@ import { cleanup,fireEvent,render,screen,waitFor } from "@testing-library/react"
 import { api,ApiError } from "../api/client";
 import { AccessGrantProposalPanel } from "./AccessGrantProposalPanel";
 
-const items=[{id:"scope:s",kind:"accounting_scope",resource_id:"s",references:{},audience:[{grant_id:"old",user_id:"u",capabilities:["read","prepare"],revoked_at:null}]},
+const items=[{id:"scope:s",kind:"accounting_scope",resource_id:"s",label:"WEG-Kreis · Lindenweg 4",references:{},audience:[{grant_id:"old",user_id:"u",capabilities:["read","prepare"],revoked_at:null}]},
   {id:"member:u",kind:"member",resource_id:"u",references:{role:"CLERK",active:true},audience:[]}];
 const change={domain_kind:"financial",audience_id:"s",user_id:"u",expected_grant_id:"old",capabilities:["read","export"],expires_at:null};
 const proposal={id:"p",proposal_digest:"b".repeat(64),changes:[change],acceptance:null};
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
-function panel(complete=true,reviewed=true){return <AccessGrantProposalPanel snapshotId="s1" digest={"a".repeat(64)} items={items} complete={complete} reviewed={reviewed} />;}
+function panel(complete=true,reviewed=true){return <AccessGrantProposalPanel snapshotId="s1" digest={"a".repeat(64)} items={items} complete={complete} reviewed={reviewed} memberName={()=>"Anna Weber"} />;}
 
 it("rejects a partial expiry instead of proposing an unlimited grant", async () => {
   vi.spyOn(api, "get").mockResolvedValue(null);
@@ -32,7 +32,16 @@ it("names the role of a team member in German", async () => {
   render(panel());
   const member = await screen.findByLabelText("Teammitglied");
   chooseOption(member, "u");
-  expect(member).toHaveTextContent("u · Sachbearbeiter:in");
+  expect(member).toHaveTextContent("Anna Weber · Sachbearbeiter:in");
+});
+
+it("says a saved change by the names of the record and the member, not by their ids", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...proposal, changes: [change, { ...change, domain_kind: "person", audience_id: "elsewhere", expected_grant_id: null }] });
+  render(panel());
+  expect(await screen.findByText((_, line) => line?.textContent === "Finanzdaten · WEG-Kreis · Lindenweg 4 · Anna Weber")).toBeVisible();
+  expect(screen.getByText((_, line) => line?.textContent === "Kontaktdaten · Eintrag noch nicht geladen · Anna Weber")).toBeVisible();
+  expect(screen.getByText("Bisherige Freigabe: Lesen, Vorbereiten")).toBeVisible();
+  expect(screen.queryByText(/old|elsewhere/)).not.toBeInTheDocument();
 });
 
 it("gates drafts on reviewed complete evidence and preserves the request after response loss",async()=>{

@@ -379,6 +379,12 @@ call is required to review or activate protection.
    effective audiences and findings. Follow each remediation link. Check the full
    stand and save its review. If it is stale, capture a new stand after completing
    the changes. Proposed grants require separate explicit acceptance.
+   Entries name their records as the pages do (property, unit, contact, lease,
+   payment and so on); originals by type, upload day and property, never by title
+   or file name; team members by the names of the user list, one line each. The
+   names are read when shown, with your own rights: a record you may not read shows
+   „Bezeichnung nicht verfügbar“. While the team names cannot be read, the stand
+   cannot be marked as checked.
 7. In **Entscheidung über Altbestände und Teamzuordnung**, choose
    **Entscheidungsgrundlage erneut laden** after the stand review and load every entry.
    Resolve blocking findings and running work through their normal workflows.

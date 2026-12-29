@@ -40,3 +40,12 @@ export const coverageKinds: Record<string,string> = { property:"Objekt", person:
   declaration_candidate_issue:"Prüfpunkt eines Imports", declaration_extraction_run:"Extraktionslauf", declaration_import_pass:"Verarbeitungsschritt",
   invoice_processing_attempt:"Belegverarbeitung", property_knowledge_query_run:"Wissensauskunft", property_legal_reference:"Rechtsgrundlage",
   property_assignment:"Nutzungszuordnung", property_document_relation:"Dokumentbezug", property_rule_relation:"Regelbezug", property_rule_source:"Regelquelle" };
+
+/** What an entry of a stand is called: a member by the users list, a record by the name the server read with the
+ *  administrator's own rights. No id stands in for a missing name; the organization has one budget rule, so its
+ *  heading names it. */
+export function entryName(item: { kind: string; resource_id: string; label?: string | null }, memberName: (id: string) => string): string | null {
+  if (item.kind === "member") return memberName(item.resource_id);
+  if (item.kind === "knowledge_budget_policy") return null;
+  return item.label ?? "Bezeichnung nicht verfügbar";
+}

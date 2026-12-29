@@ -48,6 +48,7 @@ class DispositionItem(BaseModel):
     resource_id: uuid.UUID
     findings: list[str]
     disposition: Literal['READY','RETAIN_BLOCKED','TEAM_REVIEW','BLOCKED']
+    label: str | None = None
 
     @computed_field
     @property
