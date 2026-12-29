@@ -21,11 +21,12 @@
 # instance ends them. `stop` without an acceptance lock exits non-zero: it found no record to act on.
 set -euo pipefail
 
-# Fixed locations; the contract test rewrites exactly these four lines to run in a sandbox.
+# Fixed locations; the contract test rewrites exactly these five lines to run in a sandbox.
 ACCEPTANCE_LOCK=/tmp/hausverwaltung-acceptance.lock
 TESTDB_LOCK=/tmp/verwalino-testdb.lock
 SCRATCH_PREFIX=/tmp/verwalino-acceptance
 PORT=18000
+HOMEBREW_LIB=/opt/homebrew/lib
 
 HOST=127.0.0.1
 HEALTH_WAIT_SECONDS=90
@@ -347,17 +348,22 @@ launch_app() {
   local secret
   secret="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
   # Detached into its own session, so that closing the caller's shell or session does not take the app along.
+  # WeasyPrint opens its libraries by name, and macOS does not search Homebrew's directory by itself. It drops
+  # DYLD_* when a protected program starts (env, bash, /usr/bin/python3), so the launcher sets it for the app only.
   APP_PID="$(cd "$SCR/src/backend" && clean_env PYTHONDONTWRITEBYTECODE=1 \
       HV_DEPLOYMENT_MODE=selfhost HV_SESSION_SECRET="$secret" \
       HV_FRONTEND_DIST="$SCR/dist" HV_DOCUMENT_STORAGE_ROOT="$SCR/documents" -- \
     python3 -I -c '
-import subprocess, sys
-executable, log, host, port = sys.argv[1:5]
+import os, subprocess, sys
+executable, log, host, port, libraries = sys.argv[1:6]
+environment = dict(os.environ)
+if os.path.isdir(libraries):
+    environment["DYLD_FALLBACK_LIBRARY_PATH"] = libraries
 with open(log, "ab") as output:
-    child = subprocess.Popen([executable, "app.main:app", "--host", host, "--port", port],
+    child = subprocess.Popen([executable, "app.main:app", "--host", host, "--port", port], env=environment,
                              stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
 print(child.pid)
-' "$SCR/venv/bin/uvicorn" "$SCR/app.log" "$HOST" "$PORT")"
+' "$SCR/venv/bin/uvicorn" "$SCR/app.log" "$HOST" "$PORT" "$HOMEBREW_LIB")"
   record pid "$APP_PID"
 }
 
