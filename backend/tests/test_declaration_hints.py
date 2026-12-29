@@ -411,8 +411,11 @@ def test_keep_cannot_settle_a_share_blocker(status, code):
 
 
 @pytest.mark.parametrize("status", STATUSES)
-def test_keep_cannot_settle_a_duplicate_number_blocker(status):
+@pytest.mark.parametrize("operation", ["KEEP", "UPDATE"])
+def test_matched_card_cannot_settle_a_duplicate_number_blocker(status, operation):
     rows = duplicate_fields(status)
+    rows[1].operation = operation
+    rows[1].previous_value_json = text("1")
     graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=SCALES[1])
     blocker = issue("DUPLICATE_UNIT_NUMBER")
     settlement = SETTLEMENTS[blocker.code]
@@ -425,11 +428,12 @@ def test_keep_cannot_settle_a_duplicate_number_blocker(status):
     assert settlement.settled(graph.after(step), blocker)
 
 
-def test_duplicate_number_correction_targets_the_writable_card_even_when_first():
+@pytest.mark.parametrize("operation", ["KEEP", "UPDATE"])
+def test_duplicate_number_correction_targets_the_writable_card_even_when_first(operation):
     writable = unit()
-    kept = proposal("UNIT_FIELD", "unit:1", text("1"), field="number")
-    kept.operation = "KEEP"
-    graph = EffectiveGraph.from_candidates([writable, kept], mode="EXISTING_PROPERTY", scale=SCALES[1])
+    matched = proposal("UNIT_FIELD", "unit:1", text("1"), field="number")
+    matched.operation = operation
+    graph = EffectiveGraph.from_candidates([writable, matched], mode="EXISTING_PROPERTY", scale=SCALES[1])
     blocker = issue("DUPLICATE_UNIT_NUMBER")
     settlement = SETTLEMENTS[blocker.code]
     step, = settlement.steps(graph, blocker)["correct"]
