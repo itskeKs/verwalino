@@ -35,6 +35,7 @@ ACTIONS = {
     "Bitte korrigieren Sie den Vorschlag „Miteigentumsanteil“ dieser Einheit auf Zähler und Nenner oder lehnen Sie ihn ab.": "other_correct other_reject",
     "Bitte korrigieren Sie die Anteile, sodass sie zusammen # Prozent ergeben, oder lehnen Sie die Regel ab.": "allocate reject",
     "Bitte korrigieren Sie den Anteil auf einen Bruch oder einen Prozentwert oder lehnen Sie die Regel ab.": "allocate reject",
+    "Bitte lehnen Sie alle Vorschläge der überzähligen Einheit ab.": "drop_unit",
     "Bitte korrigieren Sie die doppelten Nummern oder lehnen Sie die überzähligen Vorschläge ab.": "numbers surplus",
     "Bitte korrigieren Sie die abweichenden Anteile auf den Nenner # oder lehnen Sie diese Vorschläge ab.": "mixed drop_mixed",
     "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf # oder die Anteile auf den Nenner #.": "align mixed",
@@ -69,6 +70,16 @@ ACTIONS = {
 
 STATUSES = ("PENDING", "NEEDS_CLARIFICATION", "ACCEPTED", "CORRECTED", "REJECTED")
 SCALES = (None, PropertyScale(True, 1000), PropertyScale(False, None), PropertyScale(False, None, False))
+
+
+def duplicate_fields(status):
+    first = proposal("UNIT_FIELD", "unit:1", text("1"), field="number")
+    second = proposal("UNIT_FIELD", "unit:2", text("1"), field="number", status=status)
+    first.operation = second.operation = "KEEP"
+    if status == "CORRECTED":
+        second.corrected_value_json = text("2")
+    return [first, second, proposal("UNIT_FIELD", "unit:2", text("DG"), field="location"),
+            proposal("UNIT_FIELD", "unit:2", unit(numerator=400).proposed_value_json["mea"], field="mea")]
 
 
 def states():
@@ -120,6 +131,8 @@ def states():
         yield issue("MEA_VALUE_TYPE_INVALID", owner), [owner, other], None
         other.proposed_value_json = {"alternatives": [unit(numerator=n).proposed_value_json["mea"] for n in (250, 350)]}
         yield issue("CONFLICTING_FACT_ALTERNATIVES", owner), [owner, other], None
+    for status in STATUSES:
+        yield issue("DUPLICATE_UNIT_NUMBER"), duplicate_fields(status), SCALES[1]
     yield issue("DUPLICATE_UNIT_NUMBER"), [unit(), unit(), unit()], None
     for shares in ([unit("1", 500, 2000)], [unit(), unit("2", 100, 2000), unit("3", 200, 2000)]):
         yield issue("MIXED_MEA_DENOMINATOR"), [scale(), *shares], None
@@ -229,6 +242,8 @@ def actions(name, graph, blocker):
         return [reject(rows[1])]
     if name == "renumber":
         return [correct(own, unit("99").proposed_value_json)]
+    if name == "drop_unit":
+        return [reject(r) for r in active if r.subject_key == "unit:2"]
     if name in {"numbers", "surplus"}:
         duplicates = [r for r in units if current(r)["number"] == text("1")][1:]
         if name == "surplus":
@@ -308,7 +323,7 @@ def apply(graph, decision):
             assert value is not None and not has_conflict(value)
         rows[key] = SimpleNamespace(
             id=key, subject_key=row.subject_key, field_key=row.field_key, candidate_type=row.candidate_type,
-            operation=row.operation,
+            operation=row.operation, previous_value_json=row.previous_value_json,
             proposed_value_json=row.proposed_value_json, review_status=status, corrected_value_json=value,
         )
     return EffectiveGraph.from_candidates(list(rows.values()), mode=graph.mode, scale=prop)
@@ -393,3 +408,30 @@ def test_keep_cannot_settle_a_share_blocker(status, code):
         for decision in decisions:
             changed = apply(changed, decision)
         assert settlement.settled(changed, blocker)
+
+
+@pytest.mark.parametrize("status", STATUSES)
+def test_keep_cannot_settle_a_duplicate_number_blocker(status):
+    rows = duplicate_fields(status)
+    graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=SCALES[1])
+    blocker = issue("DUPLICATE_UNIT_NUMBER")
+    settlement = SETTLEMENTS[blocker.code]
+    assert not settlement.settled(graph, blocker)
+    assert settlement_hint(graph, blocker) == "Bitte lehnen Sie alle Vorschläge der überzähligen Einheit ab."
+    steps = settlement.steps(graph, blocker)
+    assert not steps.get("correct")
+    step, = steps["reject"]
+    assert set(step.decisions) == {r.id for r in rows[1:] if r.review_status != "REJECTED"}
+    assert settlement.settled(graph.after(step), blocker)
+
+
+def test_duplicate_number_correction_targets_the_writable_card_even_when_first():
+    writable = unit()
+    kept = proposal("UNIT_FIELD", "unit:1", text("1"), field="number")
+    kept.operation = "KEEP"
+    graph = EffectiveGraph.from_candidates([writable, kept], mode="EXISTING_PROPERTY", scale=SCALES[1])
+    blocker = issue("DUPLICATE_UNIT_NUMBER")
+    settlement = SETTLEMENTS[blocker.code]
+    step, = settlement.steps(graph, blocker)["correct"]
+    assert set(step.decisions) == {writable.id}
+    assert settlement.settled(graph.after(step), blocker)

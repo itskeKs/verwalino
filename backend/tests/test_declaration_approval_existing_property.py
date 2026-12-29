@@ -1115,3 +1115,72 @@ def test_invalid_share_uses_german_number_format(share, denominator, expected):
     with pytest.raises(ApprovalConflict) as error:
         _checked_numerator(Decimal(share), "2", denominator, None)
     assert error.value.values == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["CORRECTED", "REJECTED", "DROP_UNIT"])
+async def test_duplicate_keep_number_cannot_redirect_updates(
+    client_a_clerk, reviewed_existing_property_import, migrator_session, decision,
+):
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    fixture = reviewed_existing_property_import
+    item = fixture.item
+    session = migrator_session
+    stored = await session.get(Unit, fixture.units[0].id)
+    stored.mea, stored.location = 300, "EG"
+    await session.delete(await session.get(Unit, fixture.units[1].id))
+    rows = {row.stable_key: row for row in await session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    )}
+    for row in rows.values():
+        if row.candidate_type != "UNIT_FIELD":
+            row.review_status = "REJECTED"
+    number = rows["unit:2:number"]
+    number.previous_value_json = number.proposed_value_json = _fact("TEXT", "1")
+    number.review_status = "REJECTED" if decision == "DROP_UNIT" else decision
+    if decision == "CORRECTED":
+        number.corrected_value_json = _fact("TEXT", "2")
+    for subject, numerator, location in (("unit:1", 300, "EG"), ("unit:2", 400, "DG")):
+        operation = "KEEP" if subject == "unit:1" else "UPDATE"
+        share = rows[f"{subject}:mea"]
+        share.operation = operation
+        share.previous_value_json = {"kind": "MEA", "numerator": 300, "denominator": 1000000}
+        share.proposed_value_json = {**share.previous_value_json, "numerator": numerator}
+        place = _reviewed_candidate(
+            item, stable_key=f"{subject}:location", candidate_type="UNIT_FIELD", subject_key=subject,
+            field_key="location", previous=_fact("TEXT", "EG"), value=_fact("TEXT", location), operation=operation,
+        )
+        place.id = uuid.uuid4()
+        session.add(place)
+        rows[place.stable_key] = place
+        await session.flush()
+        session.add(DeclarationCandidateEvidence(
+            organization_id=item.organization_id, candidate_id=place.id, document_id=fixture.amendment.id,
+            pdf_page=1, quote=location, field_path="location",
+        ))
+    if decision == "DROP_UNIT":
+        for row in rows.values():
+            if row.subject_key == "unit:2":
+                row.review_status = "REJECTED"
+    session.add(DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, code="DUPLICATE_UNIT_NUMBER",
+        severity="BLOCKER", message="Doppelte Nummer.",
+    ))
+    await session.commit()
+
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert preview["can_approve"] == (decision == "DROP_UNIT"), preview
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "duplicate-keep-number",
+    })
+    if decision == "DROP_UNIT":
+        assert approved.status_code == 200, approved.text
+    else:
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == "OPEN_BLOCKER"
+    async with AsyncSession(session.bind) as check:
+        units = await check.execute(select(Unit.number, Unit.mea, Unit.location).where(
+            Unit.property_id == fixture.property.id
+        ))
+    assert units.all() == [("1", 300, "EG")]
