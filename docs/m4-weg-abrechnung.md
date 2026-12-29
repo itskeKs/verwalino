@@ -1121,18 +1121,21 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
     periods booked. Where its opening then differs from the closing a report printed, `opening_corrections` names the difference
     („Anpassung aus Korrekturen früherer Abrechnungen“): the Jahresabrechnung 2026 after the two reports above opens at
     5.538,46 € with +1.938,46 €.
-  - A report that shows its opening lower by the amount held out takes that figure typed back as „Anfangsbestand“ as no change.
+  - When a report holds money out of its opening, only the displayed „Anfangsbestand“ counts as unchanged. Typing the
+    opening before that deduction is a change. A report with a preceding ledger cannot import a different opening.
   - **A history is plain when all of this holds.** The standing statements of the other periods end before the report, follow each
     other without gap or overlap, and none was finalized after the one that follows it; no member of their chains or of this
-    report's chain is older than `m4.19.0`; one standing Wirtschaftsplan covers each open day and no version of a plan was
-    finalized after a ledger of its year; neither this ledger nor a standing one holds a hand entry other than the typed opening
-    (which counts as real money), and no Hausgeld reserve part was assigned by hand; no Rücklagenanteil refund or
-    Rücklagenentnahme has a value date after the first open plan year; no owner payment of the days up to a standing
-    Jahresabrechnung was booked after that statement; a reserve that begins inside a plan year has neither a typed opening nor an
-    earlier payment of that year; each payer of a Rücklagenanteil held his units through all of the plan year, his planned charges
-    equal the dated instalments, and the plan's due amounts can be followed. A missing time counts as not plain. Otherwise the
-    report shows today's ledger, also where that counts a split payment twice (a unit sold inside the plan year, #492, among
-    others).
+    report's chain is older than `m4.19.0`. One standing Wirtschaftsplan covers each open day. Opening a correction draft
+    immediately leaves those days without a standing plan because it sets `superseded_by_id` on the previous plan. No version
+    of a plan was finalized after the first version of a ledger of its year. Neither this ledger nor a standing one holds a hand
+    entry other than the typed opening (which counts as real money), and no Hausgeld reserve part was assigned by hand.
+    No unreversed Rücklagenanteil refund or unreversed Rücklagenentnahme has a value date after the first open plan year.
+    No owner payment dated on or before the end of a standing Jahresabrechnung was booked after its first version was finalized.
+    Correcting the statement after a late booking does not make the history plain again. A reserve that begins inside a plan
+    year has neither a typed opening nor an earlier payment of that year. Each payer of a Rücklagenanteil held his units
+    through all of the plan year. His planned charges equal the dated instalments, and the plan's due amounts can be followed.
+    A missing time counts as not plain. If any condition fails, the report shows today's ledger, even where that counts
+    a split payment twice (for example, a unit sold inside the plan year, #492).
   - **Blocks.** A block ledger (`m4.20.0`) names its split by unit, which the rule does not read. The release that activates
     `m4.20.0` has to carry the rule to blocks first; otherwise every report whose period is not a plan year shows the old figure
     again. The test of the example runs on the released engine version and fails on that activation.
