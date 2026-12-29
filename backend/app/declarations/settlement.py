@@ -99,13 +99,16 @@ class EffectiveGraph:
             for candidate in self.candidates_by_id.values()
         )
 
-    def has_confirmation(self) -> bool:
-        return any(
-            candidate.candidate_type == "PROPERTY_FIELD"
+    def denominator_proposals(self) -> Iterable[DeclarationCandidate]:
+        return (
+            candidate for candidate in self.candidates_by_id.values()
+            if candidate.candidate_type == "PROPERTY_FIELD"
             and candidate.field_key == "mea_denominator"
-            and candidate.review_status in {"ACCEPTED", "CORRECTED"}
-            for candidate in self.candidates_by_id.values()
+            and candidate.review_status != "REJECTED"
         )
+
+    def has_confirmation(self) -> bool:
+        return any(candidate.review_status in {"ACCEPTED", "CORRECTED"} for candidate in self.denominator_proposals())
 
     def _issue_candidate(
         self, issue: DeclarationCandidateIssue
@@ -423,16 +426,16 @@ def _unique_numbers(graph, issue):
 
 
 def _scale_hint(graph, issue):
-    if any(fact.field == "mea_denominator" for fact in graph.facts):
+    if any(graph.denominator_proposals()):
         return "Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“ oder bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
     return "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
 
 
 def _denominator_hint(graph, issue):
-    if any(fact.field == "mea_denominator" for fact in graph.facts):
-        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
     if graph.mode == "EXISTING_PROPERTY":
         return _scale_hint(graph, issue)
+    if any(graph.denominator_proposals()):
+        return "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“."
     return "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
 
 

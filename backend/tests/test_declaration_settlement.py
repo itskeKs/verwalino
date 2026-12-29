@@ -396,3 +396,53 @@ def test_correcting_the_denominator_also_confirms_the_scale():
     assert settled(issue("MEA_CANONICAL_SCALE_UNCONFIRMED", candidate), candidate, denominator)
     denominator.review_status = "PENDING"
     assert not settled(issue("MEA_CANONICAL_SCALE_UNCONFIRMED", candidate), candidate, denominator)
+
+
+def test_denominator_guidance_depends_on_the_property_and_the_available_proposal():
+    blocker = issue("MEA_DECLARED_DENOMINATOR_INVALID")
+    denominator = scale()
+    denominator.proposed_value_json = {"kind": "INTEGER", "value": 0}
+    candidates = [unit(), denominator]
+    hint = SETTLEMENTS[blocker.code].hint
+    existing = EffectiveGraph.from_candidates(candidates, mode="EXISTING_PROPERTY", scale=None)
+    assert hint(existing, blocker) == (
+        "Bitte akzeptieren Sie den Vorschlag „MEA-Nenner“ oder bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“."
+    )
+    denominator.review_status = "CORRECTED"
+    denominator.corrected_value_json = {"kind": "INTEGER", "value": 1000}
+    assert settled(blocker, *candidates)
+    denominator.review_status = "REJECTED"
+    new = EffectiveGraph.from_candidates(candidates, mode="NEW_PROPERTY", scale=None)
+    assert not settled(blocker, *candidates)
+    assert hint(new, blocker) == "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden."
+    assert settled(blocker, *candidates, mode="EXISTING_PROPERTY", scale=PropertyScale(True, 1000))
+
+
+@pytest.mark.parametrize("code,number,numerator,denominator", [
+    ("DUPLICATE_UNIT_NUMBER", "2", 100, 1000),
+    ("MIXED_MEA_DENOMINATOR", "G1", 1000, 10000),
+    ("MEA_TOTAL_INVALID", "G1", 200, 1000),
+])
+def test_correcting_the_third_unit_restores_the_complete_set(code, number, numerator, denominator):
+    third = unit(number, numerator, denominator)
+    candidates = [scale(), unit("1", 450), unit("2", 450), third]
+    assert not settled(issue(code), *candidates)
+    third.review_status = "CORRECTED"
+    third.corrected_value_json = unit("3", 100).proposed_value_json
+    assert settled(issue(code), *candidates)
+
+
+def test_rejecting_an_extra_share_restores_the_total():
+    extra = unit("G2", 100)
+    candidates = [scale(), unit("1", 450), unit("2", 450), unit("G1", 100), extra]
+    assert not settled(issue("MEA_TOTAL_INVALID"), *candidates)
+    extra.review_status = "REJECTED"
+    assert settled(issue("MEA_TOTAL_INVALID"), *candidates)
+
+
+def test_editing_a_rule_without_removing_its_conflict_does_not_settle_it():
+    first = rule(conflicts_with_subject_keys=["rule:other"])
+    second = rule("rule:other")
+    first.review_status = "CORRECTED"
+    first.corrected_value_json = {**first.proposed_value_json, "title": "Kostenverteilung"}
+    assert not settled(issue("EFFECTIVE_RULE_CONFLICT_UNRESOLVED", first), first, second)
