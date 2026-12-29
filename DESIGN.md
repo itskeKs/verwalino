@@ -14,9 +14,18 @@ contract. All screens use one light design; there is no appearance choice.
 
 `make screenshots` runs the foundation scenarios against synthetic records on the shared
 test database. With `VERWALINO_CAPTURE_DESIGN=1` the browser steps write the 1280 and
-360 px views to `docs/assets/design/foundation/`. The set holds one current capture per page
-and width; the [reference captures](#reference-captures) list the foundation set, and the
-sections below link the captures of the other pages. History stays in the pull requests.
+360 px views to `docs/assets/design/foundation/`. The
+[reference captures](#reference-captures) list the foundation set, and the sections below link
+captures of other pages.
+
+The linked captures show the final design, one per shown page state and width; a surface
+without such a capture is described in text only. Mails and PDFs are shown as rendered. These
+still show an older state, because no scenario writes them again: the two „Zähler anlegen“
+captures have the former default `KALTWASSER` in „Zählertyp“, and the Wirtschaftsplan and
+Vermögensbericht PDF pages
+([plan](docs/assets/design/dated-owner-documents/plan-pdf.png),
+[report](docs/assets/design/dated-owner-documents/report-pdf.png)) predate the umlauts in the
+generated headings. History stays in the pull requests.
 
 ## How to build a screen
 
@@ -219,7 +228,9 @@ In the main area, open disclosures leave at least 8 px after the summary and bet
 Action groups wrap with 8 px gaps.
 The synthetic „Zähler anlegen“ example shows the same 16 px gap
 above the actions at [1280 px](docs/assets/design/foundation/meter-1280.png)
-and [360 px](docs/assets/design/foundation/meter-360.png).
+and [360 px](docs/assets/design/foundation/meter-360.png). Both captures predate the current
+default: „Zählertyp“ shows `KALTWASSER`, while a new form now starts empty with the example
+„z. B. Kaltwasser“.
 
 Cards use 20 px padding, 16 px below
 900 px. Stacked cards (`.card.grid`) use one `minmax(0, 1fr)` column so wide tables
@@ -630,13 +641,6 @@ Faktor dann neu einrichten.”) and the status line adds “Das Konto ist deakti
 “Das Konto ist deaktiviert; die Person richtet nach einer Reaktivierung bei der nächsten
 Anmeldung einen ein.”).
 
-| Sign-in and second factor | 1280 px | 360 px |
-|---|---|---|
-| Sign-in, second step | [Desktop](docs/assets/design/auth-screen-texts/login-code-step-after-1280.png) | [Phone](docs/assets/design/auth-screen-texts/login-code-step-after-360.png) |
-| Set-up, recovery codes | [Desktop](docs/assets/design/auth-screen-texts/wizard-recovery-codes-after-1280.png) | [Phone](docs/assets/design/auth-screen-texts/wizard-recovery-codes-after-360.png) |
-| Sign-up receipt | [Desktop](docs/assets/design/auth-screen-texts/signup-receipt-after-1280.png) | [Phone](docs/assets/design/auth-screen-texts/signup-receipt-after-360.png) |
-| Reset dialog for a deactivated user | [Desktop](docs/assets/design/auth-screen-texts/users-reset-deactivated-after-1280.png) | [Phone](docs/assets/design/auth-screen-texts/users-reset-deactivated-after-360.png) |
-
 ### Navigation groups
 
 `GROUPS` in `components/navigation.ts` defines navigation for the row and drawer.
@@ -783,10 +787,6 @@ the button reads “Die Aufgabe „<title>“ wird als erledigt markiert.” and
 accessible name is “Erledigen: <title>” (its `aria-label`; the visible text stays “Erledigen”),
 so the target is named although the first row is selected on a desktop without a click.
 
-| Synthetic browser capture | 360 px |
-|---|---|
-| Vorgangsakte | [Dossier](docs/assets/design/work-overview/akte-360.png) |
-
 ### Payments, bank accounts and reminders (#1515)
 
 The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“, „Offene Posten“ and
@@ -901,17 +901,6 @@ confirmation identifies the transaction and links the returned payment amounts
 with their recorded state. Focus moves to the confirmation at every width. The
 list reloads under the same account and filter.
 
-The captures use synthetic Sparkasse data on the test database: the Umsatzakte at 360 × 780, the
-split dialog at 1440 × 1500 and 360 × 2440. The split captures show the dialog on “Miete April”
-after a refused booking of 650,01 € and 150,00 € with the refusal message, the amount 650,01 € and
-“Restbetrag: -0,01 €” in the frame; a 360 px dialog is 2193 px tall, so the viewport is raised
-until the dialog fits.
-
-| Synthetic browser capture | 1440 px | 360 px |
-|---|---|---|
-| Umsatzakte | — | [File](docs/assets/design/bank-transaction-review/akte-360.png) |
-| Refused split | [Dialog](docs/assets/design/bank-transaction-review/split-1440.png) | [Dialog](docs/assets/design/bank-transaction-review/split-360.png) |
-
 ### Reviewing a multi-document scan (#1404)
 
 „Posteingang“, „Dokumentenstapel“ and „Belege und Vorschläge“ use the Heute shell, Source Sans 3 and its mobile
@@ -938,26 +927,11 @@ extraction after saving below the checkboxes, before the list.
 „Vorgeschlagener Abrechnungskreis“ labels the proposed destination. A confirmed receipt lists „Bestätigte Kosten“
 and links to the retained document under „Übernommene Zuordnung“.
 
-The captures use synthetic data on the test database: property „Musterhaus“ and the four-page scan
-`eingang-vier-seiten.pdf` (pages 1–2 an insurance invoice, pages 3–4 a water bill) handed in as one batch, with the
-ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is 1440 px or 360 px wide and as
-tall as the page, 1024 px for the two-column breakpoint. The source captures were taken once pages 1–2 and 3–4 were
-saved as „Version 1“, so they show a new draft below the saved version. The source captures show the sentence („Ein
-Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben …“)
-above the boundary selection and, below the selection, the draft ranges and exclusions („Beleg 1 (Seiten 1–4) wird
-nicht ausgewertet.“, „Beleg 2 umfasst die Seiten 1–2.“, „Beleg 3 umfasst die Seiten 3–4.“). With only „Seiten 1–2“
-ticked with a reason and the acknowledgement, „Seiten 3–4: fehlen“ is named in one line and „Aufteilung speichern“
-stays disabled. After a keyboard return from „Zurück zur Aufteilung“ the focus ring is on „Originalseiten ansehen“,
-with the selected Beleg and the draft unchanged. The saved captures show „Aufteilung als Version 2 gespeichert.“ for
-pages 1–2 and 3–4 over version 1, with „Beleg 1“ selected; the 360 px capture is the same page resized after the save.
-The source and saved captures still show the sentence „Jeder Beleg wird dabei nur mit seinen eigenen Seiten
-ausgewertet.“, which the page no longer prints.
-
-| Synthetic browser capture | 1440 px | 360 px |
-| --- | --- | --- |
-| „Dokumentenstapel“ | [Batch](docs/assets/design/inbox-page-split/after-batch-1440.png) | [Batch](docs/assets/design/inbox-page-split/after-batch-360.png) |
-| „Belege und Vorschläge“ | [Source](docs/assets/design/inbox-page-split/after-source-1440.png) · [at 1024 px](docs/assets/design/inbox-page-split/after-source-1024.png) | [Source](docs/assets/design/inbox-page-split/after-source-360.png) |
-| Saved split | [Saved](docs/assets/design/inbox-page-split/after-saved-1440.png) | [Saved](docs/assets/design/inbox-page-split/after-saved-360.png) |
+For a four-page scan handed in as one batch, with the ranges „Seiten 1–2“ and „Seiten 3–4“
+created beside „Seiten 1–4“, only „Seiten 1–2“ ticked with a reason and the acknowledgement
+names „Seiten 3–4: fehlen“ in one line, and „Aufteilung speichern“ stays disabled. After a
+keyboard return from „Zurück zur Aufteilung“ the focus ring is on „Originalseiten ansehen“,
+with the selected Beleg and the draft unchanged.
 
 ### From open rent items to a reminder draft (#1403)
 
@@ -992,19 +966,8 @@ show only the notice data. The API supplies amounts and status in both cases.
 For scoped drafts the page checks approval for „Mahnung ausgeben“ and
 preparation for „Entwurf verwerfen“ separately. Readers see neither action.
 
-The captures use synthetic data on the test database: property „Musterhaus“
-with the accounting scope „Mietkreis Musterhaus“, the tenants Anna Beispiel
-(rent 900,00 €, April paid 800,00 €) and Anne Beispiel in another unit (rent
-700,00 €, April paid 650,00 €), the list filtered to April 2026, Stichtag
-01.11.2026 and automatic default interest on. The viewport is 1440 px or
-360 px wide and as tall as the page. After a keyboard return, from „Abbrechen“ in the
-form or from „Zurück zu den offenen Posten“ in the saved draft, the focus ring is on
-„Mahnentwurf vorbereiten“.
-
-| Synthetic browser capture | 1440 px | 360 px |
-| --- | --- | --- |
-| „Offene Posten“ filtered to April 2026 | [List](docs/assets/design/dunning-open-item/after-list-1440.png) | [List](docs/assets/design/dunning-open-item/after-list-360.png) |
-| Saved draft (100,00 € and 3,66 €) | [Draft](docs/assets/design/dunning-open-item/after-draft-1440.png) | [Draft](docs/assets/design/dunning-open-item/after-draft-360.png) |
+After a keyboard return, from „Abbrechen“ in the form or from „Zurück zu den offenen Posten“
+in the saved draft, the focus ring is on „Mahnentwurf vorbereiten“.
 
 ### Reviewing a tenant statement (#1405)
 
@@ -1141,10 +1104,6 @@ For an unknown or missing code it shows „Die gemeinsame Prüfung ist nicht mö
 The dialog marks the rejected amount input when the response identifies it. Success clears earlier single-run errors and shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
 link per member.
 
-| Joint correction | 1280 px | 360 px |
-| --- | --- | --- |
-| Joint comparison after „Gemeinsam prüfen“: 49,59 € and 50,41 € become 39,67 € and 40,33 € (dialog scrolled to the comparison at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
-
 Readers can review saved results and evidence. Creation, editing, calculation,
 preview, finalization and correction controls are hidden for them. A missing
 prerequisite can disable an available action. For an unassigned account or
@@ -1153,21 +1112,10 @@ prüfen“ beside the refusal. „Zur Datengrundlage“ focuses the review field
 incomplete financial inputs. Missing unit and cost labels use „Einheit“ and
 „Kostenposition“.
 
-The captures use synthetic data on the test database: the property „Wohnanlage am alten
-Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße“ with unit 1, the
-tenant Periodentest (lease 01.01.2020 to 30.09.2025) and the successor Nachmieter B from
-01.10.2025, a confirmed annual Grundsteuer of 3.650,00 € for 2025 by area with one synthetic
-invoice file, and advances of 0,00 €. The statement for 01.01. to 30.09.2025 shows 273 / 365
-Tage and 2.730,00 €. The captures are taken after a reload of the finalised statement. The
-viewport is 1440 px or 360 px wide and as tall as the page. After a keyboard return from
-„Zurück zur Kostenaufstellung“ the focus ring is on „Kostenposition und Beleg ansehen“. With
-„Intern nach HeizkostenV abrechnen“ ticked, the table „Einheit / Zeitraum“, „Grundmenge“,
-„Verbrauch“ and „Quelle / Hinweis“ lists the periods of each unit and stacks its labelled
-rows at 360 px.
-
-| Synthetic browser capture | 1440 px | 360 px |
-| --- | --- | --- |
-| Finalised statement after a reload | [View](docs/assets/design/settlement-draft-review/after-final-1440.png) | [View](docs/assets/design/settlement-draft-review/after-final-360.png) |
+After a keyboard return from „Zurück zur Kostenaufstellung“ the focus ring is on
+„Kostenposition und Beleg ansehen“. With „Intern nach HeizkostenV abrechnen“ ticked, the table
+„Einheit / Zeitraum“, „Grundmenge“, „Verbrauch“ and „Quelle / Hinweis“ lists the periods of
+each unit and stacks its labelled rows at 360 px.
 
 ### Page patterns
 
@@ -1454,9 +1402,9 @@ phone is 360 × 900 px.
 |---|---|---|
 | Letters, long name | [view](docs/assets/design/property-selectors/after-letters-long-1280.png) | [view](docs/assets/design/property-selectors/after-letters-long-360.png) |
 
-Additional affected selectors use the same synthetic records and keyboard checks.
-The costs table remains populated after filtering and scrolls within its card. The
-Payments option combines the account label and full property name.
+The other affected selectors have no capture here; the browser scenarios check them with
+synthetic records and keyboard input. The costs table remains populated after filtering and
+scrolls within its card. The Payments option combines the account label and full property name.
 
 The Users page creation card follows `.form-grid`: two columns on desktop and
 one at the existing mobile breakpoint. Native email, name, initial-password and
@@ -1519,23 +1467,6 @@ at the bounds. Tab cycles through the header controls and grid. Enter or
 Space chooses the day. Escape returns to the field without changing the
 date and leaves the parent dialog open.
 
-Captures of the running product with synthetic data in Chromium, the
-browser clock set to 22 March 2027. The phone viewport uses touch emulation.
-
-| State | Desktop | Phone |
-|---|---|---|
-| Closed, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/closed-1280.png) | [360](docs/assets/design/date-field/closed-360.png) |
-| „Bereich anlegen“, „Gültig bis“: chosen date, today, hover, keyboard focus and dates before „Gültig ab“ disabled | [1280](docs/assets/design/date-field/open-1280.png) | [360](docs/assets/design/date-field/open-360.png) |
-| „Hausgeld buchen“ table, value date of one month | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
-| Mietkonto in the green look | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
-| „Teamfreigabe erteilen“, date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
-| „Abrechnungen“ › „+ Neue Abrechnung“, period chosen, both date fields prefilled | [1280](docs/assets/design/date-field/settlement-period-1280.png) | [360](docs/assets/design/date-field/settlement-period-360.png) |
-| „Fristenmonitor“, „Stichtag“ calendar open at the right edge | [1280](docs/assets/design/date-field/deadline-header-1280.png) | [360](docs/assets/design/date-field/deadline-header-360.png) |
-| „Indexmiete berechnen“ dialog, „Zugang der Erklärung“ beside its sibling fields | [1280](docs/assets/design/date-field/unit-dialog-1280.png) | [360](docs/assets/design/date-field/unit-dialog-360.png) |
-| „Mahnungen“ › „+ Neue Mahnung“, „Empfängertyp“ „Eigentümer“, the three date fields | [1280](docs/assets/design/date-field/dunning-owner-1280.png) | [360](docs/assets/design/date-field/dunning-owner-360.png) |
-| SEPA mandate form, „Tatsächlicher vorheriger Einzug (neues Mandat)“ disabled | [1280](docs/assets/design/date-field/disabled-1280.png) | [360](docs/assets/design/date-field/disabled-360.png) |
-| „Berechtigungen“ › „Bestand prüfen“, access proposal with „Ablaufdatum (optional)“, local date and time | [1280](docs/assets/design/date-field/access-proposal-1280.png) | [360](docs/assets/design/date-field/access-proposal-360.png) |
-
 ### Payment account type warning (#1347)
 
 Successful draft creation on an unexpected account shows „Zahlung als Entwurf gespeichert.“
@@ -1547,14 +1478,6 @@ The result uses `role="status"` and a warning Notice headed „Hinweis“ with o
 `DEPOSIT_ACCOUNT_TYPE_MISMATCH` reads „Kautionszahlungen gehören auf ein Kautionskonto.“
 `RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
 On the expected account, the action follows its usual success flow.
-
-The captures predate the shared Notice and show the earlier amber „Hinweis“ badge. They use a
-synthetic lease with a 1,500.00 EUR deposit and a current account on the shared test database. The
-split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
-
-| Screen | 1280 px | 360 px |
-|---|---|---|
-| Booking result | [view](docs/assets/design/payment-account-warnings/payment-booking-after-1280.png) | [view](docs/assets/design/payment-account-warnings/payment-booking-after-360.png) |
 
 ### The unit an owner payment pays (#1124)
 
@@ -1576,10 +1499,6 @@ server appears verbatim in the error line the form and the dialog already have, 
 dieser Einheit.“ (a unit the payer never held), „Die Einheit gehört nicht zum Objekt dieser Zahlung.“ (a unit of another property) and
 „Für diesen Zahlungstyp kann keine Einheit angegeben werden.“ (a type without an owner claim); the select itself does not offer such a
 unit, so the refusals answer a request that bypasses the page. The same sentences answer „Buchen“ on the page of a draft whose stored unit its payer never held (#1154), in the action error line that page already has; nothing is booked.
-
-| The unit of an owner payment | 1280 px | 360 px |
-|---|---|---|
-| Form „Neue Zahlung“ | [Desktop](docs/assets/design/payment-unit/form-after-1280.png) | [Phone](docs/assets/design/payment-unit/form-after-360.png) |
 
 ### Empty tenant and owner selections
 
@@ -1711,12 +1630,9 @@ money formatting. Drafts and finalized statements use their persisted lines;
 the PDF carries the same notice. Before-start payments appear on the statement
 containing the lease start; after-end payments appear on the statement containing
 the lease end, once each. Long notices wrap at 360 px.
-Captures show the open-tenancy draft before entering the lease end and a newly
-created lease-clipped statement afterwards at
-[1280 px before](docs/assets/settlement-period/statement-notice-before-1280.png),
-[1280 px after](docs/assets/settlement-period/statement-notice-after-1280.png),
-[360 px before](docs/assets/settlement-period/statement-notice-before-360.png) and
-[360 px after](docs/assets/settlement-period/statement-notice-after-360.png).
+The notice on a newly created lease-clipped statement is captured at
+[1280 px](docs/assets/settlement-period/statement-notice-after-1280.png) and
+[360 px](docs/assets/settlement-period/statement-notice-after-360.png).
 
 Property forms and details call the existing start-month setting "Beginn des
 Abrechnungszeitraums". `MonthSelect` lists „Januar“ through „Dezember“. The adjacent
@@ -1741,16 +1657,11 @@ The WEG statement form adopts the selected plan's persisted dates. The previous-
 actuals dialog accepts the property's prior period and does not predict calendar-
 year dates. Forms constrain long selects to their grid cells at 360 px.
 
-Before/after property, statement and plan form captures, plus batch and WEG captures,
-are in [docs/assets/settlement-period/](docs/assets/settlement-period/), taken on
-the disposable database with synthetic records in "Test Hausverwaltung" and
-"Verwaltung Alpha" (lease-clipped statements).
-The `*-before-review-*` files preserve the prior statement and plan captures;
-their refreshed `*-after-*` files show completed November periods and editable
-plan dates. Batch captures show per-lease errors beside the actual result counts.
-The `statement-before-clipping-*` captures preserve the checked-in November-period
-baseline; refreshed `statement-after-*` captures show the selected lease's clipped
-span at 1280 px and 360 px.
+The statement form with the offered, lease-clipped period is captured at
+[1440 px](docs/assets/settlement-period/statement-after-1440.png) and
+[360 px](docs/assets/settlement-period/statement-after-360.png), taken on the disposable
+database with synthetic records. The property, plan, batch, previous-actuals and WEG forms
+have no capture.
 
 ### Tenant statement draft: deleting it (#556)
 
@@ -2125,10 +2036,6 @@ Mahnungen** section below the account items. Its amounts use German currency
 formatting and have no effect on Soll, Ist or Saldo. An unscoped tenant ledger
 links to **Mahnungen** for older notices without a verified lease assignment.
 
-| Surface | 1280 px | 360 px |
-|---|---|---|
-| Dunning batch form | [view](docs/assets/design/dunning-settings/batch-after-1280.png) | [view](docs/assets/design/dunning-settings/batch-after-360.png) |
-
 ### WEG plans, levies, statements, reports and meetings
 
 The six WEG lists and their detail pages use `DataTable`. Below 900 px each row
@@ -2387,16 +2294,10 @@ imports and on a design token nothing reads.
   zero heating. The contract's document date remains separate. A circular continues to select
   tenants on its **Stichtag**, which also appears as the date on the letter.
 
-  Synthetic browser captures for the dated rent controls and the
-  [issued contract PDF](docs/assets/design/dated-rent-documents/contract-pdf.png).
-
-  | Surface | 1280 px | 360 px |
-  |---|---|---|
-  | Contract dialog | [view](docs/assets/design/dated-rent-documents/contract-after-1280.png) | [view](docs/assets/design/dated-rent-documents/contract-after-360.png) |
-
-  The same ended tenancy yields EUR 850 in the
-  April contract and [February
-  circular](docs/assets/design/dated-rent-documents/ended-letter-pdf.png).
+  The [issued contract PDF](docs/assets/design/dated-rent-documents/contract-pdf.png) is a
+  synthetic example. A tenancy ended on 28.02.2026 yields EUR 850 in its
+  [April contract](docs/assets/design/dated-rent-documents/ended-contract-pdf.png) and
+  [February circular](docs/assets/design/dated-rent-documents/ended-letter-pdf.png).
 
 - **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows. Below 900 px `ui/table.css`
   stacks each row and places its heading 6 px above the value. From 900 px a stacked row (both wider kinds below) is
@@ -2753,12 +2654,6 @@ the affected file.
   bank assignment list keeps its own map typed by the API's payment type, which also has `NACHZAHLUNG`;
   change a spelling there too.
 
-Umlauts in the resolution register (synthetic data, test database):
-
-| Screen | 1280 px | 360 px |
-|---|---|---|
-| Resolution register, no property | [view](docs/assets/design/ascii-copy/after-resolutions-1280.png) | [view](docs/assets/design/ascii-copy/after-resolutions-360.png) |
-
 ### Property page: knowledge documents and uploaded files
 
 One word names one list on the property page. The block „Dokumente & Wissen“ counts what the answers of
@@ -2769,6 +2664,11 @@ is applied („Übernommen“): „1 Quelldokument · 0 Regeln“. The word foll
 die zu diesem Objekt hochgeladenen Dateien.” The list „Dokumente“ is the attachments panel
 (`AttachmentsPanel.tsx`); the original files of an import stay with the import and are not attachments of the
 property, so the count and the list differ by design.
+
+On the knowledge page `/objekte/:id/wissen`, „Frage an Gebäudewissen“ shows the server's refusal
+below the button, for example „Automatisierte Antworten sind für Ihre Organisation nicht
+eingeschaltet.“ ([1280 px](docs/assets/design/knowledge-question-refused-after-1280.png),
+[360 px](docs/assets/design/knowledge-question-refused-after-360.png)).
 
 ### Lease and manual cost amount validation
 
@@ -3271,31 +3171,12 @@ statements link to each unit household editor; they do not offer per-run count o
 Consumption suggestions display a day-fallback reason beside the actual reading
 basis when an interim measurement is missing.
 
-Taken from the running dev stack of `scripts/dev-local.sh` (backend `:18000`, Vite `127.0.0.1:13000`) against the
-disposable test database with synthetic data (organisation "Muster Hausverwaltung", fictitious addresses, persons and
-amounts). Desktop is 1280 px wide at 1x; the 360 px images are 2x. File names are fixed so the table
-stays valid when they are retaken. The review-list screenshots were refreshed with
-synthetic browser-intercepted API responses, without starting a backend or accessing a database.
+Captures with synthetic data on the disposable test database. Desktop is 1280 px wide.
 
 | Screen | Page | Desktop | 360 px |
 |---|---|---|---|
-| Permissions | `/berechtigungen` | [`after-overview-desktop.png`](docs/assets/permissions/after-overview-desktop.png) | [`after-overview-360.png`](docs/assets/permissions/after-overview-360.png) |
-| Team rights | `/berechtigungen/teamrechte` | [Desktop](docs/assets/permissions/after-team-desktop.png) | [Phone](docs/assets/permissions/after-team-360.png) |
-| Preparation | `/berechtigungen/bestand` | [Desktop](docs/assets/permissions/after-inventory-desktop.png) | [Phone](docs/assets/permissions/after-inventory-360.png) |
-| Review lists | `/berechtigungen/pruefungen` | [Desktop](docs/assets/permissions/after-reviews-desktop.png) | [Phone](docs/assets/permissions/after-reviews-360.png) |
-| Legacy source status | `/altquellen` | [Desktop](docs/assets/permissions/after-legacy-desktop.png) | [Phone](docs/assets/permissions/after-legacy-360.png) |
-| Declaration publication | `/teilungserklaerung/import/:id/review`, "Übernahme vorbereiten" | [Desktop](docs/assets/permissions/after-publication-desktop.png) | [Phone](docs/assets/permissions/after-publication-360.png) |
-| Emergency pause | `/berechtigungen` (paused) | [Desktop](docs/assets/permissions/paused-overview-desktop.png) | [Phone](docs/assets/permissions/paused-overview-360.png) |
+| Permissions | `/berechtigungen` | [view](docs/assets/design/foundation/berechtigungen-1280.png) | [view](docs/assets/design/foundation/berechtigungen-360.png) |
 | Detail upload | `/objekte/:id`, documents card | [`detail-upload-desktop.png`](docs/assets/design/detail-upload-desktop.png) | [`detail-upload-360.png`](docs/assets/design/detail-upload-360.png) |
-| Hosted signup | `/signup` | [`signup-desktop.png`](docs/assets/design/signup-desktop.png) | [`signup-360.png`](docs/assets/design/signup-360.png) |
-| Signup confirmation, retryable password error | `/signup/confirm` | [`signup-confirm-desktop.png`](docs/assets/design/signup-confirm-desktop.png) | [`signup-confirm-360.png`](docs/assets/design/signup-confirm-360.png) |
-| Password reset | `/passwort-zuruecksetzen` | [`password-reset-1280.png`](docs/assets/design/password-reset-1280.png) | [`password-reset-360.png`](docs/assets/design/password-reset-360.png) |
-| Invitation accept | `/einladung` | [`einladung-desktop.png`](docs/assets/design/user-invitation/einladung-desktop.png) | [`einladung-phone.png`](docs/assets/design/user-invitation/einladung-phone.png) |
-
-Signup and confirmation images use synthetic deployment metadata and API responses to
-exercise layout, feedback, pending, receipt and retry states. Password recovery images
-use the same visual method. Visual captures of registration do not prove live mail
-delivery or account activation.
 
 Submitting “Wohnung 1” twice in a rental property keeps the second entry, explains the conflict
 below the number field, and leaves the original row as the only saved unit.
@@ -3405,11 +3286,7 @@ personal-data hint, “Zurücknehmen” and “Abbrechen”. A refusal shows the
 counter-entry row reads “Rücknahme einer Entnahmekorrektur” or “Rücknahme einer sonstigen Korrektur” (a Zuführungskorrektur keeps
 “Verringerung …” and “Wiederherstellung einer Zuführungskorrektur”); the original row says “Zurückgenommen”, derived from the
 counter-entry in the same list, and offers no action. No new component, token or layout rule: the dialog and the row action reuse
-`components/ui/dialog` and `btn`. 
-
-| Reserve ledger of a correction draft (#1143) | 1280 px | 360 px |
-|---|---|---|
-| The dialog | [Desktop](docs/assets/design/reserve-take-back/dialog-1280.png) | [Phone](docs/assets/design/reserve-take-back/dialog-360.png) |
+`components/ui/dialog` and `btn`.
 
 Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang” (leaving the type sets
 “Eingang” again), and requires a confirmed cost receipt AND an accepted resolution before booking.
@@ -3462,24 +3339,17 @@ The same dialog can restore the correction from zero with a new reason.
 The opening-total payload uses `corrected_opening_balance` with the seen opening;
 `amount` remains a signed difference.
 
-Each retained screenshot is linked below. WEG and asset-report before/after
-captures show the next open period before and after a late 999.00 € receipt.
+Each capture is linked below. The WEG and asset-report rows with late cash show the next
+open period after a late 999.00 € receipt.
 All records and account/owner names are synthetic and were created only on the
 disposable test database.
 
 | Screen / state | Desktop (1280 px) | Mobile (360 px) |
 | --- | --- | --- |
-| WEG before late cash | [before](docs/assets/reserve-ledger/weg-before-1280.png) | [before](docs/assets/reserve-ledger/weg-before-360.png) |
-| WEG with late cash | [after](docs/assets/reserve-ledger/ledger-rows-after-1280.png) | [after](docs/assets/reserve-ledger/ledger-rows-after-360.png) |
-| Asset report before late cash | [before](docs/assets/reserve-ledger/asset-before-1280.png) | [before](docs/assets/reserve-ledger/asset-before-360.png) |
-| Asset report with late cash | [after](docs/assets/reserve-ledger/asset-after-1280.png) | [after](docs/assets/reserve-ledger/asset-after-360.png) |
-| WEG reserve reason form | [form](docs/assets/reserve-ledger/weg-form-1280.png) | [form](docs/assets/reserve-ledger/weg-form-360.png) |
-| Asset report reserve reason form | [form](docs/assets/reserve-ledger/asset-form-1280.png) | [form](docs/assets/reserve-ledger/asset-form-360.png) |
-| Correction before evidence gate | — | [dialog](docs/assets/reserve-ledger/override-dialog-360.png) |
-| Payout funding | — | [dialog](docs/assets/reserve-ledger/funding-dialog-360.png) |
-| Payout evidence before filtering | [before](docs/assets/reserve-ledger/funding-options-before-1280.png) | [before](docs/assets/reserve-ledger/funding-options-before-360.png) |
-| Payout evidence after filtering | [after](docs/assets/reserve-ledger/funding-options-after-1280.png) | [after](docs/assets/reserve-ledger/funding-options-after-360.png) |
-| Payout detail | [detail](docs/assets/reserve-ledger/payment-detail-after-1280.png) | [detail](docs/assets/reserve-ledger/payment-detail-after-360.png) |
+| WEG with late cash | [view](docs/assets/reserve-ledger/ledger-rows-after-1280.png) | [view](docs/assets/reserve-ledger/ledger-rows-after-360.png) |
+| Asset report with late cash | [view](docs/assets/reserve-ledger/asset-after-1280.png) | [view](docs/assets/reserve-ledger/asset-after-360.png) |
+| WEG reserve reason form | [view](docs/assets/reserve-ledger/weg-form-1280.png) | [view](docs/assets/reserve-ledger/weg-form-360.png) |
+| Asset report reserve reason form | [view](docs/assets/reserve-ledger/asset-form-1280.png) | [view](docs/assets/reserve-ledger/asset-form-360.png) |
 
 Evidence capture uses synthetic records at both widths. The browser
 journey verifies both required references, imported-draft retention, a draft
@@ -3488,32 +3358,30 @@ field bounds and console health.
 
 | Evidence capture | Desktop (1280 px) | Mobile (360 px) |
 | --- | --- | --- |
-| Withdrawal correction | [after](docs/assets/reserve-ledger/correction-1280.png) | [after](docs/assets/reserve-ledger/correction-360.png) |
-| Payment draft capture | [form](docs/assets/reserve-ledger/payment-capture-1280.png) | [form](docs/assets/reserve-ledger/payment-capture-360.png) |
-| Imported draft evidence editing | [form](docs/assets/reserve-ledger/imported-payment-edit-1280.png) | [form](docs/assets/reserve-ledger/imported-payment-edit-360.png) |
-| Bank payout kept as draft | [dialog](docs/assets/reserve-ledger/bank-payout-draft-1280.png) | [dialog](docs/assets/reserve-ledger/bank-payout-draft-360.png) |
-| WEG opening review before / after | [before](docs/assets/reserve-ledger/round10-weg-opening-before-1280.png) · [after](docs/assets/reserve-ledger/round10-weg-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round10-weg-opening-before-360.png) · [after](docs/assets/reserve-ledger/round10-weg-opening-after-360.png) |
-| Asset-report opening review before / after | [before](docs/assets/reserve-ledger/round10-asset-opening-before-1280.png) · [after](docs/assets/reserve-ledger/round10-asset-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round10-asset-opening-before-360.png) · [after](docs/assets/reserve-ledger/round10-asset-opening-after-360.png) |
-| Payout release before / after | [before](docs/assets/reserve-ledger/round10-release-before-1280.png) · [after](docs/assets/reserve-ledger/round10-release-after-1280.png) | [before](docs/assets/reserve-ledger/round10-release-before-360.png) · [after](docs/assets/reserve-ledger/round10-release-after-360.png) |
-| Released bank line | [new](docs/assets/reserve-ledger/round10-released-bank-line-1280.png) | [new](docs/assets/reserve-ledger/round10-released-bank-line-360.png) |
-| WEG audited opening entries | [ledger](docs/assets/reserve-ledger/round10-weg-ledger-after-1280.png) | [ledger](docs/assets/reserve-ledger/round10-weg-ledger-after-360.png) |
-| Asset-report audited opening entries | [ledger](docs/assets/reserve-ledger/round10-asset-ledger-after-1280.png) | [ledger](docs/assets/reserve-ledger/round10-asset-ledger-after-360.png) |
-| Unit contribution correction before / after | [before](docs/assets/reserve-ledger/round13b-contribution-before-1280.png) · [after](docs/assets/reserve-ledger/round13b-contribution-after-1280.png) | [before](docs/assets/reserve-ledger/round13b-contribution-before-360.png) · [after](docs/assets/reserve-ledger/round13b-contribution-after-360.png) |
-| WEG opening-only review | [after](docs/assets/reserve-ledger/round13b-weg-after-1280.png) | [after](docs/assets/reserve-ledger/round13b-weg-after-360.png) |
-| Asset-report opening-only review | [after](docs/assets/reserve-ledger/round13b-asset-after-1280.png) | [after](docs/assets/reserve-ledger/round13b-asset-after-360.png) |
-| Draft caption before / after | [before](docs/assets/reserve-ledger/round13c-draft-before-1280.png) · [after](docs/assets/reserve-ledger/round13c-draft-after-1280.png) | [before](docs/assets/reserve-ledger/round13c-draft-before-360.png) · [after](docs/assets/reserve-ledger/round13c-draft-after-360.png) |
-| Opening correction wording before / after | [before](docs/assets/reserve-ledger/round13c-opening-before-1280.png) · [after](docs/assets/reserve-ledger/round13c-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round13c-opening-before-360.png) · [after](docs/assets/reserve-ledger/round13c-opening-after-360.png) |
-| Manual payout refusal | [after](docs/assets/reserve-ledger/round13c-payout-refusal-1280.png) | [after](docs/assets/reserve-ledger/round13c-payout-refusal-360.png) |
-| Booked payout evidence | [after](docs/assets/reserve-ledger/round13c-payout-detail-1280.png) | [after](docs/assets/reserve-ledger/round13c-payout-detail-360.png) |
-| WEG opening total and difference | [before](docs/assets/reserve-ledger/round16-weg-opening-before-1280.png) · [after](docs/assets/reserve-ledger/round16-weg-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round16-weg-opening-before-360.png) · [after](docs/assets/reserve-ledger/round16-weg-opening-after-360.png) |
-| Asset-report opening total and difference | [before](docs/assets/reserve-ledger/round16-asset-opening-before-1280.png) · [after](docs/assets/reserve-ledger/round16-asset-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round16-asset-opening-before-360.png) · [after](docs/assets/reserve-ledger/round16-asset-opening-after-360.png) |
-| WEG correction with error | — | [before](docs/assets/reserve-ledger/round16-weg-error-before-360.png) · [after](docs/assets/reserve-ledger/round16-weg-error-after-360.png) |
-| Asset-report correction with error | — | [before](docs/assets/reserve-ledger/round16-asset-error-before-360.png) · [after](docs/assets/reserve-ledger/round16-asset-error-after-360.png) |
-| Withdrawal correction with scrolling fields and error | — | [after](docs/assets/reserve-ledger/round16-withdrawal-error-after-360.png) |
-| WEG opening total request | [before](docs/assets/reserve-ledger/round16-weg-opening-after-1280.png) · [after](docs/assets/reserve-ledger/round17-weg-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round16-weg-opening-after-360.png) · [after](docs/assets/reserve-ledger/round17-weg-opening-after-360.png) |
-| Asset-report opening total request | [before](docs/assets/reserve-ledger/round16-asset-opening-after-1280.png) · [after](docs/assets/reserve-ledger/round17-asset-opening-after-1280.png) | [before](docs/assets/reserve-ledger/round16-asset-opening-after-360.png) · [after](docs/assets/reserve-ledger/round17-asset-opening-after-360.png) |
-| WEG contribution reduction | [before](docs/assets/reserve-ledger/round18-weg-contribution-before-1280.png) · [after](docs/assets/reserve-ledger/round18-weg-contribution-after-1280.png) | [before](docs/assets/reserve-ledger/round18-weg-contribution-before-360.png) · [after](docs/assets/reserve-ledger/round18-weg-contribution-after-360.png) |
-| Asset-report contribution reduction | [before](docs/assets/reserve-ledger/round18-asset-contribution-before-1280.png) · [after](docs/assets/reserve-ledger/round18-asset-contribution-after-1280.png) | [before](docs/assets/reserve-ledger/round18-asset-contribution-before-360.png) · [after](docs/assets/reserve-ledger/round18-asset-contribution-after-360.png) |
+| Withdrawal correction | [view](docs/assets/reserve-ledger/correction-1280.png) | [view](docs/assets/reserve-ledger/correction-360.png) |
+| Payment draft capture | [view](docs/assets/reserve-ledger/payment-capture-1280.png) | [view](docs/assets/reserve-ledger/payment-capture-360.png) |
+| Imported draft evidence editing | [view](docs/assets/reserve-ledger/imported-payment-edit-1280.png) | [view](docs/assets/reserve-ledger/imported-payment-edit-360.png) |
+| Bank payout kept as draft | [view](docs/assets/reserve-ledger/bank-payout-draft-1280.png) | [view](docs/assets/reserve-ledger/bank-payout-draft-360.png) |
+| WEG opening review | [view](docs/assets/reserve-ledger/round10-weg-opening-after-1280.png) | [view](docs/assets/reserve-ledger/round10-weg-opening-after-360.png) |
+| Asset-report opening review | [view](docs/assets/reserve-ledger/round10-asset-opening-after-1280.png) | [view](docs/assets/reserve-ledger/round10-asset-opening-after-360.png) |
+| Payout release | [view](docs/assets/reserve-ledger/round10-release-after-1280.png) | [view](docs/assets/reserve-ledger/round10-release-after-360.png) |
+| Released bank line | [view](docs/assets/reserve-ledger/round10-released-bank-line-1280.png) | [view](docs/assets/reserve-ledger/round10-released-bank-line-360.png) |
+| WEG audited opening entries | [view](docs/assets/reserve-ledger/round10-weg-ledger-after-1280.png) | [view](docs/assets/reserve-ledger/round10-weg-ledger-after-360.png) |
+| Asset-report audited opening entries | [view](docs/assets/reserve-ledger/round10-asset-ledger-after-1280.png) | [view](docs/assets/reserve-ledger/round10-asset-ledger-after-360.png) |
+| Unit contribution correction | [view](docs/assets/reserve-ledger/round13b-contribution-after-1280.png) | [view](docs/assets/reserve-ledger/round13b-contribution-after-360.png) |
+| WEG opening-only review | [view](docs/assets/reserve-ledger/round13b-weg-after-1280.png) | [view](docs/assets/reserve-ledger/round13b-weg-after-360.png) |
+| Asset-report opening-only review | [view](docs/assets/reserve-ledger/round13b-asset-after-1280.png) | [view](docs/assets/reserve-ledger/round13b-asset-after-360.png) |
+| Draft caption | [view](docs/assets/reserve-ledger/round13c-draft-after-1280.png) | [view](docs/assets/reserve-ledger/round13c-draft-after-360.png) |
+| Opening correction wording | [view](docs/assets/reserve-ledger/round13c-opening-after-1280.png) | [view](docs/assets/reserve-ledger/round13c-opening-after-360.png) |
+| Manual payout refusal | [view](docs/assets/reserve-ledger/round13c-payout-refusal-1280.png) | [view](docs/assets/reserve-ledger/round13c-payout-refusal-360.png) |
+| Booked payout evidence | [view](docs/assets/reserve-ledger/round13c-payout-detail-1280.png) | [view](docs/assets/reserve-ledger/round13c-payout-detail-360.png) |
+| WEG opening total and difference | [view](docs/assets/reserve-ledger/round16-weg-opening-after-1280.png) | [view](docs/assets/reserve-ledger/round16-weg-opening-after-360.png) |
+| Asset-report opening total and difference | [view](docs/assets/reserve-ledger/round16-asset-opening-after-1280.png) | [view](docs/assets/reserve-ledger/round16-asset-opening-after-360.png) |
+| WEG correction with error | — | [view](docs/assets/reserve-ledger/round16-weg-error-after-360.png) |
+| Asset-report correction with error | — | [view](docs/assets/reserve-ledger/round16-asset-error-after-360.png) |
+| Withdrawal correction with scrolling fields and error | — | [view](docs/assets/reserve-ledger/round16-withdrawal-error-after-360.png) |
+| WEG contribution reduction | [view](docs/assets/reserve-ledger/round18-weg-contribution-after-1280.png) | [view](docs/assets/reserve-ledger/round18-weg-contribution-after-360.png) |
+| Asset-report contribution reduction | [view](docs/assets/reserve-ledger/round18-asset-contribution-after-1280.png) | [view](docs/assets/reserve-ledger/round18-asset-contribution-after-360.png) |
 
 ### Empty WEG draft deletion (#199)
 
@@ -3662,13 +3530,6 @@ server explanations: the server words access and missing-record refusals in Germ
 the page still shows the detail „Forbidden“, which the server no longer sends, as „Kein Zugriff. Bitte wenden Sie sich an die
 Verwaltung.“. Missing owner or property labels use „—“.
 
-Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
-database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2
-(MEA 400) of Berta Vollständig, a confirmed Gartenpflege of 10.666,67 € per year with a receipt whose file name has 80
-characters, booked Hausgeld of 6.600,00 € (Anna Berg) and 4.800,00 € (Berta Vollständig) per year, and a second
-property „WEG Hofweg 9 Sperrtest“ without a Wirtschaftsplan. The organization holds one such statement for each of
-the years 2022 to 2026.
-
 The page shows the list without unit and owner columns, no unit card before a selection, owner-wide rows and the cost
 table marked „ · {Name} · alle Einheiten“, the choice „Rücklage des Objekts“ for the lines without an owner (context
 „—“ for „Einheit“ and „Eigentümer“, intro „Gespeicherte Positionen der Rücklage.“ in the opened cost table), the hint
@@ -3677,21 +3538,10 @@ actions focusing their alert with room for the focus ring, German text for a fai
 at 360 px with „—“ in empty „Schlüssel“ and „Gesamt“ cells, and a 1 rem gap (15 px) after the review, correction and
 data confirmation cards.
 
-The pictures show a statement of 2022 seeded with the same costs, plan and bookings as the other years (Gartenpflege
-paid on 03.02.2022, Hausgeld booked on 01.12.2022, accepted resolution of the meeting on 20.04.2023), so the finalised
-one reads 2022 and the list shows five rows, the draft of 2022 and four linked statements. They were taken in headless
-Chromium with the locale de-DE and reduced to 256 colours; the shell scrolls inside `main`, so a full-page capture
-grows the viewport to the content, while the list keeps the viewport (1440 × 900, 360 × 740) and shows only its first
-rows at 360 px. „WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben
+„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben
 unverändert.“ appears in the app dialog. With no accepted resolution the hint at the top stays and the resolution box
 says „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der
 Eigentümerversammlung.“ After a selection the list does not differ, because it shows no unit or owner.
-
-| WEG unit statement review (#1406) | 1440 px | 360 px |
-|---|---|---|
-| List with the uncomputed draft | [View](docs/assets/design/weg-unit-statement/after-list-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-360.png) |
-| „+ Neue WEG-Abrechnung“, „WEG Hofweg 9 Sperrtest (WEG)“ without a Wirtschaftsplan | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-1440.png) | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-360.png) |
-| Finalised, no resolution linked, an accepted resolution exists | [View](docs/assets/design/weg-unit-statement/after-final-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-360.png) |
 
 ### WEG annual statement: the Spitze of a unit (#899)
 
@@ -3885,10 +3735,6 @@ schon jetzt.“ The link opens the draft, here a Jahresabrechnung (`/weg-abrechn
 their codes (`weg_previous_year_correction_draft`, `weg_period_correction_draft`; `lib/correctionDraft.ts`) and treats them alike.
 „Berechnen“ keeps working and shows the reserve of the statement that stands in the Rücklagenbuch card; once the correction is
 finalized the same page shows the corrected closing balance.
-
-| Screen (synthetic records on the test database) | 1280 px | 360 px |
-|---|---|---|
-| Vermögensbericht 2025 after „Finalisieren“ while the Jahresabrechnung 2025 has a correction draft | [view](docs/assets/design/finalize-period-correction-draft/report-refused-after-1280.png) | [view](docs/assets/design/finalize-period-correction-draft/report-refused-after-360.png) |
 
 ### WEG annual statement: the reserve ledger from the payment record (#1120)
 
@@ -4123,14 +3969,7 @@ The same sentence answers the „Bankkonto bearbeiten“ dialog when its IBAN is
 (#1311): `PATCH /api/bank-accounts/{id}` applies the rule of create, the dialog stays open as it is (the
 generic `.error-text` `role="alert"` line above „Änderungen speichern“, no field-level wiring in this shared
 dialog), the emptied IBAN field and the other entries stay as typed, and the list keeps the stored IBAN until a
-save succeeds. No frontend code changed: the dialog already showed the message of a refused save. Synthetic
-account „Girokonto Mietobjekt“ (Laufendes Konto, IBAN DE89 3704 0044 0532 0130 00, Bank „Commerzbank“) on the test
-database; the IBAN field emptied and „Änderungen speichern“ pressed: the dialog stays open with the refusal and
-the list shows the IBAN.
-
-| Bank account edit, emptied IBAN | 1280 px | 360 px |
-| --- | --- | --- |
-| Emptied IBAN, refused | [view](docs/assets/design/bank-account-iban/edit-after-1280.png) | [view](docs/assets/design/bank-account-iban/edit-after-360.png) |
+save succeeds. No frontend code changed: the dialog already showed the message of a refused save.
 
 An IBAN that is no SEPA IBAN or has a wrong check digit is refused the same way, under the field on creation and as the
 dialog's alert on edit (for example „Die Prüfziffer der IBAN ist ungültig. Bitte prüfen Sie die IBAN.“). An empty
@@ -4150,8 +3989,8 @@ In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five d
 API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not above the form: „PLZ ungültig: Eine
 Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
 input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
-stays in the open form. Any other refusal of the save keeps its place above the form. The form stays open, scrolled to its
-heading. No new component or colour; the message wraps inside the field's grid cell at 360 px.
+stays in the open form, scrolled to its heading. Any other refusal of the save keeps its place above the form. No new
+component or colour; the message wraps inside the field's grid cell at 360 px.
 
 „Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
 werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
@@ -4198,10 +4037,6 @@ The button “Strukturierte Eingaben anzeigen” appears only when the draft has
 manual amount, a meter value or a Personenzahl). “Datengrundlage speichern” of a draft without an advance payment names
 the missing one and points at “Ändern”: „Die Betriebskosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über
 „Ändern“ ein, auch wenn er 0,00 ist.“ (likewise for the Heizkosten, or one sentence for both).
-
-| Account scope | Desktop | 360 px |
-| --- | --- | --- |
-| Assignment dialog | [Desktop](docs/assets/design/account-scope-dialog-after-1280.png) | [Phone](docs/assets/design/account-scope-dialog-after-360.png) |
 
 ### Bank transactions: the empty list under a Status filter (#771)
 
@@ -4390,7 +4225,7 @@ Screenshots come from the real-browser twin of Journey 2 on the test database wi
 
 | Invoice screen (#500) | 1280 px | 360 px |
 |---|---|---|
-| Scan read by both models: proposal and usage card below the actions | [view](docs/assets/design/invoice-processing/invoice-proposal-after-1280.png) | [view](docs/assets/design/invoice-processing/invoice-proposal-after-360.png) |
+| Scan read by both models, „Felder vorbereitet · bitte prüfen“: at 1280 px down to the usage card below the actions, at 360 px the document properties down to „SHA-256“ | [view](docs/assets/design/invoice-processing/invoice-proposal-after-1280.png) | [view](docs/assets/design/invoice-processing/invoice-proposal-after-360.png) |
 
 ### Receipt: a new version for the receipt of a confirmed cost item (#436, #947)
 
@@ -4615,11 +4450,8 @@ the preview's line for a rule that still needs clarification. „Gesperrte Hinwe
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.
-Synthetic draft with three proposals, the reload after the first decision held back for 2.5 seconds; nothing scrolls horizontally at 360 px:
-
-| State | Desktop (1280 px) | Mobile (360 px) |
-| --- | --- | --- |
-| The buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
+After a decision the buttons of the next proposal are disabled until the page shows the new
+Entwurfsstand; nothing scrolls horizontally at 360 px.
 
 Provider selection uses the same settings card and shared select. „Adresse des Anbieters“ appears
 for compatible APIs, with the hint „Die Adresse der Schnittstelle, zum Beispiel https://…/v1“ and a neutral example address as
@@ -4686,13 +4518,6 @@ has no percentage and no `<progress>`: nothing on it is estimated, every figure 
   for review goes there at once.
 - At 360 px the cards are one column and long document titles wrap; nothing scrolls sideways.
 
-Synthetic import on the test database (the fictional Lindenallee scan, processed by the offline worker with a held
-call):
-
-| State | 1280 px | 360 px |
-|---|---|---|
-| Finished while the page is open | [view](docs/assets/design/declaration-status/finished-after-1280.png) | [view](docs/assets/design/declaration-status/finished-after-360.png) |
-
 ### Meldungen (#871, #872)
 
 „Meldungen“ is what the signed-in user is asked to look at, read from rows that already exist (no table of its own, no read
@@ -4732,13 +4557,6 @@ The entry and the list read one answer (`MeldungenProvider` in `AppShell`). Whic
 say, come from `backend/app/declarations/progress.py` (the table of the status page); a test fails for a status without a decision. The
 same holds for a Posteingang batch: which state of a file is a Meldung is `INTAKE_FILE_STATES` in `backend/app/services/meldungen_service.py`,
 and a test fails for a status or stage of the batch page's function without a decision or without a word in `intakeStages.ts`.
-
-Posteingang batches (#872): the same synthetic organization with one import waiting for review and four batches, uploaded and
-processed on the test database:
-
-| Screen | 1280 px | 360 px |
-|---|---|---|
-| Meldungen: the import and four batches (waiting for the inspection, running at the preparation, running at the extraction, failed) | [view](docs/assets/design/meldungen/batches-list-after-1280.png) | [view](docs/assets/design/meldungen/batches-list-after-360.png) |
 
 ### Hausgeld booking on the economic plan (#186, #1126)
 
@@ -4792,10 +4610,4 @@ tables are unchanged.
 ### Organization deletion: who can act and what each number counts (#778)
 
 The banner, the deletion dialog and the Objekte list during the seven-day cooling-off say who can act and what a number counts; the
-rules are in the Organization data section above. The captures use synthetic records on the shared test database: the organization
-“Testverwaltung 778” with its administrator, the clerk Clara Klein, the properties „Wohnanlage Am Alten Güterbahnhof, Hinterhaus Süd mit
-Gewerbeeinheiten“, „Sonnenweg 5“ and „Haus Lindenallee“, one attachment and one person without a retention duty.
-
-| Screen | 1280 px | 360 px |
-|---|---|---|
-| “Löschung widerrufen” asks first | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-360.png) |
+rules are in the Organization data section above.
