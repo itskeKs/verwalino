@@ -1409,7 +1409,7 @@ async def test_new_property_approval_rejects_archived_document_without_writes(
     )
     assert response.status_code == 409
     assert response.json()["detail"] == {"code": "DOCUMENT_ARCHIVED", "message": (
-        "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden.")}
+        "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden. Archiviert: teilung.pdf.")}
 
     engine = create_async_engine(settings.database_url)
     try:
@@ -1671,8 +1671,10 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
     if case in {"long_property", "missing_evidence"}:
         assert exc.value.candidate_id == by_key["property:name"].id
     if case == "duplicate_unit_number":
+        assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
         assert exc.value.values == "Mehrfach vorhanden: 1."
     if case == "mea_mismatch":
+        assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
         assert exc.value.values == "Nenner: 999.999 und 1.000.000."
 
 
@@ -1830,13 +1832,14 @@ def test_unit_projection_retains_multiple_sources_and_original_indexes_without_d
 def test_identical_projection_aliases_do_not_change_other_fact_source_consumers_without_database(candidate_type, subject_kind):
     from app.declarations.approval import ApprovalConflict, EvidencePlan, _fact_sources, _validate_fact_source_collisions
     item = SimpleNamespace(organization_id=uuid.uuid4(), id=uuid.uuid4())
-    candidate = SimpleNamespace(candidate_type=candidate_type, stable_key='synthetic-source')
+    candidate = SimpleNamespace(id=uuid.uuid4(), candidate_type=candidate_type, stable_key='synthetic-source')
     document = uuid.uuid4()
     citations = [EvidencePlan(document, 1, None, None, 'Synthetic citation', path) for path in ('opaque.a', 'opaque.b')]
     sources = _fact_sources(item, candidate, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations)
     assert len(sources) == 2
-    with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION'):
+    with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION') as exc:
         _validate_fact_source_collisions(sources)
+    assert exc.value.candidate_id == candidate.id
 
 
 @pytest.mark.no_db
@@ -1906,7 +1909,7 @@ def test_both_plans_keep_the_rule_value_but_drop_resolved_conflict_edges(opposit
     ("INCOMPLETE_UNIT", "unit-create:unit:1", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
     ("INCOMPLETE_PROPERTY", "property:name", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
     ("MEA_TOTAL_INVALID", "unit-create:unit:1", "Die Anteile ergeben 500.000 von 1.000.000."),
-    ("DUPLICATE_UNIT_NUMBER", "unit-create:unit:1", "Mehrfach vorhanden: 2."),
+    ("DUPLICATE_UNIT_NUMBER", "unit-create:unit:2", "Mehrfach vorhanden: 1."),
     ("DANGLING_UNIT_REFERENCE", "assignment:parking", "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird."),
     ("DANGLING_RULE_REFERENCE", "rule:heating", "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird."),
     ("EVIDENCE_REQUIRED", "property:name", "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle."),
@@ -1927,7 +1930,7 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
     elif code == "INCOMPLETE_UNIT":
         candidate.proposed_value_json = {k: v for k, v in candidate.proposed_value_json.items() if k != "usage_type"}
     elif code == "DUPLICATE_UNIT_NUMBER":
-        candidate.proposed_value_json = {**candidate.proposed_value_json, "number": _text("2")}
+        candidate.proposed_value_json = {**candidate.proposed_value_json, "number": _text("1")}
     elif code == "DANGLING_UNIT_REFERENCE":
         candidate.proposed_value_json = {**candidate.proposed_value_json, "unit_subject_key": _text("unit:missing")}
     elif code == "DANGLING_RULE_REFERENCE":
@@ -1966,7 +1969,7 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
         line, = body["issues"]
         assert line["id"] == f"preview-approval:{code}" and line["code"] == code
         assert line["severity"] == "BLOCKER" and message in line["message"] and code not in line["message"]
-        if code in {"DANGLING_UNIT_REFERENCE", "DANGLING_RULE_REFERENCE", "INCOMPLETE_UNIT", "EVIDENCE_REQUIRED"}:
+        if code != "MEA_TOTAL_INVALID":
             assert line["candidate_id"] == candidate_id
     else:
         assert not body["issues"]
@@ -1975,5 +1978,6 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
     })
     if code:
         assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
+        assert approved.json()["detail"]["message"] == line["message"]
     else:
         assert approved.status_code == 200

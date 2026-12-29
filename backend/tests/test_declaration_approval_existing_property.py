@@ -142,6 +142,7 @@ def test_talstrasse_amendment_plans_exact_rule_supersession_and_rejects_stale_st
         ("renamed_unit", "UNIT_MATCH_NOT_FOUND"),
         ("ambiguous_unit", "AMBIGUOUS_UNIT_MATCH"),
         ("mixed_new_unit", "MIXED_MEA_SCALE"),
+        ("rejected_rescale", "MIXED_MEA_SCALE"),
         ("legacy_without_confirmation", "MEA_CANONICAL_SCALE_UNCONFIRMED"),
         ("partial_mapping", "MIXED_MEA_SCALE"),
         ("mixed_denominators", "MIXED_MEA_SCALE"),
@@ -186,6 +187,15 @@ def test_existing_property_prewrite_matrix_rejects_unsafe_graphs(case: str, expe
             "number": _fact("TEXT", "3"), "usage_type": _fact("TEXT", "WOHNUNG"),
             "mea": {"kind": "MEA", "numerator": 100000, "denominator": 2000000},
         }, None, kind="UNIT_CREATE", operation="CREATE")]
+    elif case == "rejected_rescale":
+        property_row.mea_denominator = 1000
+        rescale.previous_value_json = _fact("INTEGER", 1000)
+        rescale.proposed_value_json = _fact("INTEGER", 2000)
+        rescale.review_status = "REJECTED"
+        for unit, update in zip(units, mea_updates, strict=True):
+            unit.mea = Decimal("250")
+            update.previous_value_json = {"kind": "MEA", "numerator": 250, "denominator": 1000}
+            update.proposed_value_json = {"kind": "MEA", "numerator": 500, "denominator": 2000}
     elif case == "legacy_without_confirmation":
         property_row.mea_denominator = None
         property_row.mea_scale_status = "LEGACY_UNCONFIRMED"
@@ -216,7 +226,16 @@ def test_existing_property_prewrite_matrix_rejects_unsafe_graphs(case: str, expe
         assert exc.value.candidate_id == mea_updates[0].id
     if case == "mixed_new_unit":
         assert exc.value.candidate_id == candidates[0].id
+    if case == "rejected_rescale":
+        assert exc.value.candidate_id == mea_updates[0].id
+        assert all(value in exc.value.values for value in ("Einheit 1", "1.000", "2.000"))
+    if case == "partial_mapping":
+        assert exc.value.candidate_id == rescale.id
+        assert all(value in exc.value.values for value in ("Einheit 2", "1.000.000", "2.000.000"))
+    if case in {"mixed_denominators", "non_proportional"}:
+        assert exc.value.candidate_id == mea_updates[1].id
     if case == "duplicate_final_number":
+        assert exc.value.candidate_id == candidates[0].id
         assert exc.value.values == "Mehrfach vorhanden: 2."
     if case == "over_limit":
         assert exc.value.candidate_id == rescale.id
@@ -239,8 +258,9 @@ def test_existing_rescale_rejects_non_exact_fraction_conversion() -> None:
         row("MEA_RESCALE", "mea_denominator", {"kind": "INTEGER", "value": 7}, {"kind": "INTEGER", "value": 6}),
     ]
     evidence = {candidate.id: [DeclarationCandidateEvidence(id=uuid.uuid4(), organization_id=org_id, candidate_id=candidate.id, document_id=document.id, pdf_page=1, quote="Nachtrag")] for candidate in candidates}
-    with pytest.raises(ApprovalConflict, match="MEA_NOT_EXACTLY_CONVERTIBLE"):
+    with pytest.raises(ApprovalConflict, match="MEA_NOT_EXACTLY_CONVERTIBLE") as exc:
         build_existing_approval_plan(item, candidates, evidence, [], [document], property_row, [unit], [])
+    assert exc.value.candidate_id == candidates[1].id and "Einheit 1" in exc.value.values
 
 
 @pytest.mark.parametrize(
@@ -911,7 +931,7 @@ def test_existing_duplicate_numbers_only_block_new_collisions(denominator, decis
     elif decision == "RENAME" or denominator is not None:
         with pytest.raises(ApprovalConflict, match="DUPLICATE_UNIT_NUMBER") as exc:
             build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
-        assert exc.value.values == "Mehrfach vorhanden: 1."
+        assert exc.value.values == "Mehrfach vorhanden:  １ , 1."
     else:
         with pytest.raises(ApprovalConflict, match="MEA_CANONICAL_SCALE_UNCONFIRMED"):
             build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
@@ -922,6 +942,7 @@ def test_existing_duplicate_numbers_only_block_new_collisions(denominator, decis
     ("renamed", "UNIT_MATCH_NOT_FOUND", "unit:1:mea"),
     ("ambiguous", "AMBIGUOUS_UNIT_MATCH", "unit:1:mea"),
     ("mixed", "MIXED_MEA_SCALE", "unit:3"),
+    ("corrected", "MIXED_MEA_SCALE", "unit:1:mea"),
 ])
 async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_approval(
     client_a_clerk, reviewed_existing_property_import, migrator_session, case, code, stable_key,
@@ -934,7 +955,10 @@ async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_ap
         DeclarationCandidate.organization_id == item.organization_id, DeclarationCandidate.import_id == item.id,
         DeclarationCandidate.stable_key == stable_key,
     ))
-    if case == "mixed":
+    if case == "corrected":
+        candidate.review_status = "CORRECTED"
+        candidate.corrected_value_json = {"kind": "MEA", "numerator": 95464, "denominator": 2000000}
+    elif case == "mixed":
         candidate.proposed_value_json = {
             **candidate.proposed_value_json, "mea": {"kind": "MEA", "numerator": 47732, "denominator": 2000000},
         }
@@ -946,14 +970,17 @@ async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_ap
     assert not preview["can_approve"]
     line, = preview["issues"]
     assert line["code"] == code and line["candidate_id"] == str(candidate.id)
-    if case == "mixed":
+    if case in {"mixed", "corrected"}:
         assert "korrigieren" in line["message"] and "lehnen Sie" in line["message"]
+        number = "1" if case == "corrected" else "3"
+        assert all(value in line["message"] for value in (f"Einheit {number}", "1.000.000", "2.000.000"))
     else:
         assert "Vorschläge" in line["message"] and "lehnen Sie" in line["message"] and "neu" in line["message"]
     approved = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": item.draft_revision, "idempotency_key": "preview-existing-property-0001",
     })
     assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
+    assert approved.json()["detail"]["message"] == line["message"]
 
 
 @pytest.mark.asyncio
