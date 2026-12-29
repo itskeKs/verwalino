@@ -882,6 +882,25 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
                 _candidate(item, stable_key="rule:heating", candidate_type="RULE", subject_key="rule:heating", value={"title": "Heizkosten", "topic": "heating_costs", "summary": "Verteilung nach Verbrauch und Fläche.", "scope": {"all_units": True}, "effect": {"allocation_formula": {"declared_complete": True, "parts": [{"label": "Verbrauch", "basis": "Verbrauch", "share": {"kind": "PERCENTAGE", "value": "70"}}, {"label": "Fläche", "basis": "Fläche", "share": {"kind": "PERCENTAGE", "value": "30"}}]}}, "proposed_status": "EFFECTIVE", "supersedes_subject_keys": [], "conflicts_with_subject_keys": [], "clarification_needed": False}),
                 _candidate(item, stable_key="relation:amends", candidate_type="DOCUMENT_RELATION", subject_key=str(amendment.id), value={"relation_type": "AMENDS", "target_document_key": str(main.id)}),
             ]
+            if getattr(request, "param", None) in ("G1", "G#3"):
+                garage = next(row for row in candidates if row.subject_key == "unit:2")
+                garage.subject_key = "unit:1#2"
+                garage.stable_key = "unit-create:unit:1#2"
+                garage.proposed_value_json.update(number=_text("1"), usage_type=_text("STELLPLATZ"))
+                if request.param == "G1":
+                    garage.review_status = "CORRECTED"
+                    garage.corrected_value_json = {**garage.proposed_value_json, "number": _text("G1")}
+                else:
+                    garage.proposed_value_json["number"] = _text("G#3")
+                parking = next(row for row in candidates if row.candidate_type == "ASSIGNMENT")
+                parking.proposed_value_json["unit_subject_key"] = _text(garage.subject_key)
+                heating = next(row for row in candidates if row.candidate_type == "RULE")
+                heating.proposed_value_json["scope"] = {
+                    "unit_subject_keys": [garage.subject_key], "additional_scope": [garage.subject_key],
+                }
+                heating.proposed_value_json["effect"]["allocation_formula"]["parts"][0]["applies_to"] = [
+                    garage.subject_key,
+                ]
             session.add_all(candidates)
             await session.flush()
             unit_evidence = []
@@ -926,6 +945,7 @@ async def fully_reviewed_new_property_import(seed_data: dict, request) -> Simple
             ))
             await session.commit()
             yield SimpleNamespace(item=item, main=main, amendment=amendment,
+                garage_number=getattr(request, "param", None),
                 unit_evidence_snapshot={_citation_snapshot(citation) for citation in unit_evidence},
                 field_path_aliases=getattr(request, "param", False) is True,
                 passages=getattr(request, "param", False) == "passages")
@@ -1076,6 +1096,45 @@ async def test_new_property_approval_is_atomic_and_traceable(
             assert await session.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.entity_id == item.id, AuditEvent.action == "declaration_import.applied")) == 1
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fully_reviewed_new_property_import", ["G1", "G#3"], indirect=True)
+async def test_new_property_uses_final_unit_numbers_in_rules_and_assignment_facts(
+    client_a_clerk, fully_reviewed_new_property_import,
+) -> None:
+    from app.core.db import get_tenant_session
+
+    item = fully_reviewed_new_property_import.item
+    response = await client_a_clerk.post(
+        f"/api/declaration-imports/{item.id}/approve",
+        json={"draft_revision": item.draft_revision, "idempotency_key": "new-property-garage-0001"},
+    )
+    assert response.status_code == 200, response.json()
+    number = fully_reviewed_new_property_import.garage_number
+    expected = f"unit:{number}"
+    async with get_tenant_session(item.organization_id) as session:
+        garage = await session.scalar(select(Unit).where(Unit.property_id == uuid.UUID(response.json()["property_id"]),
+                                                         Unit.number == number))
+        assignment = await session.scalar(select(PropertyAssignment).where(PropertyAssignment.source_import_id == item.id))
+        assert garage is not None and assignment.unit_id == garage.id
+        rule = await session.scalar(select(PropertyRule).where(PropertyRule.source_import_id == item.id))
+        assert rule.scope_json["unit_subject_keys"] == [expected]
+        assert rule.scope_json["additional_scope"] == [expected]
+        assert rule.effect_json["allocation_formula"]["parts"][0]["applies_to"] == [expected]
+        if number == "G1":
+            assert "#" not in str((rule.scope_json, rule.effect_json))
+        facts = (await session.scalars(select(ApprovedFactSource).where(
+            ApprovedFactSource.source_import_id == item.id,
+            ApprovedFactSource.field_key.in_(["unit_subject_key", "rule"]),
+        ))).all()
+        snapshots = {fact.field_key: fact.approved_value_json for fact in facts}
+        assert snapshots["unit_subject_key"] == _text(expected)
+        assert snapshots["rule"]["scope"]["unit_subject_keys"] == ["unit:1#2"]
+        candidate = await session.scalar(select(DeclarationCandidate).where(
+            DeclarationCandidate.import_id == item.id, DeclarationCandidate.candidate_type == "ASSIGNMENT",
+        ))
+        assert candidate.proposed_value_json["unit_subject_key"] == _text("unit:1#2")
 
 
 @pytest.mark.asyncio
