@@ -3803,3 +3803,107 @@ def test_composite_unit_has_one_blocker_per_code_and_field_conflicts_keep_their_
     assert [issue.candidate_stable_key for issue in notices if issue.code == "EVIDENCE_QUOTE_NOT_FOUND"] == [
         "unit-create:unit:1"
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["keep_update", "two_updates", "new_property", "existing_new_units"])
+async def test_duplicate_unit_review_preserves_stored_units(seed_data, client_a_clerk, case):
+    org = seed_data["org_a_id"]
+    matched = case in {"keep_update", "two_updates"}
+    new_property = case == "new_property"
+    denominator = 700 if new_property else 1000
+    address = dict(name="Haus", street="Hauptstraße 1", zip_code="40213", city="Düsseldorf", management_type="WEG")
+    prop, units = None, []
+    if not new_property:
+        async with get_tenant_session(org) as session:
+            prop = Property(organization_id=org, **address, mea_denominator=denominator, mea_scale_status="CONFIRMED")
+            session.add(prop)
+            await session.flush()
+            units = [Unit(organization_id=org, property_id=prop.id, number="WE 1", location="EG",
+                          usage_type="WOHNUNG", mea=300)]
+            session.add_all(units)
+
+    lease, key, _ = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilung"), status="NEEDS_REVIEW",
+        mode="NEW_PROPERTY" if new_property else "EXISTING_PROPERTY", target_property_id=prop.id if prop else None,
+    )
+    facts = []
+
+    def add(subject, field, value):
+        facts.append(FactPayload(
+            subject_key=subject, field=field, raw_value=str(value), confidence=.99,
+            normalized_value=TextValue(kind="TEXT", value=value) if isinstance(value, str) else value,
+            evidence=[{"document_key": key, "pdf_page": 1, "quote": "Teilung"}],
+        ))
+
+    if new_property:
+        for field, value in address.items():
+            add("property:new", field, value)
+        add("property:new", "mea_denominator", IntegerValue(kind="INTEGER", value=denominator))
+    for subject, numerator, location in (("unit:1", 300, "EG"), ("unit:2", 400, "DG")):
+        number = "WE 1" if case == "keep_update" and subject == "unit:1" else "we 1"
+        add(subject, "number", number if matched else "1")
+        add(subject, "location", location)
+        add(subject, "usage_type", "WOHNUNG")
+        add(subject, "mea", MeaFraction(kind="MEA", numerator=numerator, denominator=denominator))
+    output = ReconciliationOutput(facts=facts, rules=[], mea_set_status="COMPLETE" if new_property else "PARTIAL")
+    inventory = DocumentInventoryOutput(documents=[{"document_key": key, "document_type": "DECLARATION", "title": "Teilung"}])
+    async with get_tenant_session(org) as session:
+        item = await session.get(DeclarationImport, lease.import_id)
+        revision = item.draft_revision
+        drafts, issues = _candidate_drafts(
+            item, inventory, output, validate_reconciliation(output, {key: 1}, declared_mea_denominator=denominator),
+            {key: uuid.UUID(key)}, prop, units,
+        )
+        assert "DUPLICATE_UNIT_NUMBER" in {issue.code for issue in issues}
+        await DeclarationCandidateRepository(session, org).replace_for_import(item.id, drafts, issues)
+        rows = list(await session.scalars(select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)))
+
+    base = f"/api/declaration-imports/{lease.import_id}"
+
+    async def decide(row, decision, **extra):
+        nonlocal revision
+        response = await client_a_clerk.patch(f"{base}/candidates/{row.id}", json={
+            "draft_revision": revision, "decision": decision, **extra,
+        })
+        assert response.status_code == 200, response.text
+        revision = response.json()["draft_revision"]
+
+    async def stored(property_id):
+        async with get_tenant_session(org) as session:
+            return (await session.execute(select(Unit.number, Unit.mea, Unit.location).where(
+                Unit.property_id == property_id
+            ).order_by(Unit.number))).all()
+
+    for row in sorted(rows, key=lambda row: row.subject_key):
+        if row.subject_key == "unit:2" and (row.field_key == "number" or row.candidate_type == "UNIT_CREATE"):
+            assert row.operation == ("UPDATE" if matched else "CREATE")
+            value = {"kind": "TEXT", "value": "WE 2" if matched else "2"}
+            await decide(row, "CORRECTED", corrected_value=value if matched else {**row.proposed_value_json, "number": value})
+        elif case == "two_updates" and row.field_key == "number":
+            assert row.operation == "UPDATE"
+            await decide(row, "REJECTED", comment="Doppelt erfasst")
+        else:
+            await decide(row, "ACCEPTED")
+
+    expected = [] if new_property else [("WE 1", 300, "EG")]
+    if matched:
+        preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+        assert not preview["can_approve"] and not preview["pending_candidate_ids"], preview
+        blocked = await client_a_clerk.post(f"{base}/approve", json={
+            "draft_revision": revision, "idempotency_key": "duplicate-blocked",
+        })
+        assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "OPEN_BLOCKER"
+        assert await stored(prop.id) == expected
+        for row in rows:
+            if row.subject_key == "unit:2":
+                await decide(row, "REJECTED", comment="Doppelt erfasst")
+    else:
+        expected = [("1", 300, "EG"), ("2", 400, "DG"), *expected]
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert preview["can_approve"], preview
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": revision, "idempotency_key": "duplicate-resolved",
+    })
+    assert approved.status_code == 200, approved.text
+    assert await stored(uuid.UUID(approved.json()["property_id"])) == expected

@@ -255,9 +255,8 @@ class EffectiveGraph:
             row = entry.candidate
             if row.subject_key not in active or core_subject_prefix(row.subject_key) != "unit":
                 continue
-            if (row.candidate_type == "UNIT_FIELD" and row.field_key == "number"
-                    and (row.operation == "KEEP" or row.review_status == "REJECTED")):
-                # Approval still matches an active unit by its original number when it skips this card.
+            if row.candidate_type == "UNIT_FIELD" and row.field_key == "number":
+                # Approval matches active subjects by their original number regardless of the decision.
                 value = row.previous_value_json or row.proposed_value_json
             else:
                 value = next((fact.value for fact in entry.facts if fact.field == "number"), None)
@@ -802,8 +801,8 @@ def _duplicate_number_steps(graph, issue):
         key = normalize_unit_number(number)
         if key not in retained:
             retained[key] = row
-        elif row.operation == "KEEP" and retained[key].operation != "KEEP":
-            # Move the writable card even when it came first.
+        elif row.candidate_type != "UNIT_CREATE" and retained[key].candidate_type == "UNIT_CREATE":
+            # Keep the stored unit and renumber the new one even when it came first.
             surplus.append(retained[key])
             retained[key] = row
         else:
@@ -813,7 +812,7 @@ def _duplicate_number_steps(graph, issue):
         row for row in graph.candidates_by_id.values()
         if row.subject_key in subjects and row.review_status != "REJECTED"
     )]}
-    if all(row.operation != "KEEP" for row in surplus):
+    if all(row.candidate_type == "UNIT_CREATE" for row in surplus):
         numbers = _free_numbers(graph)
         steps["correct"] = [Step({
             row.id: ("CORRECTED", _field_value(row, "number", next(numbers))) for row in surplus
