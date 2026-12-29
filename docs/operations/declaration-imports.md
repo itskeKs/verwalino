@@ -106,13 +106,18 @@ OpenAI-compatible API. For a compatible API, an answer of this length needs an e
 timeout above 270 seconds. A request that runs out of time fails with
 `PROVIDER_TIMEOUT`.
 
-Every **Evidence-Quote** must appear locally on the exact
+The automatic **Evidence-Quote** check requires a match on the exact
 `(document_key, pdf_page)` given. The validator normalizes Unicode, line breaks,
 whitespace and hyphens and requires a non-empty, contiguous match. A page number,
 section number or model text is not a substitute for evidence. Error codes such as
 `EVIDENCE_QUOTE_NOT_FOUND`, `UNKNOWN_EVIDENCE_DOCUMENT` and
 `EVIDENCE_PAGE_OUT_OF_RANGE` contain no document text and must not carry it into the
 ledger, logs or tickets either.
+
+When the automatic check cannot find a passage, the reviewer compares the proposed
+value with the cited page. Accepting the proposal records the reviewer's decision
+to take responsibility for that comparison. The review command records the actor
+and time of the decision and of the blocker resolution.
 
 Common precheck errors are `PDF_SIZE_LIMIT_EXCEEDED`,
 `PDF_PAGE_LIMIT_EXCEEDED`, `PDF_UNREADABLE`, `PDF_ENCRYPTED_FORBIDDEN`,
@@ -413,6 +418,38 @@ or discard the draft, and only then take responsibility.
 Conflicts remain `NEEDS_CLARIFICATION`; the system gives no legal advice. MEA
 (co-ownership shares, Miteigentumsanteile) are to be treated as numerator/denominator;
 a scale is never silently supplemented or converted.
+
+The review evaluates the current proposals. A correction replaces the proposed value
+while the decision is `CORRECTED`. Rejected proposals drop out of the checks on values,
+references and totals. Changing a decision can reopen a blocker. The review command
+records resolution changes with the acting reviewer and time. Preview and approval
+evaluate the same rules against the current property scale, so a later confirmation
+at the property can settle a blocker without another review command or a change to
+the recorded decision.
+
+| Blocker | What settles it |
+|---|---|
+| `EVIDENCE_QUOTE_NOT_FOUND` | Accept, correct or reject the cited proposal. For a notice without a proposal, decide all proposals. |
+| `EVIDENCE_PAGE_OUT_OF_RANGE` | Reject the proposal with the invalid page. |
+| `UNKNOWN_RULE_RELATION_TARGET` | Reject the rule or correct its references to active targets in the import. |
+| `EFFECTIVE_RULE_CONFLICT_UNRESOLVED` | Reject or correct a rule so the conflict clears. Every variant of a referenced rule must be rejected or corrected for that reference to clear. |
+| `ASSIGNMENT_UNIT_REFERENCE_INVALID` | Reject the assignment, remove the reference or correct it to an active unit in the import. |
+| `AMBIGUOUS_UNIT_MATCH` | Reject the unit or correct its number to a free number. Approval checks availability against existing units. |
+| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept or correct the denominator, confirm the scale at the property or reject all proposals affecting shares. |
+| `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
+| `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
+| `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
+| `ALLOCATION_TOTAL_INVALID` | Correct the complete allocation to 100 percent or an equivalent whole fraction, or reject the rule. |
+| `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
+| `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
+| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
+| `MEA_DECLARED_DENOMINATOR_INVALID` | Supply a valid denominator. An existing property's confirmed denominator counts when there is no active denominator proposal. A new property requires a denominator. |
+| `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
+
+For an existing property, the three checks on the declared denominator, mixed
+denominators and the total clear when no active proposal affects shares.
+`UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 Every saved decision raises the draft revision, and the server refuses a decision that carries an older one with
 409 `STALE_DRAFT_REVISION`. The review page therefore sends one decision at a time: it disables the decision buttons of
