@@ -627,17 +627,19 @@ application opens. In the settings card, “Fertig” shows the status line “D
 Faktor ist eingerichtet.” until the status reloads, never the set-up intro again.
 
 The user administration adds “Zweiten Faktor zurücksetzen” per row, opening a
-kit confirm dialog that names the person and states that the factor and the recovery
-codes are removed, the person enrols again at the next sign-in, hosted sessions
-end immediately and the action is recorded in the audit log. The dialog footer puts the
+kit confirm dialog that names the person and states that a factor the person had set up is
+removed with its recovery codes and that the action is recorded in the audit log; the hosted offer
+adds that the person sets up a new factor at the next sign-in and that the sessions end
+immediately. The dialog promises nothing the account may not have: it can be without a factor. The dialog footer puts the
 primary “Abbrechen” before the destructive “Zweiten Faktor zurücksetzen”, like every
 destructive decision; a failure shows `role="alert"` inside the open dialog. After success the page shows a `role="status"`
-line above the list (“Der zweite Faktor von … wurde zurückgesetzt. Die Person richtet
-ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too:
-its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich erst nach einer
-Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.” and the
-status line says “Das Konto ist deaktiviert; die Person richtet ihn nach einer
-Reaktivierung bei der nächsten Anmeldung neu ein.”
+line above the list (“Für … ist jetzt kein zweiter Faktor eingerichtet.”, in the hosted offer
+followed by “Die Person richtet bei der nächsten Anmeldung einen ein.”). A deactivated user's
+factor can be reset too: its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich
+erst nach einer Reaktivierung wieder anmelden.” (hosted: “… wieder anmelden und den zweiten
+Faktor dann neu einrichten.”) and the status line adds “Das Konto ist deaktiviert.” (hosted:
+“Das Konto ist deaktiviert; die Person richtet nach einer Reaktivierung bei der nächsten
+Anmeldung einen ein.”).
 
 Synthetic captures on the test database (1280 px and 360 px) live in
 [docs/assets/design/issue-208-second-factor/](docs/assets/design/issue-208-second-factor/).
@@ -849,7 +851,8 @@ with 6 px from caption to field and 8 px between related controls. „Listensald
 and its explanation form one group. The reminder run separates the preview,
 selection controls and table. Its confirmation puts „Mahnentwürfe anlegen“ first.
 Booking, reversing, releasing or discarding a payment and issuing or discarding a
-reminder use the app confirmation dialog. A booked payment explains the GoBD
+reminder use the app confirmation dialog. „Entwurf verwerfen“ returns to the payment list, which says
+„Der Zahlungsentwurf wurde verworfen und aus den Entwürfen entfernt.“ in a closable success notice. A booked payment explains the GoBD
 restriction in a warning notice. Save notices with „Schließen“ clear on the next edit.
 The line under a heading's title („Offene Posten“: property, unit and contract date) is
 a line of its own 8 px under the title; the audit check `headings` keeps it. The notice
@@ -984,6 +987,10 @@ capture is the same page resized after the save. The source and saved captures s
 | Saved split | [Saved](docs/assets/design/inbox-page-split/after-saved-1440.png) | [Saved](docs/assets/design/inbox-page-split/after-saved-360.png) |
 
 ### From open rent items to a reminder draft (#1403)
+
+Under its heading „Offene Posten“ says in one muted line that it lists items of tenancies only, not the owners'
+Hausgeld, and links to „Mietkonto“ and its view „Einheit (Hausgeld)“. The owner form of a reminder offers only
+finalized Wirtschaftspläne under „Wirtschaftsplan“, as „Mietkonto“ does.
 
 „Offene Posten“, „Mietkonto“, „Mahnungen“ and the notice detail use the
 Heute shell and Source Sans 3. The form grids use two columns from 1024 px
@@ -1972,6 +1979,15 @@ labels its page count as **N geladen** and, while a continuation exists,
 **weitere verfügbar**. Quarantine lists explicitly include already-reviewed observations;
 loaded counts are not open-review totals. Existing grant forms and immutable receipts
 keep their own confirmation/retry rules.
+The entries of a versioned coverage stand, of its decision and of a grant proposal call records and
+team members by name, never by id or raw JSON: a record the administrator may not read shows
+„Bezeichnung nicht verfügbar“, and a member has one line with the rights of all grants together
+(„Freigabe widerrufen“ when every grant is revoked). The chosen stand is named by its date.
+„Freigabevorschlag verbindlich annehmen“ and „Altbestandsentscheidung speichern“ stay disabled until
+all pages of the stand and the names of the referenced team members have loaded. Acceptance also
+requires every proposed area to be present. Saving requires all pages of the decision. A loaded
+record marked „Bezeichnung nicht verfügbar“ counts as present. A message next to each disabled
+action asks the administrator to load the remaining entries.
 The legacy-source page and declaration publication dialog read the same live admin
 status and shared state descriptions as the overview, with loading and unavailable states.
 Clerks see no admin review link; the combined reviews list omits its self-link.
@@ -2410,6 +2426,8 @@ The six WEG lists and their detail pages use `DataTable`. Below 900 px each row
 stacks its labels and values. The wide individual statement stacks below 1024 px.
 Plan, meeting and asset report overviews use row headings. The owner balance wraps
 its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
+The overviews of a Wirtschaftsplan, a WEG-Abrechnung and a Vermögensbericht show no engine version; their PDFs do.
+A „Stichtag (bis)“ before „Zeitraum von“ is refused under that field in „Neuen Vermögensbericht anlegen“ (#1401).
 
 The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
 „← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
@@ -2663,6 +2681,8 @@ and footer outside the scrollable `.dialog-body`. Put the primary action first
 in DOM order in the sticky `DialogFooter`. The close control is 44 × 44 px, centred on the first line of the title. The
 body starts 8 px under the title or description; the footer sits 16 px below what comes before it, also in a dialog
 without a body. A long body scrolls, with its scrollbar in the dialog padding, clear of the fields.
+The heading never scrolls, so a form dialog keeps only a short line there: the long legal introduction of „Indexmiete
+berechnen“ and „Staffelmiete anlegen“ is the first paragraph of the form, under the contract named in the heading.
 Native dialogs share the surface and insets and retain their own content structure.
 
 Deviation: the archive form's "Abbrechen" in `MandateDetailPage.tsx` uses the default `primary` variant.
@@ -3788,7 +3808,7 @@ The full value of a shortened SHA-256 chip (`ShortHash`) appears above the chip,
 3 px focus ring (3 px off the chip) nor the actions that follow the chip in its row („Details“, „Ansehen“), whatever the width.
 It has the surface of the other floating lists (`--popover` with `--popover-foreground`, the 1 px `--ui-input` border and the
 shadow of the select list), so a hovered row (`--accent`) does not swallow it. `features/design/p3.feature` focuses and hovers
-every chip of the receipt list, the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
+every chip of the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
 
 The cost and receipt pages show German category names, distribution keys and apportionability.
 „Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
@@ -3797,7 +3817,10 @@ File sizes of receipts and inbox documents read `1,5 MB` through `formatFileSize
 (`19,00 %`). A link inside a sentence of a notice or hint („Zur bestätigten Version“, „Korrektur der
 Kostenposition erstellen“, „Zuordnung prüfen oder widerrufen“) is `link underline`.
 A shortened SHA-256 value is a focusable group named by the full value and shows that
-text on hover or focus. A cost without linked receipts reads „Keine Belege vorhanden.“ like the
+text on hover or focus. The receipt list shows no hash; the receipt page shows the SHA-256 of the file and no internal id
+of the version chain. „Kostenposition aus Beleg erstellen“ says „Die erkannten Felder wurden vorbelegt. …“ only when the
+receipt has a proposal, otherwise „Es liegen keine erkannten Angaben vor. Bitte erfassen Sie die Daten, bevor Sie den
+Entwurf speichern.“ A cost without linked receipts reads „Keine Belege vorhanden.“ like the
 receipt list. A failed reload of a cost keeps the loaded cost and shows the error as a `Notice`
 with „Erneut laden“; the receipt page does the same, and its loading and failure states are
 `ListState` (the page itself, no `Lade…` line). Correction history, GoBD warnings and integrity
@@ -4064,8 +4087,8 @@ corrections fit one screen; the page shows them.
 | After a take-back: counter-entry row and „Zurückgenommen“ | [Desktop](docs/assets/design/reserve-take-back/taken-back-1280.png) | [Phone](docs/assets/design/reserve-take-back/taken-back-360.png) |
 | A refused take-back keeps the reason | [Desktop](docs/assets/design/reserve-take-back/refusal-1280.png) | [Phone](docs/assets/design/reserve-take-back/refusal-360.png) |
 
-Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang”,
-and requires a confirmed cost receipt AND an accepted resolution before booking.
+Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang” (leaving the type sets
+“Eingang” again), and requires a confirmed cost receipt AND an accepted resolution before booking.
 Its manual form bypasses native browser constraint bubbles so the app's German
 missing-evidence message and structured server refusals reach the alert surface,
 with entered values retained. Other payment types retain HTML constraints with the shared German feedback.
@@ -5073,6 +5096,18 @@ the list shows the IBAN.
 | Before | [view](docs/assets/design/bank-account-iban/edit-before-1280.png) | [view](docs/assets/design/bank-account-iban/edit-before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/edit-after-1280.png) | [view](docs/assets/design/bank-account-iban/edit-after-360.png) |
 
+An IBAN that is no SEPA IBAN or has a wrong check digit is refused the same way, under the field on creation and as the
+dialog's alert on edit (for example „Die Prüfziffer der IBAN ist ungültig. Bitte prüfen Sie die IBAN.“). An empty
+Bezeichnung is refused with „Bitte geben Sie eine Bezeichnung ein.“ (#1401).
+
+### Person form: PLZ, IBAN and BIC (#1401)
+
+„Neue Person anlegen“ and „Person bearbeiten“ show a refusal of the PLZ, the IBAN or the BIC under that field, wired like
+the IBAN of the bank account form (`aria-invalid`, `aria-describedby`, a `role="alert"` `error-text` paragraph); it
+disappears when the field is edited, and no notice stands above the buttons. Every other refusal of the save keeps its
+notice there. A person's IBAN may come from any country. The check ignores whitespace and verifies
+the structure and check digits. Bank accounts still require a SEPA IBAN.
+
 ### Property form: the PLZ (#611) and deleting a planned meeting (#529)
 
 In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
@@ -5140,6 +5175,10 @@ the one above), so a click on “Finalisieren” never fails off screen. When th
 three buttons are disabled and a second alert in the group says “Berechnen, Vorschau und Finalisieren sind
 gesperrt, solange die Zählerbasis nicht geladen ist.” followed by the server's reason and “Zählerbasis erneut
 laden”, whether or not “Strukturierte Eingaben” is open. Both alerts are one card wide at 360 px.
+The button “Strukturierte Eingaben anzeigen” appears only when the draft has something to enter there (an external or a
+manual amount, a meter value or a Personenzahl). “Datengrundlage speichern” of a draft without an advance payment names
+the missing one and points at “Ändern”: „Die Betriebskosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über
+„Ändern“ ein, auch wenn er 0,00 ist.“ (likewise for the Heizkosten, or one sentence for both).
 
 | Account scope | Desktop | 360 px |
 | --- | --- | --- |

@@ -80,6 +80,7 @@ from app.models.audit_event import AuditEvent
 from app.models.economic_plan import EconomicPlan
 from app.models.lease_agreement import LeaseAgreement
 from app.services.financial_scope_service import FinancialScopeService
+from app.services.letter_service import german_decimal
 from app.models.payment import Payment
 from app.services.special_levy_service import SpecialLevyService
 from app.repositories.cost_entry_repo import CostEntryRepository
@@ -790,7 +791,7 @@ class PaymentService:
             # it copies; a future value date keeps the anchor no earlier than the original's.
             retention_until=_compute_retention_until(max(original.value_date, booking_date(now))),
             reverses_id=original.id,
-            note=note or f"Storno zu {original.id}",
+            note=note or f"Storno zur Zahlung vom {original.value_date:%d.%m.%Y} über {german_decimal(original.amount)} €",
         )
         storno = await self._repo.create(storno)
         await self._session.refresh(storno, ["management_mandate_id"])

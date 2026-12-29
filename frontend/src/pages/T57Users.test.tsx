@@ -10,6 +10,7 @@ import type { User } from "../api/types";
 
 vi.mock("../api/client", async (original) => ({ ...await original<typeof import("../api/client")>(), api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 let rows: (User & { role?: string | null })[];
+let mode: "hosted" | "selfhost";
 const usersCalls = () => vi.mocked(api.get).mock.calls.filter(([path]) => path.startsWith("/api/users/page?"));
 const reloads = () => usersCalls().length;
 function show(role = "OWNER_ADMIN", userId = "actor") {
@@ -23,10 +24,12 @@ async function open(name = "Benutzer bearbeiten") {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  mode = "hosted";
   rows = [{ id: "target/id", display_name: "Eva Beispiel", email: "eva@example.test", is_active: true, role: "CLERK" }];
   vi.mocked(api.get).mockImplementation(async path => {
     if (path === "/api/organizations/me") return { id: "org", name: "Testverwaltung", import_available: false, deletion: null } as never;
     if (path.startsWith("/api/users/page?")) return { items: rows, next_cursor: null } as never;
+    if (path === "/api/meta") return { deployment_mode: mode, version: "test" } as never;
     throw new Error(`Unexpected GET ${path}`);
   });
   vi.mocked(api.patch).mockResolvedValue({});
@@ -170,7 +173,7 @@ it("blocks duplicate resets and cancellation while the reset request is pending"
 });
 it("confirms the second-factor reset in a dialog with real buttons and reports the outcome", async () => {
   show(); const dialog = await open("Zweiten Faktor zurücksetzen");
-  expect(within(dialog).getByText(/Der zweite Faktor von Eva Beispiel wird entfernt/)).toBeVisible();
+  expect(within(dialog).getByText(/Ein für Eva Beispiel eingerichteter zweiter Faktor wird entfernt/)).toBeVisible();
   const confirm = within(dialog).getByRole("button", { name: "Zweiten Faktor zurücksetzen" });
   const cancel = within(dialog).getByRole("button", { name: "Abbrechen" });
   // Both actions sit in the kit dialog footer (a flex row), not as bare text run together.
@@ -185,19 +188,26 @@ it("confirms the second-factor reset in a dialog with real buttons and reports t
   await userEvent.click(within(again).getByRole("button", { name: "Zweiten Faktor zurücksetzen" }));
   expect(api.post).toHaveBeenCalledExactlyOnceWith("/api/users/target%2Fid/reset-second-factor");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(await screen.findByRole("status")).toHaveTextContent("Der zweite Faktor von Eva Beispiel wurde zurückgesetzt. Die Person richtet ihn bei der nächsten Anmeldung neu ein.");
+  expect(await screen.findByRole("status")).toHaveTextContent("Für Eva Beispiel ist jetzt kein zweiter Faktor eingerichtet.");
 });
-it("says in the second-factor reset dialog that a deactivated account is deactivated", async () => {
-  rows[0].is_active = false;
+// The account may have no factor at all, and only the hosted offer demands a new one and ends the sessions.
+const removed = "Ein für Eva Beispiel eingerichteter zweiter Faktor wird entfernt, und die zugehörigen Wiederherstellungscodes verfallen.";
+const audited = "Die Aktion wird im Prüfprotokoll festgehalten.";
+const hosted = "Bei der nächsten Anmeldung richtet die Person einen neuen zweiten Faktor ein. Ihre bestehenden Sitzungen enden sofort.";
+const locked = "Das Konto von Eva Beispiel ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden";
+const none = "Für Eva Beispiel ist jetzt kein zweiter Faktor eingerichtet.";
+it.each([
+  ["hosted", true, `${removed} ${hosted} ${audited}`, `${none} Die Person richtet bei der nächsten Anmeldung einen ein.`],
+  ["selfhost", true, `${removed} ${audited}`, none],
+  ["hosted", false, `${removed} ${hosted} ${audited} ${locked} und den zweiten Faktor dann neu einrichten.`, `${none} Das Konto ist deaktiviert; die Person richtet nach einer Reaktivierung bei der nächsten Anmeldung einen ein.`],
+  ["selfhost", false, `${removed} ${audited} ${locked}.`, `${none} Das Konto ist deaktiviert.`],
+] as const)("describes the second-factor reset on a %s installation (account active: %s)", async (deployment, active, description, result) => {
+  mode = deployment; rows[0].is_active = active;
   show(); const dialog = await open("Zweiten Faktor zurücksetzen");
-  expect(within(dialog).getByText(/Das Konto von Eva Beispiel ist deaktiviert/)).toHaveTextContent(
-    "Das Konto von Eva Beispiel ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.",
-  );
+  await waitFor(() => expect(dialog).toHaveAccessibleDescription(description));
   await userEvent.click(within(dialog).getByRole("button", { name: "Zweiten Faktor zurücksetzen" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(await screen.findByRole("status")).toHaveTextContent(
-    "Der zweite Faktor von Eva Beispiel wurde zurückgesetzt. Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein.",
-  );
+  expect((await screen.findByText(result)).closest("[role=status]")).not.toBeNull();
 });
 it("does not call an active account deactivated in the second-factor reset dialog", async () => {
   show(); const dialog = await open("Zweiten Faktor zurücksetzen");

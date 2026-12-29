@@ -886,6 +886,35 @@ it("says in German that the server could not be reached on the receipt and by it
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });
 
+function stubStoredReceipt(extraction_payload: object = storedReceipt.extraction_payload) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    return json({ ...storedReceipt, extraction_payload });
+  }));
+}
+
+it("shows the full hash on a focusable chip and no internal chain id", async () => {
+  stubStoredReceipt();
+  openStoredReceipt();
+  const chip = await screen.findByRole("group", { name: "a".repeat(64) });
+  expect(chip).toHaveAttribute("title", "a".repeat(64));
+  expect(chip).toHaveTextContent("aaaaaaaaaaaa…");
+  chip.focus();
+  expect(chip).toHaveFocus();
+  expect(screen.queryByText("Ketten-Root")).toBeNull();
+});
+
+it.each([
+  ["nothing was recognised", { suggested_category_code: null }, "Es liegen keine erkannten Angaben vor. Bitte erfassen Sie die Daten, bevor Sie den Entwurf speichern."],
+  ["a proposal exists", { suggested_category_code: null, vendor_name: "Muster GmbH" }, "Die erkannten Felder wurden vorbelegt. Bitte prüfen und ergänzen Sie die Daten, bevor Sie den Entwurf speichern."],
+])("words the hint of the cost form by whether %s", async (_, payload, text) => {
+  stubStoredReceipt(payload);
+  openStoredReceipt();
+  fireEvent.click(await screen.findByText("Kostenposition erstellen"));
+  expect(screen.getByText(/bevor Sie den Entwurf speichern/)).toHaveTextContent(text);
+});
+
 it("asks for property and category without dashes", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/cost-categories" || url === "/api/properties") return json([]);

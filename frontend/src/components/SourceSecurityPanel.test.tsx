@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { api, ApiError } from "../api/client";
 import { SourceSecurityPanel } from "./SourceSecurityPanel";
 
-const decision = { id: "decision-1", snapshot_id: "snapshot-1", manifest_digest: "a".repeat(64), assessment_digest: "b".repeat(64) };
+const decision = { id: "decision-1", snapshot_id: "snapshot-1", generated_at: "2026-10-02T19:00:00Z", manifest_digest: "a".repeat(64), assessment_digest: "b".repeat(64) };
 const evidence = { current: true, reviewed: true, blocker_count: 0, active_work_count: 0, acceptance: decision, ...decision };
 const initial = { mode: "PREPARATION", changed_at: null, last_transition: null };
 const receipt = { id: "transition-1", target_mode: "ENFORCED", changed_at: "2026-10-02T20:00:00Z", reason: "Explicit switch" };
@@ -124,4 +124,11 @@ it("clears acknowledgment before a same-ID selection reread can change the actio
   await screen.findByText("Zugriffsregeln aktiv");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Aktionen pausieren" })).toBeDisabled();
+});
+
+it("names the chosen stand by its date, not by its id", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => path.endsWith("/disposition") ? evidence : initial);
+  render(<SourceSecurityPanel decision={decision} />);
+  expect(await screen.findByText("Ausgewählter Prüfstand: Stand vom 02.10.2026, 21:00 Uhr")).toBeVisible();
+  expect(screen.queryByText(/snapshot-1/)).not.toBeInTheDocument();
 });

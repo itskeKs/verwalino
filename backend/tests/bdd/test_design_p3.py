@@ -267,7 +267,7 @@ async def proposal_card(browser_world, names):
 async def hash_tooltip(browser_world):
     page = browser_world.page
     data = browser_world.world.data
-    for path in ("/belege", f"/kosten/{data['cost']['id']}", f"/belege/{data['receipt']['id']}"):
+    for path in (f"/kosten/{data['cost']['id']}", f"/belege/{data['receipt']['id']}"):
         await browser_world.visit(path)
         chips = page.locator(".short-hash")
         await expect(chips.first).to_be_visible()

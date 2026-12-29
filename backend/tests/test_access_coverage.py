@@ -128,7 +128,10 @@ async def test_unknown_bound_proof_propagates_without_content_disclosure(migrato
         assert 'VALID_BOUND_PROOF_REQUIRED' in source['findings']
         child = next(row for row in rows if row['resource_id']==str(ids['unit']))
         assert 'SOURCE_DEPENDENCY_BLOCKS_OPERATIONS' in child['findings']
-        for secret in ['Private protected title','private.pdf','synthetic/private-secret','secret-number','b'*64]:
+        # The unit is named as the administrator reads it; the original's title, file name and bytes stay out.
+        assert child['label'].endswith('Einheit secret-number')
+        assert source['label'].startswith('Anlage · hochgeladen am ')
+        for secret in ['Private protected title','private.pdf','synthetic/private-secret','b'*64]:
             assert secret not in response.text
         domain = await admin.post('/api/property-data-domains',json={'property_id':str(ids['property']),'label':'Reviewed audience','reason':'Synthetic explicit review'},headers={'Idempotency-Key':str(uuid.uuid4())})
         assert domain.status_code == 201,domain.text

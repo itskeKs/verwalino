@@ -254,6 +254,8 @@ NAMED = {
     "api/vendors.py::list_vendors": "/api/vendors",
     "api/weg_settlements.py::input_owners": "/api/weg-settlements/{run_id}/input-owners",
     "repositories/special_levy_repo.py::SpecialLevyRepository.allocations": "/api/special-levies",
+    "services/access_coverage_labels.py::_named": "names the entries of an access stand, which run by kind and id",
+    "services/access_coverage_labels.py::_person": "names the entries of an access stand, which run by kind and id",
     "services/bank_import_service.py::BankImportService._suggestions": "/api/bank-transactions",
     "services/document_mail_service.py::DocumentMailService.recipient": "/api/mail/{kind}/{document_id}",
     "services/document_mail_service.py::DocumentMailService.resolve": "/api/mail/{kind}/{document_id}",

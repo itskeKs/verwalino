@@ -661,7 +661,6 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           <dt className={keyTerm}>Zeitraum</dt><dd className={keyValue}>{context.period}</dd>
           {run.total_cost != null && <><dt className={keyTerm}>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.total_cost)}</dd></>}
           {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.balance)}</dd></>}
-          <dt className={keyTerm}>Engine-Version</dt><dd className={keyValue}><code>{run.engine_version}</code></dd>
           {run.finalized_at && <><dt className={keyTerm}>Finalisiert am</dt><dd className={keyValue}>{formatDateTime(run.finalized_at)}</dd></>}
         </dl>
       </div>

@@ -31,6 +31,7 @@ export function AssetReportsPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<AssetReportCreate>(emptyForm());
@@ -57,12 +58,14 @@ export function AssetReportsPage() {
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setEndError(null);
     try {
       const created = await createAssetReport(form);
       setShowForm(false);
       navigate(`/vermoegensberichte/${created.id}`);
     } catch (err) {
-      setError(errorMessage(err));
+      if (err instanceof ApiError && (err.payload as { field?: string } | undefined)?.field === "period_end") setEndError(err.message);
+      else setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -72,7 +75,7 @@ export function AssetReportsPage() {
     <div className="weg-page grid gap-6 [&>*]:!my-0">
       <div className={headerRow}>
         <h1>Vermögensberichte</h1>
-        <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neuer Vermögensbericht</button>
+        <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setEndError(null); setShowForm(true); }}>+ Neuer Vermögensbericht</button>
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
@@ -89,11 +92,16 @@ export function AssetReportsPage() {
               </Select>
             </label>
             <label>Zeitraum von *
-              <DateField required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />
+              <DateField required value={form.period_start} onChange={(e) => { setEndError(null); setForm({ ...form, period_start: e.target.value }); }} />
             </label>
-            <label>Stichtag (bis) *
-              <DateField required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
-            </label>
+            <div>
+              <label>Stichtag (bis) *
+                <DateField required value={form.period_end} aria-invalid={endError !== null}
+                  aria-describedby={endError ? "asset-report-end-error" : undefined}
+                  onChange={(e) => { setEndError(null); setForm({ ...form, period_end: e.target.value }); }} />
+              </label>
+              {endError && <p id="asset-report-end-error" role="alert" className="error-text">{endError}</p>}
+            </div>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
             <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
