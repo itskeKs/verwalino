@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import * as declarationApi from "../api/endpoints";
 import { api, ApiError } from "../api/client";
@@ -495,7 +496,8 @@ describe("Teilungserklärung review", () => {
     expect(within(approval).getAllByRole("listitem").map(item => item.textContent)).toEqual([
       "Die Miteigentumsanteile ergeben nicht 1000.", "Zwei Einheiten tragen dieselbe Nummer.",
     ]);
-    expect(approval).not.toHaveTextContent(/\b0 Vorschläge|noch 0/);
+    expect(within(approval).queryAllByRole("button", { name: /Miteigentumsanteile|Einheiten/ })).toHaveLength(0);
+    expect(approval).not.toHaveTextContent(/\b0 (offene )?Vorschläge|noch 0/);
   });
 
   it("says only that there are blocking hints when the preview names no cause", async () => {
@@ -511,29 +513,32 @@ describe("Teilungserklärung review", () => {
   const ownRuleRow = { id: "preview-rule-needs-clarification:candidate-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
     message: "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.", resolution_status: "OPEN", candidate_id: "candidate-1" };
   const storedRuleRow = { ...ownRuleRow, id: "9f0c0d2e-0000-4000-8000-000000000001", message: "Die Regel benötigt eine fachliche Klärung." };
+  const unclearRule = candidate({
+    candidate_type: "RULE", proposed_value_json: { title: "Heizkosten" }, issues: [storedRuleRow],
+  });
   const approvalSection = async () => (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
   const hints = (section: HTMLElement) => within(section).queryAllByRole("listitem").map(item => item.textContent);
 
   it("lists an unclear rule once as what closes the approval, without calling its warning a blocking hint", async () => {
-    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [storedRuleRow, ownRuleRow] });
+    mockReviewData([candidate({ ...unclearRule, review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [storedRuleRow, ownRuleRow] });
     renderReview();
 
     const approval = await approvalSection();
     expect(within(approval).getByText("Die Freigabe ist noch nicht möglich:")).toBeVisible();
-    expect(hints(approval)).toEqual([ownRuleRow.message]);
+    expect(hints(approval)).toEqual(["Regel: Heizkosten: " + ownRuleRow.message]);
   });
 
   it("names the undecided proposals before the unclear rules and no blocking hint", async () => {
-    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow, ownRuleRow] });
+    mockReviewData([unclearRule], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow, ownRuleRow] });
     renderReview();
 
     const approval = await approvalSection();
     expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
-    expect(hints(approval)).toEqual([ownRuleRow.message]);
+    expect(hints(approval)).toEqual(["Regel: Heizkosten: " + ownRuleRow.message]);
   });
 
   it("does not list the stored warning of a rule that is already decided", async () => {
-    mockReviewData([candidate()], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow] });
+    mockReviewData([unclearRule], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow] });
     renderReview();
 
     const approval = await approvalSection();
@@ -544,12 +549,95 @@ describe("Teilungserklärung review", () => {
   it("lists a blocking hint beside an unclear rule", async () => {
     const blocker = { id: "i2", code: "CONFLICT", severity: "BLOCKER", message: "Die Miteigentumsanteile ergeben nicht 1000.",
       resolution_status: "OPEN", candidate_id: null };
-    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [blocker, storedRuleRow, ownRuleRow] });
+    mockReviewData([candidate({ ...unclearRule, review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [blocker, storedRuleRow, ownRuleRow] });
     renderReview();
 
     const approval = await approvalSection();
     expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
-    expect(hints(approval)).toEqual([blocker.message, ownRuleRow.message]);
+    expect(hints(approval)).toEqual([blocker.message, "Regel: Heizkosten: " + ownRuleRow.message]);
+  });
+
+  it.each(["click", "Enter", "Space"])("jumps to the cited card by %s even with identical headings", async (action) => {
+    const user = userEvent.setup();
+    const notice = {
+      id: "missing-passage", code: "EVIDENCE_QUOTE_NOT_FOUND", severity: "BLOCKER", resolution_status: "OPEN",
+      candidate_id: "unit-2", message: "Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.",
+    };
+    const unit = candidate({
+      id: "unit-2", candidate_type: "UNIT_CREATE", subject_key: "unit:2",
+      proposed_value_json: { number: { value: "2" }, location: { value: "Obergeschoss" } },
+      issues: [{ ...notice, message: notice.message + " Bitte vergleichen Sie den Wert mit der Seite." }],
+    });
+    mockReviewData([candidate({ ...unit, id: "other", issues: [] }), unit], {
+      ...approveablePreview, can_approve: false, issues: [notice],
+    });
+    renderReview();
+    const approval = await approvalSection();
+    const title = "Einheit 2 · Obergeschoss";
+    expect(hints(approval)).toEqual([title + ": " + notice.message]);
+    const button = within(approval).getByRole("button", { name: title });
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveClass("link-button");
+    const headings = screen.getAllByRole("heading", { name: title });
+    const target = headings.find(heading => heading.closest("article")?.textContent?.includes("Bitte vergleichen"))!;
+    const scroll = vi.fn();
+    Object.defineProperty(target, "scrollIntoView", { value: scroll });
+    const focus = vi.spyOn(target, "focus");
+    if (action === "click") {
+      await user.click(button);
+    } else {
+      button.focus();
+      await user.keyboard(action === "Enter" ? "{Enter}" : " ");
+    }
+    expect(target).toHaveFocus();
+    expect(target).toHaveAttribute("tabindex", "-1");
+    expect(scroll).toHaveBeenCalledWith({ block: "start" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("shows a plan refusal only in the approval, with a button only when it names a proposal", async () => {
+    const attached = {
+      id: "preview-approval:INCOMPLETE_UNIT", code: "INCOMPLETE_UNIT", severity: "BLOCKER",
+      resolution_status: "OPEN", candidate_id: "candidate-1", message: "Einer Einheit fehlt die Nummer.",
+    };
+    const unattached = { ...attached, id: "preview-approval:MEA_TOTAL_INVALID", candidate_id: null,
+      message: "Die Anteile ergeben 550 von 1.000." };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], {
+      ...approveablePreview, can_approve: false, issues: [attached, unattached],
+    });
+    renderReview();
+    const approval = await approvalSection();
+    expect(hints(approval)).toEqual(["Straße: " + attached.message, unattached.message]);
+    expect(within(approval).getAllByRole("listitem")[1].querySelector("button")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(approval).not.toHaveTextContent(/0 (offene )?Vorschläge/);
+  });
+
+  it("hides resolved notices on the card and keeps the open hint", async () => {
+    const open = { ...storedRuleRow, message: "Bitte die Seite vergleichen." };
+    const resolved = { ...open, id: "old", message: "Erledigter Hinweis", resolution_status: "RESOLVED" };
+    mockReviewData([candidate({ issues: [resolved, open] })]);
+    renderReview();
+    await screen.findByRole("heading", { name: "Straße" });
+    expect(cardOf("Straße").getByText("Prüfen: Bitte die Seite vergleichen.")).toBeVisible();
+    expect(screen.queryByText(/Erledigter Hinweis/)).toBeNull();
+  });
+
+  it("shows a refusal of competing values on the card without changing the open count", async () => {
+    const message = "Dieser Vorschlag enthält abweichende Fassungen. Bitte speichern Sie die richtige als Korrektur oder lehnen Sie ihn ab.";
+    mockReviewData([candidate({
+      proposed_value_json: { alternatives: [{ value: "Watelerstraße 12" }, { value: "Watelerstraße 14" }] },
+    })], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"] });
+    const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate")
+      .mockRejectedValue(new ApiError(422, message, "PROPOSAL_HAS_ALTERNATIVES"));
+    renderReview();
+    const approval = await approvalSection();
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
+    expect(await cardOf("Straße").findByText(message)).toBeVisible();
+    expect(review).toHaveBeenCalledOnce();
+    expect(approval).toHaveTextContent("Es ist noch 1 Vorschlag ohne Entscheidung.");
+    expect(screen.getByText("Entwurfsstand 3")).toBeVisible();
+    expect(cardOf("Straße").getByRole("button", { name: "Korrektur speichern" })).toBeEnabled();
   });
 
   it("says in German that the server could not be reached", async () => {

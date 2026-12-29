@@ -5717,9 +5717,16 @@ unchanged, so a decided proposal does not offer the same decision again. A refus
 server answers `COMMENT_REQUIRED` for a rejection without a comment, or for „Klärung anfordern“) shows at the „Kommentar“
 field in the field-refusal style („Bitte begründen Sie die Ablehnung im Kommentarfeld.“, „Bitte begründen Sie den
 Klärungsbedarf.“), takes the focus and goes away with the next edit; no generic input message replaces it.
-Under „Übernahme“ a closed approval says what keeps it closed: the number of proposals without a decision only when
-it is above zero („Es ist noch 1 Vorschlag ohne Entscheidung.“), every open blocking hint of the preview by its message, and
-the preview's line for a rule that still needs clarification. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
+Each proposal card shows only its open notices, including the guidance on how to settle a blocker.
+If the server refuses acceptance of competing values, the card asks the reviewer to correct or reject the proposal.
+The decision and count stay as they were.
+Under „Übernahme“ a closed approval shows the number of undecided proposals only when it is above zero
+(„Es ist noch 1 Vorschlag ohne Entscheidung.“), open blockers, refusals from the approval plan and the preview's
+line for each rule that still needs clarification. A line about a proposal starts with its card heading, as in
+„Einheit 2 · Obergeschoss: Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.“
+The underlined heading wraps on narrow screens. Clicking it or pressing Enter or Space scrolls the card heading
+into view and focuses it. A line without a proposal shows the message alone, including the relevant values
+when available. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.
