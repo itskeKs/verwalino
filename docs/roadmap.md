@@ -156,7 +156,8 @@ Each item becomes an issue only when the owner picks it up:
 - #459 reconcile
 - #484 reconcile
 - #487 reconcile
-- #488 requires #489 #490
+- #1596 requires #1594 #1593
+- #1597 requires #1594
 
 ### tenant-settlement: A manager calculates, finalizes and corrects the operating-cost statements of tenants with every share and cent right, and the rent account agrees with them. [release-critical]
 
