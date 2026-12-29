@@ -454,7 +454,13 @@ The hint reflects the current decisions and the property scale. It names only
 decisions the review accepts, that are not already on record and that settle
 the blocker, together where necessary. For scale confirmation it points to
 the denominator proposal or the property, never the share carrying the notice.
-If no decision helps, the hint says so.
+When the hint has no specific step to offer, it says that the blocker remains
+open and that reviewers can revisit decisions or correct proposals.
+
+For MEA checks, a `KEEP` proposal represents the existing value even after a
+correction or rejection. The confirmed denominator and unchanged shares still
+count. Hints name only the proposals that can change the result. If both the
+denominator and the new scale need correction, the hint names both.
 
 For an existing property, the three checks on the declared denominator, mixed
 denominators and the total clear when no active proposal affects shares.

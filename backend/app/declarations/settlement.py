@@ -37,6 +37,7 @@ class Step:
 class _Decision:
     id: uuid.UUID
     candidate_type: str
+    operation: str
     subject_key: str
     field_key: str | None
     proposed_value_json: object
@@ -118,7 +119,7 @@ class EffectiveGraph:
         for key, (status, value) in step.decisions.items():
             row = entries[key].candidate
             entries[key] = _Entry(_Decision(
-                key, row.candidate_type, row.subject_key, row.field_key, row.proposed_value_json,
+                key, row.candidate_type, row.operation, row.subject_key, row.field_key, row.proposed_value_json,
                 status, value if status == "CORRECTED" else None,
             ))
         scale = self.scale
@@ -146,7 +147,7 @@ class EffectiveGraph:
     def mea_proposals(self) -> Iterator[Candidate]:
         return (
             candidate for candidate in self.candidates_by_id.values()
-            if candidate.review_status != "REJECTED"
+            if candidate.operation != "KEEP" and candidate.review_status != "REJECTED"
             and (candidate.candidate_type in {"MEA_RESCALE", "UNIT_CREATE"}
                  or (candidate.candidate_type == "UNIT_FIELD" and candidate.field_key == "mea"))
         )
@@ -157,7 +158,7 @@ class EffectiveGraph:
     def denominator_proposals(self) -> Iterable[Candidate]:
         return (
             candidate for candidate in self.candidates_by_id.values()
-            if _is_denominator(candidate)
+            if _is_denominator(candidate) and candidate.operation != "KEEP"
             and candidate.review_status != "REJECTED"
         )
 
@@ -191,12 +192,17 @@ class EffectiveGraph:
 
     def _declared_denominator(self) -> int | None:
         values = [
-            _integer_value(fact.value)
-            for fact in self.facts
-            if core_subject_prefix(fact.subject_key) == "property" and fact.field == "mea_denominator"
+            _integer_value(effective_value(row)) for row in self.denominator_proposals()
+            if core_subject_prefix(row.subject_key) == "property"
         ]
         if not values and self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.confirmed:
             return self.scale.denominator if self.scale.denominator and self.scale.denominator > 0 else None
+        if not values and self.mode == "EXISTING_PROPERTY" and self.scale is None:
+            # Review writes have no property access. A KEEP records the unchanged scale.
+            values = [
+                _integer_value(row.proposed_value_json) for row in self.candidates_by_id.values()
+                if _is_denominator(row) and row.operation == "KEEP"
+            ]
         if not values or any(value is None or value <= 0 for value in values):
             return None
         unique = set(values)
@@ -204,14 +210,9 @@ class EffectiveGraph:
 
     def _mea_values(self) -> list[tuple[int, int]]:
         values: list[tuple[int, int]] = []
-        seen: set[tuple[str, str, str]] = set()
-        for fact in self.facts:
-            if fact.field != "mea":
-                continue
-            parsed = _mea_value(fact.value)
-            if parsed is None:
-                continue
-            key = (fact.subject_key, fact.field, _stable_value_json(fact.value))
+        seen: set[tuple[str, tuple[int, int]]] = set()
+        for row, parsed in _shares(self):
+            key = (row.subject_key, parsed)
             if key in seen:
                 continue
             seen.add(key)
@@ -550,7 +551,7 @@ type Message = Callable[[EffectiveGraph, DeclarationCandidateIssue], str]
 type Steps = Callable[[EffectiveGraph, DeclarationCandidateIssue], dict[str, list[Step]]]
 type Say = Callable[[EffectiveGraph, DeclarationCandidateIssue, set[str]], str]
 
-_NO_FIX = "Der Hinweis lässt sich mit den Vorschlägen dieses Imports nicht beheben."
+_OPEN = "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren."
 _ALL_DECIDED = "Der Hinweis entfällt, sobald alle Vorschläge entschieden sind."
 _REJECT_RULE = "Bitte lehnen Sie die Regel ab."
 _REJECT_PROPOSAL = "Bitte lehnen Sie den Vorschlag ab."
@@ -561,7 +562,7 @@ class Settlement:
     settled: Condition
     steps: Steps
     say: Say
-    otherwise: str | Message = _NO_FIX
+    otherwise: str | Message = _OPEN
     values: Message | None = None
     prerequisite: Condition | None = None
 
@@ -839,7 +840,7 @@ def _denominator_steps(graph, issue):
     active = list(graph.denominator_proposals())
     if not active and _can_confirm(graph):
         return {"confirm": [Step({}, confirm=True)]}
-    rows = active or [row for row in graph.candidates_by_id.values() if _is_denominator(row)]
+    rows = active or [row for row in graph.candidates_by_id.values() if _is_denominator(row) and row.operation != "KEEP"]
     if not rows:
         if graph.mode == "NEW_PROPERTY":
             return {}
@@ -861,14 +862,23 @@ def _denominator_steps(graph, issue):
 
 def _shares(graph):
     for fact in graph.facts:
-        if fact.field == "mea" and (share := _mea_value(fact.value)):
-            yield graph.candidates_by_id[fact.candidate_id], share
+        row = graph.candidates_by_id[fact.candidate_id]
+        if row.operation != "KEEP" and fact.field == "mea" and (share := _mea_value(fact.value)):
+            yield row, share
+    # Approval leaves these shares in place even after a correction or rejection.
+    for row in graph.candidates_by_id.values():
+        if row.operation == "KEEP" and row.candidate_type == "UNIT_FIELD" and row.field_key == "mea":
+            if share := _mea_value(row.proposed_value_json):
+                yield row, share
 
 
 def _mixed_steps(graph, issue):
     declared = graph._declared_denominator()
     shares = list(_shares(graph))
-    deviating = [(row, numerator) for row, (numerator, denominator) in shares if denominator != declared]
+    deviating = [
+        (row, numerator) for row, (numerator, denominator) in shares
+        if denominator != declared and row.operation != "KEEP"
+    ]
     steps = {
         "correct": [Step({
             row.id: ("CORRECTED", _field_value(row, "mea", _share(numerator, declared)))
@@ -891,20 +901,22 @@ def _total_steps(graph, issue):
         steps.update(_decide_all(graph, issue))
     denominator = graph._declared_denominator()
     rows = [row for row in graph.mea_proposals() if row.candidate_type != "MEA_RESCALE"]
+    available = denominator - sum(numerator for row, (numerator, _) in _shares(graph) if row.operation == "KEEP")
     steps["correct"] = [Step({
-        row.id: ("CORRECTED", _field_value(row, "mea", _share(denominator if index == 0 else 0, denominator)))
+        row.id: ("CORRECTED", _field_value(row, "mea", _share(available if index == 0 else 0, denominator)))
         for index, row in enumerate(rows)
     })]
     total = sum(numerator for numerator, _ in graph._mea_values())
     if total > denominator:
         # Removing less than the excess cannot clear even a partial total.
         steps["reject"] = [
-            _reject([row]) for row, (numerator, _) in _shares(graph) if numerator >= total - denominator
+            _reject([row]) for row, (numerator, _) in _shares(graph)
+            if row.operation != "KEEP" and numerator >= total - denominator
         ]
     elif total < denominator:
         rejected = [
             row for row in graph.candidates_by_id.values()
-            if row.review_status == "REJECTED" and (
+            if row.operation != "KEEP" and row.review_status == "REJECTED" and (
                 row.candidate_type == "UNIT_CREATE" or row.candidate_type == "UNIT_FIELD" and row.field_key == "mea"
             )
         ]
@@ -966,7 +978,7 @@ _CONFIRM = "bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen
 
 
 def _denominator_otherwise(graph, issue):
-    return _NEW_PROPERTY if graph.mode == "NEW_PROPERTY" else _NO_FIX
+    return _NEW_PROPERTY + " " + _OPEN if graph.mode == "NEW_PROPERTY" else _OPEN
 
 
 def _denominator_title(row):
@@ -981,7 +993,9 @@ def _denominator_say(graph, issue, kinds):
         return "Bitte " + _CONFIRM + "."
     if "reject_shares" in kinds:
         return "Das Objekt hat keinen bestätigten MEA-Nenner. Bitte lehnen Sie alle Vorschläge mit einem Miteigentumsanteil ab."
-    row = active[0] if active else next(row for row in graph.candidates_by_id.values() if _is_denominator(row))
+    row = active[0] if active else next(
+        row for row in graph.candidates_by_id.values() if _is_denominator(row) and row.operation != "KEEP"
+    )
     title = _denominator_title(row)
     proposal = f"den {'abgelehnten ' if not active else ''}Vorschlag „{title}“"
     prefix = _NEW_PROPERTY + " " if not active and graph.mode == "NEW_PROPERTY" else ""
@@ -1007,8 +1021,11 @@ def _mixed_say(graph, issue, kinds):
     if "denominator" in kinds:
         common = _number(next(iter(graph._mea_values()))[1])
         suffix = f" oder die Anteile auf den Nenner {declared}" if "correct" in kinds else ""
-        title = _denominator_title(next(iter(graph.denominator_proposals())))
-        return f"Bitte korrigieren Sie den Vorschlag „{title}“ auf {common}{suffix}."
+        titles = {_denominator_title(row) for row in graph.denominator_proposals()}
+        proposals = f"den Vorschlag „{titles.pop()}“" if len(titles) == 1 else (
+            "die Vorschläge „MEA-Nenner“ und „Neue MEA-Skala“"
+        )
+        return f"Bitte korrigieren Sie {proposals} auf {common}{suffix}."
     if "correct" not in kinds:
         return "Bitte lehnen Sie die abweichenden Vorschläge ab."
     suffix = " oder lehnen Sie diese Vorschläge ab" if "reject" in kinds else ""
@@ -1019,6 +1036,12 @@ def _total_say(graph, issue, kinds):
     if "decide" in kinds:
         return _ALL_DECIDED
     actions = []
+    shares = list(_shares(graph))
+    editable = [row for row, _ in shares if row.operation != "KEEP"]
+    if kinds == {"correct", "reject"} and len(editable) == 1 and len(shares) > 1:
+        value = effective_value(editable[0])
+        if editable[0].candidate_type == "UNIT_CREATE" and isinstance(value, dict) and (number := _text_value(value.get("number"))):
+            return f"Bitte korrigieren Sie den Anteil für Einheit {number} oder lehnen Sie diesen Vorschlag ab."
     if "correct" in kinds:
         actions.append("korrigieren Sie falsch gelesene oder fehlende Anteile")
     if "reject" in kinds:
@@ -1093,7 +1116,6 @@ SETTLEMENTS: dict[str, Settlement] = {
     ),
     "MEA_TOTAL_INVALID": Settlement(
         EffectiveGraph._mea_validator_has_no_blocker, _total_steps, _total_say,
-        otherwise="Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen.",
         values=_total_values, prerequisite=lambda graph, issue: graph._declared_denominator() is not None,
     ),
     "MEA_DECLARED_DENOMINATOR_INVALID": Settlement(

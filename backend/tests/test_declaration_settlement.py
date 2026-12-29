@@ -439,7 +439,7 @@ def test_incomplete_total_distinguishes_rejected_and_absent_units():
     correct = "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile"
     assert hint([*active, rejected]) == correct + " oder nehmen Sie eine abgelehnte Einheit wieder auf."
     assert hint(active) == correct + "."
-    assert hint([]) == "Mit den Vorschlägen dieses Imports lassen sich die Anteile nicht vervollständigen."
+    assert hint([]) == "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren."
 
 
 def test_trying_a_decision_preserves_the_original_candidates():
