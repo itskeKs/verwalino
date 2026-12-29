@@ -13,10 +13,10 @@ import { createPerson, updatePerson } from "../api/endpoints";
 import type { Person, PersonCreate } from "../api/types";
 import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
-import { PersonForm } from "../components/PersonForm";
+import { PersonForm, type PersonSaveRefusal } from "../components/PersonForm";
 import { useFormOpener } from "../components/openForm";
 import { ListState } from "../components/ui/list-state";
-import { errorMessage } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { headerRow } from "../lib/utils";
 import { BreakableText } from "../components/ui/BreakableText";
@@ -35,7 +35,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   const persons = page.items;
   const reload = page.reload;
   const loading = page.loading;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<PersonSaveRefusal | null>(null);
   const [showForm, setShowForm] = useState(false);
   const { formRef, press: pressOpener } = useFormOpener(showForm);
   const [editing, setEditing] = useState<Person | null>(null);
@@ -85,7 +85,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
       reload();
     } catch (err) {
       if (!active.current) return;
-      setError(errorMessage(err));
+      setError({ message: errorMessage(err), field: err instanceof ApiError ? (err.payload as { field?: string } | undefined)?.field : undefined });
     } finally {
       if (active.current) setSaving(false);
     }

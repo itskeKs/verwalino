@@ -38,7 +38,7 @@ async def new_lease(api, w, *, valid_from, rent, number, advance='0.00'):
     assert lease.status_code == 201, lease.text
     account = await api.post('/api/bank-accounts', json={
         'property_id': str(w['hidden_property']), 'account_type': 'LAUFEND', 'label': f'Konto {number}',
-        'iban': 'DE36302501010002042407'})
+        'iban': 'DE22302501010002042407'})
     assert account.status_code == 201, account.text
     return lease.json()['id'], account.json()['id']
 

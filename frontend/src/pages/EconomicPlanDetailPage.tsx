@@ -340,7 +340,6 @@ export function EconomicPlanDetailPage() {
           <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${plan.property_id}`} className="link"><BreakableText>{propName(plan.property_id)}</BreakableText></Link></td></tr>
           <tr><th scope="row">Zeitraum</th><td>{formatDate(plan.period_start)} bis {formatDate(plan.period_end)}</td></tr>
           {!needsRecompute && <tr><th scope="row">Rücklagenzuführung</th><td>{formatMoney(centsFromDecimal(plan.reserve_contribution_total))}</td></tr>}
-          <tr><th scope="row">Engine-Version</th><td><code>{plan.engine_version}</code></td></tr>
           {plan.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(plan.finalized_at)}</td></tr>}
         </tbody></DataTable>
       </div>

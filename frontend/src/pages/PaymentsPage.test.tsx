@@ -703,3 +703,62 @@ it("names an unreachable server in German, not in the words of the browser", asy
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });
+
+it.each(["KALTMIETE", "SONDERZAHLUNG", "KAUTION"])("goes back to „Eingang“ when „Rücklagenentnahme“ is left for %s", async type => {
+  await openCreate();
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), "RUECKLAGENENTNAHME");
+  expect(nativeSelect(screen.getByLabelText("Richtung *", { exact: true }))).toHaveValue("OUT");
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), type);
+  expect(nativeSelect(screen.getByLabelText("Richtung *", { exact: true }))).toHaveValue("IN");
+});
+
+// Carla Carstens owns in Zweithaus only; „Leerhaus“ has no owner at all.
+const twoProperties = () => stubUnitPayments({
+  "/api/bank-accounts": ["property", "other", "empty"].map(id => ({ id: `giro-${id}`, property_id: id, label: `Giro ${id}`, account_type: "LAUFEND" })),
+  "/api/properties": [{ id: "property", name: "Testhaus" }, { id: "other", name: "Zweithaus" }, { id: "empty", name: "Leerhaus" }],
+  "/api/owner-profiles": [{ id: "bernd", person_id: "bernd" }, { id: "anna", person_id: "anna" }, { id: "carla", person_id: "carla" }],
+  "/api/persons": [{ id: "bernd", first_name: "Bernd", last_name: "Brandt" }, { id: "anna", first_name: "Anna", last_name: "Albers" }, { id: "carla", first_name: "Carla", last_name: "Carstens" }],
+  "/api/ownership": [
+    { id: "o1", unit_id: "u1", owner_profile_id: "anna", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+    { id: "o2", unit_id: "u2", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: "2025-01-01", corrected_at: null },
+    { id: "o3", unit_id: "u7", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+    { id: "o4", unit_id: "u7", owner_profile_id: "carla", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+    { id: "o5", unit_id: "u1", owner_profile_id: "carla", valid_from: "2020-01-01", valid_to: null, corrected_at: "2026-02-01T10:00:00Z" },
+  ],
+});
+const ownerNames = () => within(nativeSelect(screen.getByLabelText("Eigentümer *", { exact: true }))).getAllByRole("option", { hidden: true }).map(option => option.textContent);
+const noOwnerHint = /Im Objekt dieses Bankkontos ist kein Eigentum erfasst/;
+
+it("offers only owners who ever held a unit in the property of the chosen account, and says so when there is none", async () => {
+  twoProperties();
+  await openCreate();
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), "SONDERZAHLUNG");
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro-property");
+  expect(ownerNames()).toEqual(["Eigentümer wählen", "Bernd Brandt", "Anna Albers"]);
+  expect(screen.queryByText(noOwnerHint)).toBeNull();
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro-empty");
+  expect(ownerNames()).toEqual(["Eigentümer wählen"]);
+  expect(screen.getByText(noOwnerHint)).toBeVisible();
+});
+
+it("drops a chosen owner who holds nothing in the property of another account, and keeps one who does", async () => {
+  twoProperties();
+  await openCreate();
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), "HAUSGELD_VORSCHUSS");
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro-property");
+  chooseOption(expectExplicitSelect("Eigentümer *"), "bernd");
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro-other");
+  expect(nativeSelect(screen.getByLabelText("Eigentümer *", { exact: true }))).toHaveValue("bernd");
+  chooseOption(expectExplicitSelect("Eigentümer *"), "carla");
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro-property");
+  expect(nativeSelect(screen.getByLabelText("Eigentümer *", { exact: true }))).toHaveValue("");
+});
+
+it("confirms a discarded draft once and does not promise that every discarded draft is listed", async () => {
+  function State() { return <output data-testid="state">{JSON.stringify(useLocation().state)}</output>; }
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[{ pathname: "/zahlungen", state: { notice: "Der Zahlungsentwurf wurde verworfen." } }]}><PaymentsPage /><State /></MemoryRouter></AuthCtx.Provider>);
+  expect(screen.getByText("Der Zahlungsentwurf wurde verworfen.").closest("[role=status]")).not.toBeNull();
+  await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("null"));
+  expect(await screen.findByText(/Eingänge minus Ausgänge/)).toHaveTextContent(
+    "Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, Stornos und aufbewahrter verworfener Zahlungen je Filter. Kein tatsächlicher Kontostand.");
+});

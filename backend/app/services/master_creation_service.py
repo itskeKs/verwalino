@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.iban import validate_person_iban
 from app.core.mea_notation import THOUSANDS_NOTATION
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.review_schemas import NewPropertyAudience
@@ -23,6 +24,7 @@ from app.models.property import Property
 from app.models.unit import Unit
 from app.models.person import Person
 from app.services.quota_service import require_counts
+from app.services.sepa_export import validate_bic
 
 from app.engine.fristen import FederalState
 
@@ -37,6 +39,38 @@ def clean_zip_code(value: str | None) -> str:
     if cleaned and ZIP_CODE_PATTERN.fullmatch(cleaned) is None:
         raise HTTPException(422, {"code": "property_zip_code_invalid", "field": "zip_code", "message": ZIP_CODE_MESSAGE})
     return cleaned
+
+
+# A person has no country field, so the property's five digits would refuse foreign addresses.
+PERSON_ZIP_PATTERN = re.compile(r"(?=[^0-9]*[0-9])[A-Za-z0-9 -]+")
+PERSON_ZIP_MESSAGE = ("PLZ ungültig: Eine Postleitzahl enthält mindestens eine Ziffer und nur Buchstaben, Ziffern, "
+                      "Leerzeichen und Bindestriche, zum Beispiel 10115.")
+PERSON_BIC_MESSAGE = "BIC ungültig: Eine BIC hat 8 oder 11 Zeichen, zum Beispiel COBADEFFXXX."
+
+
+def person_refusal(field: str, value: str | None) -> str | None:
+    """Why a person's postal code, IBAN or BIC cannot be stored; an empty value is allowed."""
+    if not value or not value.strip():
+        return None
+    if field == "zip_code":
+        return None if PERSON_ZIP_PATTERN.fullmatch(value.strip()) else PERSON_ZIP_MESSAGE
+    if field == "iban":
+        try:
+            validate_person_iban(value)
+        except ValueError as exc:
+            return str(exc)
+    if field == "bic":
+        try:
+            validate_bic(value)
+        except ValueError:
+            return PERSON_BIC_MESSAGE
+    return None
+
+
+def require_person_values(values: dict[str, str | None]) -> None:
+    for field, value in values.items():
+        if message := person_refusal(field, value):
+            raise HTTPException(422, {"code": f"person_{field}_invalid", "field": field, "message": message})
 
 
 class PropertyFacts(BaseModel):
@@ -194,6 +228,7 @@ async def create_unit(db, auth, body: UnitCreate):
 async def create_person(db, auth, body: PersonCreate):
     repo = PersonRepository(db, auth.organization_id)
     await require_contact_creation(db, auth.organization_id)
+    require_person_values({"zip_code": body.zip_code, "iban": body.iban, "bic": body.bic})
     person = Person(
         first_name=body.first_name,
         last_name=body.last_name,

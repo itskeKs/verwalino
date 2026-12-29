@@ -261,6 +261,7 @@ _WEG_ENGINE = ("engine/weg.py", "engine/distribution.py", "engine/periods.py", "
 _PLAN_ENGINE = ("engine/wirtschaftsplan.py", "engine/distribution.py", "engine/periods.py", "engine/rounding.py")
 _SEPA = ("services/sepa_service.py", "services/sepa_export.py", "core/iban.py")
 _PERIOD = ("engine/periods.py::validate_settlement_period",)
+_PERSON = ("services/master_creation_service.py::person_refusal", "core/iban.py::validate_iban")
 _RESERVE = "services/reserve_ledger_service.py::"
 _WEG = "services/weg_settlement_service.py::"
 # (file::function, computed expression) -> where its text is written. A source is `file.py` (what it raises),
@@ -268,6 +269,7 @@ _WEG = "services/weg_settlement_service.py::"
 # of every call of a function or class, or the local `part` of a function).
 FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("api/bank_accounts.py::clean_iban", "refusal.message"): ("engine/bank_account_iban.py::IbanRefusal.message",),
+    ("api/bank_accounts.py::clean_iban", "str(exc)"): ("core/iban.py::validate_iban",),
     ("api/bank_accounts.py::import_bank_statement", "str(exc)"): (
         "engine/bank_import.py", "services/bank_import_service.py::import_statement"),
     ("api/economic_plans.py::_committed_refusal", "refused.detail"): _PASSED_ON,
@@ -305,9 +307,11 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
     ("services/economic_plan_service.py::create_draft", "str(exc)"): _PERIOD,
     ("services/hausgeld_booking_service.py::_error", "message"): ("services/hausgeld_booking_service.py::_error.message",),
     ("services/lease_rent_change_service.py::calculate_index", "str(exc)"): ("engine/index_rent.py",),
+    ("services/master_creation_service.py::require_person_values", "person_refusal()"): _PERSON,
     ("services/master_import_service.py::apply", "projected['errors']"): ("services/master_import_service.py::error.message",),
     ("services/master_import_service.py::error", "message"): ("services/master_import_service.py::error.message",),
     ("services/master_import_service.py::parse_csv", "str(exc)"): ("services/master_import_service.py",),
+    ("services/master_import_service.py::parse_csv", "person_refusal()"): _PERSON,
     ("services/organization_import_service.py::refuse", "message"): ("services/organization_import_service.py::refuse.message",),
     ("services/organization_import_service.py::refuse_database_error", "message"): (
         "services/organization_import_service.py::refuse_database_error.message",),

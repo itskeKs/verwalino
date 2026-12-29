@@ -1367,7 +1367,7 @@ OTHER_CONTROLS = {
 DISCLOSURES = {
     "Mahneinstellungen", "CSV-Kopfzeile anzeigen", "Original identifizieren",
     "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
-    "Zuordnungen und Freigabekennungen", "Weitere Bereiche", "Übersicht", "Stammdaten",
+    "Weitere Bereiche", "Übersicht", "Stammdaten",
     "Kosten & Belege", "Abrechnungen", "WEG", "Versammlungen", "Zahlungen", "Verwaltung",
     "Persönlich", "Erweitert", "Weiteren Seitenbereich anlegen",
 }

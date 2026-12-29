@@ -850,15 +850,15 @@ function SettlementDetail({ runId }: { runId?: string }) {
     );
   }
 
+  const visibleExternals = externalAmounts.filter(row => !heatingConfigs.some(config => config.cost_entry_id === row.cost_entry_id));
+  const hasExternals = visibleExternals.length > 0;
+  const hasManuals = manualAmounts.length > 0;
+  const hasMetrics = unitMetrics.length > 0;
+  const hasHouseholds = run?.status === "draft" && needsPersonCount(genericEntries);
+  // The button that opens the card and the card itself read this.
+  const hasStructuredInputs = hasExternals || hasManuals || hasMetrics || hasHouseholds;
+
   function renderStructuredInputs() {
-    const visibleExternals = externalAmounts.filter(row => !heatingConfigs.some(config => config.cost_entry_id === row.cost_entry_id));
-    const hasExternals = visibleExternals.length > 0;
-    const hasManuals = manualAmounts.length > 0;
-    const hasMetrics = unitMetrics.length > 0;
-    const hasHouseholds = run?.status === "draft" && needsPersonCount(genericEntries);
-
-    if (!hasExternals && !hasManuals && !hasMetrics && !hasHouseholds) return null;
-
     return (
       <div className="card">
         <h2>Strukturierte Eingaben</h2>
@@ -1207,7 +1207,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       {isDraft && canWrite && heatingBlocked && <p>Interne Heizkosten: gültige Angaben und passende, vollständig geladene Zeiträume sind vor Berechnen, Vorschau und Finalisieren erforderlich.</p>}
 
       {/* Structured inputs (draft only) */}
-      {isDraft && canWrite && (
+      {isDraft && canWrite && hasStructuredInputs && (
         <>
           <div>
             <button

@@ -203,6 +203,8 @@ export function OpenItemsPage() {
   return (
     <div className="today dunning-journey grid gap-6 [&>*]:!my-0">
       <h1 ref={headingRef} tabIndex={-1}>Offene Posten</h1>
+      <p className="muted">Diese Liste zeigt nur Posten aus Mietverhältnissen, kein Hausgeld der Eigentümer. Hausgeld-Rückstände sehen Sie im{" "}
+        <Link to="/mietkonto" className="link underline">Mietkonto</Link> unter der Ansicht „Einheit (Hausgeld)“.</p>
 
       {error && <Notice tone="error">{error}</Notice>}
 

@@ -165,6 +165,8 @@ Indexes: `organization_id`; `property_id`; `(organization_id, status)` (frequent
 
 **Rationale for service period NOT NULL (SDD §14):** The distribution engine (M3) computes pro rata periods on owner/tenant change **based on the service period**, not the invoice date (an invoice issued in January for December service belongs to the prior year). A missing service period would undermine the core correctness of M3 — hence a mandatory field. For OCR drafts where the period has not yet been recognized, the application keeps the record in status `needs_review`; approval to `confirmed` requires a valid period (validation rule, 2.3).
 
+**Refused on entry:** a service period that ends before it starts (422 `cost_service_period_reversed`, „„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen.“, from the check constraint) and a `vat_amount` whose magnitude is above the `gross_amount` (422 `cost_vat_above_gross`, „Der „USt-Betrag“ darf nicht höher sein als der „Bruttobetrag“.“; the rule invoice reviews have in the database). The VAT rule is asked when a cost is created, when one of the two amounts of a draft is changed and when a correction is created; stored rows are not judged again on confirmation.
+
 ### 2.3 Status-Dependent Mandatory Fields
 
 In draft (`draft_extracted`/`needs_review`) fields may be incomplete (OCR may not deliver everything). The **transition to `confirmed`** is the point at which domain completeness is enforced (application validation in the confirm service, §3.3):
