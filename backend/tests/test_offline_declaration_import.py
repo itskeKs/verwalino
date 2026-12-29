@@ -10,6 +10,7 @@ import sys
 import uuid
 from pathlib import Path
 
+import pytest
 from sqlalchemy import text
 
 from app.core import storage
@@ -138,3 +139,37 @@ async def test_the_inventory_answer_option_makes_the_import_fail_before_any_extr
     assert [line.split(" call=")[1].split(" ")[0] for line in own if line.startswith("  extraction ")] == ["inventory"]
     state = await client_a_admin.get(f"/api/declaration-imports/{import_id}")
     assert (state.json()["status"], state.json()["error_code"]) == ("FAILED", "UNKNOWN_INVENTORY_DOCUMENT")
+
+
+@pytest.mark.parametrize("answer", [None, "passage-not-on-page", "two-locations"])
+async def test_core_answer_changes_only_the_second_units_evidence_or_location(
+    seed_data, client_a_admin, tmp_path, monkeypatch, answer,
+):
+    organization = seed_data["org_a_id"]
+    configure_ai(organization, model="saved-extraction-model", document_model="saved-reading-model", import_enabled=True)
+    import_id, _document = await _queue_scan(client_a_admin, tmp_path, monkeypatch)
+    arguments = ["--core-answer", answer] if answer else []
+    done = _run_entry(str(organization), tmp_path, *arguments)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"import {import_id}: NEEDS_REVIEW" in done.stdout.splitlines()
+    base = f"/api/declaration-imports/{import_id}"
+    candidates = (await client_a_admin.get(f"{base}/candidates")).json()
+    units = [row for row in candidates if row["candidate_type"] == "UNIT_CREATE"]
+    assert {row["proposed_value_json"]["number"]["value"] for row in units} == {"1", "2", "G1"}
+    second, = [row for row in units if row["subject_key"] == "unit:2"]
+    assert second["proposed_value_json"]["mea"] == {"kind": "MEA", "numerator": 450, "denominator": 1000}
+    assert {source["pdf_page"] for source in second["evidence"]} == {1}
+    expected_quote = "2 Wohnung / Dachgeschoss 450 / 1.000" if answer == "passage-not-on-page" else (
+        "2 Wohnung / Obergeschoss 450 / 1.000"
+    )
+    assert {source["quote"] for source in second["evidence"]} == {expected_quote}
+    preview = (await client_a_admin.get(f"{base}/approval-preview")).json()
+    blockers = [issue for issue in preview["issues"] if issue["severity"] == "BLOCKER" and issue["resolution_status"] == "OPEN"]
+    location = second["proposed_value_json"]["location"]
+    if answer == "two-locations":
+        assert {entry["value"] for entry in location["alternatives"]} == {"Obergeschoss links", "Obergeschoss rechts"}
+        assert {issue["code"] for issue in blockers} == {"CONFLICTING_ALTERNATIVES", "CONFLICTING_FACT_ALTERNATIVES"}
+    else:
+        assert location == {"kind": "TEXT", "value": "Obergeschoss"}
+        assert [issue["code"] for issue in blockers] == (["EVIDENCE_QUOTE_NOT_FOUND"] if answer else [])
+    assert all(issue["candidate_id"] == second["id"] for issue in blockers)

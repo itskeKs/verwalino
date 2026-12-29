@@ -119,6 +119,12 @@ document (`Aufteilungsplan`) that matches none of the import's documents: the im
 explains it in German. With the option, the exit status is 0 when every import ended in the state the option stands for
 (`NEEDS_REVIEW`, or `FAILED` with that code), otherwise 1.
 
+`--core-answer` changes the extraction and reconciliation answers for apartment 2 of every import in the run.
+`passage-not-on-page` cites „2 Wohnung / Dachgeschoss 450 / 1.000“ on page 1 for its fields, keeping the proposed
+values. The review shows a missing passage on „Einheit 2 · Obergeschoss“. `two-locations` gives the same apartment
+two locations, „Obergeschoss links“ and „Obergeschoss rechts“, citing the actual passage on page 1. Both options
+expect `NEEDS_REVIEW` and return 0 when every import reaches that state. Without the option the original answer applies.
+
 The invoice path needs the same stand-in for the worker and a little around it, which
 `python -m tests.offline_invoice_processing <form>` does, run like the command above (from `backend/`, test
 database settings sourced). The launching session calls it between the tester's phases, never the tester. It uses the
