@@ -368,14 +368,11 @@ class PropertyKnowledgeService:
         if status == "EFFECTIVE" and not await self._current_fact_is_valid(property_id, source_rows):
             return None
         value = source_rows[0].approved_value_json
-        summary = approved_value_display(value)
-        if candidate["field_key"] == "unit_subject_key":
-            summary = summary.removeprefix("unit:")
         fact_id = _fact_hit_id(property_id, candidate)
         return KnowledgeHit(
             id=fact_id, kind="FACT", topic=str(candidate["subject_kind"]).lower(),
             title=_fact_title(str(candidate["subject_kind"]), str(candidate["field_key"])),
-            summary=summary, status=status, scope={},
+            summary=approved_value_display(value), status=status, scope={},
             effect={"field_key": str(candidate["field_key"])}, score=score,
             sources=[self._fact_source_out(source, title) for source, title in sources],
         )

@@ -564,7 +564,6 @@ def build_approval_plan(
                 rule.source_stable_key, target, "CONFLICTS",
             ))
 
-    _use_final_unit_numbers(rules, facts, {unit.subject_key: unit.number for unit in units})
     _validate_fact_source_collisions(facts)
 
     return ApprovalPlan(
@@ -584,18 +583,6 @@ def build_approval_plan(
         fact_sources=tuple(sorted(facts, key=lambda value: str(value.id))),
         document_ids=tuple(sorted(docs_by_id, key=str)),
     )
-
-
-def approval_operation(candidate: DeclarationCandidate) -> str:
-    # A matched number starts as KEEP when the reading agrees with the stored number.
-    # An explicit correction must pass the same checks as a proposed rename.
-    if (
-        candidate.operation == "KEEP" and candidate.review_status == "CORRECTED"
-        and candidate.candidate_type == "UNIT_FIELD" and candidate.field_key == "number"
-        and candidate.corrected_value_json != candidate.previous_value_json
-    ):
-        return "UPDATE"
-    return candidate.operation
 
 
 def build_existing_approval_plan(
@@ -636,9 +623,9 @@ def build_existing_approval_plan(
         "RULE": "CREATE",
     }
     for candidate in candidates:
-        if candidate.review_status == "REJECTED" or approval_operation(candidate) == "KEEP":
+        if candidate.review_status == "REJECTED" or candidate.operation == "KEEP":
             continue
-        if allowed_operations.get(candidate.candidate_type) != approval_operation(candidate):
+        if allowed_operations.get(candidate.candidate_type) != candidate.operation:
             raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED", candidate_id=candidate.id)
     if property_row.mea_scale_status != "CONFIRMED" and graph.touches_mea() and not graph.has_confirmation():
         raise ApprovalConflict("MEA_CANONICAL_SCALE_UNCONFIRMED", candidate_id=next(graph.mea_proposals()).id)
@@ -661,7 +648,7 @@ def build_existing_approval_plan(
         if not active:
             continue
         # Point to an actionable change when the number itself is only a KEEP proposal.
-        proposal = next((candidate for candidate in active if approval_operation(candidate) != "KEEP"), active[0])
+        proposal = next((candidate for candidate in active if candidate.operation != "KEEP"), active[0])
         with _at_candidate(proposal):
             unit_subject_ids[subject_key] = _resolve_existing_unit(
                 subject_key, subject_candidates, units_by_number
@@ -696,14 +683,14 @@ def build_existing_approval_plan(
             open_issue_severities[issue.candidate_id] += (issue.severity,)
 
     for candidate in sorted(candidates, key=lambda value: (value.stable_key, str(value.id))):
-        if candidate.review_status == "REJECTED" or approval_operation(candidate) == "KEEP":
+        if candidate.review_status == "REJECTED" or candidate.operation == "KEEP":
             continue
         with _at_candidate(candidate):
             evidence = _validated_evidence(candidate, evidence_by_candidate.get(candidate.id, ()), docs_by_id)
             if not evidence:
                 raise ApprovalConflict("EVIDENCE_REQUIRED")
             policy = classify_candidate(CandidateContext(
-                candidate.candidate_type, approval_operation(candidate), float(candidate.confidence),
+                candidate.candidate_type, candidate.operation, float(candidate.confidence),
                 open_issue_severities.get(candidate.id, ()), has_conflict(_require_effective_value(candidate)),
                 candidate.field_key, bool(evidence),
             ))
@@ -968,12 +955,6 @@ def build_existing_approval_plan(
         raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", candidate_id=changed_numbers[duplicates[0]], values=duplicate_values(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
-    numbers_by_subject = {unit.subject_key: unit.number for unit in new_units}
-    numbers_by_subject.update({
-        key: updates_by_unit_field.get((unit_id, "number"), units_by_id[unit_id].number)
-        for key, unit_id in unit_subject_ids.items()
-    })
-    _use_final_unit_numbers(new_rules, facts, numbers_by_subject)
     final_numerators: list[int] = []
     if final_denominator is None:
         _validate_fact_source_collisions(facts)
@@ -1057,7 +1038,7 @@ def _resolve_rule_identifier(identifier: str, rules: Sequence[Any]) -> list[Any]
 
 
 def _require_previous_matches(candidate: DeclarationCandidate, canonical: dict[str, Any] | None) -> None:
-    if approval_operation(candidate) != "UPDATE":
+    if candidate.operation != "UPDATE":
         return
     if candidate.previous_value_json is None or canonical is None:
         raise ApprovalConflict("TARGET_CHANGED")
@@ -1329,28 +1310,6 @@ def _validate_relation_edges(relations: Sequence[PlannedDocumentRelation]) -> No
         if edge in seen:
             raise ApprovalConflict("DUPLICATE_DOCUMENT_RELATION", candidate_id=relation.candidate_id)
         seen.add(edge)
-
-
-def _use_final_unit_numbers(
-    rules: list[PlannedRule], facts: list[FactSourcePlan], numbers_by_subject: Mapping[str, str],
-) -> None:
-    """Translate references for canonical storage while retaining draft keys for lookup and rule evidence."""
-    references = {key: f"unit:{number}" for key, number in numbers_by_subject.items()}
-
-    def translate(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {key: translate(entry) for key, entry in value.items()}
-        if isinstance(value, list):
-            return [translate(entry) for entry in value]
-        if isinstance(value, str):
-            return references.get(value, value)
-        return value
-
-    for index, rule in enumerate(rules):
-        rules[index] = replace(rule, scope_json=translate(rule.scope_json), effect_json=translate(rule.effect_json))
-    for index, fact in enumerate(facts):
-        if fact.subject_kind == "ASSIGNMENT" and fact.field_key == "unit_subject_key":
-            facts[index] = replace(fact, approved_value_json=translate(fact.approved_value_json))
 
 
 def _validate_fact_source_collisions(facts: Sequence[FactSourcePlan]) -> None:

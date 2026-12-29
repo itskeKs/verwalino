@@ -1,9 +1,8 @@
-import { unitLabels } from "./unitLabels";
 import type { DeclarationCandidate } from "../api/types";
 import { formatDate, formatDecimal } from "./format";
 import { formatMeaFraction, formatMeaNumber } from "./mea";
 import { knowledgeStatusLabels, managementLabel, masterImportLabel, ruleTopicLabel, usageLabel } from "./domainLabels";
-import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, unitText, type DisplayRow } from "./ruleDisplay";
+import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, unitDisplayName, type DisplayRow } from "./ruleDisplay";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -94,11 +93,11 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean, unitName: 
   // The title is the heading of a single rule and a row of each alternative of a conflict.
   if (take("title", text("title")) && withTitle) rows.push({ label: masterImportLabel("title"), value: String(rule.title) });
   // The subject of a rule is its candidate's subject: shown only where it differs.
-  if (take("subject_key", text("subject_key")) && keyName(String(rule.subject_key)) !== keyName(subjectKey)) rows.push({ label: masterImportLabel("subject_key"), value: unitText(String(rule.subject_key), unitName) });
+  if (take("subject_key", text("subject_key")) && keyName(String(rule.subject_key)) !== keyName(subjectKey)) rows.push({ label: masterImportLabel("subject_key"), value: keyName(String(rule.subject_key)) });
   if (take("topic", text("topic"))) rows.push({ label: masterImportLabel("topic"), value: ruleTopicLabel(String(rule.topic)) });
   if (take("summary", text("summary"))) rows.push({ label: masterImportLabel("summary"), value: String(rule.summary) });
   if (take("scope", isObject(rule.scope))) rows.push({ label: masterImportLabel("scope"), value: ruleScopeText(rule.scope as Json, unitName) });
-  if (take("effect", isObject(rule.effect))) rows.push(...ruleEffectRows(rule.effect as Json, unitName));
+  if (take("effect", isObject(rule.effect))) rows.push(...ruleEffectRows(rule.effect as Json));
   const validity = ruleValidityText(rule.proposed_status, rule.valid_from, rule.valid_to);
   if (validity) rows.push({ label: masterImportLabel("proposed_status"), value: validity });
   // A status or date that the validity line cannot read stays visible as an entry of its own.
@@ -113,16 +112,31 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean, unitName: 
   return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
+// Matched units carry number and usage in separate proposals under the same subject.
+export function unitNameLookup(candidates: DeclarationCandidate[]) {
+  const numbers = new Map<string, string>();
+  const usages = new Map<string, string>();
+  for (const { candidate_type, subject_key, field_key, proposed_value_json } of candidates) {
+    if (candidate_type === "UNIT_CREATE") {
+      numbers.set(subject_key, factText("number", proposed_value_json?.number));
+      if (proposed_value_json?.usage_type) usages.set(subject_key, factText("usage_type", proposed_value_json.usage_type));
+    } else if (candidate_type === "UNIT_FIELD") {
+      if (field_key === "number") numbers.set(subject_key, factText(field_key, proposed_value_json));
+      if (field_key === "usage_type") usages.set(subject_key, factText(field_key, proposed_value_json));
+    }
+  }
+  return (key: string) => unitDisplayName(key, numbers.get(key), usages.get(key));
+}
+
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
-export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = unitLabels([candidate]).label): CandidateView {
+export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = unitNameLookup([candidate])): CandidateView {
   const proposed = candidate.proposed_value_json ?? {};
   const base = { single: false, previous: "—", proposed: "—", rows: [] as DisplayRow[] };
   switch (candidate.candidate_type) {
     case "UNIT_CREATE": {
       const number = unitName(candidate.subject_key);
-      const effective = candidate.review_status === "CORRECTED" ? candidate.corrected_value_json : proposed;
-      const location = effective?.location ? factText("location", effective.location) : "";
-      return { ...base, heading: `Einheit ${number}${location && !number.includes(location) ? ` · ${location}` : ""}`.replace("Einheit —", "Einheit"),
+      const location = proposed.location ? factText("location", proposed.location) : "";
+      return { ...base, heading: `Einheit ${number}${location ? ` · ${location}` : ""}`.replace("Einheit —", "Einheit"),
         rows: factRows(proposed, ["number", "location", "building_part", "usage_type", "type", "area", "heated_area", "mea"], unitName) };
     }
     case "LEGAL_REFERENCE":

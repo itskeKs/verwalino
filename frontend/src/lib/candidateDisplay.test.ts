@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeclarationCandidate } from "../api/types";
 import { candidateView, factText } from "./candidateDisplay";
-import { unitLabels } from "./unitLabels";
 import { masterImportLabel } from "./domainLabels";
 import { ruleEffectRows, ruleScopeText } from "./ruleDisplay";
 
@@ -44,7 +43,7 @@ describe("a rule with conflicting alternatives", () => {
     expect(rows).toContain("Fassung 2 · Gültigkeit: Geltend · ab 01.01.2026");
     expect(rows).toContain("Fassung 2 · Klärungsbedarf: Ja");
     // A reading about another subject names it; the shared subject is the card's own.
-    expect(rows).toContain("Fassung 3 · Gegenstand: rule:warmwasser");
+    expect(rows).toContain("Fassung 3 · Gegenstand: warmwasser");
     expect(rows).not.toContain("Fassung 1 · Gegenstand");
     expect(rows).not.toMatch(STORED);
   });
@@ -136,15 +135,4 @@ describe("a MEA figure", () => {
     expect([view.heading, view.previous, view.proposed]).toEqual(["Neue MEA-Skala", "1.000", "10.000"]);
     expect(factText("construction_year", { kind: "INTEGER", value: 1998 })).toBe("1998");
   });
-});
-
-
-it("adds a location only once and keeps printed hashes in approved numbers", () => {
-  const flats = ["EG links", "EG rechts"].map((location, i) => candidate({
-    candidate_type: "UNIT_CREATE", subject_key: "unit:1#" + (i + 1),
-    proposed_value_json: { number: text("1"), usage_type: text("WOHNUNG"), location: text(location) },
-  }));
-  expect(candidateView(flats[0], titles, unitLabels(flats).label).heading).toBe("Einheit 1 (Wohnung, EG links)");
-  expect(ruleScopeText({ unit_subject_keys: ["unit:G#3"], additional_scope: ["unit:G1"] }))
-    .toBe("Einheiten G#3 · Außerdem Einheit G1");
 });

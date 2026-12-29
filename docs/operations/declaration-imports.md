@@ -1025,19 +1025,9 @@ Records with the same normalized number and kind merge unless different named bu
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
-Rules and assignments resolve unambiguous unit numbers. Review labels follow corrections.
-For repeated numbers the review adds usage, location and building part in that order until the
-labels differ. Missing details get an explicit label when another unit has that detail. If labels
-still coincide, the review numbers the entries in proposal order, including collisions with other
-labels in the import.
-
-In assignment references and rule scope lists, the JSON editor accepts any unit label in the
-import or an exact unit key. It preserves an unresolved reference shown in that proposal and
-refuses other text. A draft keeps its unit when corrections change the labels. In free text only
-a displayed unit reference maps back to its key. Approval stores the final unit number in rule
-scopes, formulas and the assignment reference fact. The assignment itself links to the unit by ID.
-Correcting a matched number that originally agreed with the stored number turns that decision
-into an update for review and approval. The original proposal stays unchanged.
+Rules and assignments resolve unambiguous unit numbers. Review labels distinguish repeated numbers by
+usage when available. The correction editor maps those labels back to the original unit references on save.
+Approved rule scopes show only the number when usage is unavailable.
 
 The share reader accepts a single final full stop on any recognized form. Definite shares above the
 declared total block approval even when another unit has alternative readings.

@@ -15,10 +15,13 @@ const texts = (value: unknown): string[] => (Array.isArray(value) ? value : [val
 /** The model's subject keys read `unit:1` or `rule:heating`: the part after the colon names the thing. */
 const keyName = (key: string) => key.includes(":") ? key.slice(key.indexOf(":") + 1) : key;
 
-const approvedNumber = (key: string) => key.replace(/^unit:/, "");
+const unitSuffix = /#\d+$/;
 
-export function unitText(text: string, label: (key: string) => string) {
-  return text.startsWith("unit:") ? `Einheit ${label(text)}` : text;
+export const hasUnitSuffix = (key: string) => unitSuffix.test(key);
+
+export function unitDisplayName(key: string, number?: string, usage?: string): string {
+  const label = number ?? keyName(key).replace(unitSuffix, "");
+  return usage && hasUnitSuffix(key) ? `${label} (${usage})` : label;
 }
 
 /** Any stored value as German words, for what the schema does not name: nothing is dropped and a key keeps a label. */
@@ -49,25 +52,25 @@ function share(value: unknown): string {
 const SCOPE_KEYS = ["all_units", "unit_subject_keys", "building_parts", "participant_groups", "additional_scope"] as const;
 
 /** Who a rule applies to, as one sentence fragment list instead of the stored flags. */
-export function ruleScopeText(scope: Json | null | undefined, unitName: (key: string) => string = approvedNumber): string {
+export function ruleScopeText(scope: Json | null | undefined, unitName: (key: string) => string = unitDisplayName): string {
   if (!scope) return "Nicht angegeben";
   const parts = [
     scope.all_units === true ? "Alle Einheiten" : "",
     texts(scope.unit_subject_keys).length ? `Einheiten ${texts(scope.unit_subject_keys).map(key => unitName(key)).join(", ")}` : "",
     texts(scope.building_parts).length ? `Gebäudeteile ${texts(scope.building_parts).join(", ")}` : "",
     texts(scope.participant_groups).length ? `Betrifft ${texts(scope.participant_groups).join(", ")}` : "",
-    texts(scope.additional_scope).length ? `Außerdem ${texts(scope.additional_scope).map(text => unitText(text, unitName)).join(", ")}` : "",
+    texts(scope.additional_scope).length ? `Außerdem ${texts(scope.additional_scope).join(", ")}` : "",
     // A stored scope with more than the schema's parts keeps what it says, under its own label.
     ...extraRows(scope, SCOPE_KEYS).map(row => `${row.label}: ${row.value}`),
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "Nicht angegeben";
 }
 
-function formulaText(value: unknown, unitName: (key: string) => string): string {
+function formulaText(value: unknown): string {
   if (!isObject(value) || !Array.isArray(value.parts)) return plainText(value);
   const parts = value.parts.map(part => {
     if (!isObject(part)) return plainText(part);
-    const applies = texts(part.applies_to).map(text => unitText(text, unitName));
+    const applies = texts(part.applies_to);
     return `${part.label ?? ""}${part.basis ? ` (${part.basis})` : ""}: ${share(part.share) || plainText(part.share)}${applies.length ? `, gilt für ${applies.join(", ")}` : ""}`;
   });
   return `${parts.join("; ")}${value.declared_complete === false ? " · nicht vollständig angegeben" : ""}`;
@@ -77,12 +80,11 @@ function formulaText(value: unknown, unitName: (key: string) => string): string 
 const EFFECT_KEYS = ["obligation", "entitlement", "consequence", "administrative_note", "allocation_formula", "responsibility", "exceptions"] as const;
 
 /** The effect of a rule as labelled rows; a part the rule does not state has no row, a part the schema does not know keeps its own. */
-export function ruleEffectRows(effect: Json | null | undefined, unitName = approvedNumber): DisplayRow[] {
+export function ruleEffectRows(effect: Json | null | undefined): DisplayRow[] {
   if (!effect) return [];
   const text = (key: string): string => {
     const value = effect[key];
-    if (key === "responsibility" && Array.isArray(value)) return value.map(item => unitText(plainText(item), unitName)).join("; ");
-    if (key === "allocation_formula") return formulaText(value, unitName);
+    if (key === "allocation_formula") return formulaText(value);
     if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join("; ");
     return typeof value === "string" ? value : plainText(value);
   };

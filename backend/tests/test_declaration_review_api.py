@@ -1115,44 +1115,6 @@ async def test_allocation_revalidation_creates_a_new_blocker_for_an_invalid_corr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("kind", "code"), [
-    ("ASSIGNMENT", "ASSIGNMENT_UNIT_REFERENCE_INVALID"),
-    ("RULE", "UNKNOWN_RULE_RELATION_TARGET"),
-])
-async def test_correcting_an_ambiguous_unit_reference_settles_the_blocker(
-    client_a_clerk, review_import, review_session, kind, code,
-) -> None:
-    item = review_import.item
-    for key in ("unit:1#1", "unit:1#2"):
-        review_session.add(_unit_create_candidate(item, f"unit-create:{key}", key, "1", 500))
-    if kind == "ASSIGNMENT":
-        proposed = {"assignment_type": _text("SPECIAL_USE"), "designation": _text("Garage"),
-                    "unit_subject_key": _text("unit:1")}
-        corrected = {**proposed, "unit_subject_key": _text("unit:1#2")}
-    else:
-        proposed = {**_allocation_rule_payload("VALID"), "scope": {"unit_subject_keys": ["unit:1"]}}
-        corrected = {**proposed, "scope": {"unit_subject_keys": ["unit:1#2"]}}
-    key = f"{kind.lower()}:garage"
-    candidate = _headed_candidate(item, kind, key, key, proposed)
-    review_session.add(candidate)
-    await review_session.flush()
-    await _add_evidence(review_session, item, candidate)
-    blocker = DeclarationCandidateIssue(
-        organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
-        code=code, severity="BLOCKER", message="Die Einheit ist nicht eindeutig.", resolution_status="OPEN",
-    )
-    review_session.add(blocker)
-    await review_session.commit()
-    response = await client_a_clerk.patch(
-        f"/api/declaration-imports/{item.id}/candidates/{candidate.id}",
-        json={"draft_revision": item.draft_revision, "decision": "CORRECTED", "corrected_value": corrected},
-    )
-    assert response.status_code == 200, response.json()
-    await review_session.refresh(blocker)
-    assert blocker.resolution_status == "RESOLVED"
-
-
-@pytest.mark.asyncio
 async def test_duplicate_rule_subject_blockers_resolve_only_after_one_rule_is_kept(
     client_a_clerk, review_import, review_session: AsyncSession, seed_data: dict
 ) -> None:
