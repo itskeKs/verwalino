@@ -42,6 +42,7 @@ class _Decision:
     subject_key: str
     field_key: str | None
     proposed_value_json: object
+    previous_value_json: object
     review_status: str
     corrected_value_json: object
 
@@ -121,7 +122,7 @@ class EffectiveGraph:
             row = entries[key].candidate
             entries[key] = _Entry(_Decision(
                 key, row.candidate_type, row.operation, row.subject_key, row.field_key, row.proposed_value_json,
-                status, value if status == "CORRECTED" else None,
+                row.previous_value_json, status, value if status == "CORRECTED" else None,
             ))
         scale = self.scale
         if step.confirm and scale:
@@ -248,21 +249,26 @@ class EffectiveGraph:
         )
         return not any(result.code == issue.code for result in results)
 
+    def _number_rows(self) -> Iterator[tuple[Candidate, str]]:
+        active = {row.subject_key for row in self.candidates_by_id.values() if row.review_status != "REJECTED"}
+        seen = set()
+        for entry in self.entries.values():
+            row = entry.candidate
+            if row.subject_key not in active or core_subject_prefix(row.subject_key) != "unit":
+                continue
+            if (row.candidate_type == "UNIT_FIELD" and row.field_key == "number"
+                    and (row.operation == "KEEP" or row.review_status == "REJECTED")):
+                # Approval still matches an active unit by its original number when it skips this card.
+                value = row.previous_value_json or row.proposed_value_json
+            else:
+                value = next((fact.value for fact in entry.facts if fact.field == "number"), None)
+            number = _text_value(value)
+            if number is not None and (row.subject_key, number) not in seen:
+                seen.add((row.subject_key, number))
+                yield row, number
+
     def _unit_numbers(self) -> list[str]:
-        values: list[str] = []
-        seen: set[tuple[str, str, str]] = set()
-        for fact in self.facts:
-            if core_subject_prefix(fact.subject_key) != "unit" or fact.field != "number":
-                continue
-            parsed = _text_value(fact.value)
-            if parsed is None:
-                continue
-            key = (fact.subject_key, fact.field, _stable_value_json(fact.value))
-            if key in seen:
-                continue
-            seen.add(key)
-            values.append(parsed)
-        return values
+        return [number for _, number in self._number_rows()]
 
     def _duplicate_rule_subject_is_resolved(
         self, issue: DeclarationCandidateIssue
@@ -791,21 +797,35 @@ def _allocation_steps(graph, issue):
 
 
 def _duplicate_number_steps(graph, issue):
-    seen = set()
+    retained = {}
     surplus = []
-    for fact in graph.facts:
-        if fact.field != "number" or core_subject_prefix(fact.subject_key) != "unit":
-            continue
-        if number := _text_value(fact.value):
-            key = normalize_unit_number(number)
-            if key in seen:
-                surplus.append(graph.candidates_by_id[fact.candidate_id])
-            seen.add(key)
-    numbers = _free_numbers(graph)
-    return {
-        "correct": [Step({row.id: ("CORRECTED", _field_value(row, "number", next(numbers))) for row in surplus})],
-        "reject": [_reject(surplus)],
-    }
+    for row, number in graph._number_rows():
+        key = normalize_unit_number(number)
+        if key not in retained:
+            retained[key] = row
+        elif row.operation == "KEEP" and retained[key].operation != "KEEP":
+            # Move the writable card even when it came first.
+            surplus.append(retained[key])
+            retained[key] = row
+        else:
+            surplus.append(row)
+    subjects = {row.subject_key for row in surplus}
+    steps = {"reject": [_reject(
+        row for row in graph.candidates_by_id.values()
+        if row.subject_key in subjects and row.review_status != "REJECTED"
+    )]}
+    if all(row.operation != "KEEP" for row in surplus):
+        numbers = _free_numbers(graph)
+        steps["correct"] = [Step({
+            row.id: ("CORRECTED", _field_value(row, "number", next(numbers))) for row in surplus
+        })]
+    return steps
+
+
+def _duplicate_number_say(graph, issue, steps):
+    if "correct" not in steps:
+        return "Bitte lehnen Sie alle Vorschläge der überzähligen Einheit ab."
+    return "Bitte korrigieren Sie die doppelten Nummern oder lehnen Sie die überzähligen Vorschläge ab."
 
 
 def _colliding_rules(graph, issue):
@@ -1118,8 +1138,7 @@ SETTLEMENTS: dict[str, Settlement] = {
         ),
     ),
     "DUPLICATE_UNIT_NUMBER": Settlement(
-        _unique_numbers, _duplicate_number_steps,
-        lambda graph, issue, steps: "Bitte korrigieren Sie die doppelten Nummern oder lehnen Sie die überzähligen Vorschläge ab.",
+        _unique_numbers, _duplicate_number_steps, _duplicate_number_say,
         values=_duplicate_values,
     ),
     "MIXED_MEA_DENOMINATOR": Settlement(
