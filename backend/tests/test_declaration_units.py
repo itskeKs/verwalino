@@ -47,10 +47,17 @@ def test_equivalent_printed_shares_use_the_declared_denominator(printed):
     ]
 
 
-@pytest.mark.parametrize("printed", ["450 ⁄ 1 000-stel MEA", "450/1.000tel Miteigentumsanteile", "450.0/1000"])
+@pytest.mark.parametrize("printed", [
+    "450 ⁄ 1 000-stel MEA", "450/1.000tel Miteigentumsanteile", "450.0/1000",
+    "450/1.000 Miteigentumsanteilen", "450/1.000 MEA.",
+])
 def test_undeclared_shares_keep_the_printed_denominator(printed):
     assert unit_share(printed, None) == MeaFraction(numerator=450, denominator=1000)
     assert unit_share("450", None) is None
+
+
+def test_zero_before_dot_marks_a_decimal_share():
+    assert unit_share("0.450/1.000", 1000) == MeaFraction(numerator=45, denominator=100000)
 
 
 def test_one_decimal_scales_the_whole_set_exactly():
@@ -293,6 +300,28 @@ def test_recheck_rescales_the_declared_denominator_and_keeps_conflicting_declara
     output, _ = _assemble_reconciliation(core, answer, "NEW_PROPERTY", recheck)
     assert _declared_denominator(output) is None
     assert "MEA_DECLARED_DENOMINATOR_INVALID" in {i.code for i in validate_reconciliation(output, {"deed": 1}, None)}
+
+
+@pytest.mark.parametrize("mode", ["NEW_PROPERTY", "EXISTING_PROPERTY"])
+def test_unreadable_share_cannot_hide_an_excess_or_make_alternatives_additive(mode):
+    from app.declarations.pipeline import _assemble_reconciliation
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer
+    from app.declarations.validation import validate_reconciliation
+
+    first = _unit(share="600/1.000")
+    core = CoreExtractionOutput(units=[first, _unit("2", "600/1.000"), _unit("3", "[unreadable]")], facts=[])
+    answer = ReconciliationAnswer(facts=[], rules=[])
+    output, invalid = _assemble_reconciliation(core, answer, mode)
+    assert [(issue.code, issue.subject_key) for issue in invalid] == [("MEA_VALUE_TYPE_INVALID", "unit:3")]
+    issue, = validate_reconciliation(output, {"deed": 1}, 1000)
+    assert (issue.code, issue.severity) == ("MEA_TOTAL_INVALID", "BLOCKER")
+    assert issue.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
+
+    core.units[1] = _unit("1", "500/1.000")
+    output, _ = _assemble_reconciliation(core, answer, mode)
+    conflicts = validate_reconciliation(output, {"deed": 1}, 1000)
+    assert "CONFLICTING_FACT_ALTERNATIVES" in {issue.code for issue in conflicts}
+    assert all("größer" not in issue.message for issue in conflicts)
 
 
 @pytest.mark.parametrize("status", ["COMPLETE", "UNKNOWN"])

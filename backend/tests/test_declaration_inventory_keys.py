@@ -287,10 +287,10 @@ async def test_wire_fingerprints_are_those_of_the_static_contract_whatever_the_k
     schema = type_to_text_format_param(DocumentInventoryOutput)["schema"]
     if name == "anthropic":
         schema = _anthropic_schema(schema)
-        prompt, harness = INVENTORY_PROMPT, "declaration-anthropic-v6|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+        prompt, harness = INVENTORY_PROMPT, "declaration-anthropic-v7|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
     else:
         prompt = INVENTORY_PROMPT + "\n\n" + _schema_instruction(schema)
-        harness = "declaration-openai_compatible-v9|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+        harness = "declaration-openai_compatible-v10|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
     expected = fingerprint_static_contract(developer_prompt=prompt, schema=schema, harness=harness)
     for _estimate, result in results:
         assert (result.metadata.prompt_sha256, result.metadata.schema_sha256, result.metadata.harness_sha256) == (

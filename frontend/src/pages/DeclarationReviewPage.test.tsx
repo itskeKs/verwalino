@@ -159,6 +159,19 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByRole("checkbox", { name: /Für mich Lesen/ })).not.toBeInTheDocument();
   });
 
+  it("identifies same-number unit fields by their proposed number and usage", async () => {
+    mockReviewData(["WOHNUNG", "STELLPLATZ"].flatMap((usage, index) =>
+      Object.entries({ usage_type: usage, number: "1" }).map(([field, value]) => candidate({
+        id: usage + field, candidate_type: "UNIT_FIELD", subject_key: `unit:1#${index + 1}`, field_key: field,
+        proposed_value_json: { kind: "TEXT", value },
+      }))),
+    );
+    renderReview();
+    await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/1#\d/);
+  });
+
   it("groups candidates and renders source-first review metadata", async () => {
     mockReviewData([
       candidate(),

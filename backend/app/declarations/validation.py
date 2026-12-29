@@ -67,7 +67,7 @@ def validate_reconciliation(
             mea_values,
             declared_mea_denominator,
             output.mea_set_status,
-            uncertain=len(mea_values) != len(unit_keys) or {key for key, _, _ in mea_values} != unit_keys,
+            uncertain={key for key, _, _ in mea_values} != unit_keys,
         )
     )
     issues.extend(validate_allocation_formulas(output.rules))
@@ -111,18 +111,19 @@ def validate_mea_totals(
         ]
 
     numerator_total = sum(numerator for _, numerator, _ in mea_values)
-    if uncertain and mea_set_status != "PARTIAL":
-        # Alternative readings are mutually exclusive. Their sum cannot establish an excess or gap.
+    # Missing shares cannot reduce an excess. Alternative readings of one unit cannot be added.
+    has_alternatives = len({key for key, _, _ in mea_values}) != len(mea_values)
+    if not has_alternatives and numerator_total > declared_mea_denominator:
+        return [ValidationIssue(
+            code="MEA_TOTAL_INVALID", severity="BLOCKER",
+            message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
+        )]
+    if (uncertain or has_alternatives) and mea_set_status != "PARTIAL":
         if mea_set_status == "COMPLETE":
             return [ValidationIssue(code="MEA_TOTAL_INVALID", severity="BLOCKER",
                                     message="Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.")]
         return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING",
                                 message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.")]
-    if numerator_total > declared_mea_denominator:
-        return [ValidationIssue(
-            code="MEA_TOTAL_INVALID", severity="BLOCKER",
-            message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
-        )]
     if numerator_total < declared_mea_denominator and mea_set_status != "PARTIAL":
         count = len(mea_values)
         missing = declared_mea_denominator - numerator_total

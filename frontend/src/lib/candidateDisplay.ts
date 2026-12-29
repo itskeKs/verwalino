@@ -102,8 +102,30 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRo
   return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
+const unitSuffix = /#\d+$/;
+const fallbackUnitName = (key: string) => keyName(key).replace(unitSuffix, "");
+
+// Matched units carry number and usage in separate proposals under the same subject.
+export function unitNameLookup(candidates: DeclarationCandidate[]) {
+  const numbers = new Map<string, string>();
+  const usages = new Map<string, string>();
+  for (const { candidate_type, subject_key, field_key, proposed_value_json } of candidates) {
+    if (candidate_type === "UNIT_CREATE") {
+      numbers.set(subject_key, factText("number", proposed_value_json?.number));
+    } else if (candidate_type === "UNIT_FIELD") {
+      if (field_key === "number") numbers.set(subject_key, factText(field_key, proposed_value_json));
+      if (field_key === "usage_type") usages.set(subject_key, factText(field_key, proposed_value_json));
+    }
+  }
+  return (key: string) => {
+    const number = numbers.get(key) ?? fallbackUnitName(key);
+    const usage = usages.get(key);
+    return usage && unitSuffix.test(key) ? `${number} (${usage})` : number;
+  };
+}
+
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
-export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = keyName): CandidateView {
+export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = fallbackUnitName): CandidateView {
   const proposed = candidate.proposed_value_json ?? {};
   const base = { single: false, previous: "—", proposed: "—", rows: [] as DisplayRow[] };
   switch (candidate.candidate_type) {
@@ -145,7 +167,7 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
         rows: [...rows, ...extraRows(rest, [])] };
     }
     case "UNIT_FIELD":
-      return { ...base, single: true, heading: `Einheit ${keyName(candidate.subject_key)}: ${masterImportLabel(candidate.field_key ?? "")}`,
+      return { ...base, single: true, heading: `Einheit ${unitName(candidate.subject_key)}: ${masterImportLabel(candidate.field_key ?? "")}`,
         previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
     case "MEA_RESCALE":
       return { ...base, single: true, heading: "Neue MEA-Skala",

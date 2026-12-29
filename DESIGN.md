@@ -5707,6 +5707,15 @@ document. Synthetic import on the test database; nothing scrolls horizontally at
 | After: an inventory entry of a document outside the import fails it, with its German text | [view](docs/assets/design/declaration-inventory/failure-after-1280.png) | [view](docs/assets/design/declaration-inventory/failure-after-360.png) |
 | After: the same relation reaches the review as a hint | [view](docs/assets/design/declaration-inventory/review-hint-after-1280.png) | [view](docs/assets/design/declaration-inventory/review-hint-after-360.png) |
 
+When matched units share a number, review headings use the proposed number and usage, for example
+„Einheit 1 (Wohnung): Nummer“ and „Einheit 1 (Stellplatz): Nummer“. The internal suffix stays hidden.
+These captures use synthetic review responses.
+
+| Unit field heading | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/declaration-status/unit-field-before-1280.png) | [view](docs/assets/design/declaration-status/unit-field-before-360.png) |
+| After | [view](docs/assets/design/declaration-status/unit-field-after-1280.png) | [view](docs/assets/design/declaration-status/unit-field-after-360.png) |
+
 The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
 run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
