@@ -87,20 +87,21 @@ for the reading model.
 | precheck deadline | 600 seconds |
 | provider pages / characters per batch | 20 / 80,000 |
 | input / output tokens per import | 2,500,000 / 500,000 |
-| output tokens per provider call | 24,000 |
+| output tokens per provider call | 24,000 by default, 48,000 for Anthropic extraction |
 | recheck pages / recheck calls | 12 / 2 |
 | candidates / estimated import cost | 5,000 / 3.00 USD |
 
 The per-call allowance (`HV_DECLARATION_PROVIDER_MAX_OUTPUT_TOKENS_PER_CALL`) applies to
-every model request of an import: reading a page, the three extraction passes, reconciliation
-and a recheck. A request gets the smaller of the allowance and what the import has left of its
+page reading and to OpenAI and compatible extraction. Anthropic extraction uses the fixed
+limit below for inventory, core, rules, reconciliation and recheck. A request gets the smaller
+of the allowance and what the import has left of its
 output tokens, so the last request can get less. Before each request the worker reserves its
 worst-case cost, with the output at that allowance and the model's price, and does not send a
 request whose reservation would exceed the import's cost limit.
 
 The request timeout is a separate bound, and a long answer needs a long timeout. A model
 writes about 90 output tokens per second (measured on staging), so an answer of 24,000
-tokens takes about 270 seconds. Unless the organization saves its own **Zeitlimit pro
+tokens takes about 270 seconds and 48,000 takes about 530 seconds. Unless the organization saves its own **Zeitlimit pro
 Anfrage** in its AI settings, the default is 600 seconds per request
 (`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`) with OpenAI or Anthropic and 180 seconds with an
 OpenAI-compatible API. For a compatible API, an answer of this length needs an explicit
@@ -802,7 +803,7 @@ prices are enforced; unknown-price models remain selectable and the page explain
 that they are not limited. Known requests explicitly use the standard service tier
 and no implicit SDK retry. Monetary unknowns are recorded as unpriced zero estimates,
 not as a claim that OpenAI is free. Token/time limits remain bounded. The extraction
-harness version is `8` (compatible endpoints `10`, Anthropic fingerprint `v7`), with wire schema version `4`. The adapter converts only
+harness version is `9` (compatible endpoints `10`, Anthropic fingerprint `v8`), with wire schema version `4`. The adapter converts only
 the two known, disjoint `kind` unions to `anyOf` after the SDK's strict-schema
 transformation. Parsing, reservations and schema fingerprints use that same
 wire model, except for the inventory pass, whose request narrows an entry's
@@ -832,9 +833,37 @@ was answered; a failure of the second request is classified as any other, and a 
 does not send the parameter again. The rule is the same for every model, so `gpt-5.6-luna` and `gpt-5.4-mini` are retried
 without the effort only when their own request is rejected by those structured fields. The pass ledger row states the
 effort of the answered request: `low` (or the model's known effort), and `default` for a request that was sent without
-one, as after the fallback. The compatible and Anthropic transports never send a reasoning parameter. The version `6`
+one, as after the fallback. The compatible transport sends no reasoning parameter. The version `6`
 changes the harness fingerprint and the explicit prompt-cache key of `gpt-5.6-luna` requests in the same way as the
 version `5` did; the cache key does not name the effort, so the fallback request keeps the key of the rejected one.
+
+**Declaration requests by provider (issue #1595).** Page reading and visual rechecks reserve
+image tokens from the PNG dimensions using the same provider formula. OpenAI reserves 3,001
+tokens per high-detail image for `gpt-5.4-mini` and `gpt-5.6-luna`. For other OpenAI models
+it takes the larger of the tile and patch estimates. A model without a price still runs and
+shows „kein Preis bekannt“.
+
+OpenAI sends its structured schema and the effort described above. Compatible endpoints
+receive both the structured schema and the schema in the system instruction, without effort.
+Neither transport retries a rejected schema as text.
+
+Before the first extraction reservation, Anthropic reads `GET /v1/models/{model}` once per
+import. The worker sends `output_config.effort` as `low` only when
+`capabilities.effort.low.supported` is true. It reserves and sends up to 48,000 output
+tokens, including thinking, limited by the model's `max_tokens` and the remaining import
+budget. If the description is unavailable, the worker omits effort and uses the 48,000-token
+ceiling. The pass ledger records `low` or `default` for the request that was sent.
+
+Anthropic starts with `output_config.format`. Only HTTP 400 with error type
+`invalid_request_error` triggers one retry with the schema in the system instruction and
+no format field. The reservation covers either form. The rejected request consumes no tokens.
+A second rejection ends the import. Subsequent requests of that pass in the same import
+use the accepted form. Both forms use the same local validation and bounded schema repair.
+
+For offline acceptance, pass `--fail-with PROVIDER_INCOMPLETE` or
+`--fail-with PROVIDER_RESERVATION_ESTIMATE_INVALID` to `python -m tests.offline_declaration_import`
+with the instance's organization and documents directory. Each option ends the import at
+inventory without a further attempt.
 
 **Inventory keys (harness `8`, schema `4`, prompt `declaration-v6`; issue #876).** Every request of the inventory pass
 names the keys it may be answered with. The request of each batch carries the instruction (`INVENTORY_PROMPT`) and a

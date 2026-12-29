@@ -287,7 +287,7 @@ async def test_wire_fingerprints_are_those_of_the_static_contract_whatever_the_k
     schema = type_to_text_format_param(DocumentInventoryOutput)["schema"]
     if name == "anthropic":
         schema = _anthropic_schema(schema)
-        prompt, harness = INVENTORY_PROMPT, "declaration-anthropic-v7|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+        prompt, harness = INVENTORY_PROMPT, "declaration-anthropic-v8|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum|model-effort-and-output-limit|schema-in-system-fallback"
     else:
         prompt = INVENTORY_PROMPT + "\n\n" + _schema_instruction(schema)
         harness = "declaration-openai_compatible-v10|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"

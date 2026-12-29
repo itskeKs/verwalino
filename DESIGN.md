@@ -5682,6 +5682,11 @@ original is kept and nothing was applied (“Das hochgeladene Dokument bleibt er
 nichts übernommen.”), and what to do (choose another model in Einstellungen, import less, contact
 the operator). The map lives in `pages/DeclarationImportPage.tsx` (`FAILURE_MESSAGES`); a code
 without a text shows only “Der Import kann nicht fortgesetzt werden.”, never the code or English.
+For `PROVIDER_INCOMPLETE` the reason reads „Die Antwort des Modells war länger als erlaubt und wurde
+abgeschnitten.“ For `PROVIDER_RESERVATION_ESTIMATE_INVALID` it reads „Der Umfang einer Anfrage an
+das Modell konnte nicht berechnet werden.“ Both retain the original-document sentence and direct the
+user to the administrator to choose another model. The existing retry action remains available for
+incomplete answers.
 
 | Synthetic import on the test database | Desktop (1280 px) | Mobile (360 px) |
 | --- | --- | --- |

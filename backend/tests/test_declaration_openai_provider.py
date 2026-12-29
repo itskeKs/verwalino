@@ -1830,13 +1830,8 @@ async def test_recheck_image_reservation_fails_closed_before_sdk_call(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("model", "detail"),
-    [("unverified-image-model", "high"), ("gpt-5.4-mini", "low")],
-)
-async def test_unverified_image_model_or_detail_fails_closed_before_sdk_call(
-    model: str, detail: str
-) -> None:
+async def test_unverified_image_detail_fails_closed_before_sdk_call() -> None:
+    model = "gpt-5.4-mini"
     client = MockClient([])
     provider = OpenAiDeclarationProvider(client=client, primary_model=model, escalation_model=model, token_encoder=LocalTokenEncoder())
 
@@ -1849,7 +1844,7 @@ async def test_unverified_image_model_or_detail_fails_closed_before_sdk_call(
                 {
                     "type": "input_image",
                     "image_url": _PNG_DATA_URL,
-                    "detail": detail,
+                    "detail": "low",
                 }
             ],
             output_type=TargetedRecheckOutput,
@@ -2305,24 +2300,26 @@ async def test_status_only_server_compatibility_error_uses_retryable_server_code
 
 
 @pytest.mark.asyncio
-async def test_unknown_escalation_rate_fails_before_sdk_call(
-    low_quality_target_page: DocumentInput,
-) -> None:
-    client = MockClient([])
+@pytest.mark.parametrize("model, image_tokens", [
+    ("gpt-5.4-mini", 3001), ("gpt-5.6-luna", 3001), ("gpt-6.1-terra", 8500),
+])
+async def test_recheck_reserves_and_sends_high_detail_images(low_quality_target_page, model, image_tokens):
+    client = MockClient([MockResponse(TargetedRecheckOutput(), _usage(100, 5), model=model)])
     provider = OpenAiDeclarationProvider(
         client=client,
         primary_model="gpt-5.6-luna",
-        escalation_model="unverified-mini",
-        token_encoder=LocalTokenEncoder(),
+        escalation_model=model,
+        token_encoder=FixedTokenEncoder(10),
     )
 
-    with pytest.raises(ProviderFailure) as exc_info:
-        await provider.recheck(
-            [low_quality_target_page], ["LOW_PAGE_QUALITY"], ["rule:heating"], max_output_tokens=10
-        )
-
-    assert exc_info.value.code == "OPENAI_IMAGE_RATE_NOT_CONFIGURED"
-    assert client.responses.calls == []
+    arguments = dict(documents=[low_quality_target_page], issue_codes=["LOW_PAGE_QUALITY"],
+                     subject_keys=["rule:heating"], max_output_tokens=10)
+    estimate = provider.estimate_reservation("recheck", **arguments)
+    assert estimate.attempt_input_tokens == (10 + image_tokens,) * 2
+    result = await provider.recheck(**arguments)
+    assert client.responses.calls[0]["model"] == model
+    if model == "gpt-6.1-terra":
+        assert result.usage.cost_usd == 0
 
 
 def test_known_catalog_prices_are_positive_and_fixed():

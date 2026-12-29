@@ -101,7 +101,7 @@ _LUNA_SHORT_CONTEXT_MAX_INPUT_TOKENS = 272_000
 # OpenAI notes that final billing may differ by one token due to rounding, so
 # reserve the upper boundary instead of the nominal estimate.
 _VERIFIED_HIGH_IMAGE_INPUT_TOKENS = 3_001
-# Image input reservation for the reading stage, from the pixel dimensions of the page image (never from its
+# Image input reservation for reading and recheck, from the pixel dimensions of the page image (never from its
 # base64 length). Documented formulas, verified 2026-11-20:
 # * OpenAI, https://developers.openai.com/api/docs/guides/images-vision ("Calculating costs"): the two
 #   models above reserve the verified high-detail cap; every other OpenAI model reserves the larger of the
@@ -145,6 +145,8 @@ def png_dimensions(data_url: str) -> tuple[int, int]:
         if header[:8] != _PNG_SIGNATURE or header[12:16] != b"IHDR":
             raise ValueError("not a PNG header")
         width, height = struct.unpack(">II", header[16:24])
+        if not width or not height:
+            raise ValueError("invalid PNG dimensions")
     except Exception:
         raise ProviderFailure(
             "OPENAI_IMAGE_INPUT_INVALID", False, "Image input must be a valid PNG data URL."
@@ -153,10 +155,10 @@ def png_dimensions(data_url: str) -> tuple[int, int]:
 _PNG_DATA_URL = re.compile(r"^data:image/png;base64,([A-Za-z0-9+/]*={0,2})$")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _STATIC_HARNESS = (
-    "declaration-responses-v8|structured-output-kind-anyof|store=false|"
+    "declaration-responses-v9|structured-output-kind-anyof|store=false|"
     "no-previous-response-id|fixed-pass-manager|usage-before-output-parse|"
     "reasoning-effort-low-for-unknown-models|reasoning-rejection-one-fallback|"
-    "inventory-document-key-enum"
+    "inventory-document-key-enum|reading-image-reservation-for-recheck"
 )
 _SAFE_RESPONSE_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _OPENAI_API_BASE_URL = "https://api.openai.com/v1"
@@ -1174,11 +1176,7 @@ class OpenAiDeclarationProvider:
             raise ProviderFailure(
                 "OPENAI_INPUT_ESTIMATE_FAILED", False, "Input token estimation failed."
             ) from error
-        estimated_input = len(encoded) + (
-            self._reserved_reading_image_tokens(model, input_payload)
-            if pass_id == READING_PASS_ID
-            else self._reserved_image_input_tokens(model, input_payload)
-        )
+        estimated_input = len(encoded) + self._reserved_image_tokens(model, input_payload)
         if model == "gpt-5.6-luna" and estimated_input > _LUNA_SHORT_CONTEXT_MAX_INPUT_TOKENS:
             raise ProviderFailure(
                 "OPENAI_LONG_CONTEXT_RATE_UNCONFIGURED",
@@ -1333,36 +1331,14 @@ class OpenAiDeclarationProvider:
                     block["image_url"] = "<image-data-url-omitted>"
         return normalized
 
-    def _reserved_reading_image_tokens(self, model: str, input_payload: list[dict[str, Any]]) -> int:
-        """Reading pages reserve from their pixel dimensions, by the formula of this transport's provider."""
+    def _reserved_image_tokens(self, model: str, input_payload: list[dict[str, Any]]) -> int:
+        """Reading and recheck reserve by pixel dimensions with the same provider formula."""
         return sum(
             reserved_image_tokens(self._price_provider, model, *png_dimensions(block["image_url"]))
             for message in input_payload
             for block in message.get("content", [])
             if block.get("type") == "input_image"
         )
-
-    @staticmethod
-    def _reserved_image_input_tokens(
-        model: str, input_payload: list[dict[str, Any]]
-    ) -> int:
-        images = [
-            block
-            for message in input_payload
-            for block in message.get("content", [])
-            if block.get("type") == "input_image"
-        ]
-        if not images:
-            return 0
-        if model not in {"gpt-5.4-mini", "gpt-5.6-luna"} or any(
-            image.get("detail") != "high" for image in images
-        ):
-            raise ProviderFailure(
-                "OPENAI_IMAGE_RATE_NOT_CONFIGURED",
-                False,
-                "Image token reservation is not configured for this model or detail.",
-            )
-        return len(images) * _VERIFIED_HIGH_IMAGE_INPUT_TOKENS
 
     async def _attempt(
         self,
@@ -1532,6 +1508,10 @@ class OpenAiDeclarationProvider:
                 raise _SchemaFailure(metadata=metadata) from None
             code = "OPENAI_REQUEST_FAILED"
             retryable = self._is_retryable_exception(error)
+            # Anthropic refused the request before generation. A rejected schema has no billed tokens.
+            usage = None
+            if self._price_provider == "anthropic" and status_code == 400 and self._client._text_schema_passes is not None:
+                usage = ProviderUsage(0, 0, Decimal("0"), 1)
             message = "OpenAI request failed."
             if pass_id == READING_PASS_ID and _rejects_the_image_input(error):
                 code, retryable, message = (
@@ -1543,7 +1523,7 @@ class OpenAiDeclarationProvider:
                 stage=stage,
                 model=model,
                 fingerprints=fingerprints,
-                usage=None,
+                usage=usage,
                 latency_ms=elapsed,
                 failure_class=code,
             )
@@ -1551,6 +1531,7 @@ class OpenAiDeclarationProvider:
                 code,
                 retryable,
                 message,
+                usage=usage,
                 attempt_metadata=(metadata,),
             ) from None
 
@@ -1798,6 +1779,10 @@ class OpenAiDeclarationProvider:
                     "OPENAI_IMAGE_INPUT_INVALID",
                     False,
                     "Image input must be a valid PNG data URL.",
+                )
+            if block.get("detail") != "high":
+                raise ProviderFailure(
+                    "OPENAI_IMAGE_RATE_NOT_CONFIGURED", False, "Only high detail is supported."
                 )
 
     def _validated_usage(
