@@ -427,7 +427,7 @@ and confirm the rate in the corresponding Bundesbank press release. Add the new 
 in a migration taking the next free revision, citing the source like
 `0174_dunning_settings.py`; never estimate an unpublished rate. Until the row lands,
 reminders with interest are refused with 409 for the uncovered half-year, and the
-**Mahneinstellungen** card shows administrators a notice from 60 days before the stored
+**Mahneinstellungen** card shows every member a notice from 60 days before the stored
 table ends. Revision 0254 adds 2.02% from 1 January through 30 June 2027.
 
 ## Due date of money booked without a year (#1187)
