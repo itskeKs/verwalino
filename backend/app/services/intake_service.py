@@ -35,6 +35,8 @@ class IntakeService:
                     raise HTTPException(422, 'Wählen Sie für jede bereits zugeordnete Kostenposition einen neuen Teil.') from None
                 if constraint == 'bank_cost_coverage_floor':
                     raise HTTPException(422, 'Ein neuer Teil darf nicht unter der Summe der übernommenen Bankumsätze liegen.') from None
+                if constraint == 'invoice_review_revision_check':
+                    raise HTTPException(422, '„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen.') from None
             if code in {'42501','22023','23505','23514','23503'}:
                 raise HTTPException({'42501':404,'23505':409}.get(code,422),
                     'Angeforderte Daten nicht gefunden oder nicht zugänglich.' if code=='42501' else 'Die Aktion wurde nicht ausgeführt: Die Angaben sind ungültig oder passen nicht zum aktuellen Stand oder zu einer früheren Eingabe. Bitte prüfen Sie die Angaben, laden Sie die Seite neu und versuchen Sie es erneut.') from None

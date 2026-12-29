@@ -58,6 +58,65 @@ def split_reserve_total(world, split_reserve):
     assert ledger['contributions_total'] == ledger['closing_balance'] == '6000.00'
 
 
+@given('Anna paid 4200 euros Hausgeld and 3600 euros reserve on 1 February')
+def split_reserve_february(world, split_reserve):
+    from tests.test_reserve_ledger import payment
+    world.run(payment(world.actor, split_reserve, '4200.00', kind='HAUSGELD_VORSCHUSS'))
+    world.run(payment(world.actor, split_reserve, '3600.00'))
+
+
+def open_asset_report(world, w, start, end):
+    w['report'] = create(world, '/api/weg-settlements/asset-reports', {'property_id': w['property'],
+        'accounting_scope_id': w['scope'], 'period_start': start, 'period_end': end})['id']
+
+
+def asset_report_ledger(world, w):
+    response = world.act('GET', f"/api/weg-settlements/{w['report']}/reserve-ledger")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def finalize_asset_report(world, w, **typed):
+    from tests.test_reserve_ledger import asset_report_values
+    values = asset_report_values(w) | typed
+    world.run(attest_fixture(world.actor, 'settlement', w['report'], values))
+    response = world.act('POST', f"/api/weg-settlements/asset-reports/{w['report']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@when('I open the asset report of January to June')
+def first_half_report(world, split_reserve):
+    open_asset_report(world, split_reserve, '2025-01-01', '2025-06-30')
+
+
+@then('it takes 1938.46 euros out of the reserve and closes at 3600 euros')
+def first_half_takes_the_split(world, split_reserve):
+    ledger = asset_report_ledger(world, split_reserve)
+    assert [row['amount'] for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE'] == ['-1938.46']
+    assert ledger['closing_balance'] == '3600.00'
+
+
+@when('I finalize it and open the asset report of July to December')
+def second_half_report(world, split_reserve):
+    finalize_asset_report(world, split_reserve)
+    open_asset_report(world, split_reserve, '2025-07-01', '2025-12-31')
+
+
+@then('that report opens and closes at 3600 euros')
+def second_half_keeps_the_balance(world, split_reserve):
+    ledger = asset_report_ledger(world, split_reserve)
+    assert ledger['opening_balance'] == ledger['closing_balance'] == '3600.00'
+
+
+@then('it can be finalized with the shown opening typed in')
+def second_half_takes_the_shown_opening(world, split_reserve):
+    finalize_asset_report(world, split_reserve, reserve_opening_balance='3600.00',
+                          reserve_override_reason='Anfangsbestand laut Bericht')
+    ledger = asset_report_ledger(world, split_reserve)
+    assert ledger['frozen'] and ledger['opening_balance'] == ledger['closing_balance'] == '3600.00'
+
+
 def privacy_export(world):
     import asyncio
     import json

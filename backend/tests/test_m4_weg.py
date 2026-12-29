@@ -1846,7 +1846,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.19.0'
+    assert reloaded['engine_version'] == 'm4.19.1'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     # The unit account follows at once: the unit still owes its three installments of 1,000.00, and its owners are now

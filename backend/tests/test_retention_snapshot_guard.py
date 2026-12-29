@@ -57,8 +57,9 @@ LINKS = {
     "inputs.owner_periods[].owner_profile_id", "result.owners[].owner_profile_id",
 )}
 EXEMPT = {
-    RUN + "reserve_ledger.entries[]." + key: "P8: optional labels only, owner decision 2026-12-20"
-    for key in ("payment_id", "cost_entry_id", "register_entry_id", "unit_id", "owner_profile_id")
+    RUN + "reserve_ledger." + path: "P8: optional labels only, owner decision 2026-12-20"
+    for path in ("entries[].payment_id", "entries[].cost_entry_id", "entries[].register_entry_id",
+                 "entries[].unit_id", "entries[].owner_profile_id", "period_only.taken{key}")
 }
 
 
@@ -111,7 +112,8 @@ def statement_fixtures(db):
     cost = db.scalar(text("SELECT id FROM cost_entry WHERE organization_id=:org ORDER BY id LIMIT 1"), args)
     register = _register_entry(db, {**args, "property": prop})
     previous = run_id(org, 2024)
-    ledger = {"entries": [{"payment_id": str(first.id), "unit_id": str(first.unit_id),
+    ledger = {"period_only": {"opening_balance": "0.00", "closing_balance": "10.00", "taken": {str(owner): "10.00"}},
+              "entries": [{"payment_id": str(first.id), "unit_id": str(first.unit_id),
                            "owner_profile_id": str(owner), "cost_entry_id": str(cost), "register_entry_id": str(register)}]}
     records = (
         RecordEntry(owner, first.id, "HAUSGELD_VORSCHUSS", "taken_back", Decimal(-10), Decimal(-10), credited_by=(previous,)),

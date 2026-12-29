@@ -20,7 +20,7 @@ from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.services.master_creation_service import (
-    PersonCreate, PropertyCreate, UnitCreate, clean_zip_code, create_person, create_property, create_unit,
+    PersonCreate, PropertyCreate, UnitCreate, clean_zip_code, create_person, create_property, create_unit, person_refusal,
     _validate_management_type, _validate_usage_type,
 )
 from app.services.person_source_access import require_contact_creation, require_person_prepare
@@ -172,6 +172,9 @@ def parse_csv(source: str) -> dict:
                     clean_zip_code(values['zip_code'])
                 except HTTPException:
                     error(line, 'zip_code', 'Eine Postleitzahl muss aus fünf Ziffern bestehen, zum Beispiel 10115.')
+            elif kind == 'person':
+                if message := person_refusal('zip_code', values['zip_code']):
+                    error(line, 'zip_code', message)
             elif kind == 'unit':
                 try:
                     _validate_usage_type(values['usage_type'])

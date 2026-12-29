@@ -2306,6 +2306,34 @@ async def test_high_confidence_quote_missing_recheck_uses_only_cited_page(seed_d
 
 
 @pytest.mark.asyncio
+async def test_slow_extraction_and_reconciliation_leave_time_for_visual_recheck(seed_data, monkeypatch) -> None:
+    elapsed = 0.0
+
+    class SlowProvider(_CapturingRecheckProvider):
+        async def extract_core(self, *args, **kwargs):
+            nonlocal elapsed
+            elapsed += 310
+            return await super().extract_core(*args, **kwargs)
+
+        async def reconcile(self, *args, **kwargs):
+            nonlocal elapsed
+            elapsed += 310
+            return await super().reconcile(*args, **kwargs)
+
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilungserklärung\nHauptstraße 1")
+    )
+    provider = SlowProvider(document_key)
+    provider.reconciliation_output.facts[0].evidence[0].quote = "nicht vorhandene Formulierung"
+    monkeypatch.setattr(pipeline_module, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    preflight = PdfPreflight(text_min_chars=1, monotonic=lambda: elapsed)
+
+    await DeclarationPipeline(provider, store=store, preflight=preflight).run(lease)
+
+    assert provider.recheck_pages == [1]
+
+
+@pytest.mark.asyncio
 async def test_vision_render_failure_never_calls_recheck_and_persists_page_blocker(seed_data) -> None:
     class _FailingVisionPreflight(PdfPreflight):
         def render_page_data_url(self, *_args, **_kwargs):

@@ -167,3 +167,37 @@ it("retains template form after save failure and retries initial loading", async
   fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
   await waitFor(() => expect(letters.updateLetterTemplate).toHaveBeenCalledTimes(2));
 });
+it.each([
+  ["Brieftext *", "Hallo {{gibt.es.nicht}} und {{datum}}", "Den Platzhalter „{{gibt.es.nicht}}“ gibt es nicht."],
+  ["Betreff *", "Mahnung {{Mieter.Name}}", "Den Platzhalter „{{Mieter.Name}}“ gibt es nicht."],
+  ["Brieftext *", "Guten Tag {{mieter.name", "„{{“ ist hier nicht zulässig."],
+  ["Brieftext *", "{% for x in y %}", "„{%“ ist hier nicht zulässig."],
+])("names the text the server would refuse in „%s“ at that field and sends nothing: %s", async (label, typed, message) => {
+  show(); await selectInputs();
+  fireEvent.click(screen.getByRole("button", { name: "Neue Vorlage" }));
+  for (const [name, value] of [["Vorlagenname *", "Neue Vorlage"], ["Betreff *", "Betreff"], ["Brieftext *", "Text"], [label, typed]]) {
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
+  const field = screen.getByLabelText(label);
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(field).toHaveAccessibleDescription(expect.stringContaining(message));
+  expect(field).toHaveFocus();
+  expect(letters.createLetterTemplate).not.toHaveBeenCalled();
+  // Editing the field takes its message away.
+  fireEvent.change(field, { target: { value: "Ohne Platzhalter" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field).not.toHaveAttribute("aria-invalid", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
+  await waitFor(() => expect(letters.createLetterTemplate).toHaveBeenCalledOnce());
+});
+it("sends a placeholder written with spaces inside the braces, which the server accepts", async () => {
+  show(); await selectInputs();
+  fireEvent.click(screen.getByRole("button", { name: "Neue Vorlage" }));
+  for (const [name, value] of [["Vorlagenname *", "Neue Vorlage"], ["Betreff *", "An {{ mieter.name }}"], ["Brieftext *", "{{{datum}}} {Klammern} 100 %"]]) {
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
+  await waitFor(() => expect(letters.createLetterTemplate).toHaveBeenCalledWith({ name: "Neue Vorlage", subject: "An {{ mieter.name }}", body: "{{{datum}}} {Klammern} 100 %" }));
+});

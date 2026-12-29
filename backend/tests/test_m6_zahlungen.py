@@ -2150,6 +2150,8 @@ class TestPaymentAPI:
         assert storno["direction"] == "OUT"
         assert storno["reverses_id"] == pid
         assert storno["status"] == "booked"
+        # The default note names the original as a user knows it, not by its id.
+        assert storno["note"] == "Storno zur Zahlung vom 01.06.2025 über 150,00 €"
 
         # Original now carries reversed_by_id.
         r = await client_a_clerk.get(f"/api/payments/{pid}")

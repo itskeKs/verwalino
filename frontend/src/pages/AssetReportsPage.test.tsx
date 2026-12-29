@@ -90,3 +90,25 @@ it("asks for the property without dashes, breaks a long name and names an unknow
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Vermögensbericht" }));
   expect(nativeSelect(screen.getByRole("combobox", { name: "WEG-Objekt *" })).options[0].text).toBe("Objekt wählen");
 });
+
+it("shows a refused end date under „Stichtag (bis)“ until a date is changed", async () => {
+  mockLoad([]);
+  const message = "„Stichtag (bis)“ darf nicht vor „Zeitraum von“ liegen.";
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(422, message, "asset_report_period_reversed", undefined,
+    { code: "asset_report_period_reversed", field: "period_end", message }));
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neuer Vermögensbericht" }));
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "prop-weg");
+  const end = screen.getByLabelText("Stichtag (bis) *");
+  fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-01-01" } });
+  fireEvent.change(end, { target: { value: "2025-12-31" } });
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(end).toHaveAttribute("aria-invalid", "true");
+  expect(end).toHaveAccessibleDescription(message);
+  fireEvent.change(end, { target: { value: "2026-12-31" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(end).toHaveAttribute("aria-invalid", "false");
+});

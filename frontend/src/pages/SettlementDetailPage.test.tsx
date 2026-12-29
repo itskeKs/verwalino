@@ -160,6 +160,16 @@ describe("SettlementDetailPage typed external and manual amounts", () => {
     return { external: await screen.findByLabelText("Heizkostenbeleg"), manual: screen.getByLabelText("Manueller Beleg") };
   }
 
+  it("offers no button for structured inputs when the draft has none", async () => {
+    vi.mocked(api.getSettlement).mockResolvedValue(run);
+    vi.mocked(api.listCostEntries).mockResolvedValue([createCostEntry({ tenant_distribution_key: "WOHNFLAECHE", id: "area" })]);
+    render(<ConfirmProvider><AuthCtx.Provider value={auth("OWNER_ADMIN")}><MemoryRouter initialEntries={["/abrechnungen/run-1"]}>
+      <Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes>
+    </MemoryRouter></AuthCtx.Provider></ConfirmProvider>);
+    await screen.findByRole("button", { name: "Berechnen" });
+    expect(screen.queryByRole("button", { name: "Strukturierte Eingaben anzeigen" })).toBeNull();
+  });
+
   it.each([["1.234,56", "1234.56"], ["700,00", "700.00"], ["1234.56", "1234.56"], ["0,00", "0.00"], ["-5,5", "-5.50"]])(
     "sends the typed amount %s of both inputs as %s", async (typed, sent) => {
       const { external, manual } = await showAmounts();

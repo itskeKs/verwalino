@@ -31,7 +31,11 @@ When the meter basis cannot be loaded (for example for the same reason), the thr
 disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
 „Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
 When a manual cost position has no amounts entered, the alert names the position and asks for
-the amounts of the relevant units under „Strukturierte Eingaben“.
+the amounts of the relevant units under „Strukturierte Eingaben“. The button „Strukturierte Eingaben anzeigen“ appears only
+when the draft has something to enter there.
+
+„Datengrundlage speichern“ of a draft without an advance payment names what is missing („Die Betriebskosten-Vorauszahlung
+fehlt. …“, „Die Heizkosten-Vorauszahlung fehlt. …“ or both) and points at „Ändern“; 0,00 is a valid entry.
 
 ## Correcting several tenant statements together
 

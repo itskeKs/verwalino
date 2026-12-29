@@ -72,6 +72,7 @@ UNORDERED = {
         repositories/unit_repo.py:UnitRepository.list_numbers_by_property
         repositories/weg_cost_payment_repo.py:WegCostPaymentRepository.community_accounts
         repositories/weg_cost_payment_repo.py:WegCostPaymentRepository.current_cost_of
+        services/access_coverage_labels.py:record_names:2
         services/intake_service.py:IntakeService.require_parents
         services/organization_export_service.py:visible_snapshot
         services/organization_import_service.py:foreign_keys
@@ -112,7 +113,6 @@ UNORDERED = {
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.funded_amounts
         repositories/reserve_ledger_repo.py:ReserveLedgerRepository.cash_plans_on:2
         repositories/settlement_repo.py:SettlementRunRepository.frozen_advance_windows
-        repositories/weg_payment_year_repo.py:WegPaymentYearRepository.payment_record
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.takeback_facts
         repositories/weg_payment_year_repo.py:WegPaymentYearRepository.late_booking_facts
         repositories/weg_payment_year_repo.py:

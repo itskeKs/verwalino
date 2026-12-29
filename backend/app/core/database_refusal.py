@@ -50,6 +50,15 @@ CONSTRAINT_REFUSALS = {
         "Der Zeitraum überschneidet sich mit einem anderen Eigentumseintrag derselben Person in dieser Einheit."),
     "uq_payment_booked_storno": Refusal(
         409, "payment_already_reversed", "Zu dieser Zahlung gibt es bereits eine Stornobuchung."),
+    # A reversed pair of dates that no earlier check refuses (tests/test_user_input_refusals.py holds the list).
+    "ck_cost_entry_ck_cost_entry_service_period": Refusal(
+        422, "cost_service_period_reversed", "„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen."),
+    "ck_management_mandate_ck_mandate_dates": Refusal(
+        422, "mandate_end_before_start", "Das Ende darf nicht vor dem Beginn liegen."),
+    "ck_lease_agreement_ck_lease_agreement_dates": Refusal(
+        422, "lease_end_before_start", "Das Vertragsende darf nicht vor dem Vertragsbeginn liegen."),
+    "ck_ownership_history_ck_ownership_history_dates": Refusal(
+        422, "ownership_end_before_start", "Das Ende des Eigentums darf nicht vor dem Beginn liegen."),
 }
 
 SQLSTATE_REFUSALS = {

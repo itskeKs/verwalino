@@ -170,6 +170,22 @@ it("states a refused person save in the form above its buttons, in view, and dro
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it.each([["zip_code", "PLZ"], ["iban", "IBAN"], ["bic", "BIC"]])("states the refused %s at its field until it is edited", async (field, label) => {
+  const message = `${label} ungültig: Beispiel.`;
+  const fetchMock = showPersons([anna]);
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  fetchMock.mockResolvedValueOnce(json({ detail: { code: `person_${field}_invalid`, field, message } }, 422));
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  const input = screen.getByLabelText(label);
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveAccessibleDescription(message);
+  fireEvent.change(input, { target: { value: "1" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input).toHaveAttribute("aria-invalid", "false");
+});
+
 it("gives the focus to the page heading when the button that opened the form is gone", async () => {
   let rows: unknown[] = [anna];
   vi.stubGlobal("fetch", vi.fn(async () => json({ items: rows, next_cursor: null })));

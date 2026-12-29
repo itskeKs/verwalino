@@ -1,7 +1,6 @@
 import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import "./IntakeJourney.css";
-import { ShortHash } from "../components/ShortHash";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { formatFileSize } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
@@ -116,7 +115,6 @@ export function InvoiceDocumentsPage() {
                 <th>Größe</th>
                 <th>Typ</th>
                 <th>Status</th>
-                <th>SHA-256</th>
                 <th></th>
               </tr>
             </thead>
@@ -141,9 +139,6 @@ export function InvoiceDocumentsPage() {
                       {doc.released_at && <span className="badge badge--weg">freigegeben</span>}
                       <InvoiceProcessingStatus document={doc} />
                     </div>
-                  </td>
-                  <td data-label="SHA-256">
-                    <ShortHash value={doc.content_sha256} />
                   </td>
                   <td>
                     <Link

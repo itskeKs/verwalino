@@ -5,13 +5,13 @@ from unittest.mock import patch
 
 @contextmanager
 def legacy_engine():
-    """Run the requests inside as the engine before m4.20.0: a statement finalized here is a per-owner statement of m4.19.0.
+    """Run the requests inside as the engine before m4.20.0: a statement finalized here is a per-owner statement of m4.19.1.
 
     A test of a new statement pins `engine_m4_20` and builds the statements that were finalized before the switch in here.
     """
     from app.services import weg_settlement_service
 
-    with patch.object(weg_settlement_service, "ENGINE_VERSION", "m4.19.0"):
+    with patch.object(weg_settlement_service, "ENGINE_VERSION", "m4.19.1"):
         yield
 
 

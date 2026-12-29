@@ -621,7 +621,7 @@ export function DunningNoticesPage() {
                     }
                   >
                     <option value="">Ohne Wirtschaftsplan (Sonderumlagen)</option>
-                    {economicPlans.filter(ep => !ownerPropertyId || ep.property_id === ownerPropertyId).map((ep) => (
+                    {economicPlans.filter(ep => ep.status === "finalized" && (!ownerPropertyId || ep.property_id === ownerPropertyId)).map((ep) => (
                       <option key={ep.id} value={ep.id}>
                         {ep.plan_year} ({formatDate(ep.period_start)} - {formatDate(ep.period_end)})
                       </option>

@@ -6,7 +6,7 @@ import { ListState } from "./ui/list-state";
 import { Notice } from "./ui/notice";
 
 import { sourceSecurityLabels as names, type SourceSecurityMode as Mode } from "../lib/sourceSecurity";
-export interface ActivationDecision { id: string; snapshot_id: string; manifest_digest: string; assessment_digest: string }
+export interface ActivationDecision { id: string; snapshot_id: string; generated_at: string; manifest_digest: string; assessment_digest: string }
 interface Receipt { id: string; target_mode: Mode; changed_at: string; reason: string }
 interface Status { mode: Mode; changed_at: string | null; last_transition: Receipt | null }
 interface Evidence { current: boolean; reviewed: boolean; blocker_count: number; active_work_count: number; acceptance: ActivationDecision | null; manifest_digest: string; assessment_digest: string }
@@ -99,7 +99,7 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
     <div className="actions">
       <button className="btn" type="button" disabled={busy || loading} onClick={reload}>Zugriffsmodus erneut laden</button>
     </div>
-    {!pause && <>{decision ? <p>Ausgewählter Prüfstand: <BreakableText>{decision.snapshot_id}</BreakableText></p>
+    {!pause && <>{decision ? <p>Ausgewählter Prüfstand: Stand vom {formatDateTime(decision.generated_at)}</p>
       : <p>Zum Aktivieren oder Wiederaufnehmen unten einen aktuellen Prüfstand prüfen, die Altbestandsentscheidung speichern und als Grundlage auswählen.</p>}
       {state?.mode === "PAUSED" && <p>Die Wiederaufnahme benötigt einen neuen Prüfstand nach der letzten Pause.</p>}</>}
     <label className="select-caption-stack">Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>

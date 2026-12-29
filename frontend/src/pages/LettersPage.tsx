@@ -22,6 +22,20 @@ const placeholders = ["{{mieter.name}}", "{{mieter.adresse}}", "{{objekt.adresse
   "{{vertrag.uebergabe}}", "{{vertrag.vereinbarungen}}"];
 const emptyTemplate = (): LetterTemplateInput => ({ name: "", subject: "", body: "" });
 
+// The server refuses a template with other placeholders or stray braces (`validate_template`). The same rule runs
+// here before sending, so that the refusal names the text at the field it stands in.
+function placeholderRefusal(value: string): string | null {
+  let unknown: string | undefined;
+  const rest = value.replace(/\{\{\s*([a-z.]+)\s*\}\}/g, (found: string, name: string) => {
+    if (!placeholders.includes(`{{${name}}}`)) unknown ??= found;
+    return "";
+  });
+  unknown ??= rest.match(/\{\{[^{}]*\}\}/)?.[0];
+  if (unknown) return `Den Platzhalter „${unknown}“ gibt es nicht. Verwenden Sie nur die Platzhalter unter „Platzhalter und Klartext“.`;
+  const stray = rest.match(/\{\{|\}\}|\{%|%\}/)?.[0];
+  return stray ? `„${stray}“ ist hier nicht zulässig. Doppelte geschweifte Klammern stehen nur um die Platzhalter unter „Platzhalter und Klartext“.` : null;
+}
+
 export function LettersPage() {
   const { session } = useAuth();
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
@@ -37,6 +51,7 @@ export function LettersPage() {
   const [history, setHistory] = useState<{ propertyId: string; documents: LetterDocument[]; loading: boolean; error: string | null }>({ propertyId: "", documents: [], loading: false, error: null });
   const [editor, setEditor] = useState<{ id: string | null; form: LetterTemplateInput } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ subject?: string | null; body?: string | null }>({});
   const [issueError, setIssueError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -98,12 +113,16 @@ export function LettersPage() {
   function openEditor(id: string | null, trigger: HTMLElement) {
     if (!canWrite || lock.current) return;
     opener.current = trigger;
-    setResult(null); setConfirming(false); setSaveError(null);
+    setResult(null); setConfirming(false); setSaveError(null); setRefused({});
     setEditor({ id, form: id && template ? { name: template.name, subject: template.subject, body: template.body } : emptyTemplate() });
   }
-  async function saveTemplate(event: React.FormEvent) {
+  async function saveTemplate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canWrite || !editor || lock.current) return;
+    const next = { subject: placeholderRefusal(editor.form.subject), body: placeholderRefusal(editor.form.body) };
+    setRefused(next); setSaveError(null);
+    const first = next.subject ? "subject" : next.body ? "body" : null;
+    if (first) { (event.currentTarget.elements.namedItem(first) as HTMLElement).focus(); return; }
     lock.current = "save"; setBusy("save"); setSaveError(null);
     try {
       const saved = editor.id ? await updateLetterTemplate(editor.id, editor.form) : await createLetterTemplate(editor.form);
@@ -169,8 +188,16 @@ export function LettersPage() {
       <form className="grid gap-4 [&>*]:!my-0" onSubmit={saveTemplate}>
         <fieldset disabled={!!busy} style={{ border: 0, padding: 0 }} className="form-grid">
           <label>Vorlagenname *<input ref={nameField} required value={editor.form.name} onChange={event => setEditor({ ...editor, form: { ...editor.form, name: event.target.value } })} /></label>
-          <label>Betreff *<input required value={editor.form.subject} onChange={event => setEditor({ ...editor, form: { ...editor.form, subject: event.target.value } })} /></label>
-          <label style={{ gridColumn: "1 / -1" }}>Brieftext *<textarea required rows={10} value={editor.form.body} onChange={event => setEditor({ ...editor, form: { ...editor.form, body: event.target.value } })} /></label>
+          <div>
+            <label>Betreff *<input name="subject" required aria-invalid={!!refused.subject} aria-describedby={refused.subject ? "letter-subject-error" : undefined} value={editor.form.subject}
+              onChange={event => { setRefused({ ...refused, subject: null }); setEditor({ ...editor, form: { ...editor.form, subject: event.target.value } }); }} /></label>
+            {refused.subject && <p id="letter-subject-error" role="alert" className="error-text"><BreakableText>{refused.subject}</BreakableText></p>}
+          </div>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <label>Brieftext *<textarea name="body" required rows={10} aria-invalid={!!refused.body} aria-describedby={refused.body ? "letter-body-error" : undefined} value={editor.form.body}
+              onChange={event => { setRefused({ ...refused, body: null }); setEditor({ ...editor, form: { ...editor.form, body: event.target.value } }); }} /></label>
+            {refused.body && <p id="letter-body-error" role="alert" className="error-text"><BreakableText>{refused.body}</BreakableText></p>}
+          </div>
         </fieldset>
         {saveError && <Notice tone="error">{saveError}</Notice>}
         <div className="actions">

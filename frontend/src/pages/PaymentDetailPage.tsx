@@ -244,7 +244,8 @@ export function PaymentDetailPage() {
     setActionError(null);
     try {
       await deletePayment(paymentId);
-      navigate(canReleaseImport ? `/bankkonten/${payment!.bank_account_id}/umsaetze` : "/zahlungen");
+      if (canReleaseImport) navigate(`/bankkonten/${payment!.bank_account_id}/umsaetze`);
+      else navigate("/zahlungen", { state: { notice: "Der Zahlungsentwurf wurde verworfen und aus den Entwürfen entfernt." } });
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
