@@ -16,7 +16,7 @@ from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
     SPLIT_RESERVE, Booked, chain_listed, money, planned_reserve_per_owner,
-    hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part,
+    hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part, without_plan_years,
 )
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
@@ -76,11 +76,14 @@ class CorrectionEntries(NamedTuple):
 
 def frozen_ledger(statement):
     """What the frozen reserve ledger of a finalized statement booked (`ledger_facts`, with its balances); a statement of before
-    the reserve ledger (v0.1.x) lists nothing and has the balances of its reserve development."""
+    the reserve ledger (v0.1.x) lists nothing and has the balances of its reserve development. The whole-plan-year rows of an
+    asset report are left out (`without_plan_years`): a history is made of what the periods booked (#466)."""
     from app.repositories.weg_payment_year_repo import ledger_facts
 
     payload = statement.snapshot_payload or {}
     ledger = payload.get('reserve_ledger')
+    if ledger is not None:
+        ledger = without_plan_years(ledger)
     source = ledger if ledger is not None else (payload.get('result') or {}).get('reserve_development') or {}
     return ledger_facts((ledger or {}).get('entries') or [], statement.period_start, statement.period_end,
                         opening=Decimal(source.get('opening_balance', '0.00')), closing=Decimal(source.get('closing_balance', '0.00')))
@@ -249,7 +252,8 @@ class ReserveLedgerService:
         movements the record counts and those its own chain listed before, the withdrawals it is responsible for, what leaves the
         reserve for the shares, the counter-entries of older late rows, and an opening that is the sum of the standing statements
         before it. What other standing statements of the reserve list is never listed again; an older history that lists a payment
-        twice or not at all, or whose years do not meet, refuses naming the year to correct first (R2, R3).
+        twice or not at all, or whose years do not meet, refuses naming the year to correct first (R2, R3). An asset report
+        with a plain history then measures the Rücklagenanteile against its whole plan years (#466, `plan_year_ledger`).
         """
         if run.status == 'finalized':
             ledger = (run.snapshot_payload or {}).get('reserve_ledger')
@@ -362,7 +366,9 @@ class ReserveLedgerService:
                   'entries': sorted(rows, key=lambda row: (row['date'], created_at.get(row.get('id') or row.get('payment_id'), ''),
                       row.get('id') or row.get('payment_id', ''), row['kind'], row.get('unit_id', ''), row.get('since', ''), row.get('owner_profile_id', ''),
                       row.get('movement_id', '')))}
-        return ledger, record
+        from app.services.reserve_plan_year import plan_year_ledger
+
+        return await plan_year_ledger(self, run, ledger, record, others, entries, payments, current_id), record
 
     async def _draft_lam(self, run, plan, payments, assignments, history, blocks=None):
         """The reserve cash of each Hausgeld payment and Storno as the draft gives it: its reserve assignment (the Storno the
@@ -835,7 +841,15 @@ class ReserveLedgerService:
             if value is None:
                 continue
             ledger = ledger or await self.head(run)
-            delta = money(value) - Decimal(ledger[total])
+            # A prior report can hold money out of the displayed opening (#466). Only that displayed
+            # figure is unchanged. If calculation refuses, attestation can still repeat the head (#1120).
+            opening = ledger[total]
+            if run.run_type == 'VERMOEGENSBERICHT' and ledger.get('opening_source_run_id'):
+                try:
+                    opening = (await self.read(run))[total]
+                except HTTPException:
+                    pass
+            delta = money(value) - Decimal(opening)
             if not delta:
                 continue
             if ledger['frozen'] and component == 'OPENING':

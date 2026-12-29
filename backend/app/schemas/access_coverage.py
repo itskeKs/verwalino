@@ -27,6 +27,7 @@ class CoverageItem(BaseModel):
     references: dict
     findings: list[str]
     audience: list[dict]
+    label: str | None = None  # read when the entry is shown, never stored in the stand
 
     @computed_field
     @property

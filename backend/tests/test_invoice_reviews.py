@@ -65,6 +65,9 @@ async def test_field_review_rejects_unknown_or_inconsistent_values_and_preserves
                         {'service_period_from':None},{'service_period_to':'2026-08-31'},
                         {'invoice_date':'infinity'},{'fields_reviewed':False},{'fields_reviewed':1},{'seller_name':' '},{'document_number':'x'*101}):
             reply=await api.post(url,**command(p,**changes));assert reply.status_code==422,(changes,reply.text)
+        # A reversed period reads as one, not as „a rule of the data“ (#1401).
+        reply=await api.post(url,**command(p,service_period_to='2026-08-31'))
+        assert reply.json()['detail']=='„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen.',reply.text
         reply=await api.post(url,**command(p,vat_amount='0.00'));assert reply.status_code==201,reply.text
         review=reply.json();assert review['vat_amount']=='0.00' and review['vat_rate'] is None
         assert review['assignment_state']=='blocked' and review['assignment_blockers']==['scope_hint_conflict']

@@ -1,5 +1,11 @@
 """Financial completeness is explicit, scoped and checked by legacy endpoints."""
+import uuid
+from types import SimpleNamespace
+
 import pytest
+from fastapi import HTTPException
+
+from app.services.financial_input_policy import FinancialInputPolicy
 from tests.test_m3_settlement import _extras_for_exit, _seed_m3
 from tests.test_m4_weg import m4_seed as m4_seed
 
@@ -421,3 +427,21 @@ async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_famil
     read = await client_a_admin.get(f"/api/settlements/{final_id}")
     assert read.json()["snapshot_sha256"] == final.json()["snapshot_sha256"]
     assert (await client_a_admin.get(f"/api/settlements/{final_id}/pdf")).status_code == 200
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(('operating', 'heating', 'codes', 'sentence'), [
+    (None, '0.00', ['unknown_advance_payments'], 'Die Betriebskosten-Vorauszahlung fehlt.'),
+    ('0.00', None, ['unknown_heating_advance_payments'], 'Die Heizkosten-Vorauszahlung fehlt.'),
+    (None, None, ['unknown_advance_payments', 'unknown_heating_advance_payments'],
+     'Die Betriebskosten- und die Heizkosten-Vorauszahlung fehlen.'),
+])
+def test_a_missing_advance_payment_is_named_in_the_refusal(operating, heating, codes, sentence):
+    subject = SimpleNamespace(run_type='BK_MIETER', advance_payments_total=operating, heating_advance_payments_total=heating)
+    with pytest.raises(HTTPException) as refusal:
+        FinancialInputPolicy(None, uuid.uuid4(), uuid.uuid4()).validate_values(subject, {
+            'advance_payments_total': operating, 'heating_advance_payments_total': heating}, 'settlement')
+    detail = refusal.value.detail
+    assert (refusal.value.status_code, detail['code']) == (422, 'financial_inputs_incomplete')
+    assert [blocker['code'] for blocker in detail['blockers']] == codes
+    assert detail['message'].startswith(sentence) and '„Ändern“' in detail['message']

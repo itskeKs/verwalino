@@ -232,6 +232,21 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ owner_profile_id: expect.anything() }));
 });
 
+it("offers only finalized economic plans for an owner reminder, as the Mietkonto does", async () => {
+  // A draft plan demands nothing, so a reminder on it is always refused.
+  vi.mocked(endpoints.listEconomicPlans).mockResolvedValue([
+    { id: "draft", property_id: "property", plan_year: 2026, period_start: "2026-01-01", period_end: "2026-12-31", status: "draft" },
+    { id: "plan", property_id: "property", plan_year: 2025, period_start: "2025-01-01", period_end: "2025-12-31", status: "finalized" },
+  ] as never);
+  render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  await screen.findByText("Keine Mahnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
+  chooseOption(screen.getByLabelText("Empfängertyp *"), "owner");
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "property");
+  const options = within(nativeSelect(screen.getByLabelText("Wirtschaftsplan"))).getAllByRole("option", { hidden: true });
+  expect(options.map(option => (option as HTMLOptionElement).value)).toEqual(["", "plan"]);
+});
+
 it("labels stacked reminder values and keeps the details action unlabelled by a column", async () => {
   vi.mocked(endpoints.listDunningNotices).mockResolvedValueOnce([{ ...notice, issue_date: "2026-04-15" } as never]);
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);

@@ -62,20 +62,16 @@ it("preserves an upload error instead of reporting success", async () => {
   expect(listInvoiceDocuments).toHaveBeenCalledTimes(1);
 });
 
-it("shows a German file size and type and exposes the full hash on a focusable chip", async () => {
-  const hash = "abcdef0123456789".repeat(4);
+it("shows a German file size and type and keeps the hash to the receipt page", async () => {
   vi.mocked(listInvoiceDocuments).mockResolvedValueOnce([{
     id: "receipt", original_filename: "Rechnung.pdf", version: 1, mime_type: "application/pdf",
-    content_byte_size: 1572864, content_sha256: hash, status: "active", processing_status: "succeeded",
+    content_byte_size: 1572864, content_sha256: "abcdef0123456789".repeat(4), status: "active", processing_status: "succeeded",
   } as Awaited<ReturnType<typeof listInvoiceDocuments>>[number]]);
   render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
   expect(await screen.findByText("1,5 MB")).toBeVisible();
   expect(screen.getByText("PDF")).toBeVisible();
-  const chip = screen.getByRole("group", { name: hash });
-  expect(chip).toHaveAttribute("title", hash);
-  expect(chip).toHaveTextContent("abcdef012345…");
-  chip.focus();
-  expect(chip).toHaveFocus();
+  expect(screen.queryByRole("columnheader", { name: "SHA-256" })).toBeNull();
+  expect(screen.queryByText(/abcdef012345/)).toBeNull();
 });
 
 it("offers a retry with the server message when the list fails", async () => {

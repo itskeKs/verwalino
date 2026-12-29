@@ -329,9 +329,10 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
 }
 
 // Confirmation of the audited second-factor reset: the kit dialog with a named
-// consequence, like the delete confirmation (issue #208).
-function ResetSecondFactorDialog({ user, onClose, onReset }: {
-  user: User; onClose: () => void; onReset: (user: User) => void;
+// consequence, like the delete confirmation (issue #208). The account may have no factor, and only
+// the hosted offer demands one at the next sign-in and ends the sessions.
+function ResetSecondFactorDialog({ user, hosted, onClose, onReset }: {
+  user: User; hosted: boolean; onClose: () => void; onReset: (user: User) => void;
 }) {
   const [error, setError] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -363,10 +364,10 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
     <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (busyRef.current) event.preventDefault(); }}>
       <DialogTitle>Zweiten Faktor zurücksetzen</DialogTitle>
       <DialogDescription>
-        Der zweite Faktor von <BreakableText>{user.display_name || user.email}</BreakableText> wird entfernt, die bisherigen Wiederherstellungscodes verfallen.
-        Bei der nächsten Anmeldung richtet die Person den Faktor neu ein. Im gehosteten Angebot enden ihre bestehenden Sitzungen sofort.
-        Die Aktion wird im Prüfprotokoll festgehalten.
-        {!user.is_active && <> Das Konto von <BreakableText>{user.display_name || user.email}</BreakableText> ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</>}
+        Ein für <BreakableText>{user.display_name || user.email}</BreakableText> eingerichteter zweiter Faktor wird entfernt, und die zugehörigen Wiederherstellungscodes verfallen.
+        {hosted && " Bei der nächsten Anmeldung richtet die Person einen neuen zweiten Faktor ein. Ihre bestehenden Sitzungen enden sofort."}
+        {" "}Die Aktion wird im Prüfprotokoll festgehalten.
+        {!user.is_active && <> Das Konto von <BreakableText>{user.display_name || user.email}</BreakableText> ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden{hosted && " und den zweiten Faktor dann neu einrichten"}.</>}
       </DialogDescription>
       {error ? <Notice tone="error" inView>{error}</Notice> : null}
       <DialogFooter>
@@ -453,6 +454,7 @@ function UserAdministration({ actorId }: { actorId: string }) {
   const page = usePagedList<User>("/api/users/page");
   const [action, setAction] = React.useState<UserAction | null>(null);
   const [notice, setNotice] = React.useState("");
+  const hosted = useDeploymentMode().mode === "hosted";
   return <>
     <div className="actions"><ProblemReport /></div>
     <InvitationSection />
@@ -476,10 +478,10 @@ function UserAdministration({ actorId }: { actorId: string }) {
     </div>
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} error={page.items.length ? page.error : null} />
     {action?.mode === "reset-second-factor"
-      ? <ResetSecondFactorDialog user={action.user} onClose={() => setAction(null)}
-          onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. ${user.is_active
-            ? "Die Person richtet ihn bei der nächsten Anmeldung neu ein."
-            : "Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein."}`)} />
+      ? <ResetSecondFactorDialog user={action.user} hosted={hosted} onClose={() => setAction(null)}
+          onReset={user => setNotice(`Für ${user.display_name || user.email} ist jetzt kein zweiter Faktor eingerichtet.${user.is_active
+            ? hosted ? " Die Person richtet bei der nächsten Anmeldung einen ein." : ""
+            : hosted ? " Das Konto ist deaktiviert; die Person richtet nach einer Reaktivierung bei der nächsten Anmeldung einen ein." : " Das Konto ist deaktiviert."}`)} />
       : action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={() => {
           page.reload();
           setNotice(action.mode === "edit" ? `Benutzer ${action.user.email} gespeichert.` : `Passwort von ${action.user.email} zurückgesetzt.`);

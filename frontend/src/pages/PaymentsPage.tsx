@@ -21,7 +21,7 @@ import { personName } from "../lib/personName";
 
 import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Link, useSearchParams, useNavigate } from "react-router-dom";
+import { Link, useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import {
   exportPaymentsCsv,
   listPayments,
@@ -96,6 +96,12 @@ export function PaymentsPage() {
   const [showSepa, setShowSepa] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  // The result of discarding a draft on its detail page arrives with the navigation and is not kept in the history entry.
+  const [notice, setNotice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
+  useEffect(() => {
+    if ((location.state as { notice?: string } | null)?.notice) navigate(location, { replace: true, state: listReturnState?.listSearch ? listReturnState : null });
+  }, [location, navigate, listReturnState]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -277,6 +283,10 @@ export function PaymentsPage() {
   // An owner payment names the unit it pays (#1124): the units the owner held in the property of the chosen account.
   const ownerPayment = !isTenantType && form.payment_type !== 'RUECKLAGENENTNAHME';
   const heldUnits = unitsHeldBy(form.owner_profile_id, reserveProperty, units, ownership);
+  // The payment belongs to the property of its account, so only owners of a unit there are offered.
+  const offeredOwners = reserveProperty
+    ? ownerProfiles.filter(owner => unitsHeldBy(owner.id, reserveProperty, units, ownership).length > 0)
+    : ownerProfiles;
   const unitValue = chosenUnit(form.unit_id, heldUnits);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -316,6 +326,8 @@ export function PaymentsPage() {
           + Neue Zahlung
         </button>
       </div>
+
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
 
       <div className="actions [&>*]:!my-0">
         <button type="button" className="btn" aria-expanded={showSepa} aria-controls="payments-sepa" onClick={() => setShowSepa(value => !value)}>
@@ -371,7 +383,7 @@ export function PaymentsPage() {
       {downloadError && <Notice tone="error">{downloadError}</Notice>}
       {currentDataset && <div className="grid gap-2 [&>*]:!my-0">
         <p>Listensaldo: <output aria-label="Listensaldo" className="amount">{formatMoney(payments.reduce((total, payment) => total + (payment.direction === "OUT" ? -centsFromDecimal(payment.amount) : centsFromDecimal(payment.amount)), 0n))}</output></p>
-        <p>Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen Zahlungen und Stornos je Filter. Kein tatsächlicher Kontostand.</p>
+        <p>Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, Stornos und aufbewahrter verworfener Zahlungen je Filter. Kein tatsächlicher Kontostand.</p>
       </div>}
 
       {savedDraft?.account_type_warning && (
@@ -397,9 +409,12 @@ export function PaymentsPage() {
                 aria-label="Bankkonto *"
                 required
                 value={form.bank_account_id}
-                onChange={(e) =>
-                  setForm({ ...form, bank_account_id: e.target.value, unit_id: undefined, reserve_cost_entry_id: null, reserve_register_entry_id: null })
-                }
+                onChange={(e) => {
+                  const property = bankAccounts.find(account => account.id === e.target.value)?.property_id;
+                  const otherOwner = property && !unitsHeldBy(form.owner_profile_id, property, units, ownership).length;
+                  setForm({ ...form, bank_account_id: e.target.value, unit_id: undefined, reserve_cost_entry_id: null, reserve_register_entry_id: null,
+                    owner_profile_id: otherOwner ? null : form.owner_profile_id });
+                }}
               >
                 <option value="">Konto wählen</option>
                 {openAccounts.map((a) => (
@@ -420,7 +435,8 @@ export function PaymentsPage() {
                     ...form,
                     payment_type: e.target.value,
                     reserve_cost_entry_id: null, reserve_register_entry_id: null, unit_id: undefined,
-                    direction: e.target.value === 'RUECKLAGENENTNAHME' ? 'OUT' : form.direction,
+                    // A withdrawal is always paid out; leaving it goes back to the direction of a new payment.
+                    direction: e.target.value === 'RUECKLAGENENTNAHME' ? 'OUT' : form.payment_type === 'RUECKLAGENENTNAHME' ? 'IN' : form.direction,
                     // Clear counterparty when switching between tenant/owner types
                     tenant_profile_id: null,
                     owner_profile_id: null,
@@ -497,25 +513,28 @@ export function PaymentsPage() {
                 </Select>
               </label>
             ) : (
-              <label>
-                Eigentümer *
-                <Select
-                  aria-label="Eigentümer *"
-                  required
-                  value={form.owner_profile_id ?? ""}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      owner_profile_id: e.target.value || null,
-                      tenant_profile_id: null,
-                      unit_id: undefined,
-                    })
-                  }
-                >
-                  <option value="">Eigentümer wählen</option>
-                  {ownerProfiles.map((op) => <option key={op.id} value={op.id}>{getPersonName(op.person_id)}</option>)}
-                </Select>
-              </label>
+              <div>
+                <label>
+                  Eigentümer *
+                  <Select
+                    aria-label="Eigentümer *"
+                    required
+                    value={form.owner_profile_id ?? ""}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        owner_profile_id: e.target.value || null,
+                        tenant_profile_id: null,
+                        unit_id: undefined,
+                      })
+                    }
+                  >
+                    <option value="">Eigentümer wählen</option>
+                    {offeredOwners.map((op) => <option key={op.id} value={op.id}>{getPersonName(op.person_id)}</option>)}
+                  </Select>
+                </label>
+                {reserveProperty && !offeredOwners.length && <p className="empty-hint">Im Objekt dieses Bankkontos ist kein Eigentum erfasst. Tragen Sie es unter „Objekte“ bei der Einheit ein.</p>}
+              </div>
             )}
             {ownerPayment && (
               <PaymentUnitSelect units={heldUnits} value={unitValue} onChange={(unit) => setForm({ ...form, unit_id: unit || null })} />

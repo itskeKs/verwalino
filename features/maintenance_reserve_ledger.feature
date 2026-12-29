@@ -23,6 +23,15 @@ Feature: Maintenance reserve ledger
     Then Anna has 3600 euros reserve and Bernd has 2400 euros reserve with nothing payable
     And the total reserve contribution and closing balance are both 6000 euros
 
+  Scenario: A half-year asset report counts the reserve part of the Hausgeld once
+    Given Anna and Bernd have a 7000 euro cost plan and a 6000 euro reserve plan
+    And Anna paid 4200 euros Hausgeld and 3600 euros reserve on 1 February
+    When I open the asset report of January to June
+    Then it takes 1938.46 euros out of the reserve and closes at 3600 euros
+    When I finalize it and open the asset report of July to December
+    Then that report opens and closes at 3600 euros
+    And it can be finalized with the shown opening typed in
+
   @engine_m4_20
   Scenario: Booked reserve contributions fund the annual reserve development
     Given a WEG with a finalized reserve plan and a booked reserve contribution

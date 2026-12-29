@@ -1118,15 +1118,17 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
     <Dialog open={indexOpen} onOpenChange={next => { if (!mutationLock.current) setIndexOpen(next); }}>
       <DialogContent>
         <DialogTitle>Indexmiete berechnen</DialogTitle>
-        <DialogDescription>
-          <BreakableText>{contractLabel}</BreakableText>. VPI alt und VPI neu manuell aus Destatis angeben und die gleiche VPI-Basis verwenden; kein automatischer Abruf.
-          Voraussetzung sind eine schriftliche Indexmietvereinbarung und eine Erklärung in Textform; die rechtliche Prüfung liegt beim Betreiber.
-          Das eingegebene Zugangsdatum ist kein Nachweis der Zustellung. Es erfolgt kein Versand und keine Erstellung einer Erklärung.
-          Die neue Miete gilt ab dem ersten Tag des zweiten Monats nach Zugang (§ 557b BGB), frühestens nach einem Jahr unveränderter Miete.
-          Auch Mietsenkungen sind möglich. Die Berechnung ist nur eine Vorschau und speichert noch keine Mietänderung.
-          Die Übernahme ergänzt ausschließlich den Verlauf; Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert. Keine Neuberechnung wird ausgelöst.
-        </DialogDescription>
+        {/* The heading never scrolls, so it takes only the contract; the explanation scrolls with the fields. */}
+        <DialogDescription><BreakableText>{contractLabel}</BreakableText></DialogDescription>
         <form onSubmit={event => { void submitIndex(event); }} noValidate>
+          <p className="!my-0 text-sm text-muted-foreground">
+            VPI alt und VPI neu manuell aus Destatis angeben und die gleiche VPI-Basis verwenden; kein automatischer Abruf.
+            Voraussetzung sind eine schriftliche Indexmietvereinbarung und eine Erklärung in Textform; die rechtliche Prüfung liegt beim Betreiber.
+            Das eingegebene Zugangsdatum ist kein Nachweis der Zustellung. Es erfolgt kein Versand und keine Erstellung einer Erklärung.
+            Die neue Miete gilt ab dem ersten Tag des zweiten Monats nach Zugang (§ 557b BGB), frühestens nach einem Jahr unveränderter Miete.
+            Auch Mietsenkungen sind möglich. Die Berechnung ist nur eine Vorschau und speichert noch keine Mietänderung.
+            Die Übernahme ergänzt ausschließlich den Verlauf; Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert. Keine Neuberechnung wird ausgelöst.
+          </p>
           <label>VPI alt<Input inputMode="decimal" value={indexInput.old_index} disabled={saving} onChange={event => changeIndexInput("old_index", event.target.value)} /></label>
           <label>VPI neu<Input inputMode="decimal" value={indexInput.new_index} disabled={saving} onChange={event => changeIndexInput("new_index", event.target.value)} /></label>
           <label>Zugang der Erklärung<DateField className={inputClassName} value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
@@ -1170,14 +1172,15 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
     <Dialog open={staffelOpen} onOpenChange={next => { if (!mutationLock.current) setStaffelOpen(next); }}>
       <DialogContent>
         <DialogTitle>Staffelmiete anlegen</DialogTitle>
-        <DialogDescription>
-          <BreakableText>{contractLabel}</BreakableText>. Die erste Erhöhung gilt am Startdatum, weitere folgen im gewählten Monatsintervall, kalendarisch am Startdatum verankert.
-          Grundlage ist die am Startdatum geltende Kaltmiete aus dem Verlauf; beide Vorauszahlungen bleiben unverändert.
-          Mindestens zwölf Monate seit der letzten Mietänderung und zwischen den Stufen (§ 557a BGB).
-          Prozent ist nur eine Rechenhilfe: Die schriftliche Vereinbarung muss Mieten oder Erhöhungen in Geldbeträgen ausweisen; eine rechtliche Prüfung der Miethöhe erfolgt hier nicht.
-          Jede Stufe wird als unveränderliche historische Monatsrate gespeichert. Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert; keine Neuberechnung wird ausgelöst.
-        </DialogDescription>
+        <DialogDescription><BreakableText>{contractLabel}</BreakableText></DialogDescription>
         <form onSubmit={submitStaffel} noValidate className="select-caption-grid grid gap-4 [&>*]:!my-0">
+          <p className="text-sm text-muted-foreground">
+            Die erste Erhöhung gilt am Startdatum, weitere folgen im gewählten Monatsintervall, kalendarisch am Startdatum verankert.
+            Grundlage ist die am Startdatum geltende Kaltmiete aus dem Verlauf; beide Vorauszahlungen bleiben unverändert.
+            Mindestens zwölf Monate seit der letzten Mietänderung und zwischen den Stufen (§ 557a BGB).
+            Prozent ist nur eine Rechenhilfe: Die schriftliche Vereinbarung muss Mieten oder Erhöhungen in Geldbeträgen ausweisen; eine rechtliche Prüfung der Miethöhe erfolgt hier nicht.
+            Jede Stufe wird als unveränderliche historische Monatsrate gespeichert. Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert; keine Neuberechnung wird ausgelöst.
+          </p>
           <label>Erste Erhöhung ab<DateField className={inputClassName} value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
           <label className="select-caption-stack">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>

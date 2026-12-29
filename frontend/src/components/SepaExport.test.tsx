@@ -196,3 +196,10 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "SEPA-XML herunterladen" }));
   expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });
+
+it("words the permission and mandate notes without the developers' terms", async () => {
+  show(); await load();
+  expect(screen.getByText(/^Vollständiger Export/)).toHaveTextContent("Vollständiger Export des ganzen Bankobjekts mit allen im Monat überlappenden Mietverhältnissen. Fehlende oder veraltete Mandate blockieren den gesamten Export; niemand wird stillschweigend ausgelassen. Der Export braucht vollständigen Lesezugriff auf Bank und Mieterkontakte sowie die Exportberechtigung; sonst wird er abgelehnt.");
+  expect(screen.getByText(/^Eine bestehende Personen-IBAN/)).toHaveTextContent("Eine bestehende Personen-IBAN ist erforderlich. Fehlende oder geänderte IBAN zuerst im Kontakt separat bearbeiten. Die App speichert beim Mandat keine zweite Kopie von Name und IBAN, sondern nur einen Prüfwert. Ändert sich eines davon im Kontakt, gilt das Mandat als veraltet.");
+  expect(document.body).not.toHaveTextContent(/serverseitig|per Hash/);
+});

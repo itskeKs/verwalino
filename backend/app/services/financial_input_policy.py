@@ -40,9 +40,30 @@ def rental_values(run):
         "heating_advance_payments_source": run.heating_advance_payments_source}
 
 
+_BLOCKER_ACTION = "Bitte prüfen Sie alle Angaben des Zeitraums. Danach kann die Datengrundlage bestätigt werden."
+# By what is missing: (Betriebskosten, Heizkosten). „Ändern“ is the button of the statement page that opens both fields.
+_MISSING_ADVANCE_MESSAGES = {
+    (True, False): "Die Betriebskosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über „Ändern“ ein, auch wenn er 0,00 ist.",
+    (False, True): "Die Heizkosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über „Ändern“ ein, auch wenn er 0,00 ist.",
+    (True, True): ("Die Betriebskosten- und die Heizkosten-Vorauszahlung fehlen. Bitte tragen Sie beide Beträge über "
+                   "„Ändern“ ein, auch wenn ein Betrag 0,00 ist."),
+}
+
+
 def incomplete(code, component):
     raise HTTPException(422, {"code": "financial_inputs_incomplete", "blockers": [
-        {"code": code, "component": component, "action": "Bitte prüfen Sie alle Angaben des Zeitraums. Danach kann die Datengrundlage bestätigt werden."}]})
+        {"code": code, "component": component, "action": _BLOCKER_ACTION}]})
+
+
+def require_advance_payments(subject):
+    missing = (subject.advance_payments_total is None, subject.heating_advance_payments_total is None)
+    if not any(missing):
+        return
+    components = (("unknown_advance_payments", "advance_payments"),
+                  ("unknown_heating_advance_payments", "heating_advance_payments"))
+    raise HTTPException(422, {"code": "financial_inputs_incomplete", "message": _MISSING_ADVANCE_MESSAGES[missing], "blockers": [
+        {"code": code, "component": component, "action": _BLOCKER_ACTION}
+        for absent, (code, component) in zip(missing, components) if absent]})
 
 
 def reject_derived_reserve_totals(subject, kind, values):
@@ -68,15 +89,13 @@ class FinancialInputPolicy:
         values = normalize_values(values)
         reserve_fields = {'reserve_opening_balance', 'reserve_withdrawals_total', 'reserve_contributions_total'}
         reject_derived_reserve_totals(subject, kind, values)
+        # Before the generic check: a missing advance payment is named.
+        if kind != "economic_plan" and subject.run_type == "BK_MIETER":
+            require_advance_payments(subject)
         if any(value is None for key, value in values.items() if key not in reserve_fields):
             incomplete("missing_input", self.component(subject, kind))
         if any(values.get(key) is not None for key in reserve_fields) and not values.get('reserve_override_reason', '').strip():
             raise HTTPException(422, {'code': 'RESERVE_CORRECTION_REASON_REQUIRED', 'message': 'Manuelle Rücklagenwerte benötigen eine Begründung.'})
-        if kind != "economic_plan" and subject.run_type == "BK_MIETER":
-            if subject.heating_advance_payments_total is None:
-                incomplete("unknown_heating_advance_payments", "heating_advance_payments")
-            if subject.advance_payments_total is None:
-                incomplete("unknown_advance_payments", "advance_payments")
         return values
 
     async def source_revision(self, subject):

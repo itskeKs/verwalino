@@ -100,10 +100,10 @@ request whose reservation would exceed the import's cost limit.
 The request timeout is a separate bound, and a long answer needs a long timeout. A model
 writes about 90 output tokens per second (measured on staging), so an answer of 24,000
 tokens takes about 270 seconds. Unless the organization saves its own **Zeitlimit pro
-Anfrage** in its AI settings, a request may take 60 seconds
+Anfrage** in its AI settings, the default is 600 seconds per request
 (`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`) with OpenAI or Anthropic and 180 seconds with an
-OpenAI-compatible API. An organization whose imports need answers of this length to complete
-sets a timeout above 270 seconds; a request that runs out of time fails with
+OpenAI-compatible API. For a compatible API, an answer of this length needs an explicit
+timeout above 270 seconds. A request that runs out of time fails with
 `PROVIDER_TIMEOUT`.
 
 Every **Evidence-Quote** must appear locally on the exact
@@ -296,9 +296,10 @@ The worker claims jobs per tenant with a lease, token and generation.
 Heartbeats extend only the current generation. Preflight, page rendering for
 reading and selected-page recheck rendering run off the event loop, and the reading
 requests are awaited while the heartbeat keeps running, so the lease is renewed
-during local processing and during a slow model call. They share the existing preflight deadline and resource
-budgets. On cancellation or lease loss, the worker waits for the active local
-operation and its temporary-file cleanup before releasing its processing slot.
+during local processing and during a slow model call. The shared preflight deadline excludes
+page-reading waits and pauses during extraction and reconciliation so that slow answers
+do not exhaust the time left for recheck rendering. Pixel and byte limits still apply.
+On cancellation or lease loss, the worker waits for the active local operation and its temporary-file cleanup before releasing its processing slot.
 The interrupted operation's result is discarded.
 
 On interruption or a retryable error,

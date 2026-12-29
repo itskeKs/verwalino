@@ -235,7 +235,18 @@ The **PLZ** of a property is five digits or empty, stored trimmed. Creating or c
 422 with `{code: "property_zip_code_invalid", field: "zip_code", message}`; the form shows “PLZ ungültig: Eine
 Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.” under the field and keeps every other entry. A PLZ saved
 before the rule stays as it is until it is changed (`PUT` with the unchanged value passes). The CSV master data import
-reports a wrong PLZ on its line in the preview (`zip_code`); no other address field is checked.
+reports a wrong PLZ on its line in the preview (`zip_code`); street and city are not checked.
+
+A **person** is checked too: the PLZ needs at least one digit and only letters, digits, spaces and hyphens (a person has
+no country field, so foreign postal codes pass). A person's IBAN can come from any country. Ignoring whitespace, it
+must have 15 to 34 characters, begin with two letters and two check digits and pass the mod-97 check. A German IBAN
+has 22 characters and only digits after DE. A BIC has 8 or 11 characters; each may be empty. `POST /api/persons` and `PUT /api/persons/{id}` answer 422 with
+`{code: "person_<field>_invalid", field, message}` and the form shows the message under the field. A value saved before
+the rule stays until it is changed. The CSV master data import carries no IBAN or BIC and reports a wrong PLZ of a
+person on its line.
+
+A pair of dates in the wrong order is refused with a sentence that names it: the Leistungszeitraum of a cost or an invoice
+review, the end of a management mandate, a lease or an ownership, and the „Stichtag (bis)“ of a Vermögensbericht.
 The [UI-only acceptance](../../DEPLOY.md#editable-master-metadata-t55-local-head-0136) verifies the real
 rename, 1984 / 1.234,56 m² and unchanged sources after desktop/phone reload.
 
