@@ -240,7 +240,6 @@ export function AssetReportDetailPage() {
         <DataTable><tbody>
           <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link"><BreakableText>{propName(run.property_id)}</BreakableText></Link></td></tr>
           <tr><th scope="row">Stichtag</th><td>{formatDate(run.period_end)}</td></tr>
-          <tr><th scope="row">Engine-Version</th><td><code>{run.engine_version}</code></td></tr>
           {run.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(run.finalized_at)}</td></tr>}
         </tbody></DataTable>
       </div>

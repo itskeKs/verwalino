@@ -379,9 +379,9 @@ class TestNachrichtlich:
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].kind == KIND_BELEG_AUFBEWAHRUNG
         assert items[0].status == STATUS_INFO
-        assert items[0].detail == "5 Belege; frühester Aufbewahrungsablauf 2033-12-31."
+        assert items[0].detail == "5 freigegebene Belege; frühester Aufbewahrungsablauf 31.12.2033."
         single = evaluate_retention_anchors([replace(anchors[0], document_count=1)], date(2026, 6, 2))
-        assert single[0].detail.startswith("1 Beleg; ")
+        assert single[0].detail.startswith("1 freigegebener Beleg; ")
 
     def test_retention_anchor_no_documents(self):
         anchors = [
@@ -391,7 +391,7 @@ class TestNachrichtlich:
         ]
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].status == STATUS_INFO
-        assert items[0].detail == "0 Belege; keine anstehende Aufbewahrungsfrist."
+        assert items[0].detail == "Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe."
 
 
 # ---------------------------------------------------------------------------

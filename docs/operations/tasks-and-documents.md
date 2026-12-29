@@ -50,6 +50,8 @@ entry remains visible when you select a property. A positive count calls for act
 under **Überfällig**, contributes one entry to **Fristen überfällig**, and shows the
 **Überfällig** status in the Fristenmonitor. **Überfällige Posten** displays the
 number of individual overdue items. When deadline results are missing, the counts say so.
+„Beleg-Aufbewahrung“ counts released receipts only, because the retention period starts with the release; without one
+it reads „Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe.“
 **Vorgänge suchen** matches names, titles and available
 record context, including lease dates in the displayed German date format. The task list has no total, so a count reads “auf dieser Seite” as soon
 as there is more than one page, and “weitere vorhanden” while another page follows.
