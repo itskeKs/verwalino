@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -934,6 +935,20 @@ def _quote_say(graph, issue, kinds):
     return "Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
 
 
+def _assignment_say(graph, issue, kinds):
+    if "correct" not in kinds:
+        return "Bitte lehnen Sie die Zuordnung ab."
+    value = effective_value(graph._issue_candidate(issue))
+    target = _text_value(value.get("unit_subject_key"))
+    if target:
+        number = re.sub(r"#\d+$", "", target.removeprefix("unit:"))
+        matches = [n for n in graph._unit_numbers() if normalize_unit_number(n) == normalize_unit_number(number)]
+        if len(matches) > 1:
+            return (f"Die Zuordnung nennt die Einheit „{number}“, die es in diesem Import mehrfach gibt. "
+                    "Bitte geben Sie den Einheiten unterschiedliche Nummern oder lehnen Sie die Zuordnung ab.")
+    return "Bitte korrigieren Sie die Zuordnung auf eine Einheit dieses Imports oder lehnen Sie sie ab."
+
+
 def _conflict_say(graph, issue, kinds):
     if "correct" not in kinds:
         if "opposite" in kinds:
@@ -1073,10 +1088,7 @@ SETTLEMENTS: dict[str, Settlement] = {
     "EFFECTIVE_RULE_CONFLICT_UNRESOLVED": Settlement(_or_rejected(_rule_conflict), _rule_steps, _conflict_say),
     "ASSIGNMENT_UNIT_REFERENCE_INVALID": Settlement(
         _or_rejected(_assignment), _assignment_steps,
-        _correction_or_rejection(
-            "Bitte korrigieren Sie die Zuordnung auf eine Einheit dieses Imports oder lehnen Sie sie ab.",
-            "Bitte lehnen Sie die Zuordnung ab.",
-        ),
+        _assignment_say,
     ),
     "AMBIGUOUS_UNIT_MATCH": Settlement(
         _or_rejected(_changed_number), _ambiguous_steps,

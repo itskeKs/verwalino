@@ -5716,9 +5716,11 @@ These captures use synthetic review responses.
 | Before | [view](docs/assets/design/declaration-status/unit-field-before-1280.png) | [view](docs/assets/design/declaration-status/unit-field-before-360.png) |
 | After | [view](docs/assets/design/declaration-status/unit-field-after-1280.png) | [view](docs/assets/design/declaration-status/unit-field-after-360.png) |
 
-New unit headings, assignment references and rule scopes use the same labels. The correction editor
-uses those labels for suffixed references and numbers repeated labels within a proposal so that
-saving retains the exact unit. Approved rule cards show the number alone when usage is unavailable.
+New unit headings, assignments, alternatives and rule details use the same labels. A unique number
+stands alone. For repeated numbers the review adds the proposed usage when available. References
+in additional scope, responsibility and formula targets read „Einheit 1 (Stellplatz)“.
+An unresolved reference shows the number alone. Approved rule cards and assignment facts in
+search show „Einheit 1“ for `unit:1#2`. The correction editor shows and saves the original JSON keys.
 
 | Synthetic review and approved rule | Desktop (1280 px) | Mobile (360 px) |
 | --- | --- | --- |

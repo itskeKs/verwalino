@@ -169,7 +169,7 @@ describe("Teilungserklärung review", () => {
     renderReview();
     await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
     expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/\d#\d/);
+    expect(screen.getAllByRole("heading").map(heading => heading.textContent).join(" ")).not.toMatch(/unit:|\d#\d/);
   });
 
   it("names new units consistently in headings, assignments and rule scopes", async () => {
@@ -193,9 +193,9 @@ describe("Teilungserklärung review", () => {
     await screen.findByText("Geltungsbereich");
     const assignment = cardOf("Zuordnung");
     expect(assignment.getByLabelText("Korrigierter JSON-Wert")).toHaveValue(
-      JSON.stringify({ unit_subject_key: text("1 (Stellplatz)") }, null, 2),
+      JSON.stringify({ unit_subject_key: text("unit:1#2") }, null, 2),
     );
-    expect(document.body.textContent).not.toMatch(/\d#\d/);
+    expect(document.querySelector(".declaration-value-grid")?.textContent).not.toMatch(/unit:|\d#\d/);
     expect(screen.getByRole("heading", { name: "Einheit 1 (Wohnung)" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz)" })).toBeVisible();
     expect(screen.getByText("1 (Wohnung) oder 1 (Stellplatz)")).toBeVisible();
@@ -203,7 +203,7 @@ describe("Teilungserklärung review", () => {
     expect(screen.getByText("Einheiten 1 (Stellplatz)")).toBeVisible();
   });
 
-  it("round trips equal unit labels in a corrected scope without rewriting the summary", async () => {
+  it("preserves raw keys in a corrected scope without rewriting the summary", async () => {
     const keys = ["unit:1#2", "unit:1#3"];
     const rule = candidate({ candidate_type: "RULE", proposed_value_json: {
       title: "Zufahrt", scope: { unit_subject_keys: keys },
@@ -215,7 +215,8 @@ describe("Teilungserklärung review", () => {
     renderReview();
     const editor = await screen.findByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
     const value = JSON.parse(editor.value);
-    expect(value.scope.unit_subject_keys).toEqual(["1", "1 (2)"]);
+    expect(value.scope.unit_subject_keys).toEqual(keys);
+    expect(screen.getByText("Einheiten 1, 1")).toBeVisible();
     fireEvent.change(editor, { target: { value: JSON.stringify({ ...value, summary: "1" }) } });
     fireEvent.click(screen.getByRole("button", { name: "Korrektur speichern" }));
     await waitFor(() => expect(review).toHaveBeenCalledWith("import-1", "candidate-1", {

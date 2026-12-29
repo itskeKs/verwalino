@@ -1025,9 +1025,14 @@ Records with the same normalized number and kind merge unless different named bu
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
-Rules and assignments resolve unambiguous unit numbers. Review labels distinguish repeated numbers by
-usage when available. The correction editor maps those labels back to the original unit references on save.
-Approved rule scopes show only the number when usage is unavailable.
+Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
+and adds the proposed usage for repeated numbers when available. This applies to headings,
+assignments, alternatives, scopes, responsibilities and formula targets. Units with the same
+number and usage share a label. Unresolved references, approved rule cards and assignment
+references in knowledge search show the number without the internal prefix or suffix.
+The correction editor displays and submits the JSON with its exact unit keys.
+When an assignment refers to a number shared by several units, the hint asks reviewers to give
+the units distinct numbers or reject the assignment. Changing a number does not rewrite a reference.
 
 The share reader accepts a single final full stop on any recognized form. Definite shares above the
 declared total block approval even when another unit has alternative readings.
