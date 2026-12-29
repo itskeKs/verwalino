@@ -472,3 +472,55 @@ def record_ledger(
                      'reason': SPLIT_RESERVE_CORRECTION_REASON})
 
     return rows, opening, corrections
+
+
+# The whole-plan-year rule of an asset report (#466, engine m4.19.1) --------------------------------------------------------
+# A row of the rule carries PLAN_YEAR. The frozen ledger keeps under PERIOD_ONLY the balances it has without those rows and,
+# per owner, what the rule holds out of the reserve (`taken`).
+PLAN_YEAR, PERIOD_ONLY = 'plan_year', 'period_only'
+
+
+def without_plan_years(ledger: Mapping) -> Mapping:
+    """A frozen ledger as every reserve history reads it: the rows and balances of its period, without the whole-plan-year rule."""
+    kept = ledger.get(PERIOD_ONLY)
+    if kept is None:
+        return ledger
+    return {**ledger, 'opening_balance': kept['opening_balance'], 'closing_balance': kept['closing_balance'],
+            'entries': [row for row in ledger.get('entries') or [] if not row.get(PLAN_YEAR)]}
+
+
+def held_out(ledger: Mapping) -> dict[str, Decimal]:
+    """What the whole-plan-year rule of a frozen ledger holds out of the reserve, per owner; nothing for a ledger without it."""
+    return {owner: Decimal(amount) for owner, amount in ledger.get(PERIOD_ONLY, {}).get('taken', {}).items()}
+
+
+def split_taken(rows: Iterable[Mapping]) -> dict[str, Decimal]:
+    """What the split rows of the periods themselves took out of the reserve, per owner (no whole-plan-year row)."""
+    taken = {}
+    for row in rows:
+        if row.get('correction') == SPLIT_RESERVE and not row.get(PLAN_YEAR) and row.get('owner_profile_id'):
+            taken[row['owner_profile_id']] = taken.get(row['owner_profile_id'], ZERO) - Decimal(row['amount'])
+    return taken
+
+
+def with_plan_years(ledger: Mapping, end: date, due: Mapping[str, Decimal], before: Mapping[str, Decimal],
+                    shown_closing: Decimal | None) -> dict:
+    """`ledger` of a report that ends on `end`, measured against its whole plan years.
+
+    One row per owner for the change from what the ledger before holds out (`before`) to what must have left by `end` beyond
+    the split rows of the periods (`due`); the opening less `before`; `opening_corrections` as its difference from the closing
+    that the ledger ending the day before printed (`shown_closing`, None where there is none).
+    """
+    due = {owner: amount for owner, amount in due.items() if amount}
+    rows = [{'kind': 'CONTRIBUTION', 'date': str(end), 'amount': format(before.get(owner, ZERO) - due.get(owner, ZERO), '.2f'),
+             'owner_profile_id': owner, 'correction': SPLIT_RESERVE, PLAN_YEAR: True, 'reason': SPLIT_RESERVE_CORRECTION_REASON}
+            for owner in sorted({*due, *before}) if due.get(owner, ZERO) != before.get(owner, ZERO)]
+    opening = Decimal(ledger['opening_balance']) - sum(before.values(), ZERO)
+    totals = reserve_totals(
+        opening, Decimal(ledger['contributions_total']) + sum((Decimal(row['amount']) for row in rows), ZERO),
+        Decimal(ledger['withdrawals_total']), Decimal(ledger['overrides_total']), Decimal(ledger['late_cash_total']))
+    return {**ledger, **totals,
+            'opening_corrections': format(ZERO if shown_closing is None else opening - shown_closing, '.2f'),
+            PERIOD_ONLY: {'opening_balance': ledger['opening_balance'], 'closing_balance': ledger['closing_balance'],
+                          'taken': {owner: format(amount, '.2f') for owner, amount in sorted(due.items())}},
+            'entries': sorted([*ledger['entries'], *rows], key=lambda row: row['date'])}

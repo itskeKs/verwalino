@@ -643,7 +643,7 @@ async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribut
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
     blocks = engine == 'blocks'
-    assert finalized['engine_version'] == ('m4.20.0' if blocks else 'm4.19.0')
+    assert finalized['engine_version'] == ('m4.20.0' if blocks else 'm4.19.1')
     owners = ({anna: statement_block(finalized, anna), bernd: statement_block(finalized, bernd)} if blocks
               else {row['owner_profile_id']: row for row in finalized['owner_results']})
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')

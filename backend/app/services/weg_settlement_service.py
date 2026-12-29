@@ -39,7 +39,7 @@ from app.engine.rounding import DistributionError
 from app.engine.payment_blocks import block_soll, reserve_paid_by_block
 from app.engine.unit_account import Block, block_of, holders_on
 from app.engine.payment_record import PaymentRecord
-from app.engine.reserve_ledger import opening_note, planned_reserve_per_owner, planned_reserve_per_unit
+from app.engine.reserve_ledger import money, opening_note, planned_reserve_per_owner, planned_reserve_per_unit
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -100,7 +100,7 @@ from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPerio
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.19.0"
+ENGINE_VERSION = "m4.19.1"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -668,6 +668,9 @@ class WegSettlementService:
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", inputs)
         inp, result = await self._compute_report_engine(run, inputs)
+        # A plan change can move the displayed opening without changing the coverage source revision (#466).
+        if inputs.reserve_opening_balance is not None and money(inputs.reserve_opening_balance) != inp.reserve.opening_balance:
+            incomplete("coverage_stale", coverage["component"])
 
         payload = build_asset_report_payload(inp, result)
         payload["addressees"] = await document_addressees(self._session, self._org_id, run.property_id, run.period_end)

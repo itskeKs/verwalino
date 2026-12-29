@@ -803,7 +803,8 @@ With Soll 7,800.00 and planned reserve 3,600.00, H 4,200.00 + R 3,600.00 gives
 3,600.00; H 4,200.00 + R 1,000.00 gives 2,938.46; R 6,000.00 alone gives
 3,600.00 because its covered part is capped at planned reserve. Excess means
 `R − R_c` and stays in full. No such plan, missing owner Soll or `R_c = 0` means
-no correction. Cash uses value dates, while §6.3 uses assigned periods: arrears
+no correction. An asset report also measures the reserve payments against whole plan
+years where its history is plain ([M4 §2.4](m4-weg-abrechnung.md#24-origin-of-expected-advances-booked-hausgeld-and-the-payment-amount), #466). Cash uses value dates, while §6.3 uses assigned periods: arrears
 assigned to an earlier year but paid in this period count as current Hausgeld cash.
 Frozen ledgers keep their stored amounts, including historical overcounts.
 For late cash against a frozen period with a plan, book
