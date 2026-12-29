@@ -15,6 +15,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from app.engine.payment_placement import R6, REMAINDER, RecordRefusal
+from app.services import reserve_plan_year
 from app.services.reserve_ledger_service import ReserveLedgerService
 from tests.reserve_history import (
     ANNA, AUG, CAL, FIS, H1, H2, H26, H26B, H27, H27B, MAR, ORG, UPDATE, USER, History, annual, assign, calendar_with,
@@ -96,6 +98,9 @@ async def test_an_annual_statement_after_reports_is_todays_and_names_the_differe
     check(shown, ['3600.00', '3600.00', '5538.46', '3600.00'])
     assert figures(shown[2]) == figures(today[2])
     assert shown[2]['opening_corrections'] == '1938.46'
+    # The annual statement ended the carry. Reusing the last report's 1,938.46 here would open at 3,600.00 with -1,938.46.
+    assert shown[3]['opening_balance'] == '5538.46'
+    assert shown[3]['opening_corrections'] == '0.00'
 
 
 @pytest.mark.parametrize('holdings,steps,want', [
@@ -216,6 +221,9 @@ def back(amount, day):
 
 
 @pytest.mark.parametrize('plan_set,steps,want', [
+    # Neither the reversed refund nor the reversal of a receipt is money taken out. Counting either OUT would keep 5,538.46.
+    pytest.param(CAL, [*HALVES, back('500', JAN), storno('b'), report(H26)], [RIGHT] * 3, id='reversed refund'),
+    pytest.param(CAL, [*HALVES, ra('500', JAN, name='b'), storno('b'), report(H26)], [RIGHT] * 3, id='reversal of receipt'),
     pytest.param(CAL, [HF, RF, report(H1), report(H2), back('1938.46', JAN), UPDATE, report(H26)], [TODAY, TODAY, RIGHT],
                  id='P1: R out in the next year'),
     pytest.param(CAL, [HF, RF, report(H1), report(H2), back('1938.46', JAN), annual(Y26), report(H27)], [RIGHT] * 4,
@@ -258,10 +266,11 @@ TWO_UNITS = (plan(Y25, more=[('v', '1200', '600')]),)
               wrong='1661.54'),
     condition('3 a v0.4.0 statement below', [engine('m4.4.0'), HF, RF, annual(Y25), *UPDATED, N, M, report(H26)],
               [None, '11076.92']),
+    # The old chain leaves 5,538.46. In H1 the 4,800 receipt and 4,200 × 4,800 / 9,000 add 7,040.
     condition('3 an older engine first in a chain', [
         engine('v0.1'), hg(day=D(2025, 12, 13)), ra(day=D(2025, 12, 13)), names('R', 2026, 1), annual(Y25), *UPDATED,
-        annual(Y25), hg(day=D(2026, 9, 6), name='N'), ra('4800', D(2026, 9, 6), name='M'), report(Y26)],
-        [None, None, '10338.46'], plan_set=(plan(Y25), plan(Y26, '9000', '4800'))),
+        annual(Y25), N, ra('4800', D(2026, 2, 1), name='M'), report(H26)],
+        [None, None, '12578.46'], wrong='10338.46', plan_set=(plan(Y25), plan(Y26, '9000', '4800'))),
     condition('4a a report over days another ledger covers', [HF, report(quarter(2025, 1)), RF, report(H1)],
               ['1938.46', '3600.00']),
     condition('4b a later ledger stands', [HF, RF, annual(Y25), report(H1), report(H2), report(H26)],
@@ -281,6 +290,9 @@ TWO_UNITS = (plan(Y25, more=[('v', '1200', '600')]),)
     condition('7c plan of a closed year replaced', [
         hg('1000', D(2025, 7, 18)), annual(Y25), plans(calendar_with('5000', '0')), N, M, report(H26)], ['461.54', '6000.00'],
         wrong='4061.54'),
+    condition('7 plan replaced before correcting the statement', [
+        hg('1000', D(2025, 7, 18)), annual(Y25), plans(calendar_with('5000', '0')), annual(Y25), N, M, report(H26)],
+        ['461.54', '461.54', '6000.00'], wrong='4061.54'),
     condition('7 a plan without a time', [HF, RF, report(H1), no_time('plan', 0), report(H2)], [RIGHT, '5538.46']),
     condition('8a a correction typed in this report', [HF, RF, manual(H1, '-1938.46'), UPDATE, report(H1)], [RIGHT],
               wrong='1661.54'),
@@ -294,6 +306,11 @@ TWO_UNITS = (plan(Y25, more=[('v', '1200', '600')]),)
         [None, None, None, '5538.46'], plan_set=CAL[:1], wrong='3600.00'),
     condition('9 booked after the annual statement', [HF, RF, annual(Y25), storno('R'), report(Y26)], [RIGHT, '1938.46'],
               wrong='3876.92'),
+    # The first statement closed at 3,600. The late 100 adds 46.15 and the new half adds 5,538.46.
+    # Including that late Hausgeld in the next year's cover would leave 7,800 - 4,300 = 3,500 unpaid.
+    # Taking 3,500 + 1,984.61 - 3,600 out of 9,184.61 would leave 7,300.
+    condition('9 booked before correcting the annual statement', [
+        RF, annual(Y25), hg('100'), annual(Y25), N, M, report(H26)], [RIGHT, RIGHT, '9184.61'], wrong='7300.00'),
     condition('9 a payment without a time', [HF, RF, no_time('payment', 'H'), annual(Y25), N, M, report(H26)],
               [None, '9138.46']),
     condition('10a a typed opening inside the plan year', [
@@ -324,6 +341,37 @@ async def test_a_history_that_is_not_plain_keeps_todays_ledger(monkeypatch, plan
     for index in kept:
         assert figures(shown[index]) == figures(today[index])
     assert wrong is None or closings(shown)[kept[-1]] != wrong
+
+
+async def test_a_gap_between_earlier_reports_keeps_todays_ledger(monkeypatch):
+    """A new gap would be refused at the second report. Model a historical gap on 1 July between two frozen reports
+    with no July movements. Only the gap, not the order of finalization, prevents H1 2026 from holding out 1,938.46."""
+    history = History(monkeypatch)
+    await history.play(*HALVES)
+    history.book[-1].period_start = D(2025, 7, 2)
+
+    shown, = await history.play(report(H26))
+
+    assert shown['closing_balance'] == TODAY
+    assert 'period_only' not in shown
+
+
+async def test_a_simulated_whole_year_record_refusal_keeps_todays_ledger(monkeypatch):
+    """Simulate a refusal only at the whole-year calculation. The half-year record still succeeds."""
+    steps = [HF, RF, annual(Y25), N, M, report(H26)]
+    _, today = await play(monkeypatch, *steps, rule=False)
+    calls = []
+
+    def refuse(known, start, end, *, statements, **kwargs):
+        calls.append((start, end))
+        raise RecordRefusal(R6, statements[0], field='paid_advances', owner_id=uid('Anna'), reason=REMAINDER)
+
+    monkeypatch.setattr(reserve_plan_year, 'build_payment_record', refuse)
+    _, shown = await play(monkeypatch, *steps)
+
+    assert calls == [Y26]
+    assert shown == today
+    assert shown['closing_balance'] == '9138.46'
 
 
 # ---------------------------------------------------------------------------------------------- the differential property
@@ -372,22 +420,156 @@ def random_history(rng):
     return plan_set, holdings, [*steps, report((start, start + timedelta(days=180)))]
 
 
+def generated_histories():
+    """Include the ingredients that random dates and a short run of bookings rarely or never produce."""
+    rng = random.Random(466)
+    for _ in range(600):
+        yield random_history(rng)
+    for steps in [
+        [*HALVES, annual(Y26)],
+        [HF, RF, annual(Y25), report(Y25)],
+        [twin(0), HF, RF, report(H1)],
+        [HF, RF, annual(Y25), report(H1), report(H2), report(H26)],
+        [RF, annual(Y25), hg('100'), annual(Y25), N, M, report(H26)],
+        [opening(H2, '100'), hg(day=AUG), ra(day=AUG), report(H2)],
+        [ra('7200'), ra('100', AUG, name='R2'), report(H2)],
+        [*HALVES, wd('500', JAN), report(H26)],
+        [*HALVES, back('500', JAN), report(H26)],
+        [*HALVES, report(H1), N, M, report(H26)],
+        [HF, RF, report(H1), plans(calendar_with('9000', '4800')), report(H2)],
+        [HF, RF, report(H1), manual(H2, '100'), report(H2)],
+        [engine('m4.18.0'), HF, RF, report(H1), engine(), report(H1), report(H2)],
+        [HF, RF, report(H1), report(quarter(2025, 1))],
+        [report(H26), HF, RF, report(H1)],
+    ]:
+        yield CAL, ANNA, steps
+    yield CAL[:1], ANNA, [*HALVES, N, assign('N', '0'), plans(CAL), annual(Y26), UPDATE, report(H27)]
+    yield CAL, sold(D(2026, 4, 1)), [report(H1), ra('2600', MAR, owner='Bernd'), report(H2)]
+
+
+def non_plain_reasons(plan_set, holdings, events, draft):
+    """Read the generator's ingredients up to this draft. Event positions order bookings, plan changes and
+    finalizations. Only successful finalizations enter events. The generator uses one unit, full-year plans
+    and at most one sale. The plan change replaces 2025 and puts the property on calendar years."""
+    _, kind, start, end = draft
+    if kind == 'WEG_JAHRESABRECHNUNG':
+        return {'annual'}
+    if annual((start, end)) in events:
+        return {'copied annual'}
+    reasons = set()
+    # One statement per period, annual preferred. Keep both the first and the last event of each chain.
+    chains, older = {}, set()
+    version = None
+    for index, event in enumerate(events):
+        if event[0] == 'engine':
+            version = event[1]
+        if event[0] == 'final':
+            chains.setdefault(event, []).append(index)
+            if version == 'm4.18.0':
+                older.add(event)
+    standing = {}
+    for event in chains:
+        period = event[2:]
+        if period != (start, end) and (period not in standing or event[1] == 'WEG_JAHRESABRECHNUNG'):
+            standing[period] = event
+    periods = sorted(standing)
+    if draft in older or any(event in older for event in standing.values()):
+        reasons.add('older')
+    if any(right >= start for left, right in periods):
+        reasons.add('overlap or later')
+    for a, b in zip(periods, periods[1:]):
+        if a[1] + timedelta(days=1) != b[0]:
+            reasons.add('gap or overlap')
+        if chains[standing[a]][-1] > chains[standing[b]][-1]:
+            reasons.add('order')
+    closed = [p for p in periods if standing[p][1] == 'WEG_JAHRESABRECHNUNG']
+    opened = [p for p in periods if p not in closed] + [(start, end)]
+    first = min([start, *(left for left, _ in periods)])
+    if any(event[0] == 'manual' and event[1] in [*periods, (start, end)] for event in events):
+        reasons.add('hand entry')
+    if any(event[0] == 'assign' for event in events):
+        reasons.add('assignment')
+
+    changes = [i for i, event in enumerate(events) if event[0] == 'plans']
+    years = [period for period, _ in (CAL if changes else plan_set)]
+    if changes:
+        changed_years = [period for period, lines in events[changes[0]][1] if (period, lines) not in plan_set]
+        # A correction shares the date of the first member for this check, even for the current period.
+        for event, dates in chains.items():
+            if event != standing.get(event[2:]) and event != draft:
+                continue
+            a, b = event[2:]
+            if dates[0] < changes[0] and any(a <= right and b >= left for left, right in changed_years):
+                reasons.add('replacement')
+    if twin(0) in events and any(a <= Y25[1] and b >= Y25[0] for a, b in opened):
+        reasons.add('twin')
+    open_years = sorted(p for p in years if any(p[0] <= b and p[1] >= a for a, b in opened))
+    for a, b in opened:
+        covered = sum((min(b, right) - max(a, left)).days + 1 for left, right in open_years if left <= b and right >= a)
+        if covered != (b - a).days + 1:
+            reasons.add('missing plan')
+    if not open_years:
+        return reasons
+
+    year_start, year_end = open_years[0]
+    if year_start < first and any(event[0] == 'opening' and event[1] in [*periods, (start, end)] for event in events):
+        reasons.add('opening')
+    reversed_names = {event[1] for event in events if event[0] == 'storno'}
+    payments = {event[1]: event for event in events if event[0] == 'pay'}
+    for index, event in enumerate(events):
+        if event[0] not in ('pay', 'storno'):
+            continue
+        _, name, payment_type, amount, day, owner = payments[event[1]]
+        if owner and any(day <= p[1] and index > chains[standing[p]][0] for p in closed):
+            reasons.add('late booking')
+        if owner and year_start <= day < first:
+            reasons.add('earlier payment')
+        reserve = payment_type == 'RUECKLAGENANTEIL'
+        if name not in reversed_names and year_end < day <= end and (not owner or reserve and amount < 0):
+            reasons.add('outgoing')
+        if reserve:
+            holding = next(h for h in holdings if h.owner == owner)
+            if any(a <= day <= b and (holding.since > a or holding.until and holding.until <= b)
+                   for a, b in [*open_years, *closed]):
+                reasons.add('sale')
+    return reasons
+
+
 async def test_every_ledger_is_todays_but_for_the_whole_plan_year_rows(monkeypatch):
     """A few hundred random histories, each computed twice. Without its whole-plan-year rows and balances every ledger equals
     today's in every field, so a ledger the rule does not touch is today's, and a refusal is today's. The opening names a
     difference only after a ledger that the rule changed."""
-    rng = random.Random(466)
     touched = untouched = 0
-    for number in range(600):
-        plan_set, holdings, steps = random_history(rng)
+    covered = set()
+    for number, (plan_set, holdings, steps) in enumerate(generated_histories()):
         today = await play(monkeypatch, *steps, plan_set=plan_set, holdings=holdings, rule=False)
         history = History(monkeypatch, plan_set, holdings)
         shown = await history.play(*steps)
 
         assert len(shown) == len(today), (number, steps)
-        for new, old in zip(shown, today):
-            if isinstance(new, str):
+        events = []
+        results = iter(zip(shown, today))
+        for step in steps:
+            if step[0] != 'final':
+                events.append(step)
+                continue
+            new, old = next(results)
+            if isinstance(new, str) or isinstance(old, str):
                 assert new == old, (number, steps)
+                continue
+            reasons = non_plain_reasons(plan_set, holdings, events, step)
+            events.append(step)
+            opening_, contributions, withdrawals, overrides, late = (Decimal(new[k]) for k in (
+                'opening_balance', 'contributions_total', 'withdrawals_total', 'overrides_total', 'late_cash_total'))
+            assert Decimal(new['closing_balance']) == opening_ + contributions - withdrawals + overrides + late, (number, steps)
+            if new.get('opening_corrections') != old.get('opening_corrections'):
+                assert any('period_only' in x for x in shown if not isinstance(x, str) and x is not new), (number, steps)
+            if reasons:
+                covered.update(reasons)
+                assert 'period_only' not in new, (number, reasons, steps)
+                assert all('plan_year' not in row for row in new['entries']), (number, reasons, steps)
+                assert figures(new) == figures(old), (number, reasons, steps)
+                untouched += 1
                 continue
             kept = new.get('period_only')
             rest = {k: v for k, v in new.items() if k != 'period_only'}
@@ -399,10 +581,8 @@ async def test_every_ledger_is_todays_but_for_the_whole_plan_year_rows(monkeypat
             else:
                 untouched += 1
             assert figures(rest) == figures(old), (number, steps)
-            opening_, contributions, withdrawals, overrides, late = (Decimal(new[k]) for k in (
-                'opening_balance', 'contributions_total', 'withdrawals_total', 'overrides_total', 'late_cash_total'))
-            assert Decimal(new['closing_balance']) == opening_ + contributions - withdrawals + overrides + late, (number, steps)
-            if new.get('opening_corrections') != old.get('opening_corrections'):
-                assert any('period_only' in x for x in shown if not isinstance(x, str) and x is not new), (number, steps)
     # The generator reaches both kinds often enough for the comparison to mean something.
     assert touched >= 100 and untouched >= 500, (touched, untouched)
+    assert covered == {'annual', 'copied annual', 'older', 'overlap or later', 'gap or overlap', 'order', 'twin', 'missing plan',
+                       'replacement', 'hand entry', 'assignment', 'late booking', 'opening', 'earlier payment',
+                       'sale', 'outgoing'}
