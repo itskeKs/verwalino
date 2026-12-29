@@ -5694,6 +5694,8 @@ incomplete answers.
 | Cost view after (reading, extraction, total) | [view](docs/assets/design/declaration-cost/cost-after-1280.png) | [view](docs/assets/design/declaration-cost/cost-after-360.png) |
 | Failure before (raw code) | [view](docs/assets/design/declaration-cost/failure-before-1280.png) | [view](docs/assets/design/declaration-cost/failure-before-360.png) |
 | Failure after (reading model cannot take images) | [view](docs/assets/design/declaration-cost/failure-after-1280.png) | [view](docs/assets/design/declaration-cost/failure-after-360.png) |
+| Model answer cut short | [view](docs/assets/design/declaration-cost/incomplete-1280.png) | [view](docs/assets/design/declaration-cost/incomplete-360.png) |
+| Request size could not be calculated | [view](docs/assets/design/declaration-cost/estimate-1280.png) | [view](docs/assets/design/declaration-cost/estimate-360.png) |
 
 An inventory answer that does not fit the import's documents is explained the same way:
 `UNKNOWN_INVENTORY_DOCUMENT` („Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört …“) and
