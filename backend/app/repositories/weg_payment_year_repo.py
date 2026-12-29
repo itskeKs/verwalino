@@ -234,8 +234,7 @@ class WegPaymentYearRepository:
     ) -> PaymentRecord:
         """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
-        This reads the booked owner payments
-        of the property once, whatever the number of owners and payments, and the finalized statements of the reserve of
+        This reads the booked owner payments of the property once, whatever the number of owners and payments, and the finalized statements of the reserve of
         the statement once (`statements`), and the engine says which of them the statement counts and with how much cash.
         `previous` is the statement that closes the day before if it counted by the assigned month (#907), else None;
         `unit_owners` are the owners of a unit of the scope at any time (`CoverageDeclarationRepository.unit_owners`),

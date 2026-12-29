@@ -41,7 +41,8 @@ That is the cause of the wrong amounts of #916 and #1002.
   decided by later engines on top of this record, not here.
 - **One function builds it, one reads for it.** `app.engine.payment_record.build_payment_record` is the only place that
   derives which payments a statement counts; `WegPaymentYearRepository.payment_record` loads the booked owner payments of
-  a property in one read (a constant number of statements however many owners and payments there are) and calls it. The
+  a property in one read (a constant number of statements however many owners and payments there are) and calls it. `plan_year_record` of the same
+  repository builds the record of a whole plan year for the reserve (#466); no other module calls the builder. The
   paid figures of the statement and of `/paid-advances-derived`, the levy figures, the statement roster and its coverage
   check read the output of that function. `backend/tests/test_weg_payment_record_guard.py` fails when one of them
   derives payments on its own again. The reserve ledger kept its own reading until the engine that makes it read the record

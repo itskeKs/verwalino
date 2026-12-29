@@ -31,7 +31,7 @@ READERS = {
     'services/weg_settlement_service.py': ('derive_paid_advances', '_levy_inputs', '_load_weg_input'),
     'repositories/coverage_declaration_repo.py': ('owner_ids',),
 }
-ENTRY = 'payment_record'   # `WegPaymentYearRepository.payment_record`: the one function that feeds the engine's builder
+ENTRY = 'payment_record'   # `WegPaymentYearRepository.payment_record`: the repository's entry that feeds the engine's builder (`plan_year_record` beside it, same file)
 
 
 def _function(path: str, name: str) -> ast.AST:
