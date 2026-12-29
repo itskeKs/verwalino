@@ -62,6 +62,11 @@ _CONFLICT_MESSAGES = {
     "MIXED_MEA_SCALE": "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. "
         "Wird der MEA-Nenner geändert, müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein.",
     "MIXED_MEA_DENOMINATOR": "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts.",
+    "INCOMPLETE_UNIT": "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil.",
+    "INCOMPLETE_PROPERTY": "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner.",
+    "DANGLING_UNIT_REFERENCE": "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird. Bitte korrigieren Sie ihn oder lehnen Sie ihn ab.",
+    "DANGLING_RULE_REFERENCE": "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird. Bitte korrigieren Sie sie oder lehnen Sie sie ab.",
+    "CONFLICTING_PROPERTY_FIELD": "Für dasselbe Feld sind zwei Vorschläge akzeptiert. Bitte lehnen Sie einen davon ab.",
     "MEA_TOTAL_INVALID": "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein.",
 }
 
@@ -77,6 +82,33 @@ class DeclarationApprovalService:
         self._reviews = DeclarationReviewRepository(session, organization_id)
         self._knowledge = PropertyKnowledgeRepository(session, organization_id)
         self._audit = AuditRepository(session, organization_id)
+
+    async def load_plan(self, item, candidates, evidence, issues, *, for_update: bool):
+        """Use the same inputs and planners for preview and publication, locking rows only for publication."""
+        if for_update:
+            document_rows = await self._imports.lock_documents_for_approval(item.id)
+        else:
+            document_rows = await self._imports.list_documents(item.id)
+        documents = [document for _link, document in document_rows]
+        if item.mode != "EXISTING_PROPERTY":
+            return build_approval_plan(item, candidates, evidence, issues, documents), documents
+        if item.target_property_id is None:
+            raise ApprovalConflict("EXISTING_PROPERTY_TARGET_REQUIRED")
+        properties = PropertyRepository(self._session, self._organization_id)
+        units = UnitRepository(self._session, self._organization_id)
+        get_property = properties.get_by_id_for_update if for_update else properties.get_by_id
+        property_row = await get_property(item.target_property_id)
+        if property_row is None:
+            raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND")
+        list_units = units.list_by_property_for_update if for_update else units.list_by_property
+        property_units = await list_units(property_row.id)
+        rules = await properties.list_effective_rules(property_row.id, for_update=for_update)
+        assignments = await properties.list_assignments(property_row.id, for_update=for_update)
+        relations = await properties.list_document_relations(property_row.id, for_update=for_update)
+        plan = build_existing_approval_plan(
+            item, candidates, evidence, issues, documents, property_row, property_units, rules, assignments, relations,
+        )
+        return plan, documents
 
     async def approve(self, import_id: uuid.UUID, request: ApprovalRequest) -> dict:
         auth = AuthContext(self._user_id, self._organization_id, "")
@@ -136,34 +168,8 @@ class DeclarationApprovalService:
         candidates = await self._reviews.lock_all_candidates(import_id)
         evidence = await self._reviews.lock_evidence_for([candidate.id for candidate in candidates])
         issues = await self._reviews.issues_for_import(import_id, for_update=True)
-        document_rows = await self._imports.lock_documents_for_approval(import_id)
-        documents = [document for _link, document in document_rows]
         try:
-            if item.mode == "EXISTING_PROPERTY":
-                if item.target_property_id is None:
-                    raise ApprovalConflict("EXISTING_PROPERTY_TARGET_REQUIRED")
-                properties = PropertyRepository(
-                    self._session, self._organization_id
-                )
-                property_row = await properties.get_by_id_for_update(item.target_property_id)
-                if property_row is None:
-                    raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND")
-                units = await UnitRepository(self._session, self._organization_id).list_by_property_for_update(
-                    property_row.id
-                )
-                rules = await properties.list_effective_rules_for_update(property_row.id)
-                existing_assignments = await properties.list_assignments_for_update(
-                    property_row.id
-                )
-                existing_document_relations = await properties.list_document_relations_for_update(
-                    property_row.id
-                )
-                plan = build_existing_approval_plan(
-                    item, candidates, evidence, issues, documents, property_row, units, rules,
-                    existing_assignments, existing_document_relations,
-                )
-            else:
-                plan = build_approval_plan(item, candidates, evidence, issues, documents)
+            plan, documents = await self.load_plan(item, candidates, evidence, issues, for_update=True)
         except ApprovalConflict as exc:
             raise _conflict(exc.code) from exc
 
@@ -229,6 +235,9 @@ class DeclarationApprovalService:
         return result
 
 
+def conflict_message(code: str) -> str:
+    return _CONFLICT_MESSAGES.get(code, _CONFLICT_MESSAGE)
+
+
 def _conflict(code: str) -> HTTPException:
-    message = _CONFLICT_MESSAGES[code] if code in _CONFLICT_MESSAGES else _CONFLICT_MESSAGE
-    return HTTPException(status_code=409, detail={"code": code, "message": message})
+    return HTTPException(status_code=409, detail={"code": code, "message": conflict_message(code)})

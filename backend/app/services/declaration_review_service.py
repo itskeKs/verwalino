@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.declarations.approval import ApprovalConflict
 from app.declarations.policy import CandidateContext, CandidateDecision, classify_candidate
 from app.declarations.review_schemas import (
     ApprovalPreviewOut,
@@ -31,7 +32,7 @@ from app.declarations.schemas import (
     core_subject_prefix,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, EffectiveGraph, effective_value, has_conflict,
+    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, effective_value, has_conflict, open_issues,
 )
 from app.models.declaration_candidate import (
     DeclarationCandidate,
@@ -39,6 +40,8 @@ from app.models.declaration_candidate import (
     DeclarationCandidateIssue,
 )
 from app.repositories.declaration_review_repo import DeclarationReviewRepository
+from app.repositories.property_repo import PropertyRepository
+from app.services.declaration_approval_service import DeclarationApprovalService, conflict_message
 from app.services.idempotency_service import IdempotencyService
 
 _REJECTION_COMMENT_TYPES = {
@@ -60,6 +63,7 @@ _REFUSALS = {
     "EVIDENCE_REQUIRED": "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle.",
     "COMMENT_REQUIRED": "Bitte begründen Sie Ihre Entscheidung im Kommentarfeld.",
     "APPROVAL_NOT_IMPLEMENTED": "Die Freigabe ist auf diesem Weg nicht möglich.",
+    "PROPOSAL_HAS_ALTERNATIVES": "Dieser Vorschlag enthält abweichende Fassungen. Bitte speichern Sie die richtige als Korrektur oder lehnen Sie ihn ab.",
     "INVALID_CORRECTION_VALUE": "Der korrigierte Wert ist ungültig oder passt nicht zu diesem Vorschlag. Bitte prüfen Sie Ihre Eingabe.",
 }
 
@@ -76,7 +80,8 @@ class DeclarationReviewService:
         if item is None:
             raise _not_found()
         candidates = await self._reviews.list_candidates(import_id)
-        return await self._out_candidates(import_id, candidates)
+        graph = await self._read_graph(item, candidates)
+        return await self._out_candidates(import_id, candidates, graph=graph)
 
     async def review_one(
         self, import_id: uuid.UUID, candidate_id: uuid.UUID, request: CandidateReviewRequest,
@@ -183,34 +188,46 @@ class DeclarationReviewService:
         if item.status != "NEEDS_REVIEW":
             raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         candidates = await self._reviews.list_candidates(import_id)
-        evidence, issues = await self._candidate_context(import_id, candidates)
-        open_issues = [issue for issue in await self._reviews.issues_for_import(import_id) if issue.resolution_status == "OPEN"]
-        blockers = [issue for issue in open_issues if issue.severity == "BLOCKER"]
-        pending = [candidate for candidate in candidates if candidate.review_status not in {"ACCEPTED", "CORRECTED", "REJECTED"}]
-        missing_evidence = [
-            candidate for candidate in candidates
-            if candidate.review_status in {"ACCEPTED", "CORRECTED"}
-            and _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])).risk_class == "CRITICAL"
-            and not evidence.get(candidate.id)
-        ]
+        graph = await self._read_graph(item, candidates)
+        issues = await self._reviews.issues_for_import(import_id)
+        current = open_issues(issues, graph)
+        lines = [_evaluated_issue(issue, graph, preview=True) for issue in current]
+        pending = [candidate for candidate in candidates if candidate.review_status not in TERMINAL]
         rule_warnings = [
             _rule_needs_clarification_issue(candidate)
             for candidate in candidates
             if _rule_needs_clarification(candidate)
         ]
+        lines.extend(rule_warnings)
+        can_approve = not pending and not rule_warnings and not any(issue.severity == "BLOCKER" for issue in current)
+        if can_approve:
+            evidence = await self._reviews.evidence_for([candidate.id for candidate in candidates])
+            approval = DeclarationApprovalService(self._session, self._organization_id, self._user_id)
+            try:
+                await approval.load_plan(item, candidates, evidence, issues, for_update=False)
+            except ApprovalConflict as exc:
+                can_approve = False
+                lines.append(IssueOut(
+                    id=f"preview-approval:{exc.code}", code=exc.code, severity="BLOCKER", resolution_status="OPEN",
+                    candidate_id=str(exc.candidate_id) if exc.candidate_id else None,
+                    message=" ".join(filter(None, (conflict_message(exc.code), exc.values))),
+                ))
         return ApprovalPreviewOut(
             import_id=str(item.id), draft_revision=item.draft_revision,
-            import_mode=item.mode,
-            can_approve=not blockers and not pending and not missing_evidence and not rule_warnings,
-            issues=sorted(
-                [
-                    *(_issue_out(issue) for issue in open_issues),
-                    *rule_warnings,
-                ],
-                key=lambda value: (value.severity, value.code, value.candidate_id or "", value.id),
-            ),
+            import_mode=item.mode, can_approve=can_approve,
+            issues=sorted(lines, key=lambda value: (value.severity, value.code, value.candidate_id or "", value.id)),
             pending_candidate_ids=[str(candidate.id) for candidate in pending],
         )
+
+    async def _read_graph(self, item, candidates: Sequence[DeclarationCandidate]) -> EffectiveGraph:
+        """Only the web role can read the property. Review mutations use the stored graph."""
+        scale = None
+        if item.mode == "EXISTING_PROPERTY" and item.target_property_id is not None:
+            prop = await PropertyRepository(self._session, self._organization_id).get_by_id(item.target_property_id)
+            if prop is None:
+                raise _not_found()
+            scale = PropertyScale(prop.mea_scale_status == "CONFIRMED", prop.mea_denominator)
+        return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale)
 
     async def approval_not_implemented(self, import_id: uuid.UUID) -> None:
         """Tenant-scoped authorization boundary; approval writes start in Task 4."""
@@ -239,9 +256,14 @@ class DeclarationReviewService:
                 values[issue.candidate_id].append(issue)
         return evidence, values
 
-    async def _out_candidates(self, import_id: uuid.UUID, candidates: Sequence[DeclarationCandidate]) -> list[CandidateOut]:
+    async def _out_candidates(
+        self, import_id: uuid.UUID, candidates: Sequence[DeclarationCandidate], *, graph: EffectiveGraph | None = None,
+    ) -> list[CandidateOut]:
         evidence, issues = await self._candidate_context(import_id, candidates)
-        return [_candidate_out(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])) for candidate in candidates]
+        return [
+            _candidate_out(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []), graph=graph)
+            for candidate in candidates
+        ]
 
     def _canonical_correction(self, candidate: DeclarationCandidate, value: Any) -> dict:
         proposed = candidate.proposed_value_json or {}
@@ -299,6 +321,8 @@ class DeclarationReviewService:
         raise _refused(422, "INVALID_CORRECTION_VALUE")
 
     def _validate_decision(self, candidate, decision, comment, evidence, issues) -> None:
+        if decision == "ACCEPTED" and has_conflict(candidate.proposed_value_json):
+            raise _refused(422, "PROPOSAL_HAS_ALTERNATIVES")
         policy = _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []))
         if decision in {"ACCEPTED", "CORRECTED"} and policy.risk_class == "CRITICAL" and not evidence.get(candidate.id):
             raise _refused(422, "EVIDENCE_REQUIRED")
@@ -433,6 +457,27 @@ def _issue_out(item: DeclarationCandidateIssue) -> IssueOut:
     return IssueOut(id=str(item.id), code=item.code, severity=item.severity, message=item.message, resolution_status=item.resolution_status, candidate_id=str(item.candidate_id) if item.candidate_id else None)
 
 
-def _candidate_out(candidate, evidence, issues) -> CandidateOut:
+def _evaluated_issue(issue: DeclarationCandidateIssue, graph: EffectiveGraph, *, preview: bool) -> IssueOut:
+    line = _issue_out(issue)
+    settlement = SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
+    if settlement is None:
+        return line
+    if settlement.settled(graph, issue):
+        line.resolution_status = "RESOLVED"
+        return line
+    line.resolution_status = "OPEN"
+    if preview and issue.candidate_id is not None and issue.code != "MEA_CANONICAL_SCALE_UNCONFIRMED":
+        return line
+    values = settlement.values(graph, issue) if preview and settlement.values else None
+    hint = settlement.hint(graph, issue) if callable(settlement.hint) else settlement.hint
+    line.message = " ".join(filter(None, (issue.message, values, hint)))
+    return line
+
+
+def _candidate_out(candidate, evidence, issues, *, graph: EffectiveGraph | None = None) -> CandidateOut:
     policy = _policy(candidate, evidence, issues)
-    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=candidate.operation, previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=[_issue_out(item) for item in issues])
+    notices = [
+        _evaluated_issue(issue, graph, preview=False) if graph is not None else _issue_out(issue)
+        for issue in issues
+    ]
+    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=candidate.operation, previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=notices)

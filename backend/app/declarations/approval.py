@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from math import gcd
 from typing import Any, Iterable, Mapping, Sequence
@@ -25,6 +27,10 @@ from app.declarations.schemas import (
     FactPayload,
     NormalizedValue,
     RulePayload,
+)
+from app.declarations.settlement import (
+    TERMINAL, EffectiveGraph, PropertyScale, denominator_values, duplicate_values, effective_value,
+    has_conflict, open_conflict_targets, open_issues, total_values,
 )
 from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
 from app.models.declaration_candidate import (
@@ -44,16 +50,28 @@ _PROPERTY_FIELDS = frozenset({"name", "street", "zip_code", "city", "management_
 _UNIT_FIELDS = frozenset({"number", "location", "building_part", "area", "heated_area", "usage_type", "mea"})
 _LEGAL_FIELDS = frozenset({"reference_type", "district", "cadastral_district", "field_number", "parcel", "sheet", "details"})
 _ASSIGNMENT_FIELDS = frozenset({"assignment_type", "designation", "location", "description", "unit_subject_key", "details"})
-_TERMINAL = frozenset({"ACCEPTED", "CORRECTED", "REJECTED"})
 _MAX_MEA_DENOMINATOR = 1_000_000_000_000
 
 
 class ApprovalConflict(Exception):
     """A deterministic, safe-to-return validation conflict."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, candidate_id: uuid.UUID | None = None, values: str | None = None):
         self.code = code
+        self.candidate_id = candidate_id
+        self.values = values
         super().__init__(code)
+
+
+@contextmanager
+def _at_candidate(candidate: DeclarationCandidate):
+    """Keep the original conflict code and identify the proposal for the preview."""
+    try:
+        yield
+    except ApprovalConflict as exc:
+        if exc.candidate_id is None:
+            exc.candidate_id = candidate.id
+        raise
 
 
 def convert_mea_exact(
@@ -314,11 +332,13 @@ def build_approval_plan(
         raise ApprovalConflict("TARGET_PROPERTY_NOT_ALLOWED")
     if item.mode != "NEW_PROPERTY":
         raise ApprovalConflict("EXISTING_PROPERTY_APPROVAL_UNSUPPORTED")
-    if any(issue.resolution_status == "OPEN" and issue.severity == "BLOCKER" for issue in issues):
+    graph = EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=None)
+    issues = open_issues(issues, graph)
+    if any(issue.severity == "BLOCKER" for issue in issues):
         raise ApprovalConflict("OPEN_BLOCKER")
     if any(candidate.operation == "DELETE" for candidate in candidates):
         raise ApprovalConflict("DELETE_NOT_ALLOWED")
-    if any(candidate.review_status not in _TERMINAL for candidate in candidates):
+    if any(candidate.review_status not in TERMINAL for candidate in candidates):
         raise ApprovalConflict("PENDING_REVIEW")
     docs_by_id = {document.id: document for document in documents}
     if len(docs_by_id) != len(documents) or not docs_by_id:
@@ -332,135 +352,147 @@ def build_approval_plan(
 
     open_issue_severities: dict[uuid.UUID, tuple[str, ...]] = {}
     for issue in issues:
-        if issue.resolution_status == "OPEN" and issue.candidate_id is not None:
+        if issue.candidate_id is not None:
             open_issue_severities.setdefault(issue.candidate_id, ())
             open_issue_severities[issue.candidate_id] += (issue.severity,)
     accepted: list[tuple[DeclarationCandidate, object, tuple[EvidencePlan, ...]]] = []
     for candidate in sorted(candidates, key=lambda value: (value.stable_key, str(value.id))):
         if candidate.review_status == "REJECTED":
             continue
-        value = _effective_value(candidate)
-        evidence = _validated_evidence(candidate, evidence_by_candidate.get(candidate.id, ()), docs_by_id)
-        decision = classify_candidate(CandidateContext(
-            candidate.candidate_type,
-            candidate.operation,
-            float(candidate.confidence),
-            open_issue_severities.get(candidate.id, ()),
-            _has_conflict(value),
-            candidate.field_key,
-            bool(evidence),
-        ))
-        if decision.risk_class == "CRITICAL" and not evidence:
-            raise ApprovalConflict("EVIDENCE_REQUIRED")
-        if not evidence:
-            raise ApprovalConflict("EVIDENCE_REQUIRED")
-        accepted.append((candidate, value, evidence))
+        with _at_candidate(candidate):
+            value = _require_effective_value(candidate)
+            evidence = _validated_evidence(candidate, evidence_by_candidate.get(candidate.id, ()), docs_by_id)
+            decision = classify_candidate(CandidateContext(
+                candidate.candidate_type,
+                candidate.operation,
+                float(candidate.confidence),
+                open_issue_severities.get(candidate.id, ()),
+                has_conflict(value),
+                candidate.field_key,
+                bool(evidence),
+            ))
+            if decision.risk_class == "CRITICAL" and not evidence:
+                raise ApprovalConflict("EVIDENCE_REQUIRED")
+            if not evidence:
+                raise ApprovalConflict("EVIDENCE_REQUIRED")
+            accepted.append((candidate, value, evidence))
 
     property_id = deterministic_id(item.organization_id, item.id, "property", "new")
     property_values: dict[str, Any] = {}
     property_value_fields: dict[str, dict[str, Any]] = {}
     property_evidence: dict[str, tuple[EvidencePlan, ...]] = {}
     property_subject_keys: set[str] = set()
+    property_ids: dict[str, uuid.UUID] = {}
     units: list[PlannedUnit] = []
     legal_references: list[PlannedLegalReference] = []
     assignments: list[PlannedAssignment] = []
+    assignment_ids: dict[str, uuid.UUID] = {}
+    rule_ids: dict[str, uuid.UUID] = {}
     relations: list[PlannedDocumentRelation] = []
     rules: list[PlannedRule] = []
     facts: list[FactSourcePlan] = []
 
     for candidate, raw_value, evidence in accepted:
-        if candidate.candidate_type == "PROPERTY_FIELD":
-            field = candidate.field_key
-            if field not in _PROPERTY_FIELDS:
+        with _at_candidate(candidate):
+            if candidate.candidate_type == "PROPERTY_FIELD":
+                field = candidate.field_key
+                if field not in _PROPERTY_FIELDS:
+                    raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
+                if field in property_values:
+                    raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
+                normalized = _parse_fact(candidate.subject_key, field, raw_value)
+                property_subject_keys.add(candidate.subject_key)
+                property_ids[field] = candidate.id
+                property_values[field] = _normalized_python(normalized)
+                property_value_fields[field] = normalized.model_dump(mode="json")
+                property_evidence[field] = evidence
+                facts.extend(_fact_sources(item, candidate, "PROPERTY", "property", field, property_value_fields[field], evidence))
+            elif candidate.candidate_type == "UNIT_CREATE":
+                values = _parse_composite_fact(candidate, raw_value, _UNIT_FIELDS)
+                unit = _build_unit(item, candidate, values, evidence)
+                units.append(unit)
+                for field, value in unit.value_fields.items():
+                    facts.extend(_fact_sources(item, candidate, "UNIT", unit.subject_key, field, value, evidence))
+            elif candidate.candidate_type == "LEGAL_REFERENCE":
+                values = _parse_composite_fact(candidate, raw_value, _LEGAL_FIELDS)
+                reference_type = _required_text_value(values.get("reference_type"))
+                legal_values = {
+                    field: _normalized_python(value) for field, value in values.items()
+                }
+                legal_values["reference_type"] = _normalized_python(reference_type)
+                legal_value_fields = {
+                    field: value.model_dump(mode="json") for field, value in values.items()
+                }
+                legal_value_fields["reference_type"] = reference_type.model_dump(mode="json")
+                legal = PlannedLegalReference(
+                    id=deterministic_id(item.organization_id, item.id, "legal_reference", candidate.stable_key),
+                    stable_key=candidate.stable_key,
+                    values=legal_values,
+                    value_fields=legal_value_fields,
+                    evidence=evidence,
+                )
+                _validate_string_lengths(legal.values, {
+                    "reference_type": 48, "district": 255, "cadastral_district": 255,
+                    "field_number": 100, "parcel": 100, "sheet": 100,
+                })
+                legal_references.append(legal)
+                for field, value in legal.value_fields.items():
+                    facts.extend(_fact_sources(item, candidate, "LEGAL_REFERENCE", legal.stable_key, field, value, evidence))
+            elif candidate.candidate_type == "ASSIGNMENT":
+                values = _parse_composite_fact(candidate, raw_value, _ASSIGNMENT_FIELDS)
+                assignment_type = _required_text_value(values.get("assignment_type"))
+                designation = _required_text_value(values.get("designation"))
+                assignment_values = {
+                    field: _normalized_python(value) for field, value in values.items()
+                }
+                assignment_values["assignment_type"] = _normalized_python(assignment_type)
+                assignment_values["designation"] = _normalized_python(designation)
+                assignment_value_fields = {
+                    field: value.model_dump(mode="json") for field, value in values.items()
+                }
+                assignment_value_fields["assignment_type"] = assignment_type.model_dump(mode="json")
+                assignment_value_fields["designation"] = designation.model_dump(mode="json")
+                assignment = PlannedAssignment(
+                    id=deterministic_id(item.organization_id, item.id, "assignment", candidate.stable_key),
+                    stable_key=candidate.stable_key,
+                    unit_subject_key=_required_text(values.get("unit_subject_key")) if "unit_subject_key" in values else None,
+                    values=assignment_values,
+                    value_fields=assignment_value_fields,
+                    evidence=evidence,
+                )
+                _validate_string_lengths(assignment.values, {
+                    "assignment_type": 64, "designation": 255, "location": 255,
+                    "description": 4_000,
+                })
+                assignments.append(assignment)
+                assignment_ids[assignment.stable_key] = candidate.id
+                for field, value in assignment.value_fields.items():
+                    facts.extend(_fact_sources(item, candidate, "ASSIGNMENT", assignment.stable_key, field, value, evidence))
+            elif candidate.candidate_type == "DOCUMENT_RELATION":
+                relation = _build_document_relation(item, candidate, raw_value, evidence, docs_by_id)
+                relations.append(relation)
+                facts.extend(_fact_sources(item, candidate, "DOCUMENT_RELATION", relation.stable_key, "relation", relation.approved_value_json, evidence))
+            elif candidate.candidate_type == "RULE":
+                rule = _build_rule(item, property_id, candidate, raw_value, evidence)
+                rule = replace(rule, conflicts_with_subject_keys=tuple(
+                    open_conflict_targets(rule.conflicts_with_subject_keys, candidates)
+                ))
+                rules.append(rule)
+                rule_ids[rule.source_stable_key] = candidate.id
+                facts.extend(_fact_sources(item, candidate, "RULE", rule.source_stable_key, "rule", rule.approved_value_json, evidence))
+            else:
                 raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-            if field in property_values:
-                raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
-            normalized = _parse_fact(candidate.subject_key, field, raw_value)
-            property_subject_keys.add(candidate.subject_key)
-            property_values[field] = _normalized_python(normalized)
-            property_value_fields[field] = normalized.model_dump(mode="json")
-            property_evidence[field] = evidence
-            facts.extend(_fact_sources(item, candidate, "PROPERTY", "property", field, property_value_fields[field], evidence))
-        elif candidate.candidate_type == "UNIT_CREATE":
-            values = _parse_composite_fact(candidate, raw_value, _UNIT_FIELDS)
-            unit = _build_unit(item, candidate, values, evidence)
-            units.append(unit)
-            for field, value in unit.value_fields.items():
-                facts.extend(_fact_sources(item, candidate, "UNIT", unit.subject_key, field, value, evidence))
-        elif candidate.candidate_type == "LEGAL_REFERENCE":
-            values = _parse_composite_fact(candidate, raw_value, _LEGAL_FIELDS)
-            reference_type = _required_text_value(values.get("reference_type"))
-            legal_values = {
-                field: _normalized_python(value) for field, value in values.items()
-            }
-            legal_values["reference_type"] = _normalized_python(reference_type)
-            legal_value_fields = {
-                field: value.model_dump(mode="json") for field, value in values.items()
-            }
-            legal_value_fields["reference_type"] = reference_type.model_dump(mode="json")
-            legal = PlannedLegalReference(
-                id=deterministic_id(item.organization_id, item.id, "legal_reference", candidate.stable_key),
-                stable_key=candidate.stable_key,
-                values=legal_values,
-                value_fields=legal_value_fields,
-                evidence=evidence,
-            )
-            _validate_string_lengths(legal.values, {
-                "reference_type": 48, "district": 255, "cadastral_district": 255,
-                "field_number": 100, "parcel": 100, "sheet": 100,
-            })
-            legal_references.append(legal)
-            for field, value in legal.value_fields.items():
-                facts.extend(_fact_sources(item, candidate, "LEGAL_REFERENCE", legal.stable_key, field, value, evidence))
-        elif candidate.candidate_type == "ASSIGNMENT":
-            values = _parse_composite_fact(candidate, raw_value, _ASSIGNMENT_FIELDS)
-            assignment_type = _required_text_value(values.get("assignment_type"))
-            designation = _required_text_value(values.get("designation"))
-            assignment_values = {
-                field: _normalized_python(value) for field, value in values.items()
-            }
-            assignment_values["assignment_type"] = _normalized_python(assignment_type)
-            assignment_values["designation"] = _normalized_python(designation)
-            assignment_value_fields = {
-                field: value.model_dump(mode="json") for field, value in values.items()
-            }
-            assignment_value_fields["assignment_type"] = assignment_type.model_dump(mode="json")
-            assignment_value_fields["designation"] = designation.model_dump(mode="json")
-            assignment = PlannedAssignment(
-                id=deterministic_id(item.organization_id, item.id, "assignment", candidate.stable_key),
-                stable_key=candidate.stable_key,
-                unit_subject_key=_required_text(values.get("unit_subject_key")) if "unit_subject_key" in values else None,
-                values=assignment_values,
-                value_fields=assignment_value_fields,
-                evidence=evidence,
-            )
-            _validate_string_lengths(assignment.values, {
-                "assignment_type": 64, "designation": 255, "location": 255,
-                "description": 4_000,
-            })
-            assignments.append(assignment)
-            for field, value in assignment.value_fields.items():
-                facts.extend(_fact_sources(item, candidate, "ASSIGNMENT", assignment.stable_key, field, value, evidence))
-        elif candidate.candidate_type == "DOCUMENT_RELATION":
-            relation = _build_document_relation(item, candidate, raw_value, evidence, docs_by_id)
-            relations.append(relation)
-            facts.extend(_fact_sources(item, candidate, "DOCUMENT_RELATION", relation.stable_key, "relation", relation.approved_value_json, evidence))
-        elif candidate.candidate_type == "RULE":
-            rule = _build_rule(item, property_id, candidate, raw_value, evidence)
-            rules.append(rule)
-            facts.extend(_fact_sources(item, candidate, "RULE", rule.source_stable_key, "rule", rule.approved_value_json, evidence))
-        else:
-            raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
 
-    _validate_property(property_values)
+    _validate_property(property_values, property_ids)
     if len(property_subject_keys) != 1:
         raise ApprovalConflict("AMBIGUOUS_PROPERTY_SUBJECT")
     denominator = property_values["mea_denominator"]
     assert isinstance(denominator, int)
     _validate_units(units, denominator)
     unit_keys = {unit.subject_key for unit in units}
-    if any(assignment.unit_subject_key not in unit_keys for assignment in assignments if assignment.unit_subject_key is not None):
-        raise ApprovalConflict("DANGLING_UNIT_REFERENCE")
+    for assignment in assignments:
+        if assignment.unit_subject_key is not None and assignment.unit_subject_key not in unit_keys:
+            raise ApprovalConflict("DANGLING_UNIT_REFERENCE", candidate_id=assignment_ids[assignment.stable_key])
     relation_edges = {
         (relation.source_document_id, relation.target_document_id, relation.relation_type)
         for relation in relations
@@ -474,15 +506,15 @@ def build_approval_plan(
     rule_relation_edges: set[tuple[str, str, str]] = set()
     for rule in rules:
         if any(key not in unit_keys for key in rule.scope_json.get("unit_subject_keys", [])):
-            raise ApprovalConflict("DANGLING_UNIT_REFERENCE")
+            raise ApprovalConflict("DANGLING_UNIT_REFERENCE", candidate_id=rule_ids[rule.source_stable_key])
         for target in rule.supersedes_subject_keys:
             if target not in rule_by_subject:
-                raise ApprovalConflict("DANGLING_RULE_REFERENCE")
+                raise ApprovalConflict("DANGLING_RULE_REFERENCE", candidate_id=rule_ids[rule.source_stable_key])
             if target == rule.source_stable_key:
-                raise ApprovalConflict("RULE_SELF_RELATION")
+                raise ApprovalConflict("RULE_SELF_RELATION", candidate_id=rule_ids[rule.source_stable_key])
             edge = (rule.source_stable_key, target, "SUPERSEDES")
             if edge in rule_relation_edges:
-                raise ApprovalConflict("DUPLICATE_RULE_RELATION")
+                raise ApprovalConflict("DUPLICATE_RULE_RELATION", candidate_id=rule_ids[rule.source_stable_key])
             rule_relation_edges.add(edge)
             rule_relations.append(RuleRelationPlan(
                 deterministic_id(item.organization_id, item.id, "rule_relation", f"{rule.source_stable_key}:SUPERSEDES:{target}"),
@@ -490,12 +522,12 @@ def build_approval_plan(
             ))
         for target in rule.conflicts_with_subject_keys:
             if target not in rule_by_subject:
-                raise ApprovalConflict("DANGLING_RULE_REFERENCE")
+                raise ApprovalConflict("DANGLING_RULE_REFERENCE", candidate_id=rule_ids[rule.source_stable_key])
             if target == rule.source_stable_key:
-                raise ApprovalConflict("RULE_SELF_RELATION")
+                raise ApprovalConflict("RULE_SELF_RELATION", candidate_id=rule_ids[rule.source_stable_key])
             edge = (rule.source_stable_key, target, "CONFLICTS")
             if edge in rule_relation_edges:
-                raise ApprovalConflict("DUPLICATE_RULE_RELATION")
+                raise ApprovalConflict("DUPLICATE_RULE_RELATION", candidate_id=rule_ids[rule.source_stable_key])
             rule_relation_edges.add(edge)
             rule_relations.append(RuleRelationPlan(
                 deterministic_id(item.organization_id, item.id, "rule_relation", f"{rule.source_stable_key}:CONFLICTS:{target}"),
@@ -544,11 +576,16 @@ def build_existing_approval_plan(
         raise ApprovalConflict("EXISTING_PROPERTY_TARGET_REQUIRED")
     if property_row is None or property_row.id != item.target_property_id or property_row.organization_id != item.organization_id:
         raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND")
-    if any(issue.resolution_status == "OPEN" and issue.severity == "BLOCKER" for issue in issues):
+    graph = EffectiveGraph.from_candidates(
+        candidates, mode=item.mode,
+        scale=PropertyScale(property_row.mea_scale_status == "CONFIRMED", property_row.mea_denominator),
+    )
+    issues = open_issues(issues, graph)
+    if any(issue.severity == "BLOCKER" for issue in issues):
         raise ApprovalConflict("OPEN_BLOCKER")
     if any(candidate.operation == "DELETE" for candidate in candidates):
         raise ApprovalConflict("DELETE_NOT_ALLOWED")
-    if any(candidate.review_status not in _TERMINAL for candidate in candidates):
+    if any(candidate.review_status not in TERMINAL for candidate in candidates):
         raise ApprovalConflict("PENDING_REVIEW")
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -564,22 +601,9 @@ def build_existing_approval_plan(
         if candidate.review_status == "REJECTED" or candidate.operation == "KEEP":
             continue
         if allowed_operations.get(candidate.candidate_type) != candidate.operation:
-            raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED")
+            raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED", candidate_id=candidate.id)
     if property_row.mea_scale_status != "CONFIRMED":
-        active = [candidate for candidate in candidates if candidate.review_status != "REJECTED"]
-        touches_mea = any(
-            candidate.candidate_type == "MEA_RESCALE"
-            or (candidate.candidate_type == "UNIT_FIELD" and candidate.field_key == "mea")
-            or candidate.candidate_type == "UNIT_CREATE"
-            for candidate in active
-        )
-        has_confirmation = any(
-            candidate.candidate_type == "PROPERTY_FIELD"
-            and candidate.field_key == "mea_denominator"
-            and candidate.operation == "UPDATE"
-            for candidate in active
-        )
-        if touches_mea and not has_confirmation:
+        if graph.touches_mea() and not graph.has_confirmation():
             raise ApprovalConflict("MEA_CANONICAL_SCALE_UNCONFIRMED")
 
     docs_by_id = {document.id: document for document in documents}
@@ -621,6 +645,8 @@ def build_existing_approval_plan(
     new_units: list[PlannedUnit] = []
     legal_references: list[PlannedLegalReference] = []
     assignments: list[PlannedAssignment] = []
+    assignment_ids: dict[str, uuid.UUID] = {}
+    rule_ids: dict[str, uuid.UUID] = {}
     document_relations: list[PlannedDocumentRelation] = []
     new_rules: list[PlannedRule] = []
     new_rule_subject_keys: set[str] = set()
@@ -633,184 +659,188 @@ def build_existing_approval_plan(
     confirmation_requested = False
     open_issue_severities: dict[uuid.UUID, tuple[str, ...]] = {}
     for issue in issues:
-        if issue.resolution_status == "OPEN" and issue.candidate_id is not None:
+        if issue.candidate_id is not None:
             open_issue_severities.setdefault(issue.candidate_id, ())
             open_issue_severities[issue.candidate_id] += (issue.severity,)
 
     for candidate in sorted(candidates, key=lambda value: (value.stable_key, str(value.id))):
         if candidate.review_status == "REJECTED" or candidate.operation == "KEEP":
             continue
-        evidence = _validated_evidence(candidate, evidence_by_candidate.get(candidate.id, ()), docs_by_id)
-        if not evidence:
-            raise ApprovalConflict("EVIDENCE_REQUIRED")
-        policy = classify_candidate(CandidateContext(
-            candidate.candidate_type, candidate.operation, float(candidate.confidence),
-            open_issue_severities.get(candidate.id, ()), _has_conflict(_effective_value(candidate)),
-            candidate.field_key, bool(evidence),
-        ))
-        if policy.requires_individual_review and not candidate.requires_individual_review:
-            # A persisted policy flag is defense in depth, but UPDATE is never
-            # eligible for bulk/implicit application regardless of old drafts.
-            raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
-        value = _effective_value(candidate)
-        if candidate.candidate_type == "PROPERTY_FIELD":
-            field = candidate.field_key
-            if field not in _PROPERTY_FIELDS:
-                raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-            normalized = _parse_fact(candidate.subject_key, field, value)
-            if field != "mea_denominator" and (
-                not isinstance(_normalized_python(normalized), str)
-                or not _normalized_python(normalized).strip()
-            ):
-                raise ApprovalConflict("INCOMPLETE_PROPERTY")
-            value_json = normalized.model_dump(mode="json")
-            canonical = _canonical_property_value(property_row, field)
-            if not (
-                field == "mea_denominator"
-                and property_row.mea_scale_status != "CONFIRMED"
-                and canonical is None
-                and candidate.previous_value_json is None
-            ):
+        with _at_candidate(candidate):
+            evidence = _validated_evidence(candidate, evidence_by_candidate.get(candidate.id, ()), docs_by_id)
+            if not evidence:
+                raise ApprovalConflict("EVIDENCE_REQUIRED")
+            policy = classify_candidate(CandidateContext(
+                candidate.candidate_type, candidate.operation, float(candidate.confidence),
+                open_issue_severities.get(candidate.id, ()), has_conflict(_require_effective_value(candidate)),
+                candidate.field_key, bool(evidence),
+            ))
+            if policy.requires_individual_review and not candidate.requires_individual_review:
+                # A persisted policy flag is defense in depth, but UPDATE is never
+                # eligible for bulk/implicit application regardless of old drafts.
+                raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
+            value = _require_effective_value(candidate)
+            if candidate.candidate_type == "PROPERTY_FIELD":
+                field = candidate.field_key
+                if field not in _PROPERTY_FIELDS:
+                    raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
+                normalized = _parse_fact(candidate.subject_key, field, value)
+                if field != "mea_denominator" and (
+                    not isinstance(_normalized_python(normalized), str)
+                    or not _normalized_python(normalized).strip()
+                ):
+                    raise ApprovalConflict("INCOMPLETE_PROPERTY")
+                value_json = normalized.model_dump(mode="json")
+                canonical = _canonical_property_value(property_row, field)
+                if not (
+                    field == "mea_denominator"
+                    and property_row.mea_scale_status != "CONFIRMED"
+                    and canonical is None
+                    and candidate.previous_value_json is None
+                ):
+                    _require_previous_matches(candidate, canonical)
+                if field == "mea_denominator":
+                    requested_denominator = _normalized_python(normalized)
+                    if not isinstance(requested_denominator, int) or isinstance(requested_denominator, bool) or not 0 < requested_denominator <= _MAX_MEA_DENOMINATOR:
+                        raise ApprovalConflict("INVALID_MEA_DENOMINATOR")
+                    confirmation_requested = True
+                    key = ("PROPERTY", property_row.id, field)
+                    if key in update_subjects:
+                        raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
+                    update_subjects.add(key)
+                    property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", field, requested_denominator, value_json, canonical or value_json, evidence))
+                else:
+                    key = ("PROPERTY", property_row.id, field)
+                    if key in update_subjects:
+                        raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
+                    update_subjects.add(key)
+                    property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", field, _normalized_python(normalized), value_json, canonical or value_json, evidence))
+            elif candidate.candidate_type == "UNIT_FIELD":
+                field = candidate.field_key
+                if field not in _UNIT_FIELDS:
+                    raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
+                unit_id = unit_subject_ids.get(candidate.subject_key)
+                if unit_id is None:
+                    raise ApprovalConflict("UNIT_MATCH_NOT_FOUND")
+                unit = units_by_id[unit_id]
+                normalized = _parse_fact(candidate.subject_key, field, value)
+                value_json = normalized.model_dump(mode="json")
+                canonical = _canonical_unit_value(unit, property_row, field)
                 _require_previous_matches(candidate, canonical)
-            if field == "mea_denominator":
+                key = ("UNIT", unit.id, field)
+                if key in update_subjects:
+                    raise ApprovalConflict("CONFLICTING_UNIT_FIELD")
+                update_subjects.add(key)
+                python_value = _normalized_python(normalized)
+                if field in {"number", "location", "building_part", "usage_type"}:
+                    if not isinstance(python_value, str):
+                        raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
+                    if field in {"number", "usage_type"} and not python_value.strip():
+                        raise ApprovalConflict("INCOMPLETE_UNIT")
+                    _validate_string_lengths({field: python_value}, {"number": 50, "location": 255, "building_part": 255, "usage_type": 12})
+                    if field == "usage_type" and python_value not in {"WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"}:
+                        raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
+                if field in {"area", "heated_area"}:
+                    python_value = _decimal_or_none(normalized)
+                if field == "mea":
+                    if not isinstance(python_value, dict):
+                        raise ApprovalConflict("INVALID_MEA")
+                    if not all(isinstance(python_value.get(key), int) for key in ("numerator", "denominator")) or python_value["numerator"] < 0 or python_value["denominator"] <= 0 or python_value["numerator"] > python_value["denominator"]:
+                        raise ApprovalConflict("INVALID_MEA")
+                    pending_mea[unit.id] = (python_value["numerator"], python_value["denominator"])
+                unit_updates.append(ExistingFieldUpdate("UNIT", unit.id, candidate.subject_key, field, python_value, value_json, canonical or value_json, evidence))
+            elif candidate.candidate_type == "UNIT_CREATE":
+                values = _parse_composite_fact(candidate, value, _UNIT_FIELDS)
+                planned = _build_unit(item, candidate, values, evidence)
+                new_units.append(planned)
+            elif candidate.candidate_type == "LEGAL_REFERENCE" and candidate.operation == "CREATE":
+                values = _parse_composite_fact(candidate, value, _LEGAL_FIELDS)
+                reference_type = _required_text_value(values.get("reference_type"))
+                legal_values = {field: _normalized_python(entry) for field, entry in values.items()}
+                legal_values["reference_type"] = _normalized_python(reference_type)
+                value_fields = {field: entry.model_dump(mode="json") for field, entry in values.items()}
+                value_fields["reference_type"] = reference_type.model_dump(mode="json")
+                legal = PlannedLegalReference(
+                    deterministic_id(item.organization_id, item.id, "legal_reference", candidate.stable_key),
+                    candidate.stable_key, legal_values, value_fields, evidence,
+                )
+                _validate_string_lengths(legal.values, {"reference_type": 48, "district": 255, "cadastral_district": 255, "field_number": 100, "parcel": 100, "sheet": 100})
+                legal_references.append(legal)
+                for field, value_json in legal.value_fields.items():
+                    facts.extend(_fact_sources(item, candidate, "LEGAL_REFERENCE", legal.stable_key, field, value_json, evidence))
+            elif candidate.candidate_type == "ASSIGNMENT" and candidate.operation == "CREATE":
+                values = _parse_composite_fact(candidate, value, _ASSIGNMENT_FIELDS)
+                assignment_type = _required_text_value(values.get("assignment_type"))
+                designation = _required_text_value(values.get("designation"))
+                assignment_values = {field: _normalized_python(entry) for field, entry in values.items()}
+                assignment_values["assignment_type"] = _normalized_python(assignment_type)
+                assignment_values["designation"] = _normalized_python(designation)
+                value_fields = {field: entry.model_dump(mode="json") for field, entry in values.items()}
+                value_fields["assignment_type"] = assignment_type.model_dump(mode="json")
+                value_fields["designation"] = designation.model_dump(mode="json")
+                assignment = PlannedAssignment(
+                    deterministic_id(item.organization_id, item.id, "assignment", candidate.stable_key),
+                    candidate.stable_key,
+                    _required_text(values.get("unit_subject_key")) if "unit_subject_key" in values else None,
+                    assignment_values, value_fields, evidence,
+                )
+                if assignment.stable_key in existing_assignment_keys:
+                    raise ApprovalConflict("DUPLICATE_ASSIGNMENT_STABLE_KEY")
+                _validate_string_lengths(assignment.values, {"assignment_type": 64, "designation": 255, "location": 255, "description": 4_000})
+                assignments.append(assignment)
+                assignment_ids[assignment.stable_key] = candidate.id
+                for field, value_json in assignment.value_fields.items():
+                    facts.extend(_fact_sources(item, candidate, "ASSIGNMENT", assignment.stable_key, field, value_json, evidence))
+            elif candidate.candidate_type == "DOCUMENT_RELATION" and candidate.operation == "CREATE":
+                relation = _build_document_relation(item, candidate, value, evidence, docs_by_id)
+                if (relation.source_document_id, relation.target_document_id, relation.relation_type) in existing_relation_edges:
+                    raise ApprovalConflict("DUPLICATE_DOCUMENT_RELATION")
+                document_relations.append(relation)
+                facts.extend(_fact_sources(item, candidate, "DOCUMENT_RELATION", relation.stable_key, "relation", relation.approved_value_json, evidence))
+            elif candidate.candidate_type == "MEA_RESCALE":
+                if candidate.operation != "UPDATE" or not candidate.requires_individual_review:
+                    raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
+                normalized = _parse_fact(candidate.subject_key, "mea_denominator", value)
+                _require_previous_matches(candidate, _canonical_property_value(property_row, "mea_denominator"))
                 requested_denominator = _normalized_python(normalized)
                 if not isinstance(requested_denominator, int) or isinstance(requested_denominator, bool) or not 0 < requested_denominator <= _MAX_MEA_DENOMINATOR:
                     raise ApprovalConflict("INVALID_MEA_DENOMINATOR")
                 confirmation_requested = True
-                key = ("PROPERTY", property_row.id, field)
+                key = ("PROPERTY", property_row.id, "mea_denominator")
                 if key in update_subjects:
                     raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
                 update_subjects.add(key)
-                property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", field, requested_denominator, value_json, canonical or value_json, evidence))
+                canonical = _canonical_property_value(property_row, "mea_denominator")
+                property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", "mea_denominator", requested_denominator, normalized.model_dump(mode="json"), canonical or normalized.model_dump(mode="json"), evidence))
+            elif candidate.candidate_type == "RULE":
+                if not candidate.requires_individual_review:
+                    raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
+                rule = _build_rule(item, property_row.id, candidate, value, evidence)
+                rule = replace(rule, conflicts_with_subject_keys=tuple(
+                    open_conflict_targets(rule.conflicts_with_subject_keys, candidates)
+                ))
+                if rule.source_stable_key in new_rule_subject_keys:
+                    raise ApprovalConflict("DUPLICATE_RULE_SUBJECT")
+                new_rule_subject_keys.add(rule.source_stable_key)
+                if rule.status != "EFFECTIVE":
+                    raise ApprovalConflict("RULE_NEEDS_CLARIFICATION")
+                if rule.conflicts_with_subject_keys:
+                    raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED")
+                for identifier in rule.supersedes_subject_keys:
+                    matches = _resolve_rule_identifier(identifier, rules)
+                    if len(matches) != 1:
+                        raise ApprovalConflict("DANGLING_RULE_REFERENCE" if not matches else "AMBIGUOUS_RULE_REFERENCE")
+                    if matches[0].id in superseded_rule_ids:
+                        raise ApprovalConflict("DUPLICATE_RULE_RELATION")
+                    superseded_rule_ids.add(matches[0].id)
+                    rule_supersedes.append((rule.id, matches[0].id))
+                new_rules.append(rule)
+                rule_ids[rule.source_stable_key] = candidate.id
+                facts.extend(_fact_sources(item, candidate, "RULE", rule.source_stable_key, "rule", rule.approved_value_json, evidence))
             else:
-                key = ("PROPERTY", property_row.id, field)
-                if key in update_subjects:
-                    raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
-                update_subjects.add(key)
-                property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", field, _normalized_python(normalized), value_json, canonical or value_json, evidence))
-        elif candidate.candidate_type == "UNIT_FIELD":
-            field = candidate.field_key
-            if field not in _UNIT_FIELDS:
-                raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-            unit_id = unit_subject_ids.get(candidate.subject_key)
-            if unit_id is None:
-                raise ApprovalConflict("UNIT_MATCH_NOT_FOUND")
-            unit = units_by_id[unit_id]
-            normalized = _parse_fact(candidate.subject_key, field, value)
-            value_json = normalized.model_dump(mode="json")
-            canonical = _canonical_unit_value(unit, property_row, field)
-            _require_previous_matches(candidate, canonical)
-            key = ("UNIT", unit.id, field)
-            if key in update_subjects:
-                raise ApprovalConflict("CONFLICTING_UNIT_FIELD")
-            update_subjects.add(key)
-            python_value = _normalized_python(normalized)
-            if field in {"number", "location", "building_part", "usage_type"}:
-                if not isinstance(python_value, str):
-                    raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-                if field in {"number", "usage_type"} and not python_value.strip():
-                    raise ApprovalConflict("INCOMPLETE_UNIT")
-                _validate_string_lengths({field: python_value}, {"number": 50, "location": 255, "building_part": 255, "usage_type": 12})
-                if field == "usage_type" and python_value not in {"WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"}:
-                    raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-            if field in {"area", "heated_area"}:
-                python_value = _decimal_or_none(normalized)
-            if field == "mea":
-                if not isinstance(python_value, dict):
-                    raise ApprovalConflict("INVALID_MEA")
-                if not all(isinstance(python_value.get(key), int) for key in ("numerator", "denominator")) or python_value["numerator"] < 0 or python_value["denominator"] <= 0 or python_value["numerator"] > python_value["denominator"]:
-                    raise ApprovalConflict("INVALID_MEA")
-                pending_mea[unit.id] = (python_value["numerator"], python_value["denominator"])
-            unit_updates.append(ExistingFieldUpdate("UNIT", unit.id, candidate.subject_key, field, python_value, value_json, canonical or value_json, evidence))
-        elif candidate.candidate_type == "UNIT_CREATE":
-            values = _parse_composite_fact(candidate, value, _UNIT_FIELDS)
-            planned = _build_unit(item, candidate, values, evidence)
-            if normalize_unit_number(planned.number) in units_by_number or any(normalize_unit_number(existing.number) == normalize_unit_number(planned.number) for existing in new_units):
-                raise ApprovalConflict("DUPLICATE_UNIT_NUMBER")
-            new_units.append(planned)
-        elif candidate.candidate_type == "LEGAL_REFERENCE" and candidate.operation == "CREATE":
-            values = _parse_composite_fact(candidate, value, _LEGAL_FIELDS)
-            reference_type = _required_text_value(values.get("reference_type"))
-            legal_values = {field: _normalized_python(entry) for field, entry in values.items()}
-            legal_values["reference_type"] = _normalized_python(reference_type)
-            value_fields = {field: entry.model_dump(mode="json") for field, entry in values.items()}
-            value_fields["reference_type"] = reference_type.model_dump(mode="json")
-            legal = PlannedLegalReference(
-                deterministic_id(item.organization_id, item.id, "legal_reference", candidate.stable_key),
-                candidate.stable_key, legal_values, value_fields, evidence,
-            )
-            _validate_string_lengths(legal.values, {"reference_type": 48, "district": 255, "cadastral_district": 255, "field_number": 100, "parcel": 100, "sheet": 100})
-            legal_references.append(legal)
-            for field, value_json in legal.value_fields.items():
-                facts.extend(_fact_sources(item, candidate, "LEGAL_REFERENCE", legal.stable_key, field, value_json, evidence))
-        elif candidate.candidate_type == "ASSIGNMENT" and candidate.operation == "CREATE":
-            values = _parse_composite_fact(candidate, value, _ASSIGNMENT_FIELDS)
-            assignment_type = _required_text_value(values.get("assignment_type"))
-            designation = _required_text_value(values.get("designation"))
-            assignment_values = {field: _normalized_python(entry) for field, entry in values.items()}
-            assignment_values["assignment_type"] = _normalized_python(assignment_type)
-            assignment_values["designation"] = _normalized_python(designation)
-            value_fields = {field: entry.model_dump(mode="json") for field, entry in values.items()}
-            value_fields["assignment_type"] = assignment_type.model_dump(mode="json")
-            value_fields["designation"] = designation.model_dump(mode="json")
-            assignment = PlannedAssignment(
-                deterministic_id(item.organization_id, item.id, "assignment", candidate.stable_key),
-                candidate.stable_key,
-                _required_text(values.get("unit_subject_key")) if "unit_subject_key" in values else None,
-                assignment_values, value_fields, evidence,
-            )
-            if assignment.stable_key in existing_assignment_keys:
-                raise ApprovalConflict("DUPLICATE_ASSIGNMENT_STABLE_KEY")
-            _validate_string_lengths(assignment.values, {"assignment_type": 64, "designation": 255, "location": 255, "description": 4_000})
-            assignments.append(assignment)
-            for field, value_json in assignment.value_fields.items():
-                facts.extend(_fact_sources(item, candidate, "ASSIGNMENT", assignment.stable_key, field, value_json, evidence))
-        elif candidate.candidate_type == "DOCUMENT_RELATION" and candidate.operation == "CREATE":
-            relation = _build_document_relation(item, candidate, value, evidence, docs_by_id)
-            if (relation.source_document_id, relation.target_document_id, relation.relation_type) in existing_relation_edges:
-                raise ApprovalConflict("DUPLICATE_DOCUMENT_RELATION")
-            document_relations.append(relation)
-            facts.extend(_fact_sources(item, candidate, "DOCUMENT_RELATION", relation.stable_key, "relation", relation.approved_value_json, evidence))
-        elif candidate.candidate_type == "MEA_RESCALE":
-            if candidate.operation != "UPDATE" or not candidate.requires_individual_review:
-                raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
-            normalized = _parse_fact(candidate.subject_key, "mea_denominator", value)
-            _require_previous_matches(candidate, _canonical_property_value(property_row, "mea_denominator"))
-            requested_denominator = _normalized_python(normalized)
-            if not isinstance(requested_denominator, int) or isinstance(requested_denominator, bool) or not 0 < requested_denominator <= _MAX_MEA_DENOMINATOR:
-                raise ApprovalConflict("INVALID_MEA_DENOMINATOR")
-            confirmation_requested = True
-            key = ("PROPERTY", property_row.id, "mea_denominator")
-            if key in update_subjects:
-                raise ApprovalConflict("CONFLICTING_PROPERTY_FIELD")
-            update_subjects.add(key)
-            canonical = _canonical_property_value(property_row, "mea_denominator")
-            property_updates.append(ExistingFieldUpdate("PROPERTY", property_row.id, "property", "mea_denominator", requested_denominator, normalized.model_dump(mode="json"), canonical or normalized.model_dump(mode="json"), evidence))
-        elif candidate.candidate_type == "RULE":
-            if not candidate.requires_individual_review:
-                raise ApprovalConflict("INDIVIDUAL_REVIEW_REQUIRED")
-            rule = _build_rule(item, property_row.id, candidate, value, evidence)
-            if rule.source_stable_key in new_rule_subject_keys:
-                raise ApprovalConflict("DUPLICATE_RULE_SUBJECT")
-            new_rule_subject_keys.add(rule.source_stable_key)
-            if rule.status != "EFFECTIVE":
-                raise ApprovalConflict("RULE_NEEDS_CLARIFICATION")
-            if rule.conflicts_with_subject_keys:
+                # There is no safe implicit mapping for existing legal/assignment
+                # rows or rule graphs.  Reject rather than silently replacing them.
                 raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED")
-            for identifier in rule.supersedes_subject_keys:
-                matches = _resolve_rule_identifier(identifier, rules)
-                if len(matches) != 1:
-                    raise ApprovalConflict("DANGLING_RULE_REFERENCE" if not matches else "AMBIGUOUS_RULE_REFERENCE")
-                if matches[0].id in superseded_rule_ids:
-                    raise ApprovalConflict("DUPLICATE_RULE_RELATION")
-                superseded_rule_ids.add(matches[0].id)
-                rule_supersedes.append((rule.id, matches[0].id))
-            new_rules.append(rule)
-            facts.extend(_fact_sources(item, candidate, "RULE", rule.source_stable_key, "rule", rule.approved_value_json, evidence))
-        else:
-            # There is no safe implicit mapping for existing legal/assignment
-            # rows or rule graphs.  Reject rather than silently replacing them.
-            raise ApprovalConflict("EXISTING_MUTATION_UNSUPPORTED")
 
     current_denominator = property_row.mea_denominator
     touches_mea = bool(pending_mea or any("mea" in unit.value_fields for unit in new_units) or requested_denominator is not None)
@@ -860,14 +890,12 @@ def build_existing_approval_plan(
 
     created_unit_keys = {unit.subject_key for unit in new_units}
     matched_unit_keys = set(unit_subject_ids)
-    if any(
-        assignment.unit_subject_key not in created_unit_keys | matched_unit_keys
-        for assignment in assignments if assignment.unit_subject_key is not None
-    ):
-        raise ApprovalConflict("DANGLING_UNIT_REFERENCE")
+    for assignment in assignments:
+        if assignment.unit_subject_key is not None and assignment.unit_subject_key not in created_unit_keys | matched_unit_keys:
+            raise ApprovalConflict("DANGLING_UNIT_REFERENCE", candidate_id=assignment_ids[assignment.stable_key])
     for rule in new_rules:
         if any(subject_key not in created_unit_keys | matched_unit_keys for subject_key in rule.scope_json.get("unit_subject_keys", [])):
-            raise ApprovalConflict("DANGLING_UNIT_REFERENCE")
+            raise ApprovalConflict("DANGLING_UNIT_REFERENCE", candidate_id=rule_ids[rule.source_stable_key])
     relation_edges = {(relation.source_document_id, relation.target_document_id, relation.relation_type) for relation in document_relations}
     if len(relation_edges) != len(document_relations):
         raise ApprovalConflict("DUPLICATE_DOCUMENT_RELATION")
@@ -875,18 +903,30 @@ def build_existing_approval_plan(
     updates_by_unit_field = {
         (update.subject_id, update.field_key): update.value for update in unit_updates
     }
-    final_numbers: list[str] = []
+    final_numbers = []
+    changed_numbers = set()
+    for unit in units:
+        number = updates_by_unit_field.get((unit.id, "number"), unit.number)
+        if not isinstance(number, str) or not number.strip():
+            raise ApprovalConflict("INCOMPLETE_UNIT")
+        normalized = normalize_unit_number(number)
+        final_numbers.append(normalized)
+        if normalized != normalize_unit_number(unit.number):
+            changed_numbers.add(normalized)
+    for planned in new_units:
+        normalized = normalize_unit_number(planned.number)
+        final_numbers.append(normalized)
+        changed_numbers.add(normalized)
+    counts = Counter(final_numbers)
+    duplicates = [number for number in changed_numbers if counts[number] > 1]
+    if duplicates:
+        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", values=duplicate_values(
+            number for number in final_numbers if number in duplicates
+        ))
     final_numerators: list[int] = []
     if final_denominator is None:
         if touches_mea:
             raise ApprovalConflict("MEA_CANONICAL_SCALE_UNCONFIRMED")
-        final_numbers_without_mea = [
-            normalize_unit_number(updates_by_unit_field.get((unit.id, "number"), unit.number))
-            for unit in units
-        ]
-        final_numbers_without_mea.extend(normalize_unit_number(unit.number) for unit in new_units)
-        if len(final_numbers_without_mea) != len(set(final_numbers_without_mea)):
-            raise ApprovalConflict("DUPLICATE_UNIT_NUMBER")
         _validate_fact_source_collisions(facts)
         return ExistingApprovalPlan(
             item.id, item.organization_id, property_row.id, dict(sorted(unit_subject_ids.items())), tuple(property_updates),
@@ -899,10 +939,6 @@ def build_existing_approval_plan(
             tuple(sorted((document.id for document in documents if document.property_id is None), key=str)),
         )
     for unit in units:
-        number = updates_by_unit_field.get((unit.id, "number"), unit.number)
-        if not isinstance(number, str) or not number.strip():
-            raise ApprovalConflict("INCOMPLETE_UNIT")
-        final_numbers.append(normalize_unit_number(number))
         numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
         if isinstance(numerator_value, Mapping):
             numerator_value = numerator_value.get("numerator")
@@ -917,14 +953,11 @@ def build_existing_approval_plan(
             raise ApprovalConflict("INVALID_MEA")
         final_numerators.append(numerator)
     for planned in new_units:
-        final_numbers.append(normalize_unit_number(planned.number))
         if planned.mea_numerator < 0 or planned.mea_numerator > final_denominator:
             raise ApprovalConflict("INVALID_MEA")
         final_numerators.append(planned.mea_numerator)
-    if len(final_numbers) != len(set(final_numbers)):
-        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER")
     if sum(final_numerators) > final_denominator:
-        raise ApprovalConflict("MEA_TOTAL_INVALID")
+        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(sum(final_numerators), final_denominator))
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1025,14 +1058,11 @@ def _resolve_existing_unit(subject_key: str, candidates: Sequence[DeclarationCan
     return matches[0]
 
 
-def _effective_value(candidate: DeclarationCandidate) -> object:
-    if candidate.review_status == "CORRECTED":
-        if candidate.corrected_value_json is None:
-            raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-        return candidate.corrected_value_json
-    if candidate.proposed_value_json is None:
+def _require_effective_value(candidate: DeclarationCandidate) -> object:
+    value = effective_value(candidate)
+    if value is None or (candidate.review_status == "CORRECTED" and candidate.corrected_value_json is None):
         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
-    return candidate.proposed_value_json
+    return value
 
 
 def _validated_evidence(
@@ -1249,7 +1279,7 @@ def _validate_fact_source_collisions(facts: Sequence[FactSourcePlan]) -> None:
         seen[key] = source
 
 
-def _validate_property(values: Mapping[str, Any]) -> None:
+def _validate_property(values: Mapping[str, Any], candidate_ids: Mapping[str, uuid.UUID]) -> None:
     if set(values) != _PROPERTY_FIELDS:
         raise ApprovalConflict("INCOMPLETE_PROPERTY")
     if any(not isinstance(values[field], str) or not values[field].strip() for field in _PROPERTY_FIELDS - {"mea_denominator"}):
@@ -1260,7 +1290,7 @@ def _validate_property(values: Mapping[str, Any]) -> None:
         raise ApprovalConflict("INVALID_MEA_DENOMINATOR")
     _validate_string_lengths(values, {
         "name": 255, "street": 255, "zip_code": 10, "city": 255, "management_type": 5,
-    })
+    }, candidate_ids=candidate_ids)
 
 
 def _validate_existing_property(values: Mapping[str, Any]) -> None:
@@ -1292,14 +1322,18 @@ def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
         raise ApprovalConflict("DUPLICATE_UNIT_SUBJECT")
     normalized_numbers = [normalize_unit_number(unit.number) for unit in units]
     if len(normalized_numbers) != len(set(normalized_numbers)):
-        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER")
+        raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", values=duplicate_values(normalized_numbers))
     if any(unit.mea_denominator != denominator for unit in units):
-        raise ApprovalConflict("MIXED_MEA_DENOMINATOR")
+        raise ApprovalConflict("MIXED_MEA_DENOMINATOR", values=denominator_values(
+            [denominator, *(unit.mea_denominator for unit in units)]
+        ))
     results = validate_mea_totals(
         [(unit.subject_key, unit.mea_numerator, unit.mea_denominator) for unit in units], denominator, "COMPLETE"
     )
     if any(issue.severity == "BLOCKER" for issue in results):
-        raise ApprovalConflict(next(issue.code for issue in results if issue.severity == "BLOCKER"))
+        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(
+            sum(unit.mea_numerator for unit in units), denominator
+        ))
 
 
 def _validate_unit_bounds(unit: PlannedUnit) -> None:
@@ -1313,13 +1347,15 @@ def _validate_unit_bounds(unit: PlannedUnit) -> None:
     _validate_decimal_column(unit.heated_area)
 
 
-def _validate_string_lengths(values: Mapping[str, Any], limits: Mapping[str, int]) -> None:
+def _validate_string_lengths(
+    values: Mapping[str, Any], limits: Mapping[str, int], *, candidate_ids: Mapping[str, uuid.UUID] | None = None,
+) -> None:
     for field, limit in limits.items():
         if field not in values:
             continue
         value = values.get(field)
         if not isinstance(value, str) or len(value) > limit:
-            raise ApprovalConflict("APPROVAL_VALUE_TOO_LONG")
+            raise ApprovalConflict("APPROVAL_VALUE_TOO_LONG", candidate_id=candidate_ids.get(field) if candidate_ids else None)
 
 
 def _validate_decimal_column(value: Decimal | None) -> None:
@@ -1376,9 +1412,3 @@ def _decimal_or_none(value: Any | None) -> Decimal | None:
         return Decimal(raw)
     except Exception as exc:
         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED") from exc
-
-
-def _has_conflict(value: object) -> bool:
-    if isinstance(value, dict):
-        return (isinstance(value.get("alternatives"), list) and len(value["alternatives"]) > 1) or any(_has_conflict(item) for item in value.values())
-    return isinstance(value, list) and any(_has_conflict(item) for item in value)

@@ -451,6 +451,19 @@ For an existing property, the three checks on the declared denominator, mixed
 denominators and the total clear when no active proposal affects shares.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
+A proposal with competing values must be corrected to one value or rejected.
+Accepting it returns 422 `PROPOSAL_HAS_ALTERNATIVES` before the review command,
+so the decision, draft revision and pending count stay as they were.
+
+Once every proposal has a decision and no blocker or unresolved rule remains,
+the preview builds the same approval plan as publication. It reads the documents,
+current property, units, rules, assignments and document relations without writing.
+A refusal appears with its German explanation and the proposal when the plan can
+identify one. For example, rejecting a unit can leave the shares at 550 of 1,000
+even after the last open proposal has been decided. The preview reports both values.
+Publication repeats the checks with row locks and enforces the current permissions,
+audience and quotas.
+
 Every saved decision raises the draft revision, and the server refuses a decision that carries an older one with
 409 `STALE_DRAFT_REVISION`. The review page therefore sends one decision at a time: it disables the decision buttons of
 all proposals until the reload after the previous decision has delivered the new revision, so reviewing proposals one

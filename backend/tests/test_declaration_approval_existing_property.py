@@ -105,8 +105,9 @@ def test_talstrasse_amendment_plans_exact_rule_supersession_and_rejects_stale_st
     property_row.street = "Talstraße 111"
     rule_candidate = next(row for row in candidates if row.candidate_type == "RULE")
     rule_candidate.proposed_value_json["supersedes_subject_keys"] = ["foreign-or-unknown-rule"]
-    with pytest.raises(ApprovalConflict, match="DANGLING_RULE_REFERENCE"):
+    with pytest.raises(ApprovalConflict, match="DANGLING_RULE_REFERENCE") as exc:
         build_existing_approval_plan(item, candidates, evidence, [], [document], property_row, units, [old_rule])
+    assert exc.value.candidate_id == rule_candidate.id
     rule_candidate.proposed_value_json["supersedes_subject_keys"] = [old_rule.stable_key]
 
     legacy_confirmation = DeclarationCandidate(
@@ -192,8 +193,16 @@ def test_existing_property_prewrite_matrix_rejects_unsafe_graphs(case: str, expe
         row.id: [DeclarationCandidateEvidence(id=uuid.uuid4(), organization_id=org_id, candidate_id=row.id, document_id=document.id, pdf_page=1, quote="Nachtrag")]
         for row in candidates
     }
-    with pytest.raises(ApprovalConflict, match=expected):
+    with pytest.raises(ApprovalConflict, match=expected) as exc:
         build_existing_approval_plan(item, candidates, evidence, [], [document], property_row, units, [])
+    from app.services.declaration_approval_service import _conflict
+
+    sentence = _conflict(expected).detail["message"]
+    assert sentence.endswith(".") and expected not in sentence
+    if case == "duplicate_final_number":
+        assert exc.value.values == "Mehrfach vorhanden: 2."
+    if case == "over_limit":
+        assert exc.value.candidate_id == rescale.id
 
 
 def test_existing_rescale_rejects_non_exact_fraction_conversion() -> None:
@@ -472,6 +481,7 @@ async def reviewed_existing_property_import(seed_data: dict):
                         # Registered originals remain until the guarded session reset.
                         if not registered:
                             for statement in (
+                                "DELETE FROM declaration_candidate_issue WHERE import_id = :id",
                                 "DELETE FROM approved_fact_source WHERE source_import_id = :id",
                                 "DELETE FROM property_rule_source WHERE property_id = :property",
                                 "DELETE FROM property_rule_source WHERE property_rule_id IN (SELECT id FROM property_rule WHERE source_import_id = :id)",
@@ -840,3 +850,125 @@ async def test_existing_historical_graph_collisions_fail_before_canonical_writes
             assert import_row.status == "NEEDS_REVIEW" and import_row.approved_at is None
     finally:
         await engine.dispose()
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("denominator", [None, 1000])
+@pytest.mark.parametrize("decision", ["REJECTED", "NEW", "RENAME"])
+def test_existing_duplicate_numbers_only_block_new_collisions(denominator, decision):
+    from app.declarations.approval import ApprovalConflict, build_existing_approval_plan
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item = DeclarationImport(id=uuid.uuid4(), organization_id=uuid.uuid4(), mode="EXISTING_PROPERTY",
+                             target_property_id=uuid.uuid4(), initiated_by=uuid.uuid4())
+    prop = SimpleNamespace(
+        id=item.target_property_id, organization_id=item.organization_id, name="WEG", street="Straße 1",
+        zip_code="01234", city="Ort", management_type="WEG", mea_denominator=denominator,
+        mea_scale_status="CONFIRMED" if denominator else "LEGACY_UNCONFIRMED",
+    )
+    units = [SimpleNamespace(id=uuid.uuid4(), number=number, mea=100) for number in ("1", " １ ", "2")]
+    document = PropertyDocument(id=uuid.uuid4(), organization_id=item.organization_id, page_count=1)
+    if decision == "RENAME":
+        candidate = _reviewed_candidate(
+            item, stable_key="unit:2:number", candidate_type="UNIT_FIELD", subject_key="unit:2",
+            field_key="number", previous=_fact("TEXT", "2"), value=_fact("TEXT", "1"),
+        )
+    else:
+        candidate = _reviewed_candidate(
+            item, stable_key="unit:1", candidate_type="UNIT_CREATE", subject_key="unit:1", operation="CREATE",
+            value={"number": _fact("TEXT", "1"), "usage_type": _fact("TEXT", "WOHNUNG"),
+                   "mea": {"kind": "MEA", "numerator": 100, "denominator": 1000}},
+        )
+    candidate.id = uuid.uuid4()
+    evidence = {candidate.id: [DeclarationCandidateEvidence(
+        id=uuid.uuid4(), organization_id=item.organization_id, candidate_id=candidate.id,
+        document_id=document.id, pdf_page=1, quote="Nachtrag",
+    )]}
+    if decision == "REJECTED":
+        candidate.review_status = "REJECTED"
+        issue = DeclarationCandidateIssue(
+            candidate_id=candidate.id, code="AMBIGUOUS_UNIT_MATCH", severity="BLOCKER", resolution_status="OPEN"
+        )
+        plan = build_existing_approval_plan(item, [candidate], evidence, [issue], [document], prop, units, [])
+        assert not plan.units_created and not plan.unit_updates
+    elif decision == "RENAME" or denominator is not None:
+        with pytest.raises(ApprovalConflict, match="DUPLICATE_UNIT_NUMBER") as exc:
+            build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
+        assert exc.value.values == "Mehrfach vorhanden: 1."
+    else:
+        with pytest.raises(ApprovalConflict, match="MEA_CANONICAL_SCALE_UNCONFIRMED"):
+            build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["changed", "confirmed"])
+async def test_existing_property_preview_rechecks_live_property_and_approval(
+    client_a_clerk, reviewed_existing_property_import, migrator_session, case,
+):
+    from app.core.db import get_tenant_session
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    fixture = reviewed_existing_property_import
+    item = fixture.item
+    prop = await migrator_session.scalar(select(Property).where(
+        Property.organization_id == item.organization_id, Property.id == fixture.property.id,
+    ))
+    candidate = await migrator_session.scalar(select(DeclarationCandidate).where(
+        DeclarationCandidate.organization_id == item.organization_id, DeclarationCandidate.import_id == item.id,
+        DeclarationCandidate.stable_key == ("property:street" if case == "changed" else "unit:3"),
+    ))
+    candidate_id = str(candidate.id)
+    if case == "changed":
+        prop.street = "Talstraße 113"
+    else:
+        prop.mea_scale_status = "LEGACY_UNCONFIRMED"
+        prop.mea_denominator = None
+        await migrator_session.execute(text("""DELETE FROM unit
+            WHERE organization_id=:org AND property_id=:property"""),
+            {"org": item.organization_id, "property": prop.id})
+        await migrator_session.execute(text("""UPDATE declaration_candidate SET review_status='REJECTED'
+            WHERE organization_id=:org AND import_id=:job AND candidate_type IN ('UNIT_FIELD', 'ASSIGNMENT')"""),
+            {"org": item.organization_id, "job": item.id})
+        denominator = _reviewed_candidate(
+            item, stable_key="property:denominator", candidate_type="PROPERTY_FIELD", subject_key="property:tal",
+            field_key="mea_denominator", previous=None, value=_fact("INTEGER", 1_000_000),
+        )
+        denominator.review_status = "REJECTED"
+        migrator_session.add(denominator)
+        migrator_session.add(DeclarationCandidateIssue(
+            organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
+            code="MEA_CANONICAL_SCALE_UNCONFIRMED", severity="BLOCKER", resolution_status="OPEN",
+            message="Die vorhandene Miteigentumsskala ist nicht bestätigt.",
+        ))
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    before = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert not before["can_approve"]
+    line, = before["issues"]
+    assert line["candidate_id"] == candidate_id
+    if case == "changed":
+        assert line["code"] == "TARGET_CHANGED" and "aktuellen Stand des Objekts" in line["message"]
+    else:
+        assert line["code"] == "MEA_CANONICAL_SCALE_UNCONFIRMED" and "MEA-Skala bestätigen" in line["message"]
+        async with get_tenant_session(item.organization_id) as session:
+            await session.execute(
+                text("""UPDATE property SET mea_scale_status='CONFIRMED',mea_denominator=1000000
+                    WHERE organization_id=:org AND id=:property"""), {"org": item.organization_id, "property": fixture.property.id}
+            )
+        cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+        card = next(row for row in cards if row["id"] == candidate_id)
+        assert card["issues"][0]["resolution_status"] == "RESOLVED"
+        after = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+        assert after["can_approve"] and not after["issues"] and after["draft_revision"] == item.draft_revision
+        async with get_tenant_session(item.organization_id) as session:
+            assert await session.scalar(select(DeclarationCandidateIssue.resolution_status).where(
+                DeclarationCandidateIssue.organization_id == item.organization_id,
+                DeclarationCandidateIssue.import_id == item.id, DeclarationCandidateIssue.candidate_id == uuid.UUID(candidate_id),
+            )) == "OPEN"
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "preview-existing-property-0001",
+    })
+    if case == "changed":
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == "TARGET_CHANGED"
+    else:
+        assert approved.status_code == 200
