@@ -50,6 +50,8 @@ entry remains visible when you select a property. A positive count calls for act
 under **Überfällig**, contributes one entry to **Fristen überfällig**, and shows the
 **Überfällig** status in the Fristenmonitor. **Überfällige Posten** displays the
 number of individual overdue items. When deadline results are missing, the counts say so.
+„Beleg-Aufbewahrung“ counts released receipts only, because the retention period starts with the release; without one
+it reads „Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe.“
 **Vorgänge suchen** matches names, titles and available
 record context, including lease dates in the displayed German date format. The task list has no total, so a count reads “auf dieser Seite” as soon
 as there is more than one page, and “weitere vorhanden” while another page follows.
@@ -154,7 +156,8 @@ Under **Briefe** (letters), plain-text templates with `{{mieter.name}}`,
 saved and edited. Explicitly choose property, template, and reference date and
 confirm „Jetzt erstellen“ (create now): all tenants current on that day each receive their own
 PDF per person, even with multiple leases only once. Unknown
-placeholders are rejected; HTML and scripts remain printed plain text.
+placeholders are rejected, and the form names the refused one at „Betreff“ or „Text“ before it
+sends; HTML and scripts remain printed plain text.
 
 Complete property/history and contact export permissions are required;
 a hidden recipient blocks the entire issuance. Readers cannot change a

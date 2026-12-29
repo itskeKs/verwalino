@@ -144,3 +144,10 @@ it("names a credit of the open items by the word and the unsigned amount, in the
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   expect(await screen.findByText("Zeitraumsaldo: Guthaben 144,60 €")).toBeVisible();
 });
+
+it("says on „Offene Posten“ that only rent items are listed and where the Hausgeld account is", async () => {
+  render(<MemoryRouter><OpenItemsPage /></MemoryRouter>);
+  const link = await screen.findByRole("link", { name: "Mietkonto" });
+  expect(link).toHaveAttribute("href", "/mietkonto");
+  expect(link.closest("p")).toHaveTextContent("Diese Liste zeigt nur Posten aus Mietverhältnissen, kein Hausgeld der Eigentümer. Hausgeld-Rückstände sehen Sie im Mietkonto unter der Ansicht „Einheit (Hausgeld)“.");
+});

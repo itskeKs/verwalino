@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { BreakableText } from "./ui/BreakableText";
 import { ListState } from "./ui/list-state";
+import { entryName } from "./accessCoverageLabels";
 import { Notice } from "./ui/notice";
 
 export interface CoverageGrantItem {
-  id: string; kind: string; resource_id: string; references: Record<string, unknown>;
+  id: string; kind: string; resource_id: string; label?: string|null; references: Record<string, unknown>;
   audience: {grant_id: string; user_id: string; capabilities: string[]; revoked_at?: string|null}[];
 }
 interface Change { domain_kind: string; audience_id: string; user_id: string; expected_grant_id: string|null; capabilities: string[]; expires_at: string|null }
@@ -23,8 +24,19 @@ function target(item: CoverageGrantItem) {
   return null;
 }
 
-export function AccessGrantProposalPanel({snapshotId,digest,items,complete,reviewed}: {
-  snapshotId:string; digest:string; items:CoverageGrantItem[]; complete:boolean; reviewed:boolean;
+function isFuture(date: Date) {
+  return date.getTime() > Date.now();
+}
+
+function areaFor(entries: CoverageGrantItem[], change: Change) {
+  return entries.find(item => {
+    const area = target(item);
+    return area?.kind === change.domain_kind && area.id === change.audience_id;
+  });
+}
+
+export function AccessGrantProposalPanel({snapshotId,digest,items,complete,reviewed,memberName,memberLoaded}: {
+  snapshotId:string; digest:string; items:CoverageGrantItem[]; complete:boolean; reviewed:boolean; memberName:(id:string)=>string; memberLoaded:(id:string)=>boolean;
 }) {
   const [proposal,setProposal] = useState<Proposal|null>(null);
   const [loaded,setLoaded] = useState(false);
@@ -53,12 +65,13 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
   },[snapshotId,reload]);
   const entries = items.filter(item=>target(item));
   const members = items.filter(item=>item.kind==="member");
+  const namesLoaded = complete && proposal?.changes.every(change => areaFor(entries, change) && memberLoaded(change.user_id));
   const entry = entries.find(item=>item.id===selected);
   const audience = entry ? target(entry) : null;
   const person = members.find(item=>item.resource_id===member);
   const previous = entry?.audience.find(g=>g.user_id===member && !g.revoked_at);
   const choices = audience ? allowed[audience.kind].filter(cap=>["OWNER_ADMIN","CLERK"].includes(String(person?.references.role)) || cap==="read" || (audience.kind!=="financial" && cap==="export")) : [];
-  function add(now: number) {
+  function add() {
     if (!audience || !member || !person || changes.length>=100) return;
     if (changes.some(c=>c.domain_kind===audience.kind && c.audience_id===audience.id && c.user_id===member)) {
       setAddError("Für diesen Bereich und dieses Teammitglied ist bereits eine Änderung vorgemerkt.");return;
@@ -66,7 +79,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     if (action==="revoke" && !previous) {setAddError("Es gibt keine bestehende Freigabe zum Widerrufen.");return;}
     if (action==="set" && (!person.references.active || !person.references.role)) {setAddError("Neue Freigaben benötigen ein aktives Teammitglied mit gültiger Mitgliedschaft.");return;}
     const until = expiry ? new Date(expiry) : null;
-    if (action==="set" && until && (!Number.isFinite(until.getTime()) || until.getTime()<=now)) {setAddError("Das Ablaufdatum muss in der Zukunft liegen.");return;}
+    if (action==="set" && until && !isFuture(until)) {setAddError("Das Ablaufdatum muss in der Zukunft liegen.");return;}
     setChanges([...changes,{domain_kind:audience.kind,audience_id:audience.id,user_id:member,expected_grant_id:previous?.grant_id ?? null,
       capabilities:action==="revoke" ? [] : caps.filter(c=>choices.includes(c)).sort(),expires_at:action==="revoke" ? null : until?.toISOString() ?? null}]);
     setAddError(null); setError(null);
@@ -81,7 +94,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     finally{inFlight.current=false;setBusy(false);}
   }
   async function accept() {
-    if(inFlight.current || !loaded || !proposal || proposal.acceptance || !ack)return;
+    if(inFlight.current || !loaded || !proposal || proposal.acceptance || !namesLoaded || !ack)return;
     acceptKey.current ??= crypto.randomUUID();inFlight.current=true;setBusy(true);setError(null);setAddError(null);
     try{
       const receipt=await api.post<Acceptance>(`/api/access-preparation/grant-proposals/${proposal.id}/accept`,{proposal_digest:proposal.proposal_digest,acknowledged:true},{headers:{"Idempotency-Key":acceptKey.current}});
@@ -90,10 +103,13 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     finally{inFlight.current=false;setBusy(false);}
   }
   function summary(c:Change) {
-    return <><p>{labels[c.domain_kind]} · Bereich <BreakableText>{c.audience_id}</BreakableText> · Team <BreakableText>{c.user_id}</BreakableText></p>
+    // A saved proposal names ids; the entries of the stand say what they are called, as far as they are loaded.
+    const area = areaFor(entries, c);
+    const replaced = items.flatMap(item=>item.audience).find(grant=>grant.grant_id===c.expected_grant_id);
+    return <><p>{labels[c.domain_kind]} · <BreakableText>{(area && entryName(area,memberName)) || "Eintrag noch nicht geladen"}</BreakableText> · <BreakableText>{memberName(c.user_id)}</BreakableText></p>
       <p>{c.capabilities.length ? `${c.expected_grant_id ? "Ersetzen" : "Neu erteilen"}: ${c.capabilities.map(cap=>labels[cap]).join(", ")}` : "Bestehende Freigabe widerrufen"}</p>
       <p>{c.expires_at ? `Gültig bis ${formatDateTime(c.expires_at)}` : "Ohne Ablaufdatum"}</p>
-      {c.expected_grant_id && <p>Bisherige Freigabe: <BreakableText>{c.expected_grant_id}</BreakableText></p>}</>;
+      {replaced && <p>Bisherige Freigabe: {replaced.capabilities.map(cap=>labels[cap]).join(", ")}</p>}</>;
   }
   return <section className="grid gap-4 [&>*]:!my-0" aria-label="Freigabevorschlag">
     <div className="grid gap-2 [&>*]:!my-0">
@@ -109,16 +125,17 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
       <ul className="grid gap-4 [&>*]:!my-0">{proposal.changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}</li>)}</ul>
       {proposal.acceptance ? <Notice tone="success">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</Notice> : <>
         <label><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
+        {!namesLoaded && <p>Annehmen ist erst möglich, wenn alle Einträge und Teammitglieder mit Namen geladen sind. Bitte laden Sie die restlichen Einträge.</p>}
         <div className="actions">
-          <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
+          <button className="btn" disabled={busy || !loaded || !namesLoaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
         </div>
       </>}
     </> : loaded && <>
       {(!complete || !reviewed) && <p>Alle Einträge laden und den Prüfstand als geprüft vermerken, bevor Änderungen vorgeschlagen werden.</p>}
       <form onSubmit={event => event.preventDefault()}>
       <fieldset disabled={busy || !complete || !reviewed} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
-        <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=>{const t=target(item)!;return <option key={item.id} value={item.id}>{labels[t.kind]} · {item.resource_id}</option>;})}</Select></label>
-        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {item.references.role ? roleLabel(String(item.references.role)) : "Ohne Rolle"}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
+        <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=><option key={item.id} value={item.id}>{labels[target(item)!.kind]} · {entryName(item,memberName)}</option>)}</Select></label>
+        <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{memberName(item.resource_id)} · {item.references.role ? roleLabel(String(item.references.role)) : "Ohne Rolle"}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
         {action==="set" && <><div className="scope-capabilities flex [&>*]:!my-0">{choices.map(cap=><label key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>
@@ -126,7 +143,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
         {addError && <Notice tone="error" inView>{addError}</Notice>}
         <div className="actions">
           <button className="btn" type="button" disabled={!audience || !member || changes.length>=100}
-            onClick={event => { if (event.currentTarget.form?.reportValidity()) add(Date.now()); }}>Änderung vormerken</button>
+            onClick={event => { if (event.currentTarget.form?.reportValidity()) add(); }}>Änderung vormerken</button>
         </div>
         {changes.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{changes.map((c,i)=><li className="card grid gap-2 [&>*]:!my-0" key={i}>{summary(c)}<div className="actions"><button className="btn" type="button" onClick={()=>setChanges(changes.filter((_,n)=>n!==i))}>Änderung entfernen</button></div></li>)}</ul>}
         <div className="actions">

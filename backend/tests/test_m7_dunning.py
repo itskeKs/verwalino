@@ -580,7 +580,7 @@ async def test_batch_escalation_change_invalidates_basis_and_preserves_issued_no
     await _set_org(rent_db, w["org"])
     await rent_db.execute(
         text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
-             "VALUES (:id, :org, :property, 'LAUFEND', 'T23 Mietkonto', 'DE36302501010002042407')"),
+             "VALUES (:id, :org, :property, 'LAUFEND', 'T23 Mietkonto', 'DE22302501010002042407')"),
         {"id": uuid.uuid4(), "org": w["org"], "property": w["property"]},
     )
     await rent_db.commit()
@@ -2069,7 +2069,7 @@ async def _escalation_lease(api, w, property_key, number):
 async def _escalation_account(api, w, property_key):
     response = await api.post("/api/bank-accounts", json={
         "property_id": str(w[property_key]), "account_type": "LAUFEND",
-        "label": "Mahnkonto", "iban": "DE36302501010002042407"})
+        "label": "Mahnkonto", "iban": "DE22302501010002042407"})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -3082,7 +3082,7 @@ async def _finalized_hausgeld_plan(api, property_id, yearly):
     return plan
 
 
-IBAN_A, IBAN_B = "DE02200505501015871393", "DE36302501010002042407"
+IBAN_A, IBAN_B = "DE02200505501015871393", "DE22302501010002042407"
 
 
 def _insert_account(w, property_id, iban):

@@ -617,6 +617,9 @@ class WegSettlementService:
             engine_version=ENGINE_VERSION,
         )
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).prepare_new(run, accounting_scope_id)
+        if period_end < period_start:
+            raise HTTPException(422, {"code": "asset_report_period_reversed", "field": "period_end",
+                                      "message": "„Stichtag (bis)“ darf nicht vor „Zeitraum von“ liegen."})
         await ReserveLedgerService(self._session, self._org_id, self._user_id).require_period_creation(
             run, sphere.id if sphere is not None else None)
         run = await self._runs.create(run)

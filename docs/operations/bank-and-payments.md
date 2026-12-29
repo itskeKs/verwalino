@@ -23,7 +23,10 @@ entries. „Rücklage“ (`RUECKLAGE`) and „Kaution“ (`KAUTION`) accounts st
 
 For every type an IBAN that is sent is stored without leading and trailing whitespace, and one that
 is empty or only whitespace is refused on create and on update (`PATCH /api/bank-accounts/{id}`) with
-the same 422 shape. No checksum is checked here.
+the same 422 shape. An IBAN that is sent must also be a SEPA IBAN with a correct check digit (`app/core/iban.py`, the
+check of the SEPA export), otherwise 422 with the code `bank_account_iban_invalid` and the reason; an account saved
+before keeps its IBAN until that is changed. The Bezeichnung must not be empty, on create and on update (422
+`bank_account_label_missing`, „Bitte geben Sie eine Bezeichnung ein.“).
 
 The update asks the same rule as create, with the type the account has (the type cannot be edited,
 so an update never turns an account into a Laufendes Konto): a request that names the IBAN of a
@@ -82,6 +85,10 @@ returned payment amounts and states. The list reloads under the same account
 and filter. Under „Zugeordnet“, the file shows the saved assignment and links
 to the account's payments, or names the linkage to an existing cost. Read-only
 users can inspect these details and have no allocation actions.
+
+In „Neue Zahlung“ the select „Eigentümer“ lists only owners who ever held a unit (an uncorrected ownership
+entry of any date) in the property of the chosen account. When the property has none, the form says „Im Objekt
+dieses Bankkontos ist kein Eigentum erfasst. Tragen Sie es unter „Objekte“ bei der Einheit ein.“
 
 An owner payment names the unit it pays. When an owner holds more than one unit of a WEG, the payer
 decides with the purpose of the transfer which unit a payment is for, so every owner line of the split
@@ -320,7 +327,8 @@ a payment list balance of 650 EUR and a cost gross total of 125 EUR including ex
 
 ## From an open rent item to a draft
 
-Choose the rental accounting scope and dates in **Offene Posten** and select
+**Offene Posten** lists items of tenancies only, and the page says so: owners' Hausgeld arrears are in
+**Mietkonto** under the view „Einheit (Hausgeld)“. Choose the rental accounting scope and dates in **Offene Posten** and select
 „Offene Posten laden“. „Zeitraumsaldo“ sums the open amounts in that period,
 including rent due later; it reads „Offen 755,40 €“ or, for a credit, „Guthaben 144,60 €“. Use „Zum Mietkonto“ and „Fällig am“ to distinguish
 „davon fällig“ from „noch nicht fällig“. Readers can inspect the account.

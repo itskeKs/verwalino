@@ -170,7 +170,7 @@ async def badges_apart(browser_world):
 
 
 # The longest IBAN the field takes (34 characters).
-LONG_IBAN = "XX00123456789012345678901234567890"
+LONG_IBAN = "IT94123456789012345678901234567890"
 
 # The text lines of an element, and the groups of its text that a line break cuts.
 TEXT_LINES = """element => {
@@ -199,7 +199,7 @@ def long_iban(world):
 async def iban_together(browser_world):
     page = browser_world.page
     await browser_world.visit(f"/bankkonten?property_id={browser_world.world.data['property']['id']}")
-    cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+    cell = page.locator("td").filter(has_text=re.compile("^IT94 1234"))
     await expect(cell).to_have_count(1)
     measured = await cell.evaluate(TEXT_LINES)
     assert not measured["cut"], measured
@@ -223,7 +223,7 @@ async def preview_iban_together(browser_world):
         await page.locator('input[type="file"]').set_input_files({"name": "iban.csv", "mimeType": "text/csv", "buffer": csv.encode()})
         await button(page, "Vorschau erstellen").click()
         await expect(page.locator("td").filter(has_text=purpose)).to_have_count(1)
-        cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+        cell = page.locator("td").filter(has_text=re.compile("^IT94 1234"))
         await expect(cell).to_have_count(1)
         measured = await cell.evaluate(TEXT_LINES)
         assert not measured["cut"], measured
@@ -268,7 +268,7 @@ async def account_lists_inside(browser_world):
     page = browser_world.page
     for kind, property_id in browser_world.world.data["account_lists"].items():
         await browser_world.visit(f"/bankkonten?property_id={property_id}")
-        cell = page.locator("td").filter(has_text=re.compile("^XX00 1234"))
+        cell = page.locator("td").filter(has_text=re.compile("^IT94 1234"))
         await expect(cell).to_have_count(1)
         measured = await cell.evaluate(TEXT_LINES)
         assert not measured["cut"], measured

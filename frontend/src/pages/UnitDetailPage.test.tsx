@@ -906,6 +906,16 @@ it.each(["", "0", "0,000000", "-110", "NaN", "Infinity", "1e2", "110.1234567", "
   expect(await within(dialog).findByRole("alert")).toBeVisible(); expect(posts()).toHaveLength(0);
 });
 
+// The heading of a dialog never scrolls: a long introduction there leaves no room for the form on a short screen.
+it.each([
+  ["Indexmiete berechnen", openIndex, /kein automatischer Abruf/],
+  ["Staffelmiete anlegen", openStaffel, /§ 557a BGB/],
+] as const)("keeps only the contract in the heading of „%s“ and the explanation in the scrolling form", async (_, open, explanation) => {
+  show(); const dialog = await open();
+  expect(within(dialog).getByText(explanation).closest("form")?.closest(".dialog-body")).not.toBeNull();
+  expect(dialog).toHaveAccessibleDescription("Name nicht verfügbar · 01.01.2025 bis offen");
+});
+
 it("T44 rejects equal normalized indices and missing receipt date", async () => {
   show(); const dialog = await openIndex(); fillIndex(); money("VPI alt", "00115,000000"); calculateIndex();
   expect(await within(dialog).findByRole("alert")).toBeVisible(); expect(posts()).toHaveLength(0);

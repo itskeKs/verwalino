@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.core.runtime_budget import attest_runtime_budget, runtime_budget_policy
+from app.services.access_coverage_labels import record_names
 
 
 class AccessCoverageService:
@@ -100,6 +101,10 @@ class AccessCoverageService:
             {'snapshot':snapshot,'kind':kind,'resource':resource,'take':query.limit+1})
         visible = rows[:query.limit]
         cursor = signer.dumps({'scope':scope,'kind':visible[-1]['kind'],'id':visible[-1]['resource_id']}) if len(rows)>query.limit else None
+        names = await record_names(self.db, self.auth.organization_id,
+                                   {(row['kind'], uuid.UUID(row['resource_id'])) for row in visible})
+        for row in visible:
+            row['label'] = names.get((row['kind'], uuid.UUID(row['resource_id'])))
         return visible,cursor
 
     async def headers(self, query):

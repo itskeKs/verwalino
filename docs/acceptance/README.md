@@ -69,6 +69,8 @@ worktree and shows exactly what the PR changed. The script has four subcommands:
   revision number), judged by the same schema-origin note the backend tests keep on the database,
   which `start` writes again after a migration. It prints the URL, the PID and the scratch path
   once `/api/health/live` answers. The test database must already be running; the script starts none.
+  On macOS the app process gets `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` when that directory
+  exists, so that WeasyPrint loads and the instance can create PDFs (letters, contract documents).
 - `create-organization <name> <admin-email>` creates an empty organization with an administrator
   through the installation's own bootstrap command and prints a sign-in that it has checked. A name
   that already exists in the test database is refused before anything is written, because the

@@ -486,12 +486,6 @@ export function InvoiceDocumentDetailPage() {
                 <ShortHash value={doc.content_sha256} />
               </td>
             </tr>
-            <tr>
-              <th scope="row">Ketten-Root</th>
-              <td>
-                <ShortHash value={doc.chain_root_id} />
-              </td>
-            </tr>
             {doc.supersedes_id && (
               <tr>
                 <th scope="row">Ersetzt</th>
@@ -698,8 +692,9 @@ export function InvoiceDocumentDetailPage() {
         <div className="card grid gap-4">
           <h2>Kostenposition aus Beleg erstellen</h2>
           <p className="muted">
-            Die erkannten Felder wurden vorbelegt. Bitte prüfen und
-            ergänzen Sie die Daten, bevor Sie den Entwurf speichern.
+            {ext && hasProposal(ext)
+              ? "Die erkannten Felder wurden vorbelegt. Bitte prüfen und ergänzen Sie die Daten, bevor Sie den Entwurf speichern."
+              : "Es liegen keine erkannten Angaben vor. Bitte erfassen Sie die Daten, bevor Sie den Entwurf speichern."}
           </p>
           <form onSubmit={handleCostSubmit} className="select-caption-grid form-grid">
             <label>
