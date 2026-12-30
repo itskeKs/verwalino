@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.live_principal import get_live_admin_db, get_live_writer_db
 
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep, require_write_dep
-from app.engine.dunning import NOTICE_FORMAT_KEY
+from app.engine.dunning import NOTICE_FORMAT_KEY, SPECIAL_LEVY_KEY
 from app.models.dunning_notice import (
     FEE_RESOLUTION_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice, fee_resolved_on,
 )
@@ -36,7 +36,7 @@ from app.core.rbac import ScopeCapability
 router = APIRouter(prefix="/api/dunning", tags=["dunning"])
 
 # What a frozen item stores for the service and the renderer, never for the client.
-INTERNAL_ITEM_KEYS = {NOTICE_FORMAT_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, FEE_RESOLUTION_KEY}
+INTERNAL_ITEM_KEYS = {NOTICE_FORMAT_KEY, SPECIAL_LEVY_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, FEE_RESOLUTION_KEY}
 
 
 # ---------------------------------------------------------------------------

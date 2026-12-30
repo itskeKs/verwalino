@@ -572,8 +572,8 @@ notice is frozen):
    nothing and a refund counts negative). Only credits for the same unit, debtor group, scope and payment type
    can settle the claim. A credit weighed by an open levy counts against that levy even when its booking
    names another month. The Soll of a special levy is the
-   exception: it is read from the owner's live allocations, so that a month with several levies still gives what was
-   paid to the levy due first, as the notice was made. Any difference, in either direction (a payment, a part payment,
+   exception: it is read from the unit's live allocations, so that a month with several levies still gives what was
+   paid to the levy due first. On one due date, the levy recorded first is settled first. Any difference, in either direction (a payment, a part payment,
    an overpayment, a refund or a Storno after the draft), refuses the issue with 409 `dunning_principal_changed` and a
    sentence that names the item, the amount demanded and the amount open in the account („Die Mahnung stimmt nicht mit
    dem Eigentümerkonto überein: Sie fordert für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür
