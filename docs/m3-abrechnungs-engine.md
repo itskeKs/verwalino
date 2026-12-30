@@ -1070,7 +1070,7 @@ beyond that is refused on every key as the structured 422 `apportionable_amount_
 Vorwegabzug Gewerbe (§6.3) takes its percentage or fixed amount from the same pool. A saved share on `UMLAGEFAEHIG`, `MANUELL_PRUEFEN` or any
 other class that does not pass on a share still does not limit the cost. The internal heating pool takes no negative total, with a credit
 share as with a credit gross amount. The calculation of a statement changes with engine `m3.10.0`; a finalized statement keeps its frozen
-figures, its snapshot and its engine version and is not recomputed, and a correction or a draft computed again is computed under `m3.10.0`.
+figures, its snapshot and its engine version and is not recomputed, and a correction or a draft computed again is computed under the engine version current at that time.
 Revision 0245 belongs to this change and stores nothing: the lease-end credit reader of revision 0242 read the minor of an engine
 version as one digit, so a lease end edit after a statement finalized under `m3.10.0` was refused as incomplete booking history. The
 revision reads a minor of any number of digits; a statement finalized under `m3.9.0` or earlier is classified exactly as before.
