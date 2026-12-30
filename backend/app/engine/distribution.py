@@ -1,8 +1,9 @@
 """Per-key weight vectors (section 2) + time x key chaining (section 3.2).
 
 For ONE cost position the engine builds, for every (unit, time-slice) cell of
-the whole property, the EXACT ungerounded share, then rounds the whole set
-ONCE via distribute_amount (ADR-0005 reihenfolge-disziplin).  This module
+the whole property, the exact unrounded share. Each pool is rounded once
+via distribute_amount (ADR-0005). A manual amount forms its own pool per
+unit from m3.11.0, while other keys use one pass per position. This module
 produces those cells; settlement.py assembles them into the addressee's bill
 and the vacancy attribution.
 
@@ -22,9 +23,8 @@ The cents are cut by EXACT weights: every cell hands distribute_amount a Fractio
 time or consumption factor, no quotient rounded to Decimal precision). A rounded quotient (1/18, say) made the
 floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265). The
 Decimal factors stay what Cell.exact shows. Only the floors and the number of spare cents are exact: who takes a spare
-cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275), so that every
-statement of a cost over several periods, an earlier one finalized under an older engine version included, comes from
-one split.
+cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275).
+The ranking within a pool is unchanged even where #1376 separates previously pooled manual amounts.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from itertools import product
+from itertools import groupby, product
 
 from app.engine.periods import (
     CoverPeriod,
@@ -65,7 +65,7 @@ class Cell:
     unit_id: uuid.UUID
     cover: CoverPeriod
     exact: Decimal  # ungerounded share (key x time)
-    amount: Decimal  # final cent amount (after the single Largest-Remainder pass)
+    amount: Decimal  # final cent amount (after balancing its pool)
     # The key-base numerator/denominator and time fraction for the rechenweg.
     key_base_share: Decimal | None
     key_base_total: Decimal | None
@@ -551,6 +551,26 @@ def is_billable_to_tenant(position: CostPositionInput) -> bool:
     return position.tenant_apportionable != "NICHT_UMLAGEFAEHIG"
 
 
+_CellSpec = tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]
+
+
+def _split_manual_amounts(cell_specs: list[_CellSpec]) -> list[Decimal]:
+    """The unit loop appends each flat's complete service-period cover contiguously."""
+    rounded = []
+    for _, group in groupby(cell_specs, key=lambda spec: spec[0]):
+        cells = list(group)
+        amount = cells[0][3]
+        assert amount is not None
+        if amount == 0:
+            # Explicit zero still supplies a cost line for each tenant.
+            rounded.extend([Decimal("0.00")] * len(cells))
+        else:
+            rounded.extend(distribute_amount(
+                amount, [cell[5] for cell in cells], rank_weights=[cell[2] for cell in cells],
+            ))
+    return rounded
+
+
 def distribute_position(
     position: CostPositionInput,
     units: list[UnitInput],
@@ -560,14 +580,11 @@ def distribute_position(
     period_end: date | None = None,
     allocation_period: tuple[date, date] | None = None,
 ) -> list[Cell]:
-    """Distribute one position over all (unit, slice) cells, rounded once.
+    """Balance the full source cover before selecting each cell's inclusive run days.
 
-    Returns one Cell per (participating unit, time-slice). Direct-amount keys
-    (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG) assign the per-unit amount and then
-    split it by time across that unit's slices; weighted keys build the
-    key-share x time factor for every cell. The single Largest-Remainder pass
-    runs over the complete source cover so sum(amounts) == effective_total
-    exactly. Optional inclusive run bounds then select each cell's day share.
+    MANUELLER_BETRAG splits each unit's amount among its own tenant and vacancy
+    slices. Weighted keys share one pool across units. EXTERNE_ABRECHNUNG assigns
+    each provider amount to its matching slice without a further time split.
     """
     key = position.tenant_distribution_key
     if key is None:
@@ -590,7 +607,7 @@ def distribute_position(
     # Build (unit, cover, exact-weight, base_share, base_total, distribution-weight) per cell. The Decimal
     # exact-weight is the unrounded factor Cell.exact shows; the distribution weight is what distribute_amount
     # cuts the cents by: an exact Fraction (#1265).
-    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]] = []
+    cell_specs: list[_CellSpec] = []
 
     if key == "EXTERNE_ABRECHNUNG":
         # The external statement (Messdienst) already delivers a per-(unit,
@@ -694,16 +711,17 @@ def distribute_position(
     if not cell_specs:
         return []
 
-    # Single Largest-Remainder pass over all cells (ADR-0005). The floors and the number of spare cents come from the
-    # exact weights: pre-normalized repeating decimals made the floors lose cents (#1265). WHO takes a spare cent is
-    # ranked by the shares of the weights engine m3.7.0 handed over (the Decimal cell weights; the person-days of
-    # PERSONENZAHL as fractions), so that an exact tie resolves as released up to m3.7.0 and every statement of one cost,
-    # whatever the engine version it was computed under, comes from the same split (#1275, ADR-0005 amendment).
-    rounded = distribute_amount(
-        total,
-        [spec[5] for spec in cell_specs],
-        rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
-    )
+    # Exact weights set floors and spare cents (#1265), released weights rank ties (#1275).
+    # Only manual amounts have independent pools per unit (#1376). Keep the common
+    # zero-weight refusal when every manual amount is zero.
+    if key == "MANUELLER_BETRAG" and any(spec[3] for spec in cell_specs):
+        rounded = _split_manual_amounts(cell_specs)
+    else:
+        rounded = distribute_amount(
+            total,
+            [spec[5] for spec in cell_specs],
+            rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
+        )
 
     sp_total = _sp_total_days(sp_from, sp_to)
     cells: list[Cell] = []

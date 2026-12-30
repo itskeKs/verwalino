@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
+from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, flats_for_periods, statement_for
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/settlement_direct_amounts.feature"))
@@ -398,3 +398,43 @@ def stale_group_refused(world, house):
 @then("both originals retain their frozen amounts")
 def group_originals_frozen(world, house):
     assert [costs_of(world, house, tenant)[0] for tenant in (1, 2)] == house["originals"]
+
+
+@given("a manual cost of 100 euros in 2024 with two 183-day tenants in A and three 122-day tenants in B",
+       target_fixture="house")
+def equal_periods(world, period_data_cleanup):
+    periods = [
+        [{"valid_from": "2024-01-01", "valid_to": "2024-07-01"}, {"valid_from": "2024-07-02"}],
+        [{"valid_from": "2024-01-01", "valid_to": "2024-05-01"},
+         {"valid_from": "2024-05-02", "valid_to": "2024-08-31"}, {"valid_from": "2024-09-01"}],
+    ]
+    return world.run(flats_for_periods(world.actor, 100, periods, None, "Schaltjahr", year=2024))
+
+
+def finalize_amounts(world, house, tenant, amounts):
+    run_id = house["rows"][tenant - 1]["run"]["id"]
+    answer = world.act("POST", f"/api/settlements/{run_id}/finalize", json=amounts_body(house, amounts))
+    assert answer.status_code == 200, world.describe_response()
+
+
+@given("the first tenant of A has a finalized statement with 60.01 euros for A alone")
+def first_alone(world, house):
+    finalize_amounts(world, house, 1, [(0, "60.01")])
+    house["first"] = costs_of(world, house, 1)[0]
+    assert house["first"]["snapshot_sha256"]
+
+
+@when("the manager finalizes the second statement of A with 60.01 euros for A and 0.01 euros for B")
+def second_with_b(world, house):
+    finalize_amounts(world, house, 2, [(0, "60.01"), (1, "0.01")])
+
+
+@then("A owes 60.01 euros in total, split into 30.01 and 30.00, with the first snapshot unchanged under m3.11.0")
+def conserved_flat(world, house):
+    first, a = costs_of(world, house, 1)
+    second, b = costs_of(world, house, 2)
+    assert first == house["first"]
+    assert sum(a + b) == Decimal("60.01")
+    assert (a, b) == ([Decimal("30.01")], [Decimal("30.00")])
+    for run in (first, second):
+        assert (run["status"], run["engine_version"]) == ("finalized", "m3.11.0")
