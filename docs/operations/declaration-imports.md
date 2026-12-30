@@ -1023,10 +1023,13 @@ never automatic promotion or a “geprüft” model badge. Existing four-way liv
 evaluation gates and runners are unchanged.
 
 
-New-property approval projects repeated unit citations to one canonical fact
-source when document, page, printed page, section and quote are identical and
-only the optional field path differs. Every original candidate evidence row
-remains immutable. Distinct content or metadata still triggers the existing
-collision guard; independent document/page sources remain traceable with their
-original deterministic source indexes. This projection applies to new-property
-`UNIT_CREATE` proposals.
+For new and existing properties, approval records one source per approved
+subject, field, value, document and PDF page within the import. Multiple
+passages on that page can support a field or competing alternatives. The
+proposal retains all original citations. Rule details remain in their separate
+field-specific sources.
+
+Review compares each proposed update with the current property or unit, even
+while other decisions are pending. A missing value, null and empty text all
+represent a blank field. A share without a confirmed scale has no comparable
+fraction. Approval repeats the comparison under lock.

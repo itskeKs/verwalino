@@ -17,7 +17,8 @@ such an answer into a schema failure (issue #876), and this form is what reaches
 
 ``--core-answer`` changes the core extraction and reconciliation for apartment 2. With ``passage-not-on-page`` every
 field cites “2 Wohnung / Dachgeschoss 450 / 1.000” on page 1, keeping its value. With ``two-locations`` the apartment
-has “Obergeschoss links” and “Obergeschoss rechts” for its location, both citing the actual passage. Both reach review.
+has “Obergeschoss links” and “Obergeschoss rechts” for its location, each citing a different excerpt of the actual
+passage. Both reach review.
 
 The stored API key is neither decrypted nor used here (an instance has its own session secret, and no provider is
 called), so the saved key only has to exist, as for the real worker.
@@ -92,25 +93,27 @@ def fictional_provider(
         ReconciliationOutput, RuleExtractionOutput, TargetedRecheckOutput, TextValue,
     )
     facts = []
+
     def fact(subject, field, value, quote):
-        unit_quotes = {'unit:1':'1 Wohnung / Erdgeschoss 450 / 1.000',
-                       'unit:2': ('2 Wohnung / Dachgeschoss 450 / 1.000' if core_answer == 'passage-not-on-page'
-                                  else '2 Wohnung / Obergeschoss 450 / 1.000'),
-                       'unit:G1':'G1 Garage / Hof 100 / 1.000'}
-        facts.append(FactPayload(subject_key=subject,field=field,raw_value=quote,normalized_value=value,confidence=.99,
-            evidence=[EvidencePayload(document_key=document_id,pdf_page=1,quote=unit_quotes.get(subject,quote))]))
+        if subject == "unit:2" and core_answer == "passage-not-on-page":
+            quote = "2 Wohnung / Dachgeschoss 450 / 1.000"
+        facts.append(FactPayload(subject_key=subject, field=field, raw_value=quote, normalized_value=value, confidence=.99,
+            evidence=[EvidencePayload(document_key=document_id, pdf_page=1, quote=quote, field_path=field)]))
     for field_name,value,quote in [('name','WEG Lindenallee 12','WEG Lindenallee 12'), ('street','Lindenallee 12','Lindenallee 12'),
                               ('zip_code','01234','01234'), ('city','Musterstadt','Musterstadt'), ('management_type','WEG','WEG Lindenallee 12')]:
         fact('property:main',field_name,TextValue(kind='TEXT',value=value),quote)
     fact('property:main','mea_denominator',IntegerValue(kind='INTEGER',value=1000),'1.000')
     for number,share,kind,location in [('1',450,'WOHNUNG','Erdgeschoss'),('2',450,'WOHNUNG','Obergeschoss'),('G1',100,'STELLPLATZ','Garage / Hof')]:
         subject = f'unit:{number}'
-        fact(subject,'number',TextValue(kind='TEXT',value=number),number)
-        fact(subject,'usage_type',TextValue(kind='TEXT',value=kind),'Wohnung' if kind=='WOHNUNG' else 'Garage')
-        locations = ("Obergeschoss links", "Obergeschoss rechts") if number == "2" and core_answer == "two-locations" else (location,)
-        for value in locations:
-            fact(subject, 'location', TextValue(kind='TEXT', value=value), value)
-        fact(subject,'mea',MeaFraction(kind='MEA',numerator=share,denominator=1000),str(share))
+        usage_label = "Wohnung" if kind == "WOHNUNG" else "Garage"
+        fact(subject, "number", TextValue(kind="TEXT", value=number), f"{number} {usage_label}")
+        fact(subject, "usage_type", TextValue(kind="TEXT", value=kind), usage_label)
+        if number == "2" and core_answer == "two-locations":
+            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss links"), "Obergeschoss")
+            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss rechts"), "Wohnung / Obergeschoss")
+        else:
+            fact(subject, "location", TextValue(kind="TEXT", value=location), location)
+        fact(subject, "mea", MeaFraction(kind="MEA", numerator=share, denominator=1000), f"{share} / 1.000")
     entry = {'document_key':document_id,'document_type':'DECLARATION','title':'Fiktive Teilungserklärung'}
     if inventory_answer == 'relation-to-unmatched-document':
         entry['relations'] = [{'relation_type':'REFERENCES','target_document_key':'Aufteilungsplan',

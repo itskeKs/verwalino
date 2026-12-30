@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.declarations.approval import ApprovalConflict
+from app.declarations.approval import ApprovalConflict, changed_targets
 from app.declarations.policy import CandidateContext, CandidateDecision, classify_candidate
 from app.declarations.review_schemas import (
     ApprovalPreviewOut,
@@ -82,8 +82,12 @@ class DeclarationReviewService:
         if item is None:
             raise _not_found()
         candidates = await self._reviews.list_candidates(import_id)
-        graph = await self._read_graph(item, candidates)
-        return await self._out_candidates(import_id, candidates, graph=graph)
+        graph, changes = await self._read_graph(item, candidates)
+        cards = await self._out_candidates(import_id, candidates, graph=graph)
+        for card in cards:
+            if card.id in changes:
+                card.issues.append(changes[card.id])
+        return cards
 
     async def review_one(
         self, import_id: uuid.UUID, candidate_id: uuid.UUID, request: CandidateReviewRequest,
@@ -190,7 +194,7 @@ class DeclarationReviewService:
         if item.status != "NEEDS_REVIEW":
             raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         candidates = await self._reviews.list_candidates(import_id)
-        graph = await self._read_graph(item, candidates)
+        graph, changes = await self._read_graph(item, candidates)
         issues = await self._reviews.issues_for_import(import_id)
         current = open_issues(issues, graph)
         lines = [_evaluated_issue(issue, graph, preview=True) for issue in current]
@@ -200,8 +204,9 @@ class DeclarationReviewService:
             for candidate in candidates
             if _rule_needs_clarification(candidate)
         ]
+        lines.extend(changes.values())
         lines.extend(rule_warnings)
-        can_approve = not pending and not rule_warnings and not any(issue.severity == "BLOCKER" for issue in current)
+        can_approve = not pending and not changes and not rule_warnings and not any(issue.severity == "BLOCKER" for issue in current)
         if can_approve:
             evidence = await self._reviews.evidence_for([candidate.id for candidate in candidates])
             approval = DeclarationApprovalService(self._session, self._organization_id, self._user_id)
@@ -221,9 +226,12 @@ class DeclarationReviewService:
             pending_candidate_ids=[str(candidate.id) for candidate in pending],
         )
 
-    async def _read_graph(self, item, candidates: Sequence[DeclarationCandidate]) -> EffectiveGraph:
+    async def _read_graph(
+        self, item, candidates: Sequence[DeclarationCandidate],
+    ) -> tuple[EffectiveGraph, dict[str, IssueOut]]:
         """Only the web role can read the property. Review mutations use the stored graph."""
         scale = None
+        changes = {}
         if item.mode == "EXISTING_PROPERTY" and item.target_property_id is not None:
             prop = await PropertyRepository(self._session, self._organization_id).get_by_id(item.target_property_id)
             if prop is None:
@@ -233,7 +241,14 @@ class DeclarationReviewService:
             if confirmable and prop.management_type == "MIET":
                 confirmable = any(unit.mea is not None for unit in units)
             scale = PropertyScale.from_property(prop, units, confirmable=confirmable)
-        return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale)
+            if item.status == "NEEDS_REVIEW":
+                for candidate_id in changed_targets(candidates, prop, units):
+                    changes[str(candidate_id)] = IssueOut(
+                        id=f"preview-target:{candidate_id}", candidate_id=str(candidate_id),
+                        code="TARGET_CHANGED", severity="BLOCKER", resolution_status="OPEN",
+                        message=conflict_message("TARGET_CHANGED"),
+                    )
+        return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale), changes
 
     async def approval_not_implemented(self, import_id: uuid.UUID) -> None:
         """Tenant-scoped authorization boundary; approval writes start in Task 4."""

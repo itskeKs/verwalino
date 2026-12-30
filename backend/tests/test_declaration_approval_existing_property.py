@@ -1267,3 +1267,92 @@ async def test_duplicate_keep_number_cannot_redirect_updates(
             Unit.property_id == fixture.property.id
         ))
     assert units.all() == [("1", 300, "EG")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["empty", "legacy", "changed"])
+async def test_review_empty_targets_and_live_changes(
+    client_a_admin, seed_data, tmp_path, monkeypatch, migrator_session, case,
+):
+    from tests.ai_settings_support import configure_ai
+    from tests.test_offline_declaration_import import _queue_scan, _run_entry
+
+    client = client_a_admin
+    legacy = case == "legacy"
+    organization = seed_data["org_a_id"]
+    configure_ai(organization, model="saved-extraction-model", document_model="saved-reading-model", import_enabled=True)
+    created = await client.post("/api/properties", json={
+        "name": "Lindenallee 12 c", "management_type": "WEG", "mea_denominator": 1000,
+    })
+    assert created.status_code == 201, created.text
+    target = created.json()["id"]
+    rows = [("1", 450, "Erdgeschoss"), ("2", 450, "Obergeschoss"), ("G1", 100, "Garage / Hof")]
+    ids = {}
+    for number, share, _ in rows:
+        unit = await client.post("/api/units", json={
+            "property_id": target, "number": number, "mea": str(share),
+            "usage_type": "STELLPLATZ" if number == "G1" else "WOHNUNG",
+        })
+        assert unit.status_code == 201, unit.text
+        ids[number] = unit.json()["id"]
+    if legacy:
+        # Legacy numerators predate the requirement to confirm a scale before entering shares.
+        prop = await migrator_session.get(Property, uuid.UUID(target))
+        prop.mea_scale_status = "LEGACY_UNCONFIRMED"
+        prop.mea_denominator = None
+        await migrator_session.commit()
+    job, _ = await _queue_scan(client, tmp_path, monkeypatch, target=target)
+    done = _run_entry(str(organization), tmp_path)
+    assert f"import {job}: NEEDS_REVIEW" in done.stdout, done.stdout + done.stderr
+    base = f"/api/declaration-imports/{job}"
+    if case == "changed":
+        changed = await client.put(f"/api/units/{ids['1']}", json={"location": "Hof"})
+        assert changed.status_code == 200, changed.text
+    cards = (await client.get(f"{base}/candidates")).json()
+    preview = (await client.get(f"{base}/approval-preview")).json()
+    if case == "changed":
+        card, = [row for row in cards if row["subject_key"] == "unit:1" and row["field_key"] == "location"]
+        assert preview["pending_candidate_ids"]
+        line, = [issue for issue in card["issues"] if issue["code"] == "TARGET_CHANGED"]
+        assert line in preview["issues"] and line["candidate_id"] == card["id"]
+        rejected = await client.patch(f"{base}/candidates/{card['id']}", json={
+            "draft_revision": preview["draft_revision"], "decision": "REJECTED", "comment": "Hof beibehalten",
+        })
+        assert rejected.status_code == 200, rejected.text
+        after = (await client.get(f"{base}/approval-preview")).json()
+        assert not any(issue["code"] == "TARGET_CHANGED" for issue in after["issues"])
+        return
+    revision = preview["draft_revision"]
+    assert len(cards) == 18
+    for card in cards:
+        reject = not legacy and card["field_key"] in {"mea", "mea_denominator"}
+        decision = await client.patch(f"{base}/candidates/{card['id']}", json={
+            "draft_revision": revision, "decision": "REJECTED" if reject else "ACCEPTED",
+            "comment": "Bestand beibehalten" if reject else None,
+        })
+        assert decision.status_code == 200, decision.text
+        revision = decision.json()["draft_revision"]
+    preview = (await client.get(f"{base}/approval-preview")).json()
+    assert preview["can_approve"], preview["issues"]
+    response = await client.post(f"{base}/approve", json={
+        "draft_revision": revision, "idempotency_key": "existing-empty-fields-0001",
+    })
+    assert response.status_code == 200, response.json()
+    applied = (await client.get(f"{base}/candidates")).json()
+    assert not any(issue["code"] == "TARGET_CHANGED" for card in applied for issue in card["issues"])
+    prop = (await client.get(f"/api/properties/{target}")).json()
+    assert (prop["mea_scale_status"], prop["mea_denominator"]) == ("CONFIRMED", 1000)
+    stored = (await client.get(f"/api/units?property_id={target}")).json()
+    assert sorted((row["number"], Decimal(row["mea"]), row["location"]) for row in stored) == rows
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("previous", [None, _fact("TEXT", "")])
+@pytest.mark.parametrize("stored", [None, "", "missing"])
+def test_empty_location_matches_the_reviewed_value(previous, stored):
+    from app.declarations.approval import _canonical_unit_value, _require_previous_matches
+
+    unit = SimpleNamespace() if stored == "missing" else SimpleNamespace(location=stored)
+    candidate = SimpleNamespace(operation="UPDATE", subject_key="unit:1", field_key="location",
+                                previous_value_json=previous)
+    _require_previous_matches(candidate, _canonical_unit_value(unit, None, "location"))

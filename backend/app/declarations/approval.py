@@ -20,6 +20,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.unit_numbers import normalize_unit_number
+from app.declarations.evidence import normalize_evidence_text
 from app.declarations.policy import CandidateContext, classify_candidate
 from app.declarations.schemas import (
     DocumentRelationPayload,
@@ -712,13 +713,7 @@ def build_existing_approval_plan(
                     raise ApprovalConflict("INCOMPLETE_PROPERTY")
                 value_json = normalized.model_dump(mode="json")
                 canonical = _canonical_property_value(property_row, field)
-                if not (
-                    field == "mea_denominator"
-                    and property_row.mea_scale_status != "CONFIRMED"
-                    and canonical is None
-                    and candidate.previous_value_json is None
-                ):
-                    _require_previous_matches(candidate, canonical)
+                _require_previous_matches(candidate, canonical)
                 if field == "mea_denominator":
                     requested_denominator = _normalized_python(normalized)
                     if not isinstance(requested_denominator, int) or isinstance(requested_denominator, bool) or not 0 < requested_denominator <= _MAX_MEA_DENOMINATOR:
@@ -1035,17 +1030,54 @@ def _resolve_rule_identifier(identifier: str, rules: Sequence[Any]) -> list[Any]
     return matches
 
 
+def changed_targets(
+    candidates: Sequence[DeclarationCandidate], property_row: Any, units: Sequence[Any],
+) -> list[uuid.UUID]:
+    """Check individual updates even while the rest of the draft is undecided."""
+    by_subject: dict[str, list[DeclarationCandidate]] = {}
+    for row in candidates:
+        by_subject.setdefault(row.subject_key, []).append(row)
+    by_number: dict[str, list[Any]] = {}
+    for unit in units:
+        by_number.setdefault(normalize_unit_number(unit.number), []).append(unit)
+
+    changed = []
+    for row in candidates:
+        if row.operation != "UPDATE" or row.review_status == "REJECTED":
+            continue
+        if row.candidate_type == "UNIT_FIELD" and row.field_key in _UNIT_FIELDS:
+            try:
+                unit = _resolve_existing_unit(row.subject_key, by_subject[row.subject_key], by_number)
+            except ApprovalConflict:
+                # Missing or ambiguous units have their own approval refusals.
+                continue
+            current = _canonical_unit_value(unit, property_row, row.field_key)
+        elif row.candidate_type == "PROPERTY_FIELD" and row.field_key in _PROPERTY_FIELDS:
+            current = _canonical_property_value(property_row, row.field_key)
+        elif row.candidate_type == "MEA_RESCALE":
+            current = _canonical_property_value(property_row, "mea_denominator")
+        else:
+            continue
+        if not _previous_matches(row, current):
+            changed.append(row.id)
+    return changed
+
+
 def _require_previous_matches(candidate: DeclarationCandidate, canonical: dict[str, Any] | None) -> None:
-    if candidate.operation != "UPDATE":
-        return
-    if candidate.previous_value_json is None or canonical is None:
+    if candidate.operation == "UPDATE" and not _previous_matches(candidate, canonical):
         raise ApprovalConflict("TARGET_CHANGED")
+
+
+def _previous_matches(candidate: DeclarationCandidate, canonical: dict[str, Any] | None) -> bool:
+    # Blank stored text is valid in a draft but is not a valid new TextValue.
+    blank = (None, {"kind": "TEXT", "value": ""})
+    if candidate.previous_value_json in blank or canonical in blank:
+        return candidate.previous_value_json in blank and canonical in blank
     try:
         expected = _parse_fact(candidate.subject_key, candidate.field_key or "mea_denominator", candidate.previous_value_json)
-    except ApprovalConflict as exc:
-        raise ApprovalConflict("TARGET_CHANGED") from exc
-    if not _typed_value_equal(expected.model_dump(mode="json"), canonical):
-        raise ApprovalConflict("TARGET_CHANGED")
+    except ApprovalConflict:
+        return False
+    return _typed_value_equal(expected.model_dump(mode="json"), canonical)
 
 
 def _typed_value_equal(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> bool:
@@ -1072,6 +1104,8 @@ def _canonical_property_value(property_row: Any, field: str) -> dict[str, Any] |
 def _canonical_unit_value(unit: Any, property_row: Any, field: str) -> dict[str, Any] | None:
     value = getattr(unit, field, None)
     if field == "mea":
+        if property_row.mea_scale_status != "CONFIRMED":
+            return None
         denominator = getattr(property_row, "mea_denominator", None)
         if value is None or denominator is None or Decimal(value) != Decimal(value).to_integral_value():
             return None
@@ -1265,6 +1299,27 @@ def _build_rule(item: DeclarationImport, property_id: uuid.UUID, candidate: Decl
     )
 
 
+def projected_fact_evidence(
+    field: str, value: Mapping[str, Any], evidence: Iterable[EvidencePlan],
+) -> list[tuple[int, EvidencePlan]]:
+    """Choose one citation per page for this field without altering the review evidence.
+
+    The approved source has no field path. Prefer an explicit field match, then
+    a passage containing the approved text. Keep the original index for stable IDs.
+    """
+    text = normalize_evidence_text(value["value"]) if value.get("kind") == "TEXT" else ""
+
+    def priority(entry: EvidencePlan) -> tuple[bool, bool]:
+        return entry.field_path == field, bool(text and text in normalize_evidence_text(entry.quote))
+
+    selected: dict[tuple[uuid.UUID, int], tuple[int, EvidencePlan]] = {}
+    for index, entry in enumerate(evidence):
+        page = (entry.document_id, entry.pdf_page)
+        if page not in selected or priority(entry) > priority(selected[page][1]):
+            selected[page] = (index, entry)
+    return list(selected.values())
+
+
 def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subject_kind: str, subject_ref: str, field: str, value: dict[str, Any], evidence: Iterable[EvidencePlan]) -> list[FactSourcePlan]:
     fingerprint = value_fingerprint(value)
     entries = list(evidence)
@@ -1272,17 +1327,7 @@ def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subj
     # evidence remains lossless in PropertyRuleSource rows.
     if subject_kind == "RULE":
         entries = entries[:1]
-    indexed_entries = list(enumerate(entries))
-    if subject_kind == "UNIT" and candidate.candidate_type == "UNIT_CREATE":
-        # Composite proposals retain each original field-path citation. The
-        # canonical fact-source projection has no field_path, so equivalent
-        # physical citations map to one source per approved field. Keep the
-        # original index for stable IDs and every candidate citation unchanged.
-        projected = {}
-        for index, entry in indexed_entries:
-            identity = (entry.document_id, entry.pdf_page, entry.printed_page, entry.section, entry.quote)
-            projected.setdefault(identity, (index, entry))
-        indexed_entries = list(projected.values())
+    indexed_entries = projected_fact_evidence(field, value, entries)
     return [
         FactSourcePlan(
             deterministic_id(item.organization_id, item.id, "fact_source", f"{candidate.stable_key}:{field}:{fingerprint}:{entry.document_id}:{entry.pdf_page}:{index}"),
