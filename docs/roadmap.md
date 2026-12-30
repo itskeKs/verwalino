@@ -186,7 +186,6 @@ Each item becomes an issue only when the owner picks it up:
 ### dunning: A manager sends tenants and owners a reminder with the right level, fee, interest and payment destination, and the notice names exactly what is overdue. [release-critical]
 
 - #331 reconcile
-- hold #415 until the Bundesbank publishes the base rate valid from 01.01.2027
 
 ### inbox-invoices: A manager drops invoices into the inbox, sees what was read and what a restart can do, and confirms the cost.
 

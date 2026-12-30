@@ -2427,7 +2427,8 @@ before that release is declared done.
 | 0250 (accepted source; parent 0249) | Extends record and person deadlines for retained allocation costs to at least those of their source invoice and its replacements (#1465). No stored rows change. Downgrade restores the 0249 retention function. |
 | 0251 (accepted source; parent 0250) | Adds the nullable `(addressee_unit_id, addressee_since)` address of a WEG statement block (#1128 E1), with the paired check and organization-bound unit FK. The finalized-line guard covers both columns. Retention and access read co-owners from frozen blocks. No data backfill. Downgrade refuses populated block addresses and restores the 0250 SQL bodies. |
 | 0252 (accepted source; parent 0251) | Caps a raising take-back at the largest of the current countable gross (zero if absent), the highest historical funding capped at each step by withdrawals, negative corrections and payouts then present that still stand, and the funding without any ledger row that any draft still holds or payout such a draft linked, counted only up to the larger of the countable gross and the gross of the item the adjustment names (#1167). `reserve_take_back_ceiling` groups simultaneous movements and leaves existing rows unchanged. Downgrade restores the 0227 guard and drops the reader. |
-| 0253 (parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0253 (accepted source; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0254 (head; parent 0253) | Adds the Bundesbank base rate of 2.02% effective 1 January 2027 (#415). Downgrade removes only that row. New reminders requiring the removed rate are refused. |
 | 0254 (head; parent 0253) | Extends the managed blocker lists in the two declaration review commands (#1593). Upgrade and downgrade preserve recorded resolutions, function ownership and grants. Downgrade restores the former lists. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
@@ -2440,6 +2441,7 @@ the 0122→0254, 0139→0254 and accepted-source 0140→0254, 0141→0254 and
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
+The 0253→0254 rehearsal checks the new rate and restores all prior rows on downgrade.
 The 0253→0254 rehearsal checks both function bodies, owners and privileges across
 upgrade, downgrade and re-upgrade and preserves a settled declaration blocker.
 The 0251→0254 rehearsal checks existing rows and table security.
@@ -2728,7 +2730,7 @@ This local validation does not change the production gate or authorize deploymen
 ### Dunning settings and statutory base rates
 
 Administrators manage fees and automatic interest under **Mahnungen → Mahneinstellungen**.
-The runtime reads the global statutory catalog seeded by migration 0174. Each release that
+The runtime reads the global statutory catalog seeded by migration 0174 and extended by later revisions (0254). Each release that
 adds a half-year rate verifies it against the Bundesbank publication. See
 [Default interest on dunning notices](docs/m6-zahlungen-mietkonto.md#default-interest-on-dunning-notices).
 

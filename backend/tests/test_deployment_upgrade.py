@@ -644,6 +644,11 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                         assert before['declaration_candidate_issue']
                     revision.module.upgrade()
                     if (starting_schema, revision.revision) == ('0253', '0254'):
+                        assert connection.scalar(text("SELECT count(*) FROM base_interest_rate")) == 51
+                        revision.module.downgrade()
+                        assert old_rows() == before
+                        revision.module.upgrade()
+                    if (starting_schema, revision.revision) == ('0253', '0254'):
                         upgraded_review = review_contract()
                         assert len(upgraded_review) == 2
                         anchor = "'DUPLICATE_RULE_SUBJECT',"
@@ -1062,7 +1067,11 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     assert connection.scalar(nullable) == 'YES'
             assert connection.execute(design_column).one_or_none() is None
             assert connection.scalar(design_check) is None
-            assert old_rows() == before
+            after = old_rows()
+            if 'base_interest_rate' in after:
+                # The only extra row in an existing table, ordered by valid_from.
+                assert after['base_interest_rate'].pop() == '{"valid_from":"2027-01-01","rate_percent":2.02}'
+            assert after == before
             after_security = connection.execute(text("SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY(:tables) ORDER BY c.relname"), {'tables': tables}).all()
             if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253'):  # accepted sources
                 assert after_security == expected_security
