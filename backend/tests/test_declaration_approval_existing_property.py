@@ -1177,7 +1177,7 @@ def test_existing_share_coverage_applies_to_the_final_plan(stored, proposed, cov
     def plan():
         return build_existing_approval_plan(item, rows, evidence, [blocker], [document], prop, units, [])
 
-    if coverage == "COMPLETE" and total != 1000:
+    if coverage == "COMPLETE" and total != 1000 and proposed[-1] is not None:
         with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as error:
             plan()
         assert f"Die Anteile ergeben {total} von 1.000." in error.value.values

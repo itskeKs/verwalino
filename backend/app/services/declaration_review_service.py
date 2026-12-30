@@ -192,7 +192,7 @@ class DeclarationReviewService:
         candidates = await self._reviews.list_candidates(import_id)
         graph = await self._read_graph(item, candidates)
         issues = await self._reviews.issues_for_import(import_id)
-        current = open_issues(issues, graph, for_approval=True)
+        current = open_issues(issues, graph)
         lines = [_evaluated_issue(issue, graph, preview=True) for issue in current]
         pending = [candidate for candidate in candidates if candidate.review_status not in TERMINAL]
         rule_warnings = [
@@ -228,11 +228,11 @@ class DeclarationReviewService:
             prop = await PropertyRepository(self._session, self._organization_id).get_by_id(item.target_property_id)
             if prop is None:
                 raise _not_found()
+            units = await UnitRepository(self._session, self._organization_id).list_by_property(prop.id)
             confirmable = prop.mea_scale_status == "LEGACY_UNCONFIRMED"
             if confirmable and prop.management_type == "MIET":
-                units = await UnitRepository(self._session, self._organization_id).list_by_property(prop.id)
                 confirmable = any(unit.mea is not None for unit in units)
-            scale = PropertyScale(prop.mea_scale_status == "CONFIRMED", prop.mea_denominator, confirmable)
+            scale = PropertyScale.from_property(prop, units, confirmable=confirmable)
         return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale)
 
     async def approval_not_implemented(self, import_id: uuid.UUID) -> None:

@@ -495,6 +495,7 @@ def test_every_approval_refusal_points_to_a_card_or_names_the_global_problem():
         ("_checked_numerator", "INVALID_MEA"): "An untouched stored share may be invalid.",
         ("_validate_units", "MEA_TOTAL_INVALID"): "The sum spans all units.",
         ("build_existing_approval_plan", "MEA_TOTAL_INVALID"): "The sum includes untouched units.",
+        ("build_existing_approval_plan", "OPEN_BLOCKER"): "The projected scale applies to the whole property.",
         ("build_existing_approval_plan", "INVALID_MEA_DENOMINATOR"): "The property may lack a denominator.",
     }
     for planner in ("load_plan", "build_existing_approval_plan"):

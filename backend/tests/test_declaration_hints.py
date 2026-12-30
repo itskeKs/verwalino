@@ -57,6 +57,7 @@ ACTIONS = {
     "Bitte korrigieren Sie den Vorschlag „Neue MEA-Skala“ auf einen gültigen Nenner oder lehnen Sie ihn ab.": "correct_den reject_den",
     "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner.": "correct_den",
     "Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“.": "accept_den correct_den",
+    "Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“ oder lehnen Sie ihn ab.": "accept_den correct_den reject_den",
     "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab.": "keep_den",
     "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“.": "confirm",
     "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. Bitte akzeptieren oder korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“.": "accept_den correct_den",
