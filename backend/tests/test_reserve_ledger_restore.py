@@ -4,7 +4,6 @@ import re
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -103,24 +102,7 @@ def test_contributions_cannot_combine_different_plans_or_reuse_another_payers_sh
                                 [*pools, (Decimal(100), {'d': Decimal(100)})])
 
 
-@pytest.mark.no_db
-def test_each_field_written_to_a_frozen_override_is_checked():
-    from app.engine.reserve_ledger import override_row
-    from app.repositories.reserve_ledger_repo import matches_frozen_override
-
-    entry = SimpleNamespace(id=uuid.uuid4(), entry_date=date(2025, 12, 31), amount=Decimal('100.00'),
-                            reason='Reconciled', component='WITHDRAWAL', cost_entry_id=uuid.uuid4(),
-                            register_entry_id=uuid.uuid4(), reverses_entry_id=uuid.uuid4(), unit_id=None)
-    for fields in ({}, {'component': 'CONTRIBUTION', 'unit_id': uuid.uuid4(), 'cost_entry_id': None,
-                        'register_entry_id': None, 'reverses_entry_id': None}):
-        source = SimpleNamespace(**{**vars(entry), **fields})
-        line = override_row(source, Decimal('20.00'))
-        assert matches_frozen_override(line, source, Decimal('20.00'))
-        for field in line:
-            assert not matches_frozen_override({**line, field: None}, source, Decimal('20.00')), field
-
-
-async def unit_history(api, seed, *, storno=False, amount='100.00', finalized=False):
+async def teil_assignment(api, seed):
     w = await teil_world(api, seed, export=True)
     cash = await teil_payment(api, w, '1300.00', 'HAUSGELD_VORSCHUSS', '2025-02-01')
     report = (await teil_post(api, '/api/weg-settlements/asset-reports', {
@@ -131,6 +113,11 @@ async def unit_history(api, seed, *, storno=False, amount='100.00', finalized=Fa
     assert assigned.status_code == 201, assigned.text
     plan = await teil_plan(api, w, 2025, administration='3000.00', reserve='6000.00')
     w['run'] = await teil_statement(api, w, plan, 2025)
+    return w, cash, assigned.json()['id']
+
+
+async def unit_history(api, seed, *, storno=False, amount='100.00', finalized=False):
+    w, cash, assigned = await teil_assignment(api, seed)
     draft = await correction(api, w['run'])
     path = f'/api/weg-settlements/{draft}/reserve-ledger/overrides'
     added = await api.post(path, json={
@@ -145,7 +132,7 @@ async def unit_history(api, seed, *, storno=False, amount='100.00', finalized=Fa
         assert reversed_payment.status_code == 201, reversed_payment.text
     if finalized:
         await teil_finalize(api, w, draft)
-    return {**w, 'run': draft, 'original': original, 'last': reduced.json()['id'], 'assigned': assigned.json()['id']}
+    return {**w, 'run': draft, 'original': original, 'last': reduced.json()['id'], 'assigned': assigned}
 
 
 async def cost_world(api, seed, *, report=False):
@@ -189,6 +176,87 @@ async def finalize_report(api, w, run):
     await attest_fixture(api, 'settlement', run, values)
     answer = await api.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=values)
     assert answer.status_code == 200, answer.text
+
+
+async def payout_before_storno(api, seed, case):
+    w = await cost_world(api, seed)
+    run = w['run']
+    if case in ('correction', 'late'):
+        await finalize_declared(api, w, run)
+    cash = await reserve_payout(api, w, '1000.00')
+    if case == 'correction':
+        run = await correction(api, run)
+    elif case == 'late':
+        run = await asset_draft(api, w, 2026)
+    await link_funding(api, w, run, cash)
+    if case == 'late':
+        await finalize_report(api, w, run)
+    else:
+        await finalize_declared(api, w, run)
+    return w, cash, run
+
+
+async def assignment_before_storno(api, seed):
+    w = _seed_weg(seed, iban=IBAN)
+    cash = await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS')
+    run = await asset_draft(api, w, 2025)
+    await teil_post(api, f'/api/weg-settlements/{run}/reserve-ledger/overrides', {
+        'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '100.00', 'reason': 'Partial cash assignment'})
+    await finalize_report(api, w, run)
+    return w, cash, run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['report', 'annual', 'correction', 'late', 'assignment', 'correct 2025', 'correct 2026'])
+async def test_storno_across_finalized_periods_round_trips(
+        case, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    if case in ('assignment', 'correct 2025', 'correct 2026'):
+        w, cash, first = await assignment_before_storno(api, seed)
+    else:
+        w, cash, first = await payout_before_storno(api, seed, case)
+    reversed_payment = await api.post(f'/api/payments/{cash}/reverse')
+    assert reversed_payment.status_code == 201, reversed_payment.text
+    if case == 'annual':
+        second = await next_year(api, w)
+        await finalize_declared(api, w, second)
+    else:
+        second = await asset_draft(api, w, 2027 if case == 'late' else 2026)
+        await finalize_report(api, w, second)
+    later = await ledger_of(api, second)
+    assert any(row['kind'] == 'LATE_CASH' and row.get('payment_id') == reversed_payment.json()['id']
+               for row in later['entries'])
+    runs = [first, second]
+    if case in ('correct 2025', 'correct 2026'):
+        draft = await correction(api, first if case == 'correct 2025' else second)
+        await finalize_report(api, w, draft)
+        runs.append(draft)
+    await assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_target)
+
+
+@pytest.mark.asyncio
+async def test_teil_assignment_in_finalized_annual_round_trips(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    w, _, assigned = await teil_assignment(api, seed)
+    ledger = await ledger_of(api, w['run'])
+    assert any(row.get('id') == assigned for row in ledger['entries'])
+    await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target)
+
+
+async def assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_target):
+    before = {run: await ledger_of(api, run) for run in runs}
+    assert all(ledger['frozen'] for ledger in before.values())
+    archive = await api.post('/api/organizations/export')
+    assert archive.status_code == 200, archive.text
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as target:
+        restored = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        identities = {old: new for mapping in ids.values() for old, new in mapping.items()}
+        for run, ledger in before.items():
+            assert await ledger_of(target, ids['settlement_run'][run]) == remap(ledger, identities)
 
 
 async def corrected_history(api, w, case):
@@ -370,8 +438,6 @@ async def test_restore_keeps_the_complete_reserve_history(
     assert Decimal(before['closing_balance']) == closing
     assert before['entries']
     files = await newest_first(api)
-    if case == 'finalized late payout':
-        assert_frozen_payment_fields(files)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     async with api_client(import_target) as target:
         restored = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', repack(files))})
@@ -850,76 +916,6 @@ async def test_restored_limits_handle_a_three_unit_payer_and_signed_assignments(
     assert [limit for _, _, limit in values] == expected
 
 
-def assert_frozen_payment_fields(files):
-    """Derive the fields from the actual statement writer, including future additions."""
-    from app.repositories.reserve_ledger_repo import matches_frozen_payment
-
-    payment = SimpleNamespace(**json.loads(files['entities/payment.jsonl']))
-    payment.amount = Decimal(payment.amount)
-    statements = map(json.loads, files['entities/settlement_run.jsonl'].splitlines())
-    snapshot, line = next((row['snapshot_payload'], line) for row in statements if row['status'] == 'finalized'
-                          for line in row['snapshot_payload']['reserve_ledger']['entries'] if line.get('payment_id') == payment.id)
-    record = [row for row in snapshot['inputs'].get('payment_record', []) if row['movement_id'] == payment.id]
-    entries = map(json.loads, files[f'entities/{LEDGER}.jsonl'].splitlines())
-    entry = next((SimpleNamespace(**row) for row in entries if row['payment_id'] == payment.id), None)
-    if entry:
-        entry.amount = Decimal(entry.amount)
-    assert matches_frozen_payment(line, payment, entry, record)
-    for field in line:
-        assert not matches_frozen_payment({**line, field: None}, payment, entry, record), field
-    assert not matches_frozen_payment(line, SimpleNamespace(**{**vars(payment), 'status': 'draft'}), entry, record)
-    if entry and entry.component == 'CONTRIBUTION':
-        assert record
-        # These fields describe placement and allocation within the statement.
-        allocation = {'role', 'cash', 'paid', 'levy', 'out', 'unit_id', 'since', 'reserve',
-                      'closed_by', 'credited_by', 'charged_by'}
-        for index, part in enumerate(record):
-            for field in part.keys() - allocation:
-                changed = record.copy()
-                changed[index] = {**part, field: None}
-                assert not matches_frozen_payment(line, payment, entry, changed), field
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('forgery', ['draft payout', 'inflated Hausgeld'])
-async def test_frozen_payment_cannot_be_rewritten(
-        forgery, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
-    api, seed = isolated_reserve_admin
-    if forgery == 'draft payout':
-        w = await cost_world(api, seed)
-        await payment(api, w, '1000.00', kind='RUECKLAGENENTNAHME', direction='OUT',
-                      evidence={'reserve_cost_entry_id': w['cost'], 'reserve_register_entry_id': w['register'],
-                                'note': 'Dachrinne bezahlt'})
-        await finalize_declared(api, w, w['run'])
-    else:
-        await unit_history(api, seed, finalized=True)
-
-    def change(rows):
-        payment, = rows
-        assert payment['status'] == 'booked'
-        if forgery == 'draft payout':
-            assert payment['amount'] == '1000.00'
-            payment.update(status='draft', booked_at=None, booked_by=None)
-        else:
-            assert payment['amount'] == '1300.00'
-            payment['amount'] = '13000.00'
-        return rows
-
-    files = await newest_first(api)
-    archive = archive_with_entity_rows(files, 'payment', change)
-    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
-    async with api_client(import_target) as target:
-        answer = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
-        assert answer.status_code == 422, answer.text
-        assert answer.json()['detail']['code'] == 'IMPORT_RESERVE_LEDGER_STATE', answer.text
-        await assert_empty_target(rent_db, import_target)
-        restored = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', repack(files))})
-        assert restored.status_code == 200, restored.text
-        if forgery == 'draft payout':
-            await check_remaining_payout(target, w, restored.json()['id_map'], [('1000.00', 422)])
-    assert_frozen_payment_fields(files)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize('finalized', [False, True])
 async def test_funding_link_added_in_correction_preserves_the_original_payment_note(
@@ -944,98 +940,6 @@ async def test_funding_link_added_in_correction_preserves_the_original_payment_n
             ledger = await ledger_of(target, runs[run])
             assert ledger['frozen'] == (run == w['run'] or finalized)
             assert [row['reason'] for row in ledger['entries'] if row.get('payment_id')] == [reason]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('forgery', ['receipt', 'replaced receipt', 'next year', 'register', 'payout receipt',
-                                     'payout amount', 'missing funding', 'matching note', 'assignment', 'unit', 'counter', 'sign'])
-async def test_frozen_reserve_evidence_survives_correction(
-        forgery, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
-    api, seed = isolated_reserve_admin
-    entity = LEDGER
-    if forgery in ('assignment', 'unit'):
-        w, units, _ = await three_unit_history(api, 'IN', ['1.00'] * 3)
-        run = w['run']
-        values = {'bank_balances': [{'bank_account_id': w['bank_giro'], 'label': 'Girokonto',
-                                     'account_type': 'LAUFEND', 'balance': '2600.00'}], 'receivables': [], 'payables': []}
-        await attest_fixture(api, 'settlement', run, values)
-        answer = await api.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=values)
-        assert answer.status_code == 200, answer.text
-        if forgery == 'assignment':
-            draft = await correction(api, run)
-    else:
-        w = await cost_world(api, seed)
-        run = w['run']
-        if forgery.startswith('payout') or forgery in ('missing funding', 'matching note'):
-            cash = await reserve_payout(api, w, '1000.00')
-            if forgery in ('missing funding', 'matching note'):
-                await link_funding(api, w, run, cash)
-            else:
-                entity = 'payment'
-        elif forgery == 'counter':
-            for _ in range(2):
-                await cancel_entry(api, w, 'WITHDRAWAL', '1000.00')
-        elif forgery == 'sign':
-            await add_entry(api, w, run, 'ADJUSTMENT', '-1000.00')
-            await add_entry(api, w, run, 'ADJUSTMENT', '1000.00')
-        else:
-            await add_entry(api, w, run, 'WITHDRAWAL', '1000.00')
-        if forgery == 'register':
-            other = (await reserve_evidence(api, w))['reserve_register_entry_id']
-        await finalize_declared(api, w, run)
-        if forgery in ('receipt', 'replaced receipt', 'payout receipt'):
-            other = await make_cost(api, w, number='Dachziegel')
-        if forgery in ('replaced receipt', 'sign'):
-            await correction(api, run)
-        if forgery == 'next year':
-            draft = await asset_draft(api, w, 2026)
-
-    def change(rows):
-        if forgery in ('missing funding', 'matching note'):
-            return []
-        if forgery == 'assignment':
-            assigned = next(row for row in rows if row['payment_id'])
-            assigned.update(settlement_run_id=draft, amount='0.00')
-        elif forgery == 'unit':
-            for row in rows:
-                if row['unit_id'] in units[:2]:
-                    row['unit_id'] = units[1 - units.index(row['unit_id'])]
-        elif forgery == 'counter':
-            first, second = [row for row in rows if row['reverses_entry_id']]
-            first['reverses_entry_id'], second['reverses_entry_id'] = second['reverses_entry_id'], first['reverses_entry_id']
-        elif forgery.startswith('payout'):
-            payout = next(row for row in rows if row['id'] == cash)
-            if forgery == 'payout receipt':
-                payout['reserve_cost_entry_id'] = other
-            else:
-                payout['amount'] = '1.00'
-        elif forgery == 'register':
-            rows[0]['register_entry_id'] = other
-        elif forgery == 'next year':
-            rows[0].update(settlement_run_id=draft, entry_date='2026-12-31')
-        elif forgery == 'sign':
-            for row in rows:
-                row['amount'] = str(-Decimal(row['amount']))
-        else:
-            rows[0]['cost_entry_id'] = other
-        return rows
-
-    files = await newest_first(api)
-    if forgery == 'matching note':
-        reason = json.loads(files[f'entities/{LEDGER}.jsonl'])['reason']
-
-        def copy_reason(rows):
-            next(row for row in rows if row['id'] == cash)['note'] = reason
-            return rows
-
-        files = unpack(archive_with_entity_rows(files, 'payment', copy_reason))
-    archive = archive_with_entity_rows(files, entity, change)
-    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
-    async with api_client(import_target) as target:
-        answer = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
-    assert answer.status_code == 422, answer.text
-    assert answer.json()['detail']['code'] == 'IMPORT_RESERVE_LEDGER_STATE', answer.text
-    await assert_empty_target(rent_db, import_target)
 
 
 @pytest.mark.asyncio

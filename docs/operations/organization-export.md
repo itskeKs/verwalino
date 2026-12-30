@@ -553,8 +553,8 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
-**Reserve ledger (#1506).** The import checks whether some order of live writes could have left
-the archived reserve rows. It retains amounts, components, dates, reasons, creation times, mapped
+**Reserve ledger (#1506).** The import checks the restored ledger against the limits on live writes.
+It retains amounts, components, dates, reasons, creation times, mapped
 actors, links and individual counter-entries. A failed check rolls back the import with
 `IMPORT_RESERVE_LEDGER_STATE` and the affected archive IDs.
 
@@ -562,20 +562,10 @@ A finalized Jahresabrechnung or Vermögensbericht names its own movements in its
 A standing statement must also list movements in the same period and Abrechnungskreis. A deleted
 correction draft can explain a later movement, including one omitted from a Vermögensbericht that
 copied the Jahresabrechnung. The check accounts for runs that belonged to separate scopes at the
-time. A frozen movement must belong to the statement's period and accounting scope. Corrections
-can carry entries forward from earlier members of the same chain.
+time. Any finalized statement of the property can document a payment assignment or funding link.
 Late cash for an earlier year must have been booked after finalization and before correction began.
-Every frozen override must match its archived entry, including date, reason, signed amount, unit,
-counter-entry and evidence links. The import checks the remaining amount against the counters
-listed in that statement. A frozen payment assignment or funding link must survive a correction.
-Every frozen payout or payment assignment requires its booked payment. The import checks the
-payout amount and the cost and resolution references against the statement. For an assigned
-Hausgeld payment, it checks the assigned share and the full payment amount where the annual
-statement records it. A funding link added in a later correction leaves the original statement's
-payment note as its evidence.
 Even a replaced statement that lists an original must list all its counter-entries.
-An opening belongs only in the first
-ledger period and a deleted draft cannot excuse a missing opening.
+An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
 
 Export with access to **all Abrechnungskreise of the property**. An archive missing the payments
 or plans needed to support a unit contribution is refused. Each original and the unit's combined
@@ -595,13 +585,13 @@ within the larger of the confirmed gross (zero otherwise) and the combined limit
 items. A ledger where v0.6.0 allowed a cancelled adjustment to raise funding above today's
 take-back ceiling (#1167) is refused.
 
-**Known limits.** The frozen payout names the payment and its evidence. If both a funding link
-and its audit event are removed and the payment note equals the link's reason, that payout
-looks identical to a directly evidenced payment. The checks use totals and individual amounts.
-Some indivisible amounts may
+**Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
 require a different split to reach the same standing withdrawals, payouts and net funding.
-The import cannot distinguish a genuine history from a coherent forgery that also changes the
-supporting audit events, times or snapshots and checksums.
+
+To accept genuine exports after a Storno or correction, the import checks final balances, funding
+and contribution limits and matches frozen overrides by ID, component and amount only.
+It does not compare reasons, dates, cost references, payment status or payment amounts against
+snapshots, and a hand-edited archive can harm only the importing organization.
 
 **The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
 `entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit

@@ -386,7 +386,7 @@ async def check_reserve_history(repo, id_map, payouts, entities):
         refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
     reject(ledger, {row.id for row in entries.values() if row.unlisted},
            'Das Archiv enthält zu einer finalisierten Abrechnung eine Rücklagenbewegung, die diese Abrechnung nicht ausweist.')
-    reject('settlement_run', await repo.statements_missing_entries(entries, payments),
+    reject('settlement_run', await repo.statements_missing_entries(),
            'Eine finalisierte Abrechnung im Archiv weist eine Rücklagenbewegung aus, die im Archiv fehlt oder abweicht.')
     reject(ledger, {row.id for row in entries.values() if row.not_first},
            'Das Archiv enthält einen Anfangsbestand der Rücklage, der nicht im ersten Zeitraum steht.')
