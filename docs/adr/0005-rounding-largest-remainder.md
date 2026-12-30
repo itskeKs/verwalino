@@ -178,6 +178,26 @@ and the affected statements get a Korrekturabrechnung; the pinned cells of
 `backend/tests/engine/test_released_tie_ranking.py` and the digest of the 963 runs in
 `backend/tests/engine/test_settlement_windows.py` fail on any change that moves one.
 
+## Amendment — 2026-12-30: a manual amount is split per flat (#1376)
+
+For a 100,00 € cost in 2024, flat A has 60,01 € and two tenants of 183 days each. Flat B has 0,01 € and
+three tenants of 122 days each. Ranking all five cells together gave both spare cents to A, charging its
+tenants 30,01 € each and leaving B at zero. Entering A alone gave its second tenant 30,00 €.
+
+From `m3.11.0`, add the manual rows of each flat and balance that amount over its own tenancies and vacancies
+in the service period. Within the flat, floors and the number of spare cents still use exact weights, and
+ranking still uses the Decimal weights, in both cases the amount times the day fraction. A now pays 30,01 €
+and 30,00 € either way. B's first tenant pays 0,01 €. Every key with a shared pool keeps one pass over it.
+External amounts still go to their provider slices and WEG keeps one cell per flat.
+
+The owner decision of 2026-12-30 authorizes the change to released multi-flat figures required by the
+2026-12-10 amendment. Finalized statements remain frozen. An affected statement gets a Korrekturabrechnung
+where needed. Of the 963 snapshot records, 36 change. The full digest moves from
+`cd5e399ff80869d9b04d527eaa253f51e3a7192833bdce7cec1893fb78aeb7df` to
+`9677c7c4bfdb780809998fc77eafa36e443d11470aff21ac7271c9efa30fff93`.
+A second pin excludes manual positions and stays
+`d5e6e26d73287aa9e80105b5230025e1f9d254e9dda927b3fab4600ae0305bea` on both versions.
+
 ## Amendment — 2026-10-31: reserve cash within combined Hausgeld
 
 A deliberate exception applies to the reserve component of each booked Hausgeld

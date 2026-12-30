@@ -115,7 +115,7 @@ def rand_scenario(seed):
     )
 
 
-def in_period_fingerprints():
+def in_period_fingerprints(*, exclude_key=None):
     """Canonical in-period snapshots for the fixed 400-scenario compatibility set."""
     from app.engine.settlement import compute_bk_settlement
     from app.engine.snapshot import build_snapshot_payload
@@ -153,7 +153,7 @@ def in_period_fingerprints():
                 manual_amounts=tuple(ManualAmountInput(**m) for m in p["manual"]),
             )
             for p in s["positions"]
-            if p["sf"] >= s["ys"] and p["st"] <= s["ye"]
+            if p["key"] != exclude_key and p["sf"] >= s["ys"] and p["st"] <= s["ye"]
         )
         for lease in leases:
             if lease.valid_from > s["ye"] or (

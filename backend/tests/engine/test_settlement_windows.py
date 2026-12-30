@@ -516,28 +516,35 @@ def test_half_year_consumption_invoices_keep_their_own_cost_periods():
     assert amounts == [D("400.00"), D("100.00"), D("500.00")]
 
 
-def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
+@pytest.mark.parametrize(("exclude_key", "digest"), [
+    (None, "9677c7c4bfdb780809998fc77eafa36e443d11470aff21ac7271c9efa30fff93"),
+    ("MANUELLER_BETRAG", "d5e6e26d73287aa9e80105b5230025e1f9d254e9dda927b3fab4600ae0305bea"),
+])
+def test_in_period_snapshot_bytes_for_963_runs(exclude_key, digest):
     """Guard new computations, with split keys added to the f3869e1 fixture set.
 
-    The records are what engine m3.7.0 computed, and since #1275 (m3.9.0) the engine reproduces them again: #1265
+    Through m3.10.0 the baseline followed m3.7.0 again after #1275 (m3.9.0): #1265
     (m3.8.0, never released) moved one cent in seed 35 by ranking an exact tie of the remainders by exact shares (3,073.30
     by EINHEIT over three units, one of them with two tenants: the cells 1,024.4333.., 595.0133.., 429.42 and
     1,024.4333.. (vacancy) leave one cent and three remainders tie exactly at 1/3 of a cent), and #1275 ranks that tie as
     released up to m3.7.0 again, so every statement of a cost comes from one split.
-    The digest differs from that of m3.7.0 (bdad4767...) by one spelling only: since #637 the note of a credit balance
+    That baseline differed from m3.7.0 (bdad4767...) by one spelling only: since #637 the note of a credit balance
     reads „Guthaben (Mieter erhält zurück)“; 7 of the 963 records carry it, and with the former ASCII note the engine
-    reproduces bdad4767... byte for byte.
+    reproduced bdad4767... byte for byte.
+
+    The owner decision of 2026-12-30 (#1376, m3.11.0) separates manual amounts by flat. Only 36 records
+    move, by one cent per affected line or vacancy share, in seeds 57, 105, 171, 250, 253, 262, 334, 347 and 366.
+    The full digest changed from cd5e399ff80869d9b04d527eaa253f51e3a7192833bdce7cec1893fb78aeb7df
+    to 9677c7c4bfdb780809998fc77eafa36e443d11470aff21ac7271c9efa30fff93.
+    Excluding manual positions preserves the second digest across both versions.
     """
     import hashlib
     import json
     from tests.engine.settlement_scenarios import in_period_fingerprints
 
-    records = in_period_fingerprints()
+    records = in_period_fingerprints(exclude_key=exclude_key)
     assert len(records) == 963
-    assert (
-        hashlib.sha256(json.dumps(records).encode()).hexdigest()
-        == "cd5e399ff80869d9b04d527eaa253f51e3a7192833bdce7cec1893fb78aeb7df"
-    )
+    assert hashlib.sha256(json.dumps(records).encode()).hexdigest() == digest
 
 
 def test_cross_boundary_consumption_pool_is_delimited_before_interim_split():

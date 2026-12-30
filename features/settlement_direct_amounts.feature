@@ -153,3 +153,9 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     And the manager confirms the earlier group preview
     Then the confirmation is refused as stale and both corrections remain drafts
     And both originals retain their frozen amounts
+
+  Scenario: Another flat cannot change which tenant receives a manual amount's spare cent
+    Given a manual cost of 100 euros in 2024 with two 183-day tenants in A and three 122-day tenants in B
+    And the first tenant of A has a finalized statement with 60.01 euros for A alone
+    When the manager finalizes the second statement of A with 60.01 euros for A and 0.01 euros for B
+    Then A owes 60.01 euros in total, split into 30.01 and 30.00, with the first snapshot unchanged under m3.11.0
