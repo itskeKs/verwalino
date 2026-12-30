@@ -352,11 +352,12 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         return set(rows)
 
     async def restored_contribution_limits(self):
-        """Bound contributions across the property and period used by live headroom.
+        """Ownership-free maximum of reserve_contribution_headroom over covering plans.
 
-        A later sale or correction can change which units a payer held. If all
-        units yield the same rounded share, every subset yields that share too.
-        Otherwise use the received cash as the upper bound.
+        Renewed IDs can move a tied reserve cent. Share and assignment split separately
+        by largest remainder over m weighted units. If k lose a cent against the net
+        direction, the others absorb k cents with less than one extra each, so 2k < m.
+        Only units with rows count at finalization, so allow those k cents per movement.
         """
         rows = await self._session.execute(text("""
             WITH needed AS (
@@ -376,34 +377,42 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 FROM economic_plan s WHERE s.organization_id=:org AND s.status='finalized'
                  AND EXISTS(SELECT 1 FROM assigned p WHERE p.property_id=s.property_id
                    AND p.value_date BETWEEN s.period_start AND s.period_end)
-            ), unit_totals AS MATERIALIZED (
-              SELECT plan_id, unit_id, sum(reserve) AS reserve, sum(advance) AS advance
+            ), cell AS (
+              SELECT plan.id AS plan_id, c->>'unit_id' AS unit_id, (c->>'amount')::numeric AS reserve,
+                     array_agg((c->>'amount')::numeric) OVER (PARTITION BY plan.id) AS amounts
+                FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.planned) c
+            ), unit_totals AS (
+              -- Equal weights can yield cells a cent apart. Renewed IDs can reverse the tie.
+              SELECT plan_id, unit_id, sum(lowest) AS lowest, sum(highest) AS highest, sum(advance) AS advance
                 FROM (
-                  SELECT plan.id AS plan_id, c->>'unit_id' AS unit_id, (c->>'amount')::numeric AS reserve, 0 AS advance
-                    FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.planned) c
+                  SELECT plan_id, unit_id,
+                         reserve-CASE WHEN reserve-0.01=ANY(amounts) THEN 0.01 ELSE 0 END AS lowest,
+                         reserve+CASE WHEN reserve+0.01=ANY(amounts) THEN 0.01 ELSE 0 END AS highest,
+                         0 AS advance FROM cell
                   UNION ALL
-                  SELECT plan.id, o->>'unit_id', 0, (o->>'annual_advance')::numeric
+                  SELECT plan.id, o->>'unit_id', 0, 0, (o->>'annual_advance')::numeric
                     FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.owners) o
-                ) cells GROUP BY plan_id,unit_id
-            ), shares AS (
-              SELECT p.id, p.property_id, p.value_date, p.credited, p.signed,
-                     min(round(p.signed*u.reserve/NULLIF(u.advance,0),2)) AS smallest,
-                     max(round(p.signed*u.reserve/NULLIF(u.advance,0),2)) AS largest
-                FROM assigned p LEFT JOIN plan ON plan.property_id=p.property_id
-                  AND p.value_date BETWEEN plan.period_start AND plan.period_end
-                LEFT JOIN unit_totals u ON u.plan_id=plan.id
-               GROUP BY p.id,p.property_id,p.value_date,p.credited,p.signed,plan.id
+                ) amounts GROUP BY plan_id,unit_id
+            ), ratio AS MATERIALIZED (
+              -- A unit without an advance adds its reserve cents to the units it is paid with.
+              SELECT plan_id, highest>0 AS weighted, lowest, NULLIF(advance,0) AS advance,
+                     highest+COALESCE(sum(highest) FILTER (WHERE advance=0) OVER (PARTITION BY plan_id),0) AS highest
+                FROM unit_totals
             ), room AS (
-              -- Keep the most room a payment could have supplied under one plan.
-              -- A later Storno cannot erase room that was already used.
-              SELECT property_id, value_date, id, GREATEST(0, max(CASE
-                       WHEN smallest=largest OR signed<0 THEN largest-credited
-                       ELSE signed END)) AS amount
-                FROM shares GROUP BY property_id,value_date,id
+              SELECT p.id, p.property_id, p.value_date,
+                     GREATEST(0,max(COALESCE(round(p.signed*CASE WHEN p.signed<0 THEN u.lowest ELSE u.highest END
+                                                  /u.advance,2),0))-p.credited)
+                       +0.01*((count(*) FILTER (WHERE u.weighted)-1)/2) AS amount
+                FROM assigned p JOIN plan ON plan.property_id=p.property_id
+                  AND p.value_date BETWEEN plan.period_start AND plan.period_end
+                JOIN ratio u ON u.plan_id=plan.id
+               GROUP BY p.id,p.property_id,p.value_date,p.credited,plan.id
+            ), most AS (
+              SELECT id, property_id, value_date, max(amount) AS amount FROM room GROUP BY id,property_id,value_date
             )
-            SELECT n.property_id, n.period_start, n.period_end, COALESCE(sum(room.amount),0) AS amount
-              FROM needed n LEFT JOIN room ON room.property_id=n.property_id
-                AND room.value_date BETWEEN n.period_start AND n.period_end
+            SELECT n.property_id, n.period_start, n.period_end, COALESCE(sum(most.amount),0) AS amount
+              FROM needed n LEFT JOIN most ON most.property_id=n.property_id
+                AND most.value_date BETWEEN n.period_start AND n.period_end
              GROUP BY n.property_id,n.period_start,n.period_end
         """), {'org': self._org_id})
         return {tuple(row[:3]): row.amount for row in rows}

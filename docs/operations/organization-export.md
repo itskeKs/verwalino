@@ -568,19 +568,25 @@ Even a replaced statement that lists an original must list all its counter-entri
 An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
 
 Export with access to **all Abrechnungskreise of the property**. For each property and settlement
-period, each original unit contribution must fit the remaining reserve share of the assigned
-Hausgeld payments. For each finalized statement, the import also checks the combined net
-contributions across the units listed in its frozen ledger against that limit. For each payment the import
-uses the largest remaining share across the finalized plans covering its value date. If a plan
-yields different rounded shares for different units, or no plan yields a share, the upper bound
-for an incoming payment is the Hausgeld received. For refunds the import uses the largest signed
-share less the signed assignment. A later Storno preserves room that was available before the reversal.
+period, the import checks each original unit contribution against the most the period's
+hand-assigned Hausgeld movements could leave for unit contributions. For each finalized statement
+the net contributions listed in its frozen ledger must also fit that limit together.
 
-The import checks the total without reconstructing the payer's ownership at booking. For example,
-€2,600 of Hausgeld with a €1,200 reserve share and €100 already assigned leaves €1,100 across
-the property. A later sale or a corrected ownership start can change the split across units.
+The import counts each payment, refund and Storno separately, with its sign. For each finalized
+plan covering the value date, including superseded plans, it takes the largest rounded share
+given by any unit's reserve-to-annual-advance ratio and subtracts the signed assignment, with a
+minimum of zero. Plan cells one cent apart can reflect a tie decided by IDs. The import allows
+that cent to move in either direction and includes reserves of units without an advance in the
+other units' maximum shares. Splitting the share and
+assignment separately can move one further cent for every two units with positive possible reserves
+after the first (none for one or two units). The largest result across covering plans counts.
+A movement without a covering plan adds nothing.
+
+The import does not reconstruct ownership. For example, with three units at the same ratio,
+€2,600 of Hausgeld, a €1,200 reserve share and €100 already assigned, the limit is €1,100.01.
+A later sale or a corrected ownership start can change the split across units.
 A draft can retain earlier corrections and add new ones under the revised split. The import
-preserves these entries even when their total exceeds €1,100. Finalization checks each unit
+preserves these entries even when their total exceeds €1,100.01. Finalization checks each unit
 against its current share of booked Hausgeld and refuses unsupported contributions.
 A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
 
