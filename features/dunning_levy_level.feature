@@ -26,3 +26,23 @@ Feature: Dunning level of special levies
     Then the notice is a level 1 reminder with 0.00 fee and 400.00 total
     And the notice is for unit 2 and lists the levy as one item of 400.00 euros due on 1 June 2026
     And the notice is addressed to "Berta Berg"
+
+  Scenario: A levy recorded later for the same day starts at level 1
+    Given the owners resolved a fee of 2.50 euros for levels 2 and 3
+    And Anna's unit was reminded about the first levy on 10 June and again on 12 June 2026
+    And Anna paid her 3000 euro share of the first levy on 20 June 2026
+    And a further roof repair levy of 5000 euros was recorded for 5 June 2026
+    When the manager creates a notice for Anna's unit for 1 to 5 June as of 28 June 2026
+    Then the notice is a level 1 reminder with 0.00 fee and 3000.00 total
+
+  Scenario: A notice for both levies of a day lists both and counts each afterwards
+    Given the owners resolved a fee of 2.50 euros for levels 2 and 3
+    And Anna's unit was reminded about the first levy on 10 June and again on 12 June 2026
+    And a further roof repair levy of 5000 euros was recorded for 5 June 2026
+    When the manager creates a notice for Anna's unit for 1 to 5 June as of 14 June 2026
+    Then the notice is a level 3 dunning with 2.50 fee and 6002.50 total
+    And it lists two levies of 3000.00 euros due on 5 June
+    When the manager issues that notice
+    And Anna paid her 3000 euro share of the first levy on 20 June 2026
+    And the manager creates a notice for Anna's unit for 1 to 5 June as of 28 June 2026
+    Then the notice is a level 2 dunning with 2.50 fee and 3002.50 total
