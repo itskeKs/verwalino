@@ -704,11 +704,13 @@ seller before this rule is not rewritten by the upgrade; the annual settlement r
 (`weg_levy_owner_mismatch`). Every write to the unit's ownership history runs the move, also a `PATCH`
 with an unchanged end date, and moves such a levy when the owners or shares of its due date differ.
 A draft owner dunning notice written before a move is refused at issue (409 `dunning_levy_moved`) when
-the Soll of one of its levy items differs from what the unit now holds of the levies due that day;
-levies the notice does not contain are not looked at. Delete the
+the Soll of one of its levy items differs from the unit's current share of that levy across all co-owners.
+An older draft without a levy reference compares the total due that day and can issue only
+if exactly one levy matches. Several matches with the same total give 409 `dunning_item_missing`. Delete the
 draft and create the notice again.
 Special levies become overdue only after their actual due date (plus grace period);
-payments of the same month are applied once to the oldest due date.
+payments of the same month settle the earliest due levy first. On one due date the levy
+recorded first is settled first. Each levy has its own dunning history.
 `features/special_levy.feature` exercises the ordinary API and browser flow at
 1280 and 360 px: 1,200 EUR split by 600/400 MEA yields 720/480 EUR, due 1 July 2026,
 with the adopted roof-repair resolution from 15 May under TOP 3. The earlier

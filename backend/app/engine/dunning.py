@@ -73,6 +73,7 @@ MAX_LEVEL: int = 3
 # notices from new ones while both retain a null interest snapshot.
 NOTICE_FORMAT_KEY = "_dunning_format"
 SEGMENTED_NOTICE_FORMAT = 2
+SPECIAL_LEVY_KEY = "_dunning_special_levy_id"
 
 STANDARD_PREMIUM = 5
 COMMERCIAL_PREMIUM = 9
@@ -151,6 +152,7 @@ class OverdueItem:
     due_date: date | None = None
     payment_changes: tuple[tuple[date, Decimal], ...] = ()
     combined_advance: bool = False
+    special_levy_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -185,8 +187,7 @@ class DunningInput:
         return rows
 
 
-# Payment types of which one month can hold several dated items (one per due date of a special
-# levy). Only there the due date tells two items apart.
+# A month can hold several dated levies. Older rows identify them by due date alone.
 DUE_DATE_KEYED_TYPES = frozenset({PT_SONDERZAHLUNG})
 
 
@@ -207,9 +208,9 @@ def item_key(item: OverdueItem) -> dict:
 
     payment_type + period_year + period_month. Rent, advances and Hausgeld have one item per
     month and type, and their due date moves with the property's federal state or a holiday
-    rule, so it is not part of their key. One month can hold several special levies, which
-    only their due dates tell apart: for DUE_DATE_KEYED_TYPES a dated item's key adds the due
-    date. An item without a year is a booking without a period (a refund or payout) and has one item per
+    rule, so it is not part of their key. One month can hold several special levies, so
+    their keys add the due date and, when known, the levy id. An item without a year is a booking
+    without a period (a refund or payout) and has one item per
     value date (`dated_positions`): its year is None and its key adds the due date, the value date, which tells two
     refunds apart (#1187, `is_dated_yearless`). The year 0 and the first of January of the clock year, which an earlier
     notice stored for such an item, are another key: a refund of the new rule never counts as demanded by it, not even one
@@ -225,6 +226,8 @@ def item_key(item: OverdueItem) -> dict:
             is_dated_yearless(item.period_year, item.due_date)
             or (item.payment_type in DUE_DATE_KEYED_TYPES and item.period_year)):
         key["due_date"] = item.due_date.isoformat()
+    if item.special_levy_id is not None:
+        key[SPECIAL_LEVY_KEY] = str(item.special_levy_id)
     return key
 
 
@@ -238,7 +241,16 @@ def open_item_identity(item: OpenItem) -> tuple:
     return item_identity(OverdueItem(
         period_year=item.period_year, period_month=item.period_month,
         payment_type=item.payment_type, soll=item.soll, ist=item.ist, open_amount=item.open_amount,
-        due_date=item.due_date))
+        due_date=item.due_date, special_levy_id=item.special_levy_id))
+
+
+def index_position(index, position: OpenItem, value) -> None:
+    """Index a position and its legacy due-date key. Ambiguous keys have no single value."""
+    key = open_item_identity(position)
+    index[key] = None if key in index else value
+    if position.special_levy_id is not None:
+        legacy = open_item_identity(replace(position, special_levy_id=None))
+        index[legacy] = None if legacy in index else value
 
 
 def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decimal | None]:
@@ -248,13 +260,12 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
     list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
     moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A booking without a year is
     listed as the positions `_dunning_positions` makes of it, one per value date, as the draft was made. A key that two
-    positions share (two bookings without a year of one type and day) does not tell which one an item is, so it holds
+    positions share (including a legacy key for two levies of one day) does not tell which one an item is, so it holds
     None: no single position, never one of them and never their sum. A key that is not listed is no position of the ledger.
     """
     owed: dict[tuple, Decimal | None] = {}
     for position in _dunning_positions(open_items):
-        key = open_item_identity(position)
-        owed[key] = None if key in owed else open_principal(position.soll, position.ist)
+        index_position(owed, position, open_principal(position.soll, position.ist))
     return owed
 
 
@@ -449,6 +460,7 @@ def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
     # Fix the oldest-first shares. Reserving annual-only money first minimizes
     # the shared money each position needs, leaving as much as possible for
     # refunds. Refunds consume the shared total without committing to a year.
+    # Stable ties preserve the recording order of levies due on one day.
     claims.sort(key=lambda i: (due_day(items[i]), items[i].period_year is None,
                                items[i].period_year or 0, items[i].period_month or 0))
     shared_slack = sum(shared_surplus.values(), zero)
@@ -539,7 +551,7 @@ def _allocated(charges, payments, as_of, set_off_surplus):
 
 
 def _cover_key(item):
-    return item.payment_type, item.period_year, item.period_month, item.due_date
+    return item.payment_type, item.period_year, item.period_month, item.due_date, item.special_levy_id
 
 
 def _bearing(item, day):
@@ -687,6 +699,7 @@ def find_overdue_items(
                 due_date=item.due_date,
                 payment_changes=item.payment_changes,
                 combined_advance=item.combined_advance,
+                special_levy_id=item.special_levy_id,
             ))
     overdue.sort(key=lambda x: (x.period_year or 0, x.period_month or 0, x.payment_type))
     if undated:

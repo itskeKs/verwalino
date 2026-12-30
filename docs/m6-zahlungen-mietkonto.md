@@ -453,10 +453,10 @@ The level counts per item. For each item that is overdue now, the service counts
 already-issued notices of the same person -- for tenants restricted to the same lease, whichever
 accounting scope made them (below) -- whose frozen `included_items` contain that item; item identity is
 `payment_type + period_year + period_month` (the engine's `item_key`, which a notice stores in
-its items and the next notice counts with), plus the due date for a special levy
-(`SONDERZAHLUNG`), because one month can hold several levies and only their due dates tell
-them apart, and for an item without a year (a refund or payout booked without a period, #1187, stored
-with no year at all), whose due date is its value date: refunds of two days are two items and are counted
+its items and the next notice counts with), plus the due date and levy id for a special levy
+(`SONDERZAHLUNG`). The id identifies the levy even when an ownership correction replaces its allocations.
+For an item without a year (a refund or payout booked without a period, #1187), the key adds
+its value date as the due date. Two refunds on different days are two items and are counted
 apart, and none of them is the item that a notice of the old rule stored with the year 0. A corrected or reversed payment, a part payment, and a moved due date of rent, an
 advance or Hausgeld (it follows the property's federal state and holidays) do not make a new
 item. The level of the new notice is one more than the highest of these counts, capped at the
@@ -493,17 +493,24 @@ an existing tenant draft is refused too, because the paid amounts it demands can
 account to assign, #973); the count of earlier demands does not depend on it and finds a level that moved first
 (#755, 0217).
 The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
-a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
+a level that counts it. Owner notices count per unit as described below.
 
-Two special levies of one owner that fall due in the same month are two items, told apart by
-their due dates; payments carry a month, not a levy, so they settle the earlier due date first.
-Levy A due 5 June and levy B due 25 June with 3.000,00 EUR each, A reminded on 10 and 12 June and
-then paid: a notice for B on 28 June is level 1 with no fee and 3.000,00 EUR, because B was never
-demanded; a notice for A alone after the two reminders is level 3. The shares of one owner's
-several units in one levy are one item. Two levies due on the same day are still one item (the
-statement sums their amounts), so a levy never demanded inherits the demands of the same-day
-levy; that needs the levy carried down to the item and is tracked in #670. An item stored
-without a due date counts for every item of its month and type, as before. A joint operating
+Each special levy is one item for the unit, including the shares of all its co-owners.
+The notice and Fristenmonitor distinguish levies due on the same day. The unit statement
+and settlement still combine that day's amounts. The net payment for the month settles the
+earliest due levy first. On one day the levy recorded first wins (creation time, then id).
+Each takes up to its Soll and any excess stays as credit on the last position.
+Interest rounds separately for each item before the notice adds the amounts.
+
+Suppose levy A is due on 5 June. After reminders on 10 and 12 June the unit pays its
+3.000,00 EUR on 20 June. Levy B is then recorded for the same date and amount.
+On 28 June B starts at level 1 with no fee and a total of 3.000,00 EUR. If both were
+still open, one notice would list both and charge the level 3 fee once.
+
+An issued row without a levy reference counts for every levy of its due date, or of its
+month and type if it has no due date. Issued notices keep their rows, amounts, level and PDF.
+An older draft without a reference needs exactly one levy on that day to issue.
+A joint operating
 advance (`combined_advance`) demands the heating advance of its month too: after the joint
 receipt is reversed, `HK_VORAUSZAHLUNG` is an item of its own again and counts the demand made
 in the joint item.

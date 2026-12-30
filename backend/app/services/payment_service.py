@@ -1197,7 +1197,7 @@ class PaymentService:
     def _unit_account_of(self, unit, basis: PropertyCredits, charges, period_start: date, period_end: date, as_of: date,
                          include_payment_dates: bool, *, for_dunning: bool = False):
         """The account of one unit from the credits its property's accounts share, and the credits it counts (#1125)."""
-        charges = [*charges, *(charge for charge in self._unit_levies(basis.levies).get(unit.id, ())
+        charges = [*charges, *(charge for charge in self._unit_levies(basis.levies, for_dunning=for_dunning).get(unit.id, ())
                                if for_dunning or period_start <= charge.due_date <= period_end)]
         credits = []
         for payment_id, shares in basis.credits.items():
@@ -1251,16 +1251,18 @@ class PaymentService:
             raise HTTPException(404, 'Sie haben keinen Zugriff auf alle Eigentümer, deren Hausgeld oder Zahlungen dafür benötigt werden.')
 
     @staticmethod
-    def _unit_levies(allocations) -> dict[uuid.UUID, list[ExpectedCharge]]:
+    def _unit_levies(allocations, *, for_dunning: bool = False) -> dict[uuid.UUID, list[ExpectedCharge]]:
         """Build each levy once across all co-owners, for both allocation and reporting."""
         totals = {}
         for allocation, due in allocations:
             key = (allocation.unit_id, due, allocation.special_levy_id)
             totals[key] = totals.get(key, Decimal('0.00')) + allocation.amount
         claims: dict[uuid.UUID, list[ExpectedCharge]] = {}
-        for (unit, due, _), amount in sorted(totals.items()):
+        # Only dunning keeps the recording order from property_allocations and the levy identity.
+        for (unit, due, levy_id), amount in (totals.items() if for_dunning else sorted(totals.items())):
             claims.setdefault(unit, []).append(ExpectedCharge(
-                due.year, due.month, 'SONDERZAHLUNG', amount, due_date=due))
+                due.year, due.month, 'SONDERZAHLUNG', amount, due_date=due,
+                special_levy_id=levy_id if for_dunning else None))
         return claims
 
     async def record_blocks(self, property_id, sphere, plan, start, end) -> BlockInputs | None:
