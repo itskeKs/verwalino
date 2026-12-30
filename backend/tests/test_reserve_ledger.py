@@ -6205,7 +6205,7 @@ async def test_revision_0252_reads_legacy_funding_without_rewriting_entries(clie
     session = migrator_session
     savepoint = await session.begin_nested()
     try:
-        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        restore = import_module('migrations.versions.0256_import_restores_reserve_ledger')
         await session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         captured = await take_back_rows(session, w['draft'])
         await session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
@@ -6229,7 +6229,7 @@ async def test_revision_0252_puts_the_0227_guard_text_back_and_changes_neither_p
     params = {'signature': signature}
     savepoint = await migrator_session.begin_nested()
     try:
-        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        restore = import_module('migrations.versions.0256_import_restores_reserve_ledger')
         await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         current = await migrator_session.scalar(definition, params)
         assert 'GREATEST(gross,cost.gross_amount)' not in current
@@ -6267,7 +6267,7 @@ async def test_revision_0252_refuses_a_guard_text_that_is_not_its_own_and_writes
     params = {'signature': signature}
     savepoint = await migrator_session.begin_nested()
     try:
-        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        restore = import_module('migrations.versions.0256_import_restores_reserve_ledger')
         await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         migration = import_module('migrations.versions.0252_reserve_take_back_bound')
         if direction == 'upgrade':
@@ -6296,7 +6296,7 @@ async def test_revision_0227_puts_the_previous_function_texts_back_and_changes_n
     signatures = [f'public.{name}' for name in (migration.GUARD, migration.AUDIT_GUARD, migration.ERASURE)]
     savepoint = await migrator_session.begin_nested()
     try:
-        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        restore = import_module('migrations.versions.0256_import_restores_reserve_ledger')
         await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         await migrator_session.run_sync(lambda sync: run_revision_step(bound.downgrade, sync))
         current = {name: await migrator_session.scalar(definition, {'signature': name}) for name in signatures}
@@ -6332,7 +6332,7 @@ async def test_revision_0227_refuses_a_function_text_that_is_not_its_own_and_wri
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     savepoint = await migrator_session.begin_nested()
     try:
-        restore = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+        restore = import_module('migrations.versions.0256_import_restores_reserve_ledger')
         await migrator_session.run_sync(lambda sync: run_revision_step(restore.downgrade, sync))
         await migrator_session.run_sync(lambda sync: run_revision_step(bound.downgrade, sync))
         altered_state = await migrator_session.begin_nested()

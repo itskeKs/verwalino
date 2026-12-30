@@ -9,8 +9,8 @@ The marker itself verifies the archived actor.
 from alembic import op
 from sqlalchemy import text
 
-revision = '0254'
-down_revision = '0253'
+revision = '0256'
+down_revision = '0255'
 branch_labels = None
 depends_on = None
 
@@ -113,7 +113,7 @@ def guards(reverse=False):
             if reverse:
                 before, after = after, before
             if definition.count(before) != count:
-                raise RuntimeError(f'{name} does not hold the text that revision 0254 '
+                raise RuntimeError(f'{name} does not hold the text that revision 0256 '
                                    f'{"wrote" if reverse else "replaces"}: {before!r}')
             definition = definition.replace(before, after)
         definitions.append(definition)

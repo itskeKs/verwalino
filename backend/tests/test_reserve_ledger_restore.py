@@ -1141,7 +1141,7 @@ async def test_reserve_restore_guard_round_trip(migrator_session):
     from importlib import import_module
     from tests.test_reserve_ledger import run_revision_step
 
-    revision = import_module('migrations.versions.0254_import_restores_reserve_ledger')
+    revision = import_module('migrations.versions.0256_import_restores_reserve_ledger')
     session = migrator_session
 
     async def guards():
