@@ -48,9 +48,9 @@ class GuardTests(unittest.TestCase):
         cls.git("config", "user.email", "guard@example.invalid")
         (cls.repo / "backend/migrations/versions").mkdir(parents=True)
         (cls.repo / "backend/migrations/versions/0001_test.py").write_text("# committed\n")
-        for name in ("infra/docker-compose.yml", "infra/Caddyfile"):
+        for name in ("infra/docker-compose.yml", "infra/Caddyfile", "infra/db/prod-init.sh"):
             dest = cls.repo / name
-            dest.parent.mkdir(exist_ok=True)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((PORTABLE / name).read_bytes())
         (cls.repo / "infra/docker-compose.declaration-test.yml").write_text("services: {}\n")
         cls.git("add", ".")
@@ -300,9 +300,7 @@ class GuardTests(unittest.TestCase):
                      f"{outside}/link/../infra/docker-compose.declaration-test.yml"):
             with self.subTest(file=file):
                 self.block(f"docker compose -f {file} up -d")
-        # Relative paths inherit the links of the working directory.
         relative = "docker compose -p verwalino --env-file .env.selfhost -f infra/docker-compose.yml --profile ops ps"
-        self.block(relative, outside / "checkout")
         self.block(relative, inner / "..")
 
         for root in (self.repo, self.worktree):
@@ -316,18 +314,81 @@ class GuardTests(unittest.TestCase):
                 with self.subTest(command=command):
                     self.allow(command)
 
+    def test_remote_references_are_refused_even_when_such_folders_exist(self):
+        test_file = "infra/docker-compose.declaration-test.yml"
+        prefixes = {"git@evil.example:x/..": "git@evil.example:x", "evil.example:x/..": "evil.example:x",
+                    "ssh://git@host/a/../../..": "ssh:/git@host/a", "git://host/../..": "git:/host",
+                    "https://host/a.git/../../..": "https:/host/a.git", "oci://host/a/../../..": "oci:/host/a",
+                    "github.com/example/stack/../../..": "github.com/example/stack"}
+        for prefix, folder in prefixes.items():
+            commands = [self.compose("ps").replace(f"-f {self.repo}/", f"{flag}{prefix}/") for flag in ("-f ", "--file=")]
+            commands += [f"docker compose {flag}{prefix}/{test_file} up -d" for flag in ("-f ", "--file=")]
+            commands.append(self.compose("ps").replace(f"--env-file {self.repo}/", f"--env-file {prefix}/"))
+            for exists in (False, True):
+                if exists:
+                    (self.repo / folder).mkdir(parents=True)
+                    self.addCleanup(shutil.rmtree, self.repo / folder.split("/")[0])
+                for command in commands:
+                    with self.subTest(command=command, exists=exists):
+                        self.block(command)
+
+    def test_every_step_of_a_compose_path_must_exist_and_be_a_folder(self):
+        for step in ("missing/..", "infra/missing/../..", "infra/Caddyfile/../.."):
+            for start in (f"{self.repo}/", "./"):
+                for command in (self.compose("ps").replace(f"-f {self.repo}/", f"-f {start}{step}/"),
+                                self.compose("ps").replace(f"--env-file {self.repo}/", f"--env-file {start}{step}/"),
+                                f"docker compose -f {start}{step}/infra/docker-compose.declaration-test.yml up -d"):
+                    with self.subTest(command=command):
+                        self.block(command)
+
+    def test_working_directory_may_be_spelled_through_a_link(self):
+        parent = Path(self.temp.name).resolve() / "parent"
+        parent.symlink_to(self.repo.parent)
+        self.addCleanup(parent.unlink)
+        checkout = Path(self.temp.name).resolve() / "checkout"
+        checkout.symlink_to(self.repo)
+        self.addCleanup(checkout.unlink)
+        portable = "docker compose -p verwalino --env-file {}.env.selfhost -f {}docker-compose.yml --profile ops ps"
+        test_stack = "docker compose -f {}docker-compose.declaration-test.yml up -d"
+        for root in (parent / "repo", parent / "repo/.coddy/worktrees/portable", checkout):
+            for cwd, env, infra in ((root, "", "infra/"), (root, "./", "./infra/"), (root / "infra", "../", ""),
+                                    (root / "infra", "../", "../infra/")):
+                with self.subTest(cwd=cwd, infra=infra):
+                    self.allow(portable.format(env, infra), cwd)
+                    self.allow(test_stack.format(infra), cwd)
+            for env, infra in ((f"{root}/", "infra/"), ("", f"{root}/infra/")):
+                with self.subTest(root=root, infra=infra):
+                    self.block(portable.format(env, infra), root)
+            with self.subTest(root=root, stack="test"):
+                self.block(test_stack.format(f"{root}/infra/"), root)
+        # Compose reads "linked/.." as text: next to this link lies another infra folder.
+        aside = Path(self.temp.name).resolve() / "aside"
+        aside.mkdir()
+        self.addCleanup(shutil.rmtree, aside)
+        (aside / "linked").symlink_to(self.repo / "infra")
+        for infra in ("folder", "link"):
+            if infra == "folder":
+                shutil.copytree(self.repo / "infra", aside / "infra")
+            else:
+                shutil.rmtree(aside / "infra")
+                (aside / "infra").symlink_to(self.repo / "infra")
+            with self.subTest(infra=infra):
+                self.block(portable.format(f"{self.repo}/", "../infra/"), aside / "linked")
+                self.block(portable.format("../", f"{self.repo}/infra/"), aside / "linked")
+                self.block(test_stack.format("../infra/"), aside / "linked")
+
     def test_stack_folders_of_the_checkout_must_not_be_links(self):
         aside = Path(self.temp.name).resolve() / "aside"
         for name, command, cwd in (("infra/db", self.compose("ps"), self.repo),
+                                   ("infra/db/prod-init.sh", self.compose("ps"), self.repo),
                                    ("infra/Caddyfile", self.compose("ps"), self.repo),
                                    ("infra", self.compose("ps", self.worktree), self.worktree)):
             path = cwd / name
-            created = not path.exists()
-            if created:
-                path.mkdir()
             self.allow(command, cwd)
             path.rename(aside)
             try:
+                with self.subTest(name=name, target=None):
+                    self.block(command, cwd)
                 # The same content elsewhere, another checkout's infra, and a dangling link.
                 for target in (aside, self.repo / "infra", self.repo / "missing"):
                     path.symlink_to(target)
@@ -337,8 +398,33 @@ class GuardTests(unittest.TestCase):
             finally:
                 aside.rename(path)
             self.allow(command, cwd)
-            if created:
-                path.rmdir()
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_unreadable_stack_folders_are_refused(self):
+        data = self.repo / "infra/data"
+        data.mkdir()
+        self.addCleanup(shutil.rmtree, data)
+        (data / "postgres").symlink_to(self.temp.name)
+        data.chmod(0)
+        try:
+            self.block(self.compose("ps"))
+        finally:
+            data.chmod(0o700)
+        (data / "postgres").unlink()
+        self.allow(self.compose("ps"))
+
+    def test_every_relative_source_of_the_stack_is_checked(self):
+        text = re.sub(r"(?m)^\s*#.*$", "", (SOURCE / "infra/docker-compose.yml").read_text())
+        text = re.sub(r"\$\{\w+:?-([^}]*)\}", r"\1", text)  # the default counts: a set folder variable is refused
+        # Every value that starts with "./" or "..", and every bind source or build path that is not absolute.
+        sources = set(re.findall(r"""(?m)(?:^|[\s"'\[])(\.\.?(?:/[^\s:"',\]]*)?)(?=[\s:"',\]]|$)""", text))
+        sources |= set(re.findall(r"""(?m)(?<![\w-])(?:source|context|dockerfile|env_file|file):[ ]*["']?([^\s/"'][^\s"']*)""", text))
+        self.assertTrue({"..", "./db/prod-init.sh", "./Caddyfile", "./data/postgres"} <= sources, sources)
+        needed = set()
+        for source in sources:
+            path = Path(os.path.normpath(os.path.join("infra", source)))
+            needed |= {str(path), *map(str, path.parents)}
+        self.assertEqual(needed - {"."} - set(guard.STACK_PATHS) - set(guard.STACK_DATA_PATHS), set())
 
     def test_portable_rejects_overrides_and_unreviewed_paths(self):
         good = self.compose("ps")

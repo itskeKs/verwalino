@@ -15,7 +15,6 @@ import json
 import hashlib
 import ipaddress
 import os
-from pathlib import PurePath
 import re
 import shlex
 import stat
@@ -43,8 +42,12 @@ REFUSED_VARIABLES = (
     "HV_INVOICE_EXTRACTION_ENABLED",
 )
 # What the stack mounts from its own folder, with every parent below the root: a link there would hand the
-# containers another host path; without one the paths stay inside the checkout.
-STACK_PATHS = ("infra", "infra/data", "infra/data/postgres", "infra/data/documents", "infra/db", "infra/Caddyfile")
+# containers another host path; without one the paths stay inside the checkout. The build context ".." is the
+# root itself. test-hv-guard.py fails when the stack names a relative source that is missing here.
+STACK_PATHS = ("infra", "infra/db", "infra/db/prod-init.sh", "infra/Caddyfile")
+# The same for folders that may be missing: the installer creates the data folders, and only the inbox
+# profile, which the guard does not allow, mounts the virus database.
+STACK_DATA_PATHS = ("infra/data", "infra/data/postgres", "infra/data/documents", "infra/clamav")
 # Removal of a session's own disposable acceptance stack (issue #193): only the
 # label-filtered removal loops of docs/operations/acceptance-cleanup.md, matched
 # in full; anything else stays denied.
@@ -155,19 +158,60 @@ def safe_git(argv, cwd):
     return True
 
 
+def walk(path, cwd):
+    """Follow path as given, without normalizing it first; return its end, or None when a step is refused.
+
+    Every step starts from an existing directory that is no symbolic link, the end exists and is no link
+    either, and any error refuses. So ".." never cancels a component that is missing or leads elsewhere.
+    """
+    place = os.sep if os.path.isabs(path) else os.path.realpath(cwd)
+    try:
+        for part in path.split(os.sep):
+            if not stat.S_ISDIR(os.lstat(place).st_mode):  # False for a link, too
+                return None
+            if part == os.pardir:
+                place = os.path.dirname(place)
+            elif part not in ("", os.curdir):
+                place = os.path.join(place, part)
+        return None if stat.S_ISLNK(os.lstat(place).st_mode) else place
+    except (OSError, ValueError):
+        return None
+
+
 def exact_root(path, cwd, relative):
     # Compose takes its project directory, and with it ./data, ./db, ./Caddyfile and the build context "..",
-    # from the path as given, not from the file a link leads to. So the path must be the location itself:
-    # made absolute against cwd and normalized as text it is exactly <root>/<relative>, it ends in the file
-    # name (no trailing "/", "/." or "/.."), and no component as given is a symbolic link, which also makes
-    # it its own realpath. <root> is the real path of the checkout or linked worktree (workspace_root).
-    raw = os.path.join(cwd, path)
-    root = workspace_root(raw)
-    if (root and os.path.normpath(raw) == os.path.join(root, relative) and
-            os.path.basename(raw) == os.path.basename(relative) and
-            not any(os.path.islink(part) for part in (raw, *PurePath(raw).parents))):
+    # from the path as given, not from the file a link leads to. So the path must walk to <root>/<relative>
+    # itself and end in the file name (no trailing "/", "/." or "/.."). <root> is the real path of the
+    # checkout or linked worktree (workspace_root).
+    name, first = os.path.basename(relative), path.split(os.sep)[0]
+    # Compose asks its remote loaders first, even when a folder of that name exists: "git@host:x/..",
+    # "ssh://..", "github.com/..". A relative path therefore starts with a dot or a reviewed name.
+    if (":" in path or path.startswith("//") or os.path.basename(path) != name or
+            not (first == "" or first.startswith(".") or first in (name, relative.split(os.sep)[0]))):
+        return None
+    end = walk(path, cwd)
+    root = end and workspace_root(end)
+    if not root or end != os.path.join(root, relative):
+        return None
+    # The working directory may be spelled through a link, and Compose applies ".." to that spelling as text.
+    # What it then names must be the same checkout, not a folder next to the link.
+    spelled = os.path.normpath(os.path.join(cwd, path))
+    if spelled.endswith(os.sep + relative) and os.path.realpath(spelled[:-len(relative)]) == root:
         return root
     return None
+
+
+def stack_paths_safe(root):
+    for path in STACK_PATHS + STACK_DATA_PATHS:
+        try:
+            if stat.S_ISLNK(os.lstat(os.path.join(root, path)).st_mode):
+                return False
+        except FileNotFoundError:
+            if path not in STACK_DATA_PATHS:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def reviewed_root(path, cwd, relative):
@@ -278,7 +322,7 @@ def compose_allowed(argv, cwd):
     root = reviewed_root(file, cwd, "infra/docker-compose.yml")
     if not root or set(selected) != {"project", "env", "file", "profile"} or selected["project"] != ["verwalino"]:
         return False
-    if any(os.path.islink(os.path.join(root, path)) for path in STACK_PATHS):
+    if not stack_paths_safe(root):
         return False
     profiles = selected["profile"]
     config = private_config(selected["env"][0], cwd, root)
