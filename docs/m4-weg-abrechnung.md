@@ -404,7 +404,7 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
-  matches the unit's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  matches the unit's counting amount for that levy is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
   due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
   lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
   cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
@@ -1448,10 +1448,13 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   (`item_key`, [escalation levels](m6-zahlungen-mietkonto.md#escalation-levels-m7)), plus the notices made per owner before: for each debtor of the item the number of his issued legacy
   notices of the property that named the item, and of these numbers the **highest**, never their sum. Bernd and Carla were each
   reminded once for January: the first unit notice for January is level 2, „1. Mahnung“, with the level-2 fee, not level 3.
-  The level is capped at 3.
+  The level is capped at 3. Each levy counts separately even on the same due date. Older rows without
+  a levy id count for every levy due that day, or that month if the due date is absent.
 - **Issue.** The unit's account is read again, and a draft whose paid amounts moved is refused with 409
   `dunning_principal_changed` (#1065): a payment by **any** owner of the group refuses the issue of a draft that it settles.
-  `dunning_hausgeld_moved` and `dunning_levy_moved` compare the unit's Soll. A draft made per owner before this change (it has
+  `dunning_hausgeld_moved` compares the unit's Hausgeld Soll. `dunning_levy_moved` compares its whole
+  Soll for each named levy. An older row without an id compares the day's total first. If that still
+  matches but several levies share the day, issue fails with `dunning_item_missing`. A draft made per owner before this change (it has
   no unit) is refused at issue with 409 `dunning_owner_draft_per_owner` („Dieser Entwurf mahnt einen Eigentümer statt der
   Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.“) and can be discarded as before. Issued
   notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.

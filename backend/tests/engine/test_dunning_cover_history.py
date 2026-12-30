@@ -199,3 +199,24 @@ def test_interest_equals_the_day_by_day_oracle(kind):
             if numerator % 3650000 != 1825000:
                 assert oracle.cents(row["interest"]) == interest, label
         assert not expected, label
+
+
+@pytest.mark.parametrize("assigned,floating", [(500, 0), (0, 500), (300, 200)])
+def test_same_day_levies_keep_their_own_take_back_dates(assigned, floating):
+    due, paid, returned, day = (date(2026, 6, d) for d in (5, 20, 24, 28))
+    charges = [ExpectedCharge(2026, 6, "SONDERZAHLUNG", D(3000), due_date=due, special_levy_id=UUID(int=i))
+               for i in (1, 2)]
+    payments = [PaymentInput(UUID(int=3), "SONDERZAHLUNG", "IN", D(3000), 2026, 6, value_date=paid)]
+    if assigned:
+        payments.append(PaymentInput(UUID(int=4), "SONDERZAHLUNG", "OUT", D(assigned), 2026, 6, value_date=returned))
+    if floating:
+        payments.append(PaymentInput(UUID(int=5), "SONDERZAHLUNG", "OUT", D(floating), None, None, value_date=returned))
+    account = dunning.dunning_account(charges, payments, as_of=day, include_payment_dates=True)
+    items = dunning.find_overdue_items(account.open_items, day)
+    assert sum(i.open_amount for i in items) == 3500
+    expected = {UUID(int=2): (due, 3000, ())}
+    if assigned:
+        expected[UUID(int=1)] = (due, assigned, ((paid, 3000), (returned, -assigned)))
+    if floating:
+        expected[None] = (returned, floating, ())
+    assert {i.special_levy_id: (i.due_date, i.open_amount, i.payment_changes) for i in items} == expected

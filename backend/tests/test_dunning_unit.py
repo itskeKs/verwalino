@@ -566,3 +566,14 @@ async def test_the_import_follows_the_owner_ids_inside_the_frozen_address_copies
     assert there["values"]["owner_profile_ids"] == [bernd_there, carla_there]
     assert [copy["owner_profile_ids"] for copy in there["values"]["address_copies"]] == [[bernd_there], [carla_there]]
     assert [copy["person_address"] for copy in there["values"]["address_copies"]] == [BERLIN, HAMBURG]
+
+
+@pytest.mark.no_db
+async def test_import_remaps_the_levy_in_each_stored_notice_item():
+    from app.services.organization_import_service import remap
+
+    levy, imported = str(uuid.uuid4()), str(uuid.uuid4())
+    old_item = {"payment_type": "SONDERZAHLUNG", "due_date": "2026-06-05"}
+    notice = {"included_items": [old_item, {**old_item, "_dunning_special_levy_id": levy}]}
+    assert remap(notice, {levy: imported})["included_items"] == [
+        old_item, {**old_item, "_dunning_special_levy_id": imported}]

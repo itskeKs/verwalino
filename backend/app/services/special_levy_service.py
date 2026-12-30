@@ -275,4 +275,5 @@ class SpecialLevyService:
     async def property_allocations(self, property_id, start: date, end: date, scope_id):
         """Every owner's counting share of the property's levies due in the period (the settlement, #405)."""
         stmt = self._allocations_due(start, end, scope_id, property_id)
-        return (await self.db.execute(stmt.order_by(SpecialLevy.due_date, SpecialLevyAllocation.id))).all()
+        return (await self.db.execute(stmt.order_by(
+            SpecialLevy.due_date, SpecialLevy.created_at, SpecialLevy.id, SpecialLevyAllocation.id))).all()
