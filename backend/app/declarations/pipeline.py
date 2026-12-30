@@ -65,10 +65,11 @@ from app.declarations.schemas import (
     RuleExtractionOutput,
     RulePayload,
     TargetedRecheckOutput,
+    UnitRecord,
     core_subject_prefix,
     transcript_text,
 )
-from app.declarations.units import merge_units, resolve_unit_references, text_identity
+from app.declarations.units import UnitReading, merge_units, resolve_unit_references, text_identity
 from app.declarations.validation import (
     ValidationIssue,
     validate_evidence_items,
@@ -381,7 +382,9 @@ class DeclarationPipeline:
                 {_document_key(document): document.title or document.original_filename for _link, document in documents},
             )
             for batch in batches:
-                cores.append(await self._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput))
+                cores.append(_with_unit_reading(
+                    await self._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput), batch,
+                ))
             for batch in batches:
                 rulesets.append(await self._call("extract_rules", batch.as_documents(), ledger, RuleExtractionOutput))
             core = _merge_core(cores)
@@ -983,7 +986,7 @@ class DeclarationPipeline:
         if not self._vision_batches_are_atomic(batches):
             return TargetedRecheckOutput(), True
 
-        planned: list[tuple[tuple[DocumentInput, ...], _Reservation]] = []
+        planned: list[tuple[PageBatch, tuple[DocumentInput, ...], _Reservation]] = []
         planning = _Ledger(
             ledger.input_tokens,
             ledger.output_tokens,
@@ -1009,7 +1012,7 @@ class DeclarationPipeline:
                 subject_keys=subject_keys,
             )
             planning.charge_reservation(reservation)
-            planned.append((documents, reservation))
+            planned.append((batch, documents, reservation))
 
         # All provider calls have now passed the aggregate budget fence.  Keep
         # that planning ledger separate from the durable ledger: each actual
@@ -1017,19 +1020,18 @@ class DeclarationPipeline:
         # own SDK call.  A failure in batch one must not fabricate charged,
         # durable attempts for later batches that were never sent.
         results: list[TargetedRecheckOutput] = []
-        for documents, reservation in planned:
+        for batch, documents, reservation in planned:
             ledger.charge_reservation(reservation)
             await self._checkpoint(ledger)
-            results.append(
-                await self._call_recheck_batch(
-                    documents,
-                    issue_codes,
-                    subject_keys,
-                    ledger,
-                    reservation=reservation,
-                    route_reason_codes=route_reason_codes,
-                )
+            output = await self._call_recheck_batch(
+                documents,
+                issue_codes,
+                subject_keys,
+                ledger,
+                reservation=reservation,
+                route_reason_codes=route_reason_codes,
             )
+            results.append(_with_unit_reading(output, batch))
         return _merge_rechecks(results), False
 
     @staticmethod
@@ -1847,21 +1849,22 @@ def _validate_inventory_evidence(
     return issues
 
 
-def _unit_readings(values):
-    records = []
-    for item in values:
-        answer = object()
-        for unit in item.units:
-            if unit._answer is None:
-                unit = unit.model_copy()
-                unit._answer = answer
-            records.append(unit)
-    return records
+def _with_unit_reading(output, batch: PageBatch):
+    """Keep with every unit record which answer it comes from and which pages that answer was given."""
+    reading = UnitReading.of(batch)
+    units = [unit.model_copy() for unit in output.units]
+    for unit in units:
+        unit._reading = reading
+    return output.model_copy(update={"units": units})
+
+
+def _units_of(values: Sequence[CoreExtractionOutput | TargetedRecheckOutput]) -> list[UnitRecord]:
+    return [unit for output in values for unit in output.units]
 
 
 def _merge_core(values: Sequence[CoreExtractionOutput]) -> CoreExtractionOutput:
     facts, additional = _merge_facts([output.facts for output in values]), _merge_additional([output.additional_facts for output in values])
-    return CoreExtractionOutput(units=_unit_readings(values), facts=facts, additional_facts=additional)
+    return CoreExtractionOutput(units=_units_of(values), facts=facts, additional_facts=additional)
 
 
 def _merge_rules(values: Sequence[RuleExtractionOutput]) -> RuleExtractionOutput:
@@ -1923,7 +1926,7 @@ def _assemble_reconciliation(core: CoreExtractionOutput, answer: ReconciliationA
         combined = _merge_core([core, CoreExtractionOutput(units=recheck.units, facts=recheck.facts)])
         answer = _merge_recheck(answer, recheck)
     denominator = _declared_denominator(combined)
-    units, scale, invalid = merge_units(combined.units, denominator if denominator and denominator > 0 else None)
+    units, scale, notices = merge_units(combined.units, denominator if denominator and denominator > 0 else None)
     denominators = [fact.model_copy(deep=True) for fact in combined.facts if fact.field == "mea_denominator"]
     if scale is not None and scale != denominator:
         for fact in denominators:
@@ -1934,9 +1937,7 @@ def _assemble_reconciliation(core: CoreExtractionOutput, answer: ReconciliationA
         rules=answer.rules, additional_facts=answer.additional_facts, unresolved_issues=answer.unresolved_issues,
         mea_set_status="UNKNOWN" if mode == "EXISTING_PROPERTY" else "COMPLETE",
     )
-    return resolve_unit_references(output), [
-        ValidationIssue("MEA_VALUE_TYPE_INVALID", "BLOCKER", message, subject) for subject, message in invalid.items()
-    ]
+    return resolve_unit_references(output), notices
 
 
 def _merge_recheck(output: ReconciliationAnswer, recheck: TargetedRecheckOutput) -> ReconciliationAnswer:
@@ -1953,7 +1954,7 @@ def _merge_recheck(output: ReconciliationAnswer, recheck: TargetedRecheckOutput)
 
 def _merge_rechecks(values: Sequence[TargetedRecheckOutput]) -> TargetedRecheckOutput:
     return TargetedRecheckOutput(
-        units=_unit_readings(values),
+        units=_units_of(values),
         facts=_merge_facts([item.facts for item in values]),
         rules=_merge_models([item.rules for item in values]),
         additional_facts=_merge_additional([item.additional_facts for item in values]),

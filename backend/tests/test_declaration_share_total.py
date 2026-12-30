@@ -159,9 +159,9 @@ class Review:
         )]
 
     def line(self):
-        """The line of the preview: severity and full text."""
+        """The share total's line of the preview: severity and full text. A unit that lacks a part has a line of its own."""
         graph = self.graph()
-        lines = open_issues(self.notices(), graph)
+        lines = [line for line in open_issues(self.notices(), graph) if line.code != "INCOMPLETE_UNIT"]
         assert len(lines) <= 1
         return next(((line.severity, blocker_message(line, graph)) for line in lines), None)
 
@@ -442,11 +442,11 @@ def test_the_line_opens_the_card_when_one_proposal_alone_is_behind_it():
     review = new_review()
     review.new_unit("1", "known", 450)
     row = review.new_unit("2", "unreadable", 550)
-    line, = open_issues([], review.graph())
-    assert line.candidate_id == row.id
+    line, *incomplete = open_issues([], review.graph())
+    assert line.candidate_id == row.id and [(own.code, own.candidate_id) for own in incomplete] == [("INCOMPLETE_UNIT", row.id)]
     review.new_unit("3", "unreadable", 100)
-    line, = open_issues([], review.graph())
-    assert line.candidate_id is None
+    line, *incomplete = open_issues([], review.graph())
+    assert line.candidate_id is None and len(incomplete) == 2
 
 
 @pytest.mark.parametrize("details", [None, {}, {"mea_set_status": "unrecognized"}, {"mea_set_status": []}])

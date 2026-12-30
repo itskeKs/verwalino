@@ -442,6 +442,7 @@ the recorded decision.
 | `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
 | `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
 | `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
+| `INCOMPLETE_UNIT` (derived, not stored) | Correct the new unit so that number, usage type and share are there, or reject it. |
 | `ALLOCATION_TOTAL_INVALID` | Correct the complete allocation to 100 percent or an equivalent whole fraction, or reject the rule. |
 | `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
@@ -918,8 +919,8 @@ forms.
 The model supplies WOHNUNG, GEWERBE, STELLPLATZ or SONSTIGE in the unit record.
 Code projects it to a TEXT fact for review. Approval still requires the exact canonical spelling.
 Garages and parking spaces use STELLPLATZ. The printed share includes the denominator from the row
-or heading. An unreadable number or share uses `[unreadable]`. A number that cannot be read has no
-number fact. How such records are matched is described under
+or heading. An unreadable number or share uses `[unreadable]`. A number that cannot be read completely has
+no number fact. How such records are matched is described under
 [Units and shares](#units-and-shares-1594).
 Cost allocations accept a percentage or fraction in text and decimal values with unit „%“.
 A bare number or a mixture of percentages and fractions still needs review.
@@ -1060,13 +1061,35 @@ evidence. Location, building part and both areas may be absent. Only property, l
 facts travel through reconciliation. Its request omits units and its answer cannot supply them. Code retains
 the core denominator and combines the original records with any targeted recheck before rebuilding proposals.
 
-Records with the same normalized number and kind merge unless different named building parts distinguish them.
+A row is matched on its number when that number is complete and can name one unit: it contains a digit („1“, „1a“,
+„G1“), or it ends in a single letter or a Roman numeral („A“, „WE A“, „Haus II“). Records with the same normalized
+number and kind merge on every page unless different named building parts distinguish them.
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
-Each row with an unreadable number represents a separate unit within one answer, even for identical rows.
-Across core answers and rechecks, the first equal row matches the first, the second matches the second,
-and so on. The largest count in any one answer survives. Equality uses normalized kind, share, location,
-building part, area and heated area. A missing location differs from a named one. Citations and confidence
-do not decide the match. The review labels these units „Einheit ohne lesbare Nummer“.
+
+Every other row is identified by where it was read. That covers a number with a gap (`[unreadable]`, „?“, „…“), a dash
+or blank, and a name several units can share („Garage“, „TG“, „o. Nr.“). A name stays the number of the unit, and
+several units with one name raise the notice for repeated numbers. Any other has no number and is headed „Einheit
+ohne lesbare Nummer“. For these rows:
+
+- Each core answer and each recheck keeps the pages of its request, in memory only. A row sits on the last of these
+  pages that it cites, because a heading stands before its rows.
+- Rows of one answer are never merged, not even identical ones.
+- Rows of two answers can be one row only when both requests held the whole page the row sits on: the page two
+  consecutive requests share, or a page the recheck read again. They must have the same kind and contradict each other
+  in no field. A field that is absent or marked unreadable contradicts nothing. Rows on different pages stay apart.
+- One row belongs to one row. The shorter reading of a page is taken to be part of the longer one. Rows are paired
+  when the other reading says everything they say, or when only one partner is possible. Where a choice between
+  different units remains, only rows that both readings state alike are paired and the others stay units of their own.
+- A paired row adds its fields and sources, so a recheck that reads the number, the share or the location completes
+  the unit instead of adding one.
+- When a page was read more than once and a unit on it may be the second proposal for one row, the warning
+  `UNIT_READINGS_DIFFER` on its card names the page and asks to reject a duplicate. This also covers a row that cites
+  no page of its request, a row that runs over two pages, and a page too long for one request.
+
+The number of units therefore does not depend on `declaration_provider_batch_pages`. A unit described on two pages
+without a complete number appears twice, and the share total shows the excess. If two readings of a page each leave
+out another one of two equal rows, one unit is missing, and the share total shows the gap.
+
 Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
 Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
@@ -1085,6 +1108,10 @@ multiplies that denominator by the smallest necessary power of ten up to 10¹² 
 shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
 The review states the share total from the final state of the decisions, whether or not the import stored a
 notice ([decision table](#review-and-domain-limits)).
+A proposed unit without a number, usage type or share cannot be created. Its card and „Übernahme“ show
+`INCOMPLETE_UNIT` with the missing parts („Es fehlt die Nummer. …“) until it is corrected or rejected, and a refused
+approval names the card. The line is derived on every read and not stored. An unread share keeps its stored notice and
+is not named twice. The correction of a unit without a number starts with an empty number field.
 The import notice retains `mea_set_status` for review and has no page to recheck.
 
 The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per

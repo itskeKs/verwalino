@@ -33,7 +33,7 @@ def text(value):
 
 def unit(number="1", numerator=1000, denominator=1000):
     return proposal("UNIT_CREATE", f"unit:{uuid.uuid4()}", {
-        "number": text(number),
+        "number": text(number), "usage_type": text("WOHNUNG"),
         "mea": {"kind": "MEA", "numerator": numerator, "denominator": denominator},
     })
 

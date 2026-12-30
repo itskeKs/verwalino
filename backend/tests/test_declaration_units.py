@@ -78,7 +78,8 @@ def test_invalid_or_inexact_shares_keep_the_unit_and_printed_text(printed):
     facts, denominator, notices = merge_units([_unit(share=printed)], 1000)
     assert denominator == 1000
     assert {f.field for f in facts} == {"number", "usage_type"}
-    assert printed in notices[facts[0].subject_key]
+    notice, = notices
+    assert notice.subject_key == facts[0].subject_key and printed in notice.message
 
 
 @pytest.mark.parametrize(("printed", "expected"), [
@@ -342,26 +343,251 @@ def test_one_missing_share_and_excess_totals(status):
     assert excess.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
 
 
-@pytest.mark.parametrize("counts", [(3,), (3, 3), (2, 3)])
-def test_unreadable_numbers_keep_maximum_equal_rows_across_answers(counts):
-    from app.declarations.pipeline import _assemble_reconciliation, _merge_core
+UNREADABLE = "[unreadable]"
+
+
+def _garage(page, share="50/1.000", number=UNREADABLE, **fields):
+    return _unit(number, share, page, usage_type="STELLPLATZ", **fields)
+
+
+def _pages(count, document="deed", text="Text"):
+    from app.declarations.provider import PageInput
+
+    return [PageInput(document_key=document, pdf_page=page, text=text, quality=1.0) for page in range(1, count + 1)]
+
+
+def _answers(rows, pages, *, max_pages=20, max_chars=80_000, overlap=True):
+    """Every request gets the rows of its pages, each with the sources that lie on these pages."""
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _with_unit_reading
+    from app.declarations.schemas import CoreExtractionOutput
+
+    answers = []
+    for batch in PageBatcher(max_pages, max_chars, overlap=overlap).batch(pages):
+        given = {(page.document_key, page.pdf_page) for page in batch.pages}
+        units = []
+        for row in rows:
+            sources = [source for source in row.evidence if (source.document_key, source.pdf_page) in given]
+            if sources and sources[-1] == row.evidence[-1]:
+                units.append(row.model_copy(update={"evidence": sources}))
+        answers.append(_with_unit_reading(CoreExtractionOutput(units=units, facts=[]), batch))
+    return answers
+
+
+def _read(answers, reread=()):
+    """The units, each as (number, share, location), and the notices by subject."""
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _merge_rechecks
     from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
 
-    def rows(page, count):
-        return [_unit("[unreadable]", "50/1.000", page, usage_type="STELLPLATZ") for _ in range(count)]
+    declared = dict(subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+                    normalized_value={"kind": "INTEGER", "value": 1000},
+                    evidence=[EvidencePayload(document_key="deed", pdf_page=1, quote="1.000")])
+    core = _merge_core([*answers, CoreExtractionOutput(units=[], facts=[declared])])
+    check = _merge_rechecks([
+        TargetedRecheckOutput(units=answer.units) for answer in reread
+    ]) if reread else None
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), "NEW_PROPERTY", check)
+    facts = [fact for fact in output.facts if fact.subject_key.startswith("unit:")]
+    units = {}
+    for fact in facts:
+        value = fact.normalized_value
+        units.setdefault(fact.subject_key, {})[fact.field] = getattr(value, "value", getattr(value, "numerator", None))
+    shown = sorted(
+        (unit.get("number", ""), unit.get("mea", 0), unit.get("location", "")) for unit in units.values()
+    )
+    return shown, notices, sorted(fact.model_dump_json() for fact in facts)
 
-    core = _merge_core([CoreExtractionOutput(units=rows(i, n), facts=[]) for i, n in enumerate(counts, 1)])
-    answer = ReconciliationAnswer(facts=[], rules=[])
-    for check in (None, TargetedRecheckOutput(units=rows(3, 3))):
-        output, _ = _assemble_reconciliation(core, answer, "NEW_PROPERTY", check)
-        assert len([f for f in output.facts if f.field == "mea"]) == 3
+
+LAYOUTS = {
+    "pages far apart": [_unit("1", "850/1.000", 2), *(_garage(page) for page in (3, 24, 25))],
+    "twenty on one page and thirty on the last": [
+        _unit("1", "850/1.000", 2), *[_garage(5, "1/1.000")] * 20, *[_garage(30, "1/1.000")] * 30,
+    ],
+    "equal rows on the overlap page": [*[_garage(20)] * 3, _garage(19), _garage(21)],
+    "mixed rows on the overlap page": [
+        _garage(20), _garage(20, location="EG"), _garage(20, "100/1.000"), _garage(20, number="G1"),
+        _garage(20, number="Garage"), _garage(20, number="Garage"), _garage(20, number="G [unreadable]"), _garage(20, number="-"),
+    ],
+    "a heading on an earlier page": [
+        _garage(page, evidence=[EvidencePayload(document_key="deed", pdf_page=source, quote="Stellplatz")
+                                for source in (page - 1, page)]) for page in (3, 10, 10, 20, 21, 30)
+    ],
+}
 
 
-def test_unreadable_number_missing_location_normalizes_to_empty_not_eg():
-    from app.declarations.pipeline import _assemble_reconciliation
-    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+@pytest.mark.parametrize("max_pages", [3, 10, 20])
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_units_without_a_number_do_not_depend_on_the_batch_size(layout, max_pages):
+    rows, pages = LAYOUTS[layout], _pages(30)
+    expected, _, whole = _read(_answers(rows, pages, max_pages=30))
+    units, notices, facts = _read(_answers(rows, pages, max_pages=max_pages))
+    assert len(units) == len(rows)
+    assert units == expected and not notices
+    if layout != "a heading on an earlier page":  # The answer that starts on the row's page cannot cite the heading.
+        assert facts == whole
 
-    core = CoreExtractionOutput(units=[_unit("[unreadable]", location="EG")], facts=[])
-    check = TargetedRecheckOutput(units=[_unit("[unreadable]")])
-    output, _ = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), "NEW_PROPERTY", check)
-    assert len({f.subject_key for f in output.facts}) == 2
+
+def test_every_small_layout_survives_every_batch_size():
+    from itertools import combinations_with_replacement
+
+    pages = _pages(30)
+    kinds = [{}, {"location": "EG"}, {"share": "100/1.000"}, {"number": "Garage"}]
+    cells = [_garage(page, **kind) for page in (1, 3, 5, 10, 19, 20, 21, 30) for kind in kinds]
+    for rows in combinations_with_replacement(cells, 2):
+        expected = _read(_answers(rows, pages, max_pages=30))
+        assert len(expected[0]) == 2
+        for max_pages in (3, 10, 20):
+            assert _read(_answers(rows, pages, max_pages=max_pages)) == expected
+
+
+@pytest.mark.parametrize("number", [UNREADABLE, "G [unreadable]", "G?", "G…", "CIVIC", "-", "–", " ", "Garage", "TG", "o. Nr.", "k. A."])
+def test_rows_of_one_answer_are_never_merged_without_a_complete_number(number):
+    for shares in (["10/1.000"] * 3, ["10/1.000", "12/1.000"]):
+        units, notices, _ = _read(_answers([_garage(2, share, number) for share in shares], _pages(3)))
+        assert [share for _, share, _ in units] == [int(share.split("/")[0]) for share in shares]
+        assert not notices
+        named = any(character.isalpha() for character in number) and number not in {UNREADABLE, "G [unreadable]", "G?", "G…"}
+        assert {printed for printed, _, _ in units} == {number if named else ""}
+
+
+@pytest.mark.parametrize("number", ["1", "1a", "G1", "1/2", "A", "(B)", "IV", "WE A", "Haus II", "TG-A", "Haus MD", "CM"])
+def test_a_complete_number_is_matched_on_every_page(number):
+    units, notices, _ = _read(_answers([_garage(2, number=number), _garage(28, number=number)], _pages(30)))
+    assert units == [(number, 50, "")] and not notices
+
+
+@pytest.mark.parametrize("core,check,unit", [
+    ({}, {"number": "G1"}, ("G1", 50, "")),
+    ({"share": UNREADABLE}, {}, ("", 50, "")),
+    ({}, {"location": "Hof"}, ("", 50, "Hof")),
+    ({"location": "Hof"}, {"number": "G1"}, ("G1", 50, "Hof")),
+    ({"number": "G [unreadable]"}, {"number": "G1"}, ("G1", 50, "")),
+    ({"number": "Garage"}, {"number": "G1"}, ("G1", 50, "")),
+    ({"number": "G1"}, {}, ("G1", 50, "")),
+])
+def test_a_recheck_refines_the_row_it_reads_again(core, check, unit):
+    pages = _pages(3)
+    units, notices, _ = _read(_answers([_garage(2, **core)], pages), _answers([_garage(2, **check)], pages[1:2], overlap=False))
+    assert units == [unit] and not notices
+
+
+def test_a_partial_location_is_completed_without_a_second_location_fact():
+    pages = _pages(2)
+    core = _answers([_garage(2, location="Hof [unreadable]")], pages)
+    check = _answers([_garage(2, number="G1", location="Hof links")], pages)
+    units, notices, facts = _read(core, check)
+    assert units == [("G1", 50, "Hof links")] and not notices
+    assert sum('"field":"location"' in fact for fact in facts) == 1
+
+
+def test_a_later_reading_must_agree_with_every_field_already_joined():
+    pages = _pages(2)
+    first = _answers([_garage(2, location="Hof [unreadable]")], pages)
+    second = _answers([_garage(2, location="Hof links")], pages)
+    third = _answers([_garage(2, number="G1", location="Hof rechts")], pages)
+    units, notices, _ = _read(first + second, third)
+    assert len(units) == 2
+    assert [notice.code for notice in notices] == ["UNIT_READINGS_DIFFER"]
+
+
+def test_a_recheck_of_several_rows_pairs_them_without_guessing():
+    pages, again = _pages(3), _pages(3)[1:2]
+    core = _answers([_garage(2)] * 3 + [_garage(3)], pages)
+    # Every number belongs to one of three equal rows, whichever it is.
+    units, notices, _ = _read(core, _answers([_garage(2, number=f"G{i}") for i in (1, 2, 3)], again))
+    assert [number for number, _, _ in units] == ["", "G1", "G2", "G3"] and not notices
+    # A shorter answer leaves the other rows as they are, a longer one adds its own.
+    units, notices, _ = _read(core, _answers([_garage(2, number="G1")], again))
+    assert [number for number, _, _ in units] == ["", "", "", "G1"] and not notices
+    units, notices, _ = _read(core, _answers([_garage(2, number=f"G{i}") for i in range(4)], again))
+    assert [number for number, _, _ in units] == ["", "G0", "G1", "G2", "G3"] and not notices
+
+
+@pytest.mark.parametrize("core,check", [
+    ([{}], [{"number": "G1", "share": "60/1.000"}]),
+    ([{"number": "G [unreadable]"}], [{"number": "S1"}]),
+    ([{"location": "EG"}], [{"location": "OG"}]),
+    # Nothing says which floor belongs to which number.
+    ([{"location": "EG"}, {"location": "OG"}], [{"number": "G1"}, {"number": "G2"}]),
+])
+def test_readings_that_differ_are_both_shown_with_a_notice(core, check):
+    pages = _pages(3)
+    units, notices, _ = _read(_answers([_garage(2, **row) for row in core], pages),
+                              _answers([_garage(2, **row) for row in check], pages[1:2], overlap=False))
+    assert len(units) == len(core) + len(check)
+    assert len(notices) == len([number for number, _, _ in units if not number])
+    for notice in notices:
+        assert (notice.code, notice.severity) == ("UNIT_READINGS_DIFFER", "WARNING")
+        assert (notice.document_key, notice.pdf_page) == ("deed", 2)
+        assert notice.subject_key.startswith("unit:[unreadable]") and "Seite 2" in notice.message
+
+
+def test_a_heading_cannot_make_a_segmented_numbered_row_eligible_for_pairing():
+    pages = _pages(3)
+    parts = _answers([_garage(2, number="G1")], _pages(2, text="x" * 900)[1:], max_chars=500)
+    heading = _garage(3, number="G1", evidence=[
+        EvidencePayload(document_key="deed", pdf_page=page, quote="Stellplatz") for page in (2, 3)
+    ])
+    units, notices, _ = _read(parts + _answers([heading], pages), _answers([_garage(2)], pages))
+    assert len(units) == 2
+    assert [notice.code for notice in notices] == ["UNIT_READINGS_DIFFER"]
+
+
+def test_a_row_without_a_place_or_on_a_page_read_in_parts_is_never_joined():
+    pages, again = _pages(3), _pages(3)[1:2]
+    elsewhere = _answers([_garage(2)], again)
+    elsewhere[0].units[0].evidence[0].pdf_page = 9
+    units, notices, _ = _read(_answers([_garage(2)], pages), elsewhere)
+    assert len(units) == 2 and {notice.code for notice in notices} == {"UNIT_READINGS_DIFFER"}
+
+    parts = _answers([_garage(2)], [pages[0], *_pages(2, text="x" * 900)[1:], pages[2]], max_pages=2, max_chars=500)
+    assert len([answer for answer in parts if answer.units]) > 1
+    units, notices, _ = _read(parts)
+    assert len(units) > 1 and {notice.code for notice in notices} == {"UNIT_READINGS_DIFFER"}
+
+
+def test_incomplete_readings_lose_no_unit_and_double_none_without_a_notice():
+    from random import Random
+
+    random, pages = Random(1594), _pages(3)
+    doubled = 0
+    for _ in range(1500):
+        true = [dict(number=f"G{i}", share=random.choice(("50/1.000", "100/1.000")), location=random.choice(("EG", "OG")))
+                for i in range(random.randint(1, 4))]
+
+        def reading():
+            rows = [{
+                "number": row["number"] if random.random() < 0.5 else UNREADABLE,
+                "share": row["share"] if random.random() < 0.5 else UNREADABLE,
+                "location": row["location"] if random.random() < 0.5 else None,
+            } for row in true]
+            return [_garage(2, **row) for row in random.sample(rows, len(rows))]
+
+        units, notices, _ = _read(_answers(reading(), pages), _answers(reading(), pages[1:2], overlap=False))
+        marked = [notice for notice in notices if notice.code == "UNIT_READINGS_DIFFER"]
+        assert len(units) >= len(true)
+        assert len(units) - len(true) <= len(marked)
+        assert len(units) > len(true) or not marked
+        doubled += len(units) > len(true)
+    assert doubled  # The set contains readings that cannot be matched.
+
+
+def test_every_core_request_keeps_which_pages_it_was_given():
+    import ast
+    from pathlib import Path
+
+    def calls(tree, name):
+        return [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                and name in {getattr(node.func, "id", None), getattr(node.func, "attr", None)}]
+
+    def core_requests(tree):
+        return [node.lineno for node in calls(tree, "_call")
+                if isinstance(node.args[0], ast.Constant) and node.args[0].value == "extract_core"]
+
+    found = 0
+    for path in (Path(__file__).resolve().parents[1] / "app").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        kept = [line for call in calls(tree, "_with_unit_reading") for line in core_requests(call)]
+        assert sorted(core_requests(tree)) == sorted(kept), path
+        found += len(kept)
+    assert found == 2  # The import and the live evaluation.

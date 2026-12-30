@@ -739,6 +739,25 @@ describe("Teilungserklärung review", () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
+  it("shows on the card of a unit without a number what is missing and offers the empty field", async () => {
+    const line = {
+      id: "preview-approval:INCOMPLETE_UNIT:candidate-1", code: "INCOMPLETE_UNIT", severity: "BLOCKER", resolution_status: "OPEN",
+      candidate_id: "candidate-1", message: "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab.",
+    };
+    const mea = { kind: "MEA", numerator: 50, denominator: 1000 };
+    mockReviewData([candidate({
+      candidate_type: "UNIT_CREATE", field_key: null, subject_key: "unit:[unreadable]#1", proposed_value_json: { mea }, issues: [line],
+    })], { ...approveablePreview, can_approve: false, issues: [line] });
+    renderReview();
+    const heading = "Einheit ohne lesbare Nummer";
+    const approval = await approvalSection();
+    expect(hints(approval)).toEqual([`${heading}: ${line.message}`]);
+    expect(cardOf(heading).getByText(line.message, { exact: false })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(JSON.parse(cardOf(heading).getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert").value))
+      .toEqual({ number: { kind: "TEXT", value: "" }, mea });
+  });
+
   it("shows a plan refusal in the approval, with a button only when it names a proposal", async () => {
     const attached = {
       id: "preview-approval:INCOMPLETE_UNIT", code: "INCOMPLETE_UNIT", severity: "BLOCKER",

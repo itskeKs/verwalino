@@ -6,7 +6,7 @@ from decimal import Decimal
 from datetime import date
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, create_model, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -280,8 +280,8 @@ class ExtractedFact(FactPayload):
 
 
 class UnitRecord(StrictModel):
-    # Local provenance only, preserved when merged answers enter a recheck.
-    _answer: object | None = PrivateAttr(default=None)
+    # The answer the row comes from and its pages (`units.UnitReading`). Local provenance, never sent or stored.
+    _reading: Any = PrivateAttr(default=None)
 
     number: str = Field(min_length=1, max_length=120)
     usage_type: Literal["WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"]

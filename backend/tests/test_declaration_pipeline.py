@@ -2742,6 +2742,54 @@ async def test_multi_batch_fixed_pass_order_covers_every_page_without_canonical_
     assert (after_properties, after_units) == (before_properties, before_units)
 
 
+class _GarageProvider(_DetailedBatchProvider):
+    """Reads two equal parking spaces without a number on every page it is given, and their numbers in a recheck."""
+
+    def _units(self, documents, number):
+        return [
+            dict(number=number(page.pdf_page, index), usage_type="STELLPLATZ", share="1/10", confidence=0.99,
+                 evidence=[dict(document_key=document.document_key, pdf_page=page.pdf_page, quote="Seite")])
+            for document in documents for page in document.pages for index in (1, 2)
+        ]
+
+    async def extract_core(self, documents, *, max_output_tokens):
+        self.core_output = CoreExtractionOutput(
+            units=self._units(documents, lambda page, index: "[unreadable]"), facts=self.core_output.facts,
+        )
+        return await super().extract_core(documents, max_output_tokens=max_output_tokens)
+
+    async def recheck(self, documents, issue_codes, subject_keys, *, max_output_tokens):
+        self._record("recheck", documents)
+        return self._result("recheck", TargetedRecheckOutput(
+            units=self._units(documents, lambda page, index: f"G{page}{index}"),
+        ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_pages", [1, 2, 3, 20])
+async def test_units_without_a_number_reach_the_review_once_for_every_batch_size(seed_data, batch_pages) -> None:
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf(*(f"Seite {number}" for number in range(1, 6)))
+    )
+    provider = _GarageProvider(document_key, evidence_quote="Seite")
+    # A passage that is not on page 3 sends this page to the recheck.
+    provider.reconciliation_output.facts[0].evidence[0].pdf_page = 3
+    provider.reconciliation_output.facts[0].evidence[0].quote = "nicht vorhandene Formulierung"
+    configured = settings.model_copy(update={"declaration_provider_batch_pages": batch_pages})
+    await DeclarationPipeline(provider, store=store, configured=configured).run(lease)
+
+    assert [pages for method, pages in provider.call_pages if method == "recheck"] == [(3,)]
+    async with get_tenant_session(lease.organization_id) as session:
+        units = (await session.scalars(select(DeclarationCandidate).where(
+            DeclarationCandidate.import_id == lease.import_id, DeclarationCandidate.candidate_type == "UNIT_CREATE",
+        ))).all()
+        codes = set((await session.scalars(select(DeclarationCandidateIssue.code).where(
+            DeclarationCandidateIssue.import_id == lease.import_id))).all())
+    numbers = [unit.proposed_value_json.get("number", {}).get("value") for unit in units]
+    assert len(units) == 10 and sorted(filter(None, numbers)) == ["G31", "G32"]
+    assert "UNIT_READINGS_DIFFER" not in codes
+
+
 @pytest.mark.asyncio
 async def test_escape_heavy_oversized_page_is_envelope_batched_before_all_fixed_passes(seed_data) -> None:
     source = ('"\\\\') * 900

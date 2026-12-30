@@ -1367,6 +1367,7 @@ async def test_two_locations_require_a_correction_without_changing_the_pending_c
 ):
     item = review_import.item
     unit = _unit_create_candidate(item, "unit-create:2", "unit:2", "2", 450)
+    unit.proposed_value_json["usage_type"] = {"kind": "TEXT", "value": "WOHNUNG"}
     unit.proposed_value_json["location"] = {"alternatives": [
         {"kind": "TEXT", "value": "Obergeschoss links"}, {"kind": "TEXT", "value": "Obergeschoss rechts"},
     ]}

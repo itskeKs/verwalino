@@ -471,6 +471,10 @@ def _text_value(value: object) -> str | None:
     return raw if isinstance(raw, str) and raw.strip() else None
 
 
+def _is_blank(value: object) -> bool:
+    return value is None or isinstance(value, dict) and value.get("kind") == "TEXT" and _text_value(value) is None
+
+
 def _rule_from_effective_value(
     candidate: Candidate, value: object
 ) -> RulePayload | None:
@@ -1352,6 +1356,40 @@ def complete_mea_set(issue: DeclarationCandidateIssue) -> bool:
     return status == "COMPLETE"
 
 
+_UNIT_PARTS = {"number": "die Nummer", "usage_type": "die Nutzungsart", "mea": "der Miteigentumsanteil"}
+
+
+def _incomplete_units(
+    graph: EffectiveGraph, unread_shares: frozenset[uuid.UUID | None],
+) -> Iterator[DeclarationCandidateIssue]:
+    """One line per proposed unit that approval cannot create yet, naming what it lacks. Derived, never stored."""
+    for entry in graph.entries.values():
+        candidate = entry.candidate
+        if (candidate.candidate_type, candidate.operation) != ("UNIT_CREATE", "CREATE") or candidate.review_status == "REJECTED":
+            continue
+        values = {fact.field: fact.value for fact in entry.facts}
+        missing = [
+            name for field, name in _UNIT_PARTS.items()
+            if _is_blank(values.get(field)) and not (field == "mea" and candidate.id in unread_shares)  # Its own notice names the share.
+        ]
+        if missing:
+            one = len(missing) == 1
+            yield DeclarationCandidateIssue(
+                id=f"preview-approval:INCOMPLETE_UNIT:{candidate.id}", code="INCOMPLETE_UNIT", severity="BLOCKER",
+                message=f"Es {'fehlt' if one else 'fehlen'} {' und '.join(filter(None, (', '.join(missing[:-1]), missing[-1])))}. "
+                        f"Bitte ergänzen Sie die {'Angabe' if one else 'Angaben'} als Korrektur oder lehnen Sie den Vorschlag ab.",
+                candidate_id=candidate.id, resolution_status="OPEN",
+            )
+
+
+def unit_heading(candidate: Candidate) -> str:
+    """The heading of the proposal for a new unit, as the review page shows it."""
+    value = effective_value(candidate)
+    values = value if isinstance(value, dict) else {}
+    location = _text_value(values.get("location"))
+    return f"Einheit {_text_value(values.get('number')) or 'ohne lesbare Nummer'}" + (f" · {location}" if location else "")
+
+
 def open_issues(
     issues: Iterable[DeclarationCandidateIssue], graph: EffectiveGraph,
 ) -> list[DeclarationCandidateIssue]:
@@ -1368,16 +1406,16 @@ def open_issues(
                 result.append(issue)
         elif issue.resolution_status == "OPEN":
             result.append(issue)
+    unread_shares = frozenset(issue.candidate_id for issue in result if issue.code == "MEA_VALUE_TYPE_INVALID")
     complete = any(map(complete_mea_set, recorded))
     finding = graph.share_total(complete=complete)
-    if finding is None:
-        return result
-    result.append(DeclarationCandidateIssue(
-        id=recorded[0].id if recorded else f"preview-approval:{finding.code}",
-        code=finding.code, severity=finding.severity, message=finding.message, candidate_id=finding.candidate_id,
-        resolution_status="OPEN", details_json={"mea_set_status": "COMPLETE" if complete else "UNKNOWN"},
-    ))
-    return result
+    if finding is not None:
+        result.append(DeclarationCandidateIssue(
+            id=recorded[0].id if recorded else f"preview-approval:{finding.code}",
+            code=finding.code, severity=finding.severity, message=finding.message, candidate_id=finding.candidate_id,
+            resolution_status="OPEN", details_json={"mea_set_status": "COMPLETE" if complete else "UNKNOWN"},
+        ))
+    return [*result, *_incomplete_units(graph, unread_shares)]
 
 
 def blocker_message(issue: DeclarationCandidateIssue, graph: EffectiveGraph) -> str:

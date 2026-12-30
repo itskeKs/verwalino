@@ -31,7 +31,7 @@ from app.declarations.schemas import (
 )
 from app.declarations.settlement import (
     SHARE_TOTAL_CODES, TERMINAL, EffectiveGraph, PropertyScale, _number, blocker_message, denominator_values, duplicate_values,
-    effective_value, has_conflict, open_conflict_targets, open_issues,
+    effective_value, has_conflict, open_conflict_targets, open_issues, unit_heading,
 )
 from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
 from app.declarations.validation import validate_allocation_formulas
@@ -331,6 +331,9 @@ def _validate_review(
 ) -> None:
     for issue in issues:
         if issue.severity == "BLOCKER":
+            if issue.code == "INCOMPLETE_UNIT":
+                unit = unit_heading(graph.candidates_by_id[issue.candidate_id])
+                raise ApprovalConflict("INCOMPLETE_UNIT", candidate_id=issue.candidate_id, values=f"{unit}: {issue.message}")
             if issue.candidate_id is not None and issue.code not in SHARE_TOTAL_CODES:
                 raise ApprovalConflict("OPEN_BLOCKER", candidate_id=issue.candidate_id)
             raise ApprovalConflict(
@@ -750,7 +753,8 @@ def build_existing_approval_plan(
                     if not isinstance(python_value, str):
                         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
                     if field in {"number", "usage_type"} and not python_value.strip():
-                        raise ApprovalConflict("INCOMPLETE_UNIT")
+                        missing = "die Nummer" if field == "number" else "die Nutzungsart"
+                        raise ApprovalConflict("INCOMPLETE_UNIT", values=f"Es fehlt {missing}.")
                     _validate_string_lengths({field: python_value}, {"number": 50, "location": 255, "building_part": 255, "usage_type": 12})
                     if field == "usage_type" and python_value not in {"WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"}:
                         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")

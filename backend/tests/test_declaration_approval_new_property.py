@@ -2145,8 +2145,10 @@ async def test_share_total_sentence_follows_the_final_state_without_a_stored_not
     await migrator_session.commit()
     base = f"/api/declaration-imports/{item.id}"
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
-    line, = preview["issues"]
+    line, = [row for row in preview["issues"] if row["code"] != "INCOMPLETE_UNIT"]
     assert (line["severity"], line["message"]) == (severity, sentence)
+    # A unit without a share says so on its own card as well.
+    assert [row["candidate_id"] for row in preview["issues"] if row is not line] == [str(second.id)] * (case == "unreadable")
     assert preview["can_approve"] == (severity == "WARNING")
     approved = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": item.draft_revision, "idempotency_key": "share-total-new-property-0001",
@@ -2203,7 +2205,7 @@ def test_both_plans_keep_the_rule_value_but_drop_resolved_conflict_edges(opposit
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("code", "stable_key", "message"), [
-    ("INCOMPLETE_UNIT", "unit-create:unit:1", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
+    ("INCOMPLETE_UNIT", "unit-create:unit:1", "Es fehlt die Nutzungsart. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
     ("INCOMPLETE_PROPERTY", "property:name", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
     ("MEA_TOTAL_INVALID", "unit-create:unit:1", "Die Anteile ergeben 500.000 von 1.000.000."),
     ("DUPLICATE_UNIT_NUMBER", "unit-create:unit:2", "Mehrfach vorhanden: 1."),
@@ -2262,9 +2264,13 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
     body = preview.json()
     assert body["can_approve"] is (not code) and not body["pending_candidate_ids"]
     assert body["draft_revision"] == item.draft_revision
+    if code == "INCOMPLETE_UNIT":
+        cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+        assert {card["id"]: card["issues"] for card in cards if card["issues"]} == {candidate_id: body["issues"]}
     if code:
         line, = body["issues"]
-        assert line["id"] == f"preview-approval:{code}" and line["code"] == code
+        assert line["id"] == f"preview-approval:{code}" + (f":{candidate_id}" if code == "INCOMPLETE_UNIT" else "")
+        assert line["code"] == code
         refusal = "OPEN_BLOCKER" if code == "MEA_TOTAL_INVALID" else code
         assert line["severity"] == "BLOCKER" and message in line["message"] and code not in line["message"]
         if code != "MEA_TOTAL_INVALID":
@@ -2320,6 +2326,114 @@ def test_unreadable_numbers_on_two_floors_survive_through_approval():
         rows.append(row)
     plan = build_approval_plan(item, rows, evidence, [], documents)
     assert sorted(u.mea_numerator for u in plan.units) == [100, 450, 450]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("management", ["WEG", "SEV"])
+def test_units_without_a_number_lead_from_the_answers_to_the_approval(management):
+    """Rows on far pages and on the page two requests share, some numbered by the second look at that page."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text(management)
+    documents[0].page_count = 30
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 31)]
+
+    def unit(page, number="[unreadable]", share="50/1.000", usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=share, confidence=1,
+                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
+
+    def answer(kind, batch, units):
+        given = {page.pdf_page for page in batch.pages}
+        return _with_unit_reading(kind(units=[row for row in units if row["evidence"][0]["pdf_page"] in given]), batch)
+
+    core = _merge_core([
+        answer(lambda units: CoreExtractionOutput(units=units, facts=[]), batch, [
+            unit(2, "1", "750/1.000", "WOHNUNG"), unit(3), unit(20), unit(20), unit(24), unit(25),
+        ]) for batch in PageBatcher(20, 80_000).batch(pages)
+    ])
+    core.facts = CoreExtractionOutput(units=[], facts=[dict(
+        subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+        normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit(1)["evidence"],
+    )]).facts
+    again, = PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])
+    recheck = answer(lambda units: TargetedRecheckOutput(units=units), again, [unit(20, "G1"), unit(20, "G2")])
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+    assert not notices
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, validate_reconciliation(output, {"source": 30}, 1000),
+                                       {"source": documents[0].id}, None, [])
+    creates = [draft for draft in drafts if draft.candidate_type == "UNIT_CREATE"]
+    assert len(creates) == 6 and not issues
+    for draft in creates:
+        row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                         subject_key=draft.subject_key, value=draft.proposed_value_json)
+        row.id = uuid.uuid4()
+        evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(e))
+                            for e in draft.evidence]
+        rows.append(row)
+
+    unnumbered = [row for row in rows if row.candidate_type == "UNIT_CREATE" and "number" not in row.proposed_value_json]
+    lines = open_issues([], EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None))
+    assert {(line.code, line.severity, line.candidate_id) for line in lines} == {
+        ("INCOMPLETE_UNIT", "BLOCKER", row.id) for row in unnumbered
+    } and len(unnumbered) == 3
+    with pytest.raises(ApprovalConflict, match="INCOMPLETE_UNIT") as refusal:
+        build_approval_plan(item, rows, evidence, [], documents)
+    assert refusal.value.candidate_id == unnumbered[0].id
+    assert refusal.value.values.startswith("Einheit ohne lesbare Nummer: Es fehlt die Nummer.")
+    for index, row in enumerate(unnumbered):
+        row.review_status = "CORRECTED"
+        row.corrected_value_json = {**row.proposed_value_json, "number": _text(f"S{index}")}
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert sorted(unit.number for unit in plan.units) == ["1", "G1", "G2", "S0", "S1", "S2"]
+    assert sum(unit.mea_numerator for unit in plan.units) == 1000
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("missing,sentence", [
+    (["number"], "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
+    (["number", "mea"], "Es fehlen die Nummer und der Miteigentumsanteil. "
+                        "Bitte ergänzen Sie die Angaben als Korrektur oder lehnen Sie den Vorschlag ab."),
+    (["number", "usage_type", "mea"], "Es fehlen die Nummer, die Nutzungsart und der Miteigentumsanteil. "
+                                      "Bitte ergänzen Sie die Angaben als Korrektur oder lehnen Sie den Vorschlag ab."),
+])
+def test_an_incomplete_unit_names_what_is_missing_until_it_is_corrected_or_rejected(missing, sentence):
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item, rows, _, _ = _same_page_field_path_graph()
+    unit = next(row for row in rows if row.candidate_type == "UNIT_CREATE")
+    complete = unit.proposed_value_json
+    unit.proposed_value_json = {field: value for field, value in complete.items() if field not in missing}
+
+    def incomplete(*stored):
+        graph = EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None)
+        return [line for line in open_issues(stored, graph) if line.code == "INCOMPLETE_UNIT"]
+
+    line, = incomplete()
+    assert (line.candidate_id, line.message) == (unit.id, sentence)
+    # The unread share has a notice of its own and is not named twice.
+    share = DeclarationCandidateIssue(id=uuid.uuid4(), code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER",
+                                      resolution_status="OPEN", message="Anteil", candidate_id=unit.id)
+    if "mea" in missing:
+        line, = incomplete(share)
+        assert "Miteigentumsanteil" not in line.message
+    unit.review_status, unit.corrected_value_json = "CORRECTED", complete
+    assert not incomplete()
+    unit.corrected_value_json = {**complete, "number": {"kind": "TEXT", "value": " "}}
+    line, = incomplete()
+    assert line.message.startswith("Es fehlt die Nummer.")
+    unit.review_status = "REJECTED"
+    assert not incomplete()
 
 
 @pytest.mark.no_db

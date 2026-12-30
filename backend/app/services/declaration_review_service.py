@@ -84,9 +84,15 @@ class DeclarationReviewService:
         candidates = await self._reviews.list_candidates(import_id)
         graph, changes = await self._read_graph(item, candidates)
         cards = await self._out_candidates(import_id, candidates, graph=graph)
+        incomplete = {
+            str(issue.candidate_id): [_issue_out(issue)]
+            for issue in open_issues(await self._reviews.issues_for_import(import_id), graph)
+            if issue.code == "INCOMPLETE_UNIT"
+        }
         for card in cards:
             if card.id in changes:
                 card.issues.append(changes[card.id])
+            card.issues.extend(incomplete.get(card.id, ()))
         return cards
 
     async def review_one(

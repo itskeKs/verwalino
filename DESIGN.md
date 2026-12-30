@@ -4839,6 +4839,8 @@ open line of the approval preview once as a notice: on the card of its proposal 
 `.declaration-issues` list, one line per notice as „Hinweis: …“ / „Prüfen: …“ / „Freigabe gesperrt: …“; the card is absent when there
 are none). A line the server only derives for the preview counts like a stored one. „Übernahme“ names the blockers and unclear rules
 again as what closes the approval. A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
+Its card says what is missing („Freigabe gesperrt: Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen
+Sie den Vorschlag ab.“), and its correction field starts with an empty number.
 The state after approval determines the count and share figures. A shortfall warns for SEV, an excess blocks when shares or the scale change,
 and an exact total clears the notice. While a unit has no single known share the notice shows no figures and names up to
 five units: „Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil

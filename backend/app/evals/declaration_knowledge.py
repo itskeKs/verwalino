@@ -1876,6 +1876,7 @@ class BoundedProductionDeclarationPipelineAdapter:
             _page_quality,
             _validate_inventory_documents,
             _validate_inventory_evidence,
+            _with_unit_reading,
         )
         from app.declarations.provider import PageInput
         from app.declarations.schemas import (
@@ -1996,7 +1997,9 @@ class BoundedProductionDeclarationPipelineAdapter:
                     {entry.case_id: entry.case_id},
                 )
                 cores = [
-                    await pipeline._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput)
+                    _with_unit_reading(
+                        await pipeline._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput), batch,
+                    )
                     for batch in batches
                 ]
                 rulesets = [

@@ -67,7 +67,7 @@ _CONFLICT_MESSAGES = {
         "Wird der MEA-Nenner geändert, müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein. "
         "Bitte korrigieren Sie die abweichenden Anteile oder lehnen Sie die betroffenen Vorschläge ab.",
     "MIXED_MEA_DENOMINATOR": "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts.",
-    "INCOMPLETE_UNIT": "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil.",
+    "INCOMPLETE_UNIT": "Einer Einheit fehlt eine Pflichtangabe.",
     "INCOMPLETE_PROPERTY": "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner.",
     "DANGLING_UNIT_REFERENCE": "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird. Bitte korrigieren Sie ihn oder lehnen Sie ihn ab.",
     "DANGLING_RULE_REFERENCE": "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird. Bitte korrigieren Sie sie oder lehnen Sie sie ab.",
