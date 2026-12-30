@@ -255,27 +255,90 @@ class GuardTests(unittest.TestCase):
         self.allow("docker compose -p verwalino --env-file=.env.selfhost --file=infra/docker-compose.yml --profile=ops ps")
         self.allow("docker compose --project-name=verwalino --env-file ../.env.selfhost -f docker-compose.yml --profile ops ps", self.repo / "infra")
 
-    def test_compose_paths_that_change_under_normalization(self):
-        # "link/.." is the checkout once the link is followed, and the link's own parent when read as text.
+    def test_compose_paths_only_at_their_reviewed_location(self):
         outside = Path(self.temp.name).resolve() / "outside"
         outside.mkdir()
         self.addCleanup(shutil.rmtree, outside)
+        inner = self.repo / "inner"
+        self.addCleanup(inner.unlink)
         (self.repo / "scripts").mkdir(exist_ok=True)
-        (outside / "link").symlink_to(self.repo / "scripts")
-        good = self.compose("ps")
+        (outside / "deep").mkdir()
+        for link, target in ((outside / "stack.yml", self.repo / "infra/docker-compose.yml"),
+                             (outside / "docker-compose.yml", self.repo / "infra/docker-compose.yml"),
+                             (outside / ".env.selfhost", self.repo / ".env.selfhost"),
+                             (outside / "infra", self.repo / "infra"), (outside / "checkout", self.repo),
+                             (outside / "link", self.repo / "scripts"), (inner, outside / "deep")):
+            link.symlink_to(target)
         compose, env = f"{self.repo}/infra/docker-compose.yml", f"{self.repo}/.env.selfhost"
-        crooked = f"{outside}/link/../infra/docker-compose.yml"
-        for command in (good.replace(f"-f {compose}", f"-f {crooked}"),
-                        good.replace(f"-f {compose}", f"--file={crooked}"),
-                        good.replace(f"-f {compose}", "-f ../outside/link/../infra/docker-compose.yml"),
-                        good.replace(f"--env-file {env}", f"--env-file {outside}/link/../.env.selfhost"),
-                        good.replace(f"--env-file {env}", f"--env-file={outside}/link/../.env.selfhost"),
-                        f"docker compose -f {outside}/link/../infra/docker-compose.declaration-test.yml up -d"):
-            with self.subTest(command=command):
-                self.block(command)
+        test_stack = f"{self.repo}/infra/docker-compose.declaration-test.yml"
+
+        def forms(file, config):
+            good = self.compose("ps")
+            for option, flag in (("--env-file ", "-f "), ("--env-file=", "--file=")):
+                yield good.replace(f"--env-file {env}", option + config).replace(f"-f {compose}", flag + file)
+
+        tricks = ("{}/", "{}//", "{}/.", "{}/x/..")
+        files = [trick.format(path) for trick in tricks
+                 for path in (compose, "infra/docker-compose.yml", f"{outside}/stack.yml", "../outside/stack.yml")]
+        files += [f"{outside}/stack.yml", "../outside/stack.yml", f"{outside}/docker-compose.yml",  # linked file
+                  f"{outside}/infra/docker-compose.yml", "../outside/infra/docker-compose.yml",  # linked parent
+                  f"{outside}/checkout/infra/docker-compose.yml",
+                  f"{outside}/link/../infra/docker-compose.yml", "../outside/link/../infra/docker-compose.yml",
+                  # As text this is the reviewed file; with the link followed it passes through outside/infra.
+                  f"{inner}/../infra/docker-compose.yml", "inner/../infra/docker-compose.yml",
+                  "oci://registry.example/stack:1", f"oci://{compose}", "github.com/example/stack",
+                  "https://github.com/example/stack.git", "github.com/example/stack/infra/docker-compose.yml",
+                  "git@github.com:example/stack.git", f"file://{compose}", f"/{compose}"]
+        configs = [trick.format(path) for trick in tricks for path in (env, ".env.selfhost", f"{outside}/.env.selfhost")]
+        configs += [f"{outside}/.env.selfhost", "../outside/.env.selfhost", f"{outside}/checkout/.env.selfhost",
+                    f"{outside}/link/../.env.selfhost", f"{inner}/../.env.selfhost", f"/{env}"]
+        for file, config in [(file, env) for file in files] + [(compose, config) for config in configs]:
+            for command in forms(file, config):
+                with self.subTest(command=command):
+                    self.block(command)
+        for file in (f"{test_stack}/", f"{test_stack}/.", f"{outside}/infra/docker-compose.declaration-test.yml",
+                     f"{outside}/link/../infra/docker-compose.declaration-test.yml"):
+            with self.subTest(file=file):
+                self.block(f"docker compose -f {file} up -d")
+        # Relative paths inherit the links of the working directory.
+        relative = "docker compose -p verwalino --env-file .env.selfhost -f infra/docker-compose.yml --profile ops ps"
+        self.block(relative, outside / "checkout")
+        self.block(relative, inner / "..")
+
+        for root in (self.repo, self.worktree):
+            self.allow(relative, root)
+            self.allow(relative.replace(".env", "../.env").replace("infra/", ""), root / "infra")
         # ".." that crosses no link names the same file either way.
-        self.allow(good.replace(compose, f"{self.repo}/infra/../infra/docker-compose.yml")
-                   .replace(env, f"{self.repo}/infra/../.env.selfhost"))
+        for file, config in ((compose, env), ("infra/docker-compose.yml", ".env.selfhost"),
+                             ("./infra/docker-compose.yml", "./.env.selfhost"),
+                             (f"{self.repo}/infra/../infra/docker-compose.yml", f"{self.repo}/infra/../.env.selfhost")):
+            for command in forms(file, config):
+                with self.subTest(command=command):
+                    self.allow(command)
+
+    def test_stack_folders_of_the_checkout_must_not_be_links(self):
+        aside = Path(self.temp.name).resolve() / "aside"
+        for name, command, cwd in (("infra/db", self.compose("ps"), self.repo),
+                                   ("infra/Caddyfile", self.compose("ps"), self.repo),
+                                   ("infra", self.compose("ps", self.worktree), self.worktree)):
+            path = cwd / name
+            created = not path.exists()
+            if created:
+                path.mkdir()
+            self.allow(command, cwd)
+            path.rename(aside)
+            try:
+                # The same content elsewhere, another checkout's infra, and a dangling link.
+                for target in (aside, self.repo / "infra", self.repo / "missing"):
+                    path.symlink_to(target)
+                    with self.subTest(name=name, target=target.name):
+                        self.block(command, cwd)
+                    path.unlink()
+            finally:
+                aside.rename(path)
+            self.allow(command, cwd)
+            if created:
+                path.rmdir()
 
     def test_portable_rejects_overrides_and_unreviewed_paths(self):
         good = self.compose("ps")

@@ -15,6 +15,7 @@ import json
 import hashlib
 import ipaddress
 import os
+from pathlib import PurePath
 import re
 import shlex
 import stat
@@ -41,8 +42,9 @@ REFUSED_VARIABLES = (
     "HV_ERROR_TRACKING_DSN", "HV_ERROR_TRACKING_ENVIRONMENT", "HV_RELEASE_ID", "HV_SUPPORT_URL",
     "HV_INVOICE_EXTRACTION_ENABLED",
 )
-# The default data folders, mounted writable: a link there would hand the containers another host folder.
-DATA_PATHS = ("infra/data", "infra/data/postgres", "infra/data/documents")
+# What the stack mounts from its own folder, with every parent below the root: a link there would hand the
+# containers another host path; without one the paths stay inside the checkout.
+STACK_PATHS = ("infra", "infra/data", "infra/data/postgres", "infra/data/documents", "infra/db", "infra/Caddyfile")
 # Removal of a session's own disposable acceptance stack (issue #193): only the
 # label-filtered removal loops of docs/operations/acceptance-cleanup.md, matched
 # in full; anything else stays denied.
@@ -153,24 +155,27 @@ def safe_git(argv, cwd):
     return True
 
 
-def absolute(path, cwd):
-    return os.path.realpath(os.path.join(cwd, path))
-
-
-def unambiguous(path, cwd):
-    # A tool may drop "link/.." as text before it follows the link: both readings must name one file.
+def exact_root(path, cwd, relative):
+    # Compose takes its project directory, and with it ./data, ./db, ./Caddyfile and the build context "..",
+    # from the path as given, not from the file a link leads to. So the path must be the location itself:
+    # made absolute against cwd and normalized as text it is exactly <root>/<relative>, it ends in the file
+    # name (no trailing "/", "/." or "/.."), and no component as given is a symbolic link, which also makes
+    # it its own realpath. <root> is the real path of the checkout or linked worktree (workspace_root).
     raw = os.path.join(cwd, path)
-    return os.path.realpath(os.path.normpath(raw)) == os.path.realpath(raw)
+    root = workspace_root(raw)
+    if (root and os.path.normpath(raw) == os.path.join(root, relative) and
+            os.path.basename(raw) == os.path.basename(relative) and
+            not any(os.path.islink(part) for part in (raw, *PurePath(raw).parents))):
+        return root
+    return None
 
 
 def reviewed_root(path, cwd, relative):
-    raw = os.path.join(cwd, path)
-    resolved = absolute(path, cwd)
-    root = workspace_root(resolved)
-    if not root or os.path.islink(raw) or resolved != os.path.join(root, relative):
+    root = exact_root(path, cwd, relative)
+    if not root:
         return None
     try:
-        with open(resolved, "rb") as source:
+        with open(os.path.join(root, relative), "rb") as source:
             if hashlib.sha256(source.read()).hexdigest() == PORTABLE_FILES[relative]:
                 return root
     except OSError:
@@ -179,14 +184,14 @@ def reviewed_root(path, cwd, relative):
 
 
 def private_config(path, cwd, root):
-    raw = os.path.join(cwd, path)
-    if os.path.islink(raw) or absolute(path, cwd) != os.path.join(root, ".env.selfhost"):
+    if exact_root(path, cwd, ".env.selfhost") != root:
         return False
+    file = os.path.join(root, ".env.selfhost")
     try:
-        info = os.stat(raw)
+        info = os.stat(file)
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 8192:
             return False
-        with open(raw) as source:
+        with open(file) as source:
             lines = source.read().splitlines()
         config = {}
         for line in lines:
@@ -262,11 +267,8 @@ def compose_allowed(argv, cwd):
         selected.setdefault(key, []).append(value)
     if "file" not in selected or not args:
         return False
-    if not all(unambiguous(path, cwd) for path in selected["file"] + selected.get("env", [])):
-        return False
     file = selected["file"][0]
-    test_root = workspace_root(absolute(file, cwd))
-    if test_root and absolute(file, cwd) == os.path.join(test_root, TEST_COMPOSE):
+    if exact_root(file, cwd, TEST_COMPOSE):
         overrides = set(aliases) | {"--project-directory", "--all-resources", "--compatibility", "--dry-run",
                                     "--ansi", "--parallel", "--progress", "--volumes"}
         return set(selected) == {"file"} and not any(
@@ -276,8 +278,7 @@ def compose_allowed(argv, cwd):
     root = reviewed_root(file, cwd, "infra/docker-compose.yml")
     if not root or set(selected) != {"project", "env", "file", "profile"} or selected["project"] != ["verwalino"]:
         return False
-    # reviewed_root resolved infra/ itself, so without a link these paths stay inside the checkout.
-    if any(os.path.islink(os.path.join(root, path)) for path in DATA_PATHS):
+    if any(os.path.islink(os.path.join(root, path)) for path in STACK_PATHS):
         return False
     profiles = selected["profile"]
     config = private_config(selected["env"][0], cwd, root)
