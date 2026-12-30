@@ -7,8 +7,8 @@ definitions and preserves recorded resolutions.
 from alembic import op
 from sqlalchemy import text
 
-revision = '0254'
-down_revision = '0253'
+revision = '0255'
+down_revision = '0254'
 branch_labels = None
 depends_on = None
 
