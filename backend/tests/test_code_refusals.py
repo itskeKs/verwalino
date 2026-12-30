@@ -246,8 +246,8 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
     ("EVIDENCE_REQUIRED", EVIDENCE_REQUIRED),
     ("INDIVIDUAL_REVIEW_REQUIRED", INDIVIDUAL_REVIEW),
     ("DOCUMENT_ARCHIVED", "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden."),
-    ("TARGET_CHANGED", "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
-                       "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu."),
+    ("TARGET_CHANGED", "Der alte Wert passt nicht mehr zum aktuellen Stand des Objekts. "
+                       "Lehnen Sie diesen Vorschlag ab."),
     ("DUPLICATE_UNIT_NUMBER", "Eine Einheitsnummer kommt mehrfach vor oder ist im Objekt bereits vergeben. "
                               "Bitte prüfen Sie die Nummern der vorgeschlagenen Einheiten."),
     ("INVALID_MEA", "Mindestens ein Miteigentumsanteil fehlt oder ist ungültig. "

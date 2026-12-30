@@ -467,6 +467,12 @@ to the denominator or scale triggers the share checks. A `KEEP` proposal or a
 correction back to the stored value leaves the share unchanged. If no such
 change remains, the checks clear even when the property has no denominator.
 
+When an import first confirms the scale, each active unit needs a valid share
+on that scale. An accepted or corrected share replaces even a missing or
+out-of-range stored value. If rejecting a proposal leaves a unit without a
+share, the preview names the unit and asks the reviewer to accept or correct
+its „Miteigentumsanteil“ proposal.
+
 Preview, hints and approval count every stored share, replacing only the shares
 that change and adding the shares of new units. For `COMPLETE` the final total
 must equal the accepted or corrected denominator, or the property's confirmed

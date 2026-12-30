@@ -868,11 +868,11 @@ def build_existing_approval_plan(
         confirmed = property_row.mea_scale_status == "CONFIRMED"
         if confirmed and current_denominator is None:
             raise ApprovalConflict("MEA_CANONICAL_SCALE_UNCONFIRMED", candidate_id=scale_id)
-        if not confirmed or requested_denominator != current_denominator:
-            bound = current_denominator if confirmed else requested_denominator
-            for unit in units:
-                _checked_numerator(unit.mea, unit.number, bound, scale_id)
         if confirmed and requested_denominator != current_denominator:
+            # Exact rescaling needs the original shares. A first confirmation
+            # validates only the final shares below, after applying the updates.
+            for unit in units:
+                _checked_numerator(unit.mea, unit.number, current_denominator, scale_id)
             missing = [unit.number for unit in units if unit.id not in pending_mea]
             if missing:
                 raise ApprovalConflict(
@@ -952,6 +952,9 @@ def build_existing_approval_plan(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
     if final_denominator is not None and graph.touches_mea():
+        if graph.share_projection.missing_share:
+            candidate_id, hint = graph.share_projection.missing_share
+            raise ApprovalConflict("INVALID_MEA", candidate_id=candidate_id, values=hint)
         for unit in units:
             numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
             if isinstance(numerator_value, Mapping):

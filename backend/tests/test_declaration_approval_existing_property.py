@@ -1270,15 +1270,24 @@ async def test_duplicate_keep_number_cannot_redirect_updates(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["empty", "legacy", "changed"])
+@pytest.mark.parametrize(("case", "legacy_shares"), [
+    ("empty", None),
+    ("changed", None),
+    ("legacy", (450, 450, 100)),
+    ("legacy", (None, None, None)),
+    ("legacy", (450, None, 100)),
+    ("legacy", (450, 450, None)),
+    ("legacy", (4500, 4500, 1000)),
+    ("rejected", (None, None, None)),
+])
 async def test_review_empty_targets_and_live_changes(
-    client_a_admin, seed_data, tmp_path, monkeypatch, migrator_session, case,
+    client_a_admin, seed_data, tmp_path, monkeypatch, migrator_session, case, legacy_shares,
 ):
     from tests.ai_settings_support import configure_ai
     from tests.test_offline_declaration_import import _queue_scan, _run_entry
 
     client = client_a_admin
-    legacy = case == "legacy"
+    legacy = legacy_shares is not None
     organization = seed_data["org_a_id"]
     configure_ai(organization, model="saved-extraction-model", document_model="saved-reading-model", import_enabled=True)
     created = await client.post("/api/properties", json={
@@ -1300,6 +1309,9 @@ async def test_review_empty_targets_and_live_changes(
         prop = await migrator_session.get(Property, uuid.UUID(target))
         prop.mea_scale_status = "LEGACY_UNCONFIRMED"
         prop.mea_denominator = None
+        for unit_id, share in zip(ids.values(), legacy_shares, strict=True):
+            unit = await migrator_session.get(Unit, uuid.UUID(unit_id))
+            unit.mea = share
         await migrator_session.commit()
     job, _ = await _queue_scan(client, tmp_path, monkeypatch, target=target)
     done = _run_entry(str(organization), tmp_path)
@@ -1326,6 +1338,8 @@ async def test_review_empty_targets_and_live_changes(
     assert len(cards) == 18
     for card in cards:
         reject = not legacy and card["field_key"] in {"mea", "mea_denominator"}
+        if case == "rejected" and card["subject_key"] == "unit:2" and card["field_key"] == "mea":
+            reject = True
         decision = await client.patch(f"{base}/candidates/{card['id']}", json={
             "draft_revision": revision, "decision": "REJECTED" if reject else "ACCEPTED",
             "comment": "Bestand beibehalten" if reject else None,
@@ -1333,10 +1347,26 @@ async def test_review_empty_targets_and_live_changes(
         assert decision.status_code == 200, decision.text
         revision = decision.json()["draft_revision"]
     preview = (await client.get(f"{base}/approval-preview")).json()
-    assert preview["can_approve"], preview["issues"]
     response = await client.post(f"{base}/approve", json={
         "draft_revision": revision, "idempotency_key": "existing-empty-fields-0001",
     })
+    if case == "rejected":
+        assert not preview["can_approve"]
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == "INVALID_MEA"
+        issue, = [line for line in preview["issues"] if line["code"] == detail["code"]]
+        rejected, = [card for card in cards if card["subject_key"] == "unit:2" and card["field_key"] == "mea"]
+        assert issue["candidate_id"] == rejected["id"]
+        hint = issue["message"]
+        assert "Einheit 2" in hint and "„Miteigentumsanteil“" in hint
+        assert "akzeptieren oder korrigieren" in hint
+        prop = (await client.get(f"/api/properties/{target}")).json()
+        assert (prop["mea_scale_status"], prop["mea_denominator"]) == ("LEGACY_UNCONFIRMED", None)
+        stored = (await client.get(f"/api/units?property_id={target}")).json()
+        assert [row["mea"] for row in stored] == [None, None, None]
+        return
+    assert preview["can_approve"], preview["issues"]
     assert response.status_code == 200, response.json()
     applied = (await client.get(f"{base}/candidates")).json()
     assert not any(issue["code"] == "TARGET_CHANGED" for card in applied for issue in card["issues"])
