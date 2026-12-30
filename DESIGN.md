@@ -4858,14 +4858,32 @@ run, the four buttons of every proposal („Akzeptieren“, „Korrektur speiche
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
 Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
 refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+After reload, the heading, fields and unit references of a corrected proposal use the saved correction.
 The button of the decision on record is disabled while the comment (and, for „Korrektur speichern“, the corrected value) is
 unchanged, so a decided proposal does not offer the same decision again. A refusal that belongs to the comment (the
 server answers `COMMENT_REQUIRED` for a rejection without a comment, or for „Klärung anfordern“) shows at the „Kommentar“
 field in the field-refusal style („Bitte begründen Sie die Ablehnung im Kommentarfeld.“, „Bitte begründen Sie den
 Klärungsbedarf.“), takes the focus and goes away with the next edit; no generic input message replaces it.
-Under „Übernahme“ a closed approval says what keeps it closed: the number of proposals without a decision only when
-it is above zero („Es ist noch 1 Vorschlag ohne Entscheidung.“), every open blocking hint of the preview by its message, and
-the preview's line for a rule that still needs clarification. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
+Each proposal card shows only its open notices, including the guidance on how to settle a blocker.
+When the stored value has changed since extraction, the affected card and „Übernahme“ show the refusal even while other decisions are pending. Rejecting that proposal clears the refusal.
+If the server refuses acceptance of competing values, the card asks the reviewer to correct or reject the proposal.
+The decision and count stay as they were.
+Under „Übernahme“ a closed approval shows the number of undecided proposals only when it is above zero
+(„Es ist noch 1 Vorschlag ohne Entscheidung.“), open blockers, refusals from the approval plan and the preview's
+line for each rule that still needs clarification. A line about a proposal starts with its card heading, as in
+„Einheit 2 · Obergeschoss: Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.“
+The underlined heading wraps on narrow screens. Clicking it or pressing Enter or Space scrolls the card heading
+into view and focuses it. A scale mismatch links to the affected share or new unit and shows the fraction and
+required denominator, for example „Einheit 1: 95.464/2.000.000. MEA-Nenner für das Objekt: 1.000.000.“
+A scale change with missing shares links to the scale proposal and lists the units and both denominators.
+A duplicate number shows each spelling once, as in „Mehrfach vorhanden: G1, g1.“
+Hints use the current decisions and property scale to show available steps that settle the blocker.
+After rejection of „MEA-Nenner“ the scale notice points to „MEA-Skala bestätigen“ where available.
+If a correction requires both „MEA-Nenner“ and „Neue MEA-Skala“, the hint names both.
+Unchanged values (`KEEP`) still count in MEA checks. For an unchanged share of 300 and a new share
+of 800 against a denominator of 1,000, the hint points to the new unit alone.
+Without a specific step, the hint reads „Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.“
+A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.

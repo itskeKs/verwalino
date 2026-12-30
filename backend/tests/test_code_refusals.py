@@ -246,8 +246,8 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
     ("EVIDENCE_REQUIRED", EVIDENCE_REQUIRED),
     ("INDIVIDUAL_REVIEW_REQUIRED", INDIVIDUAL_REVIEW),
     ("DOCUMENT_ARCHIVED", "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden."),
-    ("TARGET_CHANGED", "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
-                       "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu."),
+    ("TARGET_CHANGED", "Der alte Wert passt nicht mehr zum aktuellen Stand des Objekts. "
+                       "Lehnen Sie diesen Vorschlag ab."),
     ("DUPLICATE_UNIT_NUMBER", "Eine Einheitsnummer kommt mehrfach vor oder ist im Objekt bereits vergeben. "
                               "Bitte prüfen Sie die Nummern der vorgeschlagenen Einheiten."),
     ("INVALID_MEA", "Mindestens ein Miteigentumsanteil fehlt oder ist ungültig. "
@@ -260,9 +260,15 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
      "wenn die MEA-Skala bestätigt ist oder der Import den MEA-Nenner zugleich bestätigt."),
     ("MIXED_MEA_SCALE",
      "Die Miteigentumsanteile passen nicht alle zum MEA-Nenner des Objekts. Wird der MEA-Nenner geändert, "
-     "müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein."),
+     "müssen die Anteile aller vorhandenen Einheiten vorliegen und genau umgerechnet sein. "
+     "Bitte korrigieren Sie die abweichenden Anteile oder lehnen Sie die betroffenen Vorschläge ab."),
     ("MIXED_MEA_DENOMINATOR", "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts."),
     ("MEA_TOTAL_INVALID", "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein."),
+    ("INCOMPLETE_UNIT", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
+    ("INCOMPLETE_PROPERTY", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
+    ("DANGLING_UNIT_REFERENCE", "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird. Bitte korrigieren Sie ihn oder lehnen Sie ihn ab."),
+    ("DANGLING_RULE_REFERENCE", "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird. Bitte korrigieren Sie sie oder lehnen Sie sie ab."),
+    ("CONFLICTING_PROPERTY_FIELD", "Für dasselbe Feld sind zwei Vorschläge akzeptiert. Bitte lehnen Sie einen davon ab."),
     ("APPROVAL_SCHEMA_UNSUPPORTED", GENERAL_CONFLICT),
     ("TARGET_PROPERTY_NOT_FOUND", GENERAL_CONFLICT),
 ])
@@ -362,7 +368,20 @@ def test_a_correction_that_does_not_fit_the_proposal(candidate_type, field_key, 
 ])
 def test_a_decision_that_misses_what_it_needs(monkeypatch, decision, risk, code, message):
     monkeypatch.setattr(declaration_review_service, "_policy", lambda *_: SimpleNamespace(risk_class=risk))
-    candidate = SimpleNamespace(id=uuid.uuid4(), operation="UPDATE", candidate_type="RULE")
+    candidate = SimpleNamespace(id=uuid.uuid4(), operation="UPDATE", candidate_type="RULE", proposed_value_json={})
     with pytest.raises(HTTPException) as caught:
         review_service()._validate_decision(candidate, decision, None, {}, {})
     assert refusal(caught.value) == expected(422, code, message)
+
+
+def test_accepting_alternatives_requires_a_correction_or_rejection():
+    candidate = SimpleNamespace(
+        id=uuid.uuid4(), candidate_type="UNIT_CREATE", operation="CREATE",
+        proposed_value_json={"location": {"alternatives": [{"value": "links"}, {"value": "rechts"}]}},
+    )
+    with pytest.raises(HTTPException) as caught:
+        review_service()._validate_decision(candidate, "ACCEPTED", None, {}, {})
+    assert refusal(caught.value) == expected(
+        422, "PROPOSAL_HAS_ALTERNATIVES",
+        "Dieser Vorschlag enthält abweichende Fassungen. Bitte speichern Sie die richtige als Korrektur oder lehnen Sie ihn ab.",
+    )

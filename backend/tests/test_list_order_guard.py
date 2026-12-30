@@ -193,9 +193,9 @@ ID_ORDERS = {
         repositories/declaration_review_repo.py:DeclarationReviewRepository.lock_all_candidates
         repositories/declaration_review_repo.py:DeclarationReviewRepository.lock_evidence_for
         repositories/property_knowledge_repo.py:PropertyKnowledgeRepository.apply_existing
-        repositories/property_repo.py:PropertyRepository.list_effective_rules_for_update
-        repositories/property_repo.py:PropertyRepository.list_assignments_for_update
-        repositories/property_repo.py:PropertyRepository.list_document_relations_for_update
+        repositories/property_repo.py:PropertyRepository.list_effective_rules
+        repositories/property_repo.py:PropertyRepository.list_assignments
+        repositories/property_repo.py:PropertyRepository.list_document_relations
         repositories/unit_repo.py:UnitRepository.list_by_property_for_update
         services/special_levy_service.py:SpecialLevyService.create
         services/special_levy_service.py:SpecialLevyService._due_date_owners

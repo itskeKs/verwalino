@@ -375,6 +375,12 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
   „Informationen extrahieren“ (the extraction model) apart, each with its tokens and cost or
   „kein Preis bekannt“, and the run total below. The provider's records show that the reading
   model was asked only for the page and the extraction model only for the extraction passes.
+- When the cited passage for apartment 2 is absent, „Übernahme“ names „Einheit 2 · Obergeschoss“.
+  Its heading takes Sabine to that card by mouse or keyboard. She compares the value with page 1
+  and accepts it. After all decisions the approval is available, and the property has all three units.
+- For an existing WEG Lindenallee 12 with the same address and an unconfirmed scale, the review
+  asks for „MEA-Nenner“. Sabine accepts 1,000 and the other proposals. Approval confirms the
+  scale and adds units 1, 2 and G1 with 450, 450 and 100 shares respectively.
 - Or Verwalino tells Sabine clearly that this is not possible here and what she can do instead:
   without a model under „Dokumente einlesen“ the import does not start, and a model that cannot
   read images or a reached limit is explained in German on the import screen, with the uploaded
@@ -383,8 +389,8 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
   important result.
 
 **Checked by:** agent
-**Also at 360 px:** result page and AI settings
-**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). Live model discovery and import require the separate authorized user check.
+**Also at 360 px:** result page, AI settings and the review with a missing passage
+**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). The twin also checks keyboard navigation to a missing passage using `--core-answer passage-not-on-page` and the import into an existing property with an unconfirmed MEA scale. Live model discovery and import require the separate authorized user check.
 
 ## Operating cost draft acceptance check
 

@@ -102,9 +102,14 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRo
   return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
+export function proposalValue(candidate: DeclarationCandidate) {
+  return candidate.review_status === "CORRECTED" && candidate.corrected_value_json
+    ? candidate.corrected_value_json : candidate.proposed_value_json;
+}
+
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
 export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = keyName): CandidateView {
-  const proposed = candidate.proposed_value_json ?? {};
+  const proposed = proposalValue(candidate) ?? {};
   const base = { single: false, previous: "—", proposed: "—", rows: [] as DisplayRow[] };
   switch (candidate.candidate_type) {
     case "UNIT_CREATE": {
@@ -146,12 +151,12 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
     }
     case "UNIT_FIELD":
       return { ...base, single: true, heading: `Einheit ${keyName(candidate.subject_key)}: ${masterImportLabel(candidate.field_key ?? "")}`,
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
     case "MEA_RESCALE":
       return { ...base, single: true, heading: "Neue MEA-Skala",
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
     default:
       return { ...base, single: true, heading: masterImportLabel(candidate.field_key ?? ""),
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
   }
 }
