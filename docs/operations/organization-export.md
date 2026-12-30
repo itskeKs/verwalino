@@ -568,8 +568,9 @@ Even a replaced statement that lists an original must list all its counter-entri
 An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
 
 Export with access to **all Abrechnungskreise of the property**. For each property and settlement
-period, each original unit contribution and the combined net contributions across all units must
-fit the remaining reserve share of the assigned Hausgeld payments. For each payment the import
+period, each original unit contribution must fit the remaining reserve share of the assigned
+Hausgeld payments. For each finalized statement, the import also checks the combined net
+contributions across the units listed in its frozen ledger against that limit. For each payment the import
 uses the largest remaining share across the finalized plans covering its value date. If a plan
 yields different rounded shares for different units, or no plan yields a share, the upper bound
 for an incoming payment is the Hausgeld received. For refunds the import uses the largest signed
@@ -578,6 +579,9 @@ share less the signed assignment. A later Storno preserves room that was availab
 The import checks the total without reconstructing the payer's ownership at booking. For example,
 €2,600 of Hausgeld with a €1,200 reserve share and €100 already assigned leaves €1,100 across
 the property. A later sale or a corrected ownership start can change the split across units.
+A draft can retain earlier corrections and add new ones under the revised split. The import
+preserves these entries even when their total exceeds €1,100. Finalization checks each unit
+against its current share of booked Hausgeld and refuses unsupported contributions.
 A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
 
 A withdrawal or adjustment stands or is cancelled in full. For each cost item the import checks

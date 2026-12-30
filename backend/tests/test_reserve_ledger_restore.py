@@ -600,7 +600,7 @@ async def forge_unit(api, seed, case):
         if case == 'finalized unit counter':
             refused[:] = [counter(rows, original, amount)]
         elif case == 'unit total':
-            refused.append(duplicate(rows, original, amount=amount))
+            refused[:] = [duplicate(rows, original, amount=amount)]
         else:
             next(row for row in rows if row['id'] == changed)['amount'] = amount
         if case == 'unit restored above original':
@@ -882,11 +882,15 @@ async def three_unit_history(api, direction, amounts, *, weights=(500, 300, 200)
         holding = corrected.json()
     if starts:
         await add_berta(api, units[2], '2020-01-01', valid_to='2025-05-31')
-    for unit, amount in zip(units[:2] if starts else units, amounts, strict=True):
-        added = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
+    await contribute(api, w['run'], units[:2] if starts else units, amounts)
+    return w, units, cash
+
+
+async def contribute(api, run, units, amounts):
+    for unit, amount in zip(units, amounts, strict=True):
+        added = await api.post(f"/api/weg-settlements/{run}/reserve-ledger/overrides", json={
             'component': 'CONTRIBUTION', 'unit_id': unit, 'amount': amount, 'reason': 'Reconciled'})
         assert added.status_code == 201, added.text
-    return w, units, cash
 
 
 async def add_berta(api, unit, start, **dates):
@@ -1009,17 +1013,122 @@ async def test_funding_link_added_in_correction_preserves_the_original_payment_n
             assert [row['reason'] for row in ledger['entries'] if row.get('payment_id')] == [reason]
 
 
+async def correct_start(api, owner, unit, start, **changes):
+    rows = (await api.get('/api/ownership', params={'unit_id': unit})).json()
+    current = next(row for row in rows if row['owner_profile_id'] == owner and not row['corrected_at'])
+    corrected = await correct(api, current, valid_from=start, **changes)
+    assert corrected.status_code == 201, corrected.text
+
+
+async def correct_three_unit_plan(api, original):
+    plan = (await teil_post(api, f"/api/economic-plans/{original}/correction", None))['id']
+    values = {'planned_costs': [
+        {'category_code': 'GARTENPFLEGE', 'label': 'Gartenpflege', 'planned_amount': '4000.00', 'cost_group': 'UMLAGEFAEHIG'},
+        {'category_code': 'WEG_VERWALTERKOSTEN', 'label': 'Verwalter', 'planned_amount': '3000.00', 'cost_group': 'NICHT_UMLAGEFAEHIG'}],
+        'reserve_contribution_total': '6000.00'}
+    await attest_fixture(api, 'economic_plan', plan, values)
+    finalized = await api.post(f'/api/economic-plans/{plan}/finalize', json=values)
+    assert finalized.status_code == 200, finalized.text
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['co-owner', 'move start twice'])
+async def test_moving_the_payers_ownership_round_trips(
+        case, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    w, units, _ = await three_unit_world(api)
+    owner = w['owner_a']
+    if case == 'co-owner':
+        person = await teil_post(api, '/api/persons', {'first_name': 'Berta', 'last_name': 'Berger'})
+        owner = (await teil_post(api, '/api/owner-profiles', {'person_id': person['id']}))['id']
+        for unit in units[:2]:
+            await correct_start(api, w['owner_a'], unit, '2020-01-01', mea_share='0.5')
+            await teil_post(api, '/api/ownership', {'unit_id': unit, 'owner_profile_id': owner,
+                                                  'valid_from': '2020-01-01', 'mea_share': '0.5'})
+        units = units[:2]
+        amount = '600.00'
+        w['owner_a'] = owner
+    else:
+        amount = '1100.00'
+    await assign_hausgeld(api, w, '2600.00')
+    await _create_and_finalize_plan(api, w)
+    for unit in units[1:]:
+        await correct_start(api, owner, unit, '2025-06-01')
+    run = w['run']
+    await contribute(api, run, units[:1], [amount])
+    for previous, current in zip(units, units[1:]):
+        await correct_start(api, owner, previous, '2025-06-01')
+        await correct_start(api, owner, current, '2020-01-01')
+        await contribute(api, run, [current], [amount])
+    if case == 'co-owner':
+        await correct_start(api, owner, units[0], '2020-01-01')
+    else:
+        for unit in units[:2]:
+            await add_berta(api, unit, '2020-01-01', valid_to='2025-05-31')
+    await assert_unchanged_round_trip(api, [run], rent_world, rent_db, import_target, draft=run)
+
+
+@pytest.mark.asyncio
+async def test_swapping_mea_in_a_plan_correction_round_trips(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    w, units, _ = await three_unit_history(api, 'IN', ['550.00', '330.00', '220.00'])
+    for unit, mea in ((units[0], '200'), (units[2], '500')):
+        changed = await api.put(f'/api/units/{unit}', json={'mea': mea})
+        assert changed.status_code == 200, changed.text
+    await correct_three_unit_plan(api, w['plan'])
+    run = w['run']
+    await contribute(api, run, units[2:], ['330.00'])
+    await assert_unchanged_round_trip(api, [run], rent_world, rent_db, import_target, draft=run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['sale', 'sale after finalization', 'later start', 'earlier start'])
+async def test_refilled_contributions_round_trip(
+        case, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    if case == 'earlier start':
+        w, units, _ = await three_unit_world(api)
+        await assign_hausgeld(api, w, '2600.00')
+        await _create_and_finalize_plan(api, w)
+        await correct_start(api, w['owner_a'], units[2], '2025-06-01')
+        await contribute(api, w['run'], units[:2], ['687.50', '412.50'])
+    else:
+        w, units, _ = await three_unit_history(api, 'IN', ['550.00', '330.00', '220.00'])
+    run = w['run']
+    runs = [run]
+    if case == 'sale after finalization':
+        await finalize_report(api, w, run)
+        run = await correction(api, run)
+        runs.append(run)
+    if case.startswith('sale'):
+        await sell_to_berta(api, units[2])
+    else:
+        start = '2020-01-01' if case == 'earlier start' else '2025-06-01'
+        await correct_start(api, w['owner_a'], units[2], start)
+        if case == 'later start':
+            await add_berta(api, units[2], '2020-01-01', valid_to='2025-05-31')
+    if case == 'earlier start':
+        await contribute(api, run, units[2:], ['220.00'])
+    else:
+        await contribute(api, run, units[:2], ['137.50', '82.50'])
+    await assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_target, draft=run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('finalized', [False, True])
 @pytest.mark.parametrize('forgery', [None, 'all', 0, 1, 2])
 async def test_three_units_share_the_payers_remaining_hausgeld(
-        forgery, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+        finalized, forgery, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
     api, _ = isolated_reserve_admin
     amounts = ['550.00', '330.00', '220.00']
-    _, units, _ = await three_unit_history(api, 'IN', amounts)
+    w, units, _ = await three_unit_history(api, 'IN', amounts)
+    if finalized:
+        await finalize_report(api, w, w['run'])
 
     def change(rows):
         for row in rows:
-            if row['unit_id'] in units:
+            if row.get('unit_id') in units:
                 index = units.index(row['unit_id'])
                 if forgery == 'all':
                     row['amount'] = '1100.00'
@@ -1027,16 +1136,44 @@ async def test_three_units_share_the_payers_remaining_hausgeld(
                     row['amount'] = str(Decimal(amounts[index]) + Decimal('0.01'))
         return rows
 
-    archive = archive_with_entity_rows(await newest_first(api), LEDGER, change)
+    files = await newest_first(api)
+    if finalized and forgery is not None:
+        def change_snapshot(rows):
+            snapshot = rows[0]['snapshot_payload']
+            ledger = snapshot['reserve_ledger']
+            change(ledger['entries'])
+            for row in ledger['entries']:
+                if row.get('unit_id') in units:
+                    row['current_amount'] = row['amount']
+            excess = Decimal('2200.00' if forgery == 'all' else '0.01')
+            for field in ('contributions_total', 'closing_balance'):
+                ledger[field] = str(Decimal(ledger[field]) + excess)
+            rows[0]['snapshot_sha256'] = canonical_sha256(snapshot)
+            return rows
+
+        files = unpack(archive_with_entity_rows(files, 'settlement_run', change_snapshot))
+    archive = archive_with_entity_rows(files, LEDGER, change)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     async with api_client(import_target) as target:
         answer = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
-    if forgery is None:
-        assert answer.status_code == 200, answer.text
-        assert answer.json()['row_counts'][LEDGER] == 4
-    else:
+        if forgery is None or not finalized:
+            assert answer.status_code == 200, answer.text
+            assert answer.json()['row_counts'][LEDGER] == 4
+            if forgery is not None:
+                ids = answer.json()['id_map']
+                run = ids['settlement_run'][w['run']]
+                values = asset_values({key: ids['bank_account'][w[key]] for key in ('bank_giro', 'bank_ruecklage')})
+                await attest_fixture(target, 'settlement', run, values)
+                refused = await target.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=values)
+                assert refused.status_code == 422, refused.text
+                assert refused.json()['detail']['code'] == 'RESERVE_CONTRIBUTION_EXCEEDS_BOOKED'
+            return
         assert answer.status_code == 422, answer.text
-        assert answer.json()['detail']['code'] == 'IMPORT_RESERVE_LEDGER_STATE'
+        detail = answer.json()['detail']
+        assert detail['code'] == 'IMPORT_RESERVE_LEDGER_STATE'
+        assert detail['entity'] == LEDGER
+        assert detail['source_ids'] == sorted(row['id'] for row in map(json.loads, files[f'entities/{LEDGER}.jsonl'].splitlines())
+                                              if row['unit_id'] in units)
         await assert_empty_target(rent_db, import_target)
 
 

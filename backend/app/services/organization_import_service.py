@@ -420,10 +420,19 @@ async def check_reserve_history(repo, id_map, payouts):
         for period, keys in contributions.items():
             if period not in limits:
                 refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            if sum(net[key] for key in keys) > limits[period]:
-                invalid.update(keys)
-            else:
-                invalid.update(key for key in keys if entries[key].amount > limits[period])
+            # A draft can retain corrections from several allocations of the same cash.
+            # Only a finalized statement fixes which originals count together. The
+            # original_held check above ensures it also lists all their counters.
+            frozen = defaultdict(list)
+            for key in keys:
+                row = entries[key]
+                if row.amount > limits[period]:
+                    invalid.add(key)
+                for statement in row.held:
+                    frozen[statement].append(key)
+            for listed in frozen.values():
+                if sum(net[key] for key in listed) > limits[period]:
+                    invalid.update(listed)
         reject(ledger, invalid,
                'Im Archiv übersteigen die Zuführungskorrekturen den Rücklagenanteil des gebuchten Hausgelds '
                'der Liegenschaft im Abrechnungszeitraum.')

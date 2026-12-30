@@ -328,7 +328,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 FROM entry e JOIN statement s ON s.property_id=e.property_id GROUP BY e.id
             )
             SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id, e.unit_id, e.property_id,
-                   e.period_start, e.period_end, pair.not_first, e.status='draft' AND NOT pair.counted AS drafted,
+                   e.period_start, e.period_end, e.held, pair.not_first, e.status='draft' AND NOT pair.counted AS drafted,
                    e.status='finalized' AND NOT COALESCE(e.held_by_own OR e.cash_held,false) OR pair.late
                      OR NOT e.original_held<@e.held
                      OR COALESCE(e.value_date NOT BETWEEN e.period_start AND e.period_end,false) AND pair.linkable IS NOT TRUE AS unlisted
