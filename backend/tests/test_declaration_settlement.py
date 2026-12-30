@@ -281,14 +281,17 @@ def test_rejecting_a_mixed_share_can_leave_a_separate_total_error():
     assert not settled(issue("MEA_TOTAL_INVALID"), first, mixed)
 
 
-@pytest.mark.parametrize("numerator,expected", [(900, True), (1000, True), (1100, False)])
-def test_existing_property_checks_overage_after_all_decisions(numerator, expected):
+@pytest.mark.parametrize("numerator,expected", [(900, False), (1000, True), (1100, False)])
+def test_existing_property_checks_complete_shares_after_all_decisions(numerator, expected):
     candidate = unit(numerator=numerator)
     blocker = issue("MEA_TOTAL_INVALID")
     options = {"mode": "EXISTING_PROPERTY", "scale": PropertyScale(True, 1000)}
     assert settled(blocker, candidate, **options) is expected
     candidate.review_status = "PENDING"
     assert settled(blocker, candidate, **options) is (numerator == 1000)
+    blocker.details_json = {"mea_set_status": "PARTIAL"}
+    candidate.review_status = "ACCEPTED"
+    assert settled(blocker, candidate, **options) is (numerator <= 1000)
 
 
 @pytest.mark.parametrize("code", [
@@ -492,6 +495,8 @@ def test_every_approval_refusal_points_to_a_card_or_names_the_global_problem():
         ("_checked_numerator", "INVALID_MEA"): "An untouched stored share may be invalid.",
         ("_validate_units", "MEA_TOTAL_INVALID"): "The sum spans all units.",
         ("build_existing_approval_plan", "MEA_TOTAL_INVALID"): "The sum includes untouched units.",
+        ("build_existing_approval_plan", "OPEN_BLOCKER"): "The projected scale applies to the whole property.",
+        ("build_existing_approval_plan", "INVALID_MEA_DENOMINATOR"): "The property may lack a denominator.",
     }
     for planner in ("load_plan", "build_existing_approval_plan"):
         global_reasons[planner, "EXISTING_PROPERTY_TARGET_REQUIRED"] = "The import lacks a target."
@@ -552,8 +557,10 @@ def _blocker_codes(source):
             if isinstance(node, scopes):
                 continue
             pending.extend(reversed(list(ast.iter_child_nodes(node))))
-            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-                variables[node.targets[0].id] = node.value
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        variables.setdefault(target.id, []).append(node.value)
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
                 continue
             name = node.func.id
@@ -572,11 +579,15 @@ def _blocker_codes(source):
             if isinstance(code, ast.Name):
                 if isinstance(function, ast.FunctionDef) and function.name == "_issue" and code.id == "code":
                     continue
-                code = variables.get(code.id)
-            assert isinstance(code, ast.Constant) and isinstance(code.value, str), (
-                f"Unknown blocker code on line {node.lineno}"
-            )
-            codes.add(code.value)
+                values = variables.get(code.id, [])
+            else:
+                values = [code]
+            assert values, f"Unknown blocker code on line {node.lineno}"
+            for value in values:
+                assert isinstance(value, ast.Constant) and isinstance(value.value, str), (
+                    f"Unknown blocker code on line {node.lineno}"
+                )
+                codes.add(value.value)
     return codes
 
 
@@ -591,6 +602,13 @@ def test_every_import_blocker_has_a_settlement():
 
 
 def test_blocker_guard_picks_up_new_codes_and_refuses_unresolved_calls():
+    assert _blocker_codes("""
+def example(condition):
+    code = "FIRST"
+    if condition:
+        code = "SECOND"
+    DraftIssue(code, "BLOCKER", "message")
+""") == {"FIRST", "SECOND"}
     assert _blocker_codes("""
 ValidationIssue("NEW_GLOBAL", "BLOCKER", "message")
 async def example():

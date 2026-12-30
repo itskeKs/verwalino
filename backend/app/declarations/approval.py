@@ -20,6 +20,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.unit_numbers import normalize_unit_number
+from app.declarations.evidence import normalize_evidence_text
 from app.declarations.policy import CandidateContext, classify_candidate
 from app.declarations.schemas import (
     DocumentRelationPayload,
@@ -30,7 +31,7 @@ from app.declarations.schemas import (
 )
 from app.declarations.settlement import (
     SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
-    has_conflict, open_conflict_targets, open_issues, total_values,
+    complete_mea_set, has_conflict, open_conflict_targets, open_issues, total_values,
 )
 from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
 from app.models.declaration_candidate import (
@@ -608,9 +609,10 @@ def build_existing_approval_plan(
         raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND", values="Das ausgewählte Zielobjekt ist nicht mehr verfügbar.")
     graph = EffectiveGraph.from_candidates(
         candidates, mode=item.mode,
-        scale=PropertyScale(property_row.mea_scale_status == "CONFIRMED", property_row.mea_denominator),
+        scale=PropertyScale.from_property(property_row, units),
     )
-    issues = open_issues(issues, graph)
+    complete = any(complete_mea_set(issue) for issue in issues)
+    issues = open_issues(issues, graph, for_approval=True)
     _validate_review(candidates, issues, graph)
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -711,13 +713,7 @@ def build_existing_approval_plan(
                     raise ApprovalConflict("INCOMPLETE_PROPERTY")
                 value_json = normalized.model_dump(mode="json")
                 canonical = _canonical_property_value(property_row, field)
-                if not (
-                    field == "mea_denominator"
-                    and property_row.mea_scale_status != "CONFIRMED"
-                    and canonical is None
-                    and candidate.previous_value_json is None
-                ):
-                    _require_previous_matches(candidate, canonical)
+                _require_previous_matches(candidate, canonical)
                 if field == "mea_denominator":
                     requested_denominator = _normalized_python(normalized)
                     if not isinstance(requested_denominator, int) or isinstance(requested_denominator, bool) or not 0 < requested_denominator <= _MAX_MEA_DENOMINATOR:
@@ -872,11 +868,11 @@ def build_existing_approval_plan(
         confirmed = property_row.mea_scale_status == "CONFIRMED"
         if confirmed and current_denominator is None:
             raise ApprovalConflict("MEA_CANONICAL_SCALE_UNCONFIRMED", candidate_id=scale_id)
-        if not confirmed or requested_denominator != current_denominator:
-            bound = current_denominator if confirmed else requested_denominator
-            for unit in units:
-                _checked_numerator(unit.mea, unit.number, bound, scale_id)
         if confirmed and requested_denominator != current_denominator:
+            # Exact rescaling needs the original shares. A first confirmation
+            # validates only the final shares below, after applying the updates.
+            for unit in units:
+                _checked_numerator(unit.mea, unit.number, current_denominator, scale_id)
             missing = [unit.number for unit in units if unit.id not in pending_mea]
             if missing:
                 raise ApprovalConflict(
@@ -955,32 +951,28 @@ def build_existing_approval_plan(
         raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", candidate_id=changed_numbers[duplicates[0]], values=duplicate_values(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
-    final_numerators: list[int] = []
-    if final_denominator is None:
-        _validate_fact_source_collisions(facts)
-        return ExistingApprovalPlan(
-            item.id, item.organization_id, property_row.id, dict(sorted(unit_subject_ids.items())), tuple(property_updates),
-            tuple(unit_updates), tuple(new_units), tuple(sorted(legal_references, key=lambda value: value.stable_key)),
-            tuple(sorted(assignments, key=lambda value: value.stable_key)),
-            tuple(sorted(document_relations, key=lambda value: value.stable_key)), tuple(new_rules),
-            tuple(rule_supersedes), tuple(sorted(facts, key=lambda value: str(value.id))), requested_denominator,
-            property_row.mea_scale_status != "CONFIRMED" and confirmation_requested,
-            property_row.mea_scale_status, property_row.mea_denominator,
-            tuple(sorted((document.id for document in documents if document.property_id is None), key=str)),
-        )
-    for unit in units:
-        numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
-        if isinstance(numerator_value, Mapping):
-            numerator_value = numerator_value.get("numerator")
-        final_numerators.append(_checked_numerator(
-            numerator_value, unit.number, final_denominator, update_subjects.get(("UNIT", unit.id, "mea"))
-        ))
-    for planned in new_units:
-        final_numerators.append(_checked_numerator(
-            planned.mea_numerator, planned.number, final_denominator, planned.candidate_id,
-        ))
-    if sum(final_numerators) > final_denominator:
-        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(sum(final_numerators), final_denominator))
+    if final_denominator is not None and graph.touches_mea():
+        if graph.share_projection.missing_share:
+            candidate_id, hint = graph.share_projection.missing_share
+            raise ApprovalConflict("INVALID_MEA", candidate_id=candidate_id, values=hint)
+        for unit in units:
+            numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
+            if isinstance(numerator_value, Mapping):
+                numerator_value = numerator_value.get("numerator")
+            _checked_numerator(
+                numerator_value, unit.number, final_denominator, update_subjects.get(("UNIT", unit.id, "mea"))
+            )
+        for planned in new_units:
+            _checked_numerator(planned.mea_numerator, planned.number, final_denominator, planned.candidate_id)
+        total = graph.share_projection.total
+        error = graph.share_projection.error(complete=complete)
+        if error and error.code != "MEA_TOTAL_INVALID":
+            raise ApprovalConflict("OPEN_BLOCKER", values=error.message)
+        if error:
+            values = total_values(total, final_denominator)
+            if complete:
+                values += " Bitte korrigieren Sie einen falschen Anteil oder lehnen Sie einen fehlerhaften Vorschlag ab."
+            raise ApprovalConflict("MEA_TOTAL_INVALID", values=values)
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1016,7 +1008,11 @@ def _checked_numerator(value: object, number: str, denominator: int, candidate_i
         isinstance(value, bool) or not isinstance(value, (int, Decimal))
         or Decimal(value) != Decimal(value).to_integral_value() or not 0 <= value <= denominator
     ):
-        share = "fehlt" if value is None else str(value).replace(".", ",")
+        if value is None:
+            raise ApprovalConflict(
+                "INVALID_MEA", candidate_id=candidate_id, values=f"Einheit {number}: Der Miteigentumsanteil fehlt."
+            )
+        share = str(value).replace(".", ",")
         if isinstance(value, (int, Decimal)) and not isinstance(value, bool):
             share = _number(value)
         raise ApprovalConflict(
@@ -1037,17 +1033,54 @@ def _resolve_rule_identifier(identifier: str, rules: Sequence[Any]) -> list[Any]
     return matches
 
 
+def changed_targets(
+    candidates: Sequence[DeclarationCandidate], property_row: Any, units: Sequence[Any],
+) -> list[uuid.UUID]:
+    """Check individual updates even while the rest of the draft is undecided."""
+    by_subject: dict[str, list[DeclarationCandidate]] = {}
+    for row in candidates:
+        by_subject.setdefault(row.subject_key, []).append(row)
+    by_number: dict[str, list[Any]] = {}
+    for unit in units:
+        by_number.setdefault(normalize_unit_number(unit.number), []).append(unit)
+
+    changed = []
+    for row in candidates:
+        if row.operation != "UPDATE" or row.review_status == "REJECTED":
+            continue
+        if row.candidate_type == "UNIT_FIELD" and row.field_key in _UNIT_FIELDS:
+            try:
+                unit = _resolve_existing_unit(row.subject_key, by_subject[row.subject_key], by_number)
+            except ApprovalConflict:
+                # Missing or ambiguous units have their own approval refusals.
+                continue
+            current = _canonical_unit_value(unit, property_row, row.field_key)
+        elif row.candidate_type == "PROPERTY_FIELD" and row.field_key in _PROPERTY_FIELDS:
+            current = _canonical_property_value(property_row, row.field_key)
+        elif row.candidate_type == "MEA_RESCALE":
+            current = _canonical_property_value(property_row, "mea_denominator")
+        else:
+            continue
+        if not _previous_matches(row, current):
+            changed.append(row.id)
+    return changed
+
+
 def _require_previous_matches(candidate: DeclarationCandidate, canonical: dict[str, Any] | None) -> None:
-    if candidate.operation != "UPDATE":
-        return
-    if candidate.previous_value_json is None or canonical is None:
+    if candidate.operation == "UPDATE" and not _previous_matches(candidate, canonical):
         raise ApprovalConflict("TARGET_CHANGED")
+
+
+def _previous_matches(candidate: DeclarationCandidate, canonical: dict[str, Any] | None) -> bool:
+    # Blank stored text is valid in a draft but is not a valid new TextValue.
+    blank = (None, {"kind": "TEXT", "value": ""})
+    if candidate.previous_value_json in blank or canonical in blank:
+        return candidate.previous_value_json in blank and canonical in blank
     try:
         expected = _parse_fact(candidate.subject_key, candidate.field_key or "mea_denominator", candidate.previous_value_json)
-    except ApprovalConflict as exc:
-        raise ApprovalConflict("TARGET_CHANGED") from exc
-    if not _typed_value_equal(expected.model_dump(mode="json"), canonical):
-        raise ApprovalConflict("TARGET_CHANGED")
+    except ApprovalConflict:
+        return False
+    return _typed_value_equal(expected.model_dump(mode="json"), canonical)
 
 
 def _typed_value_equal(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> bool:
@@ -1074,6 +1107,8 @@ def _canonical_property_value(property_row: Any, field: str) -> dict[str, Any] |
 def _canonical_unit_value(unit: Any, property_row: Any, field: str) -> dict[str, Any] | None:
     value = getattr(unit, field, None)
     if field == "mea":
+        if property_row.mea_scale_status != "CONFIRMED":
+            return None
         denominator = getattr(property_row, "mea_denominator", None)
         if value is None or denominator is None or Decimal(value) != Decimal(value).to_integral_value():
             return None
@@ -1267,6 +1302,27 @@ def _build_rule(item: DeclarationImport, property_id: uuid.UUID, candidate: Decl
     )
 
 
+def projected_fact_evidence(
+    field: str, value: Mapping[str, Any], evidence: Iterable[EvidencePlan],
+) -> list[tuple[int, EvidencePlan]]:
+    """Choose one citation per page for this field without altering the review evidence.
+
+    The approved source has no field path. Prefer an explicit field match, then
+    a passage containing the approved text. Keep the original index for stable IDs.
+    """
+    text = normalize_evidence_text(value["value"]) if value.get("kind") == "TEXT" else ""
+
+    def priority(entry: EvidencePlan) -> tuple[bool, bool]:
+        return entry.field_path == field, bool(text and text in normalize_evidence_text(entry.quote))
+
+    selected: dict[tuple[uuid.UUID, int], tuple[int, EvidencePlan]] = {}
+    for index, entry in enumerate(evidence):
+        page = (entry.document_id, entry.pdf_page)
+        if page not in selected or priority(entry) > priority(selected[page][1]):
+            selected[page] = (index, entry)
+    return list(selected.values())
+
+
 def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subject_kind: str, subject_ref: str, field: str, value: dict[str, Any], evidence: Iterable[EvidencePlan]) -> list[FactSourcePlan]:
     fingerprint = value_fingerprint(value)
     entries = list(evidence)
@@ -1274,17 +1330,7 @@ def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subj
     # evidence remains lossless in PropertyRuleSource rows.
     if subject_kind == "RULE":
         entries = entries[:1]
-    indexed_entries = list(enumerate(entries))
-    if subject_kind == "UNIT" and candidate.candidate_type == "UNIT_CREATE":
-        # Composite proposals retain each original field-path citation. The
-        # canonical fact-source projection has no field_path, so equivalent
-        # physical citations map to one source per approved field. Keep the
-        # original index for stable IDs and every candidate citation unchanged.
-        projected = {}
-        for index, entry in indexed_entries:
-            identity = (entry.document_id, entry.pdf_page, entry.printed_page, entry.section, entry.quote)
-            projected.setdefault(identity, (index, entry))
-        indexed_entries = list(projected.values())
+    indexed_entries = projected_fact_evidence(field, value, entries)
     return [
         FactSourcePlan(
             deterministic_id(item.organization_id, item.id, "fact_source", f"{candidate.stable_key}:{field}:{fingerprint}:{entry.document_id}:{entry.pdf_page}:{index}"),

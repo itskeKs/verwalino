@@ -3907,3 +3907,174 @@ async def test_duplicate_unit_review_preserves_stored_units(seed_data, client_a_
     })
     assert approved.status_code == 200, approved.text
     assert await stored(uuid.UUID(approved.json()["property_id"])) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case,stored,reading,total", [
+    ("short", [450, 450], [45, 450, 100], 595),
+    ("empty", [], [450, 400, 100], 950),
+    ("confirm", [], [450, 400, 100], 950),
+    ("mixed", [450, 450], [450, 450, 100], 910),
+    ("below", [], [450, 450, 99], 999),
+    ("above", [], [450, 450, 101], 1001),
+    ("complete", [450, 450], [450, 450, 100], 1000),
+    ("amendment", [400, 450, 100], [450], 1000),
+    ("pending", [400, 450, 100], [449], 999),
+    ("restore", [], [450, 450, 100], 900),
+    ("rental", [None, None], [45, 450, 100], None),
+    ("sev", [100], [100, 400, 400, 90], None),
+    ("reject", [450, 450], [45, 450, 100], None),
+    ("equal", [450, 450], [45, 450, 100], None),
+    ("partial", [], [450, 400, 100], 950),
+    ("partial_excess", [450, 450], [450, 450, 101], 1001),
+    ("partial_extra", [450, 450], [101], 1001),
+    ("rescaled", [450, 450], [450, 450, 101], 2001),
+    ("missing", [], [450, 400, 100], None),
+    ("missing_rejected", [], [450, 400, 100], None),
+])
+async def test_existing_share_review_matches_both_plans(seed_data, client_a_clerk, case, stored, reading, total):
+    from sqlalchemy import text
+
+    from app.core.db import get_tenant_session as web_session
+    from app.declarations.approval import ApprovalConflict
+    from app.repositories.declaration_review_repo import DeclarationReviewRepository
+    from app.services.declaration_approval_service import DeclarationApprovalService
+
+    org = seed_data["org_a_id"]
+    actor = seed_data["user_a_admin_id"]
+    confirmed = case not in {"confirm", "rental", "missing", "missing_rejected"}
+    management = {"rental": "MIET", "sev": "SEV"}.get(case, "WEG")
+    async with get_tenant_session(org) as session:
+        prop = Property(
+            organization_id=org, name="Haus", street="Alt 1", zip_code="40213", city="Düsseldorf",
+            management_type=management, mea_denominator=1000 if confirmed else None,
+            mea_scale_status="CONFIRMED" if confirmed else "LEGACY_UNCONFIRMED",
+        )
+        session.add(prop)
+        await session.flush()
+        units = [
+            Unit(organization_id=org, property_id=prop.id, number=str(index), usage_type="WOHNUNG", mea=share)
+            for index, share in enumerate(stored, 1)
+        ]
+        session.add_all(units)
+
+    lease, key, _ = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilung"), status="NEEDS_REVIEW",
+        mode="EXISTING_PROPERTY", target_property_id=prop.id,
+    )
+    facts = []
+    evidence = [{"document_key": key, "pdf_page": 1, "quote": "Teilung"}]
+
+    def add(subject, field, value):
+        facts.append(FactPayload(
+            subject_key=subject, field=field, raw_value=str(value), confidence=.99,
+            normalized_value=TextValue(kind="TEXT", value=value) if isinstance(value, str) else value,
+            evidence=evidence,
+        ))
+
+    denominator = None if case == "missing" else 1000
+    if denominator:
+        add("property", "mea_denominator", IntegerValue(kind="INTEGER", value=denominator))
+    for index, numerator in enumerate(reading, 1):
+        number = "G1" if case == "partial_extra" or (index == 3 and case != "sev") else str(index)
+        subject = f"unit:{number}"
+        add(subject, "number", number)
+        add(subject, "usage_type", "WOHNUNG")
+        scale = 10000 if case == "mixed" and number == "G1" else 1000
+        add(subject, "mea", MeaFraction(kind="MEA", numerator=numerator, denominator=scale))
+    rules = []
+    if case == "rental":
+        add("property", "street", "Neu 1")
+        rules.append(RulePayload(
+            subject_key="rule:costs", title="Kosten", topic="costs", summary="Kosten", scope={}, effect={},
+            confidence=.99, clarification_needed=False, evidence=evidence,
+        ))
+    coverage = "PARTIAL" if case.startswith("partial") else "COMPLETE"
+    output = ReconciliationOutput(facts=facts, rules=rules, mea_set_status=coverage)
+    inventory = DocumentInventoryOutput(documents=[{"document_key": key, "document_type": "DECLARATION", "title": "Teilung"}])
+    async with get_tenant_session(org) as session:
+        item = await session.get(DeclarationImport, lease.import_id)
+        revision = item.draft_revision
+        drafts, issues = _candidate_drafts(
+            item, inventory, output, validate_reconciliation(output, {key: 1}, declared_mea_denominator=denominator),
+            {key: uuid.UUID(key)}, prop, units,
+        )
+        await DeclarationCandidateRepository(session, org).replace_for_import(item.id, drafts, issues)
+        rows = list(await session.scalars(select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)))
+
+    base = f"/api/declaration-imports/{lease.import_id}"
+    if case in {"amendment", "pending", "partial_excess", "partial_extra"}:
+        pending = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+        assert pending["pending_candidate_ids"], pending
+        if case != "amendment":
+            assert f"{total:,} von 1.000".replace(",", ".") in pending["issues"][0]["message"]
+        else:
+            assert not pending["issues"], pending
+    for row in rows:
+        decision = {"decision": "ACCEPTED"}
+        new = row.candidate_type == "UNIT_CREATE"
+        share = row.field_key == "mea" or new
+        if ((case in {"rental", "reject"} and share) or (case in {"rental", "missing_rejected"} and row.field_key == "mea_denominator")
+                or (new and case in {"sev", "equal"}) or (case == "restore" and row.subject_key == "unit:G1")):
+            decision = {"decision": "REJECTED", "comment": "Nicht übernehmen"}
+        elif case in {"mixed", "rescaled"} and new:
+            numerator, scale = (10, 1000) if case == "mixed" else (201, 2000)
+            decision = {"decision": "CORRECTED", "corrected_value": {
+                **row.proposed_value_json, "mea": {"kind": "MEA", "numerator": numerator, "denominator": scale},
+            }}
+        elif case == "equal" and row.field_key == "mea" and row.operation == "UPDATE":
+            decision = {"decision": "CORRECTED", "corrected_value": row.previous_value_json}
+        response = await client_a_clerk.patch(f"{base}/candidates/{row.id}", json={"draft_revision": revision, **decision})
+        assert response.status_code == 200, response.text
+        revision = response.json()["draft_revision"]
+
+    if case == "rescaled":
+        async with get_tenant_session(org) as session:
+            current = await session.get(Property, prop.id)
+            current.mea_denominator = 2000
+            for unit in await session.scalars(select(Unit).where(Unit.property_id == prop.id)):
+                unit.mea = 900
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert not preview["pending_candidate_ids"], preview
+    expected = not case.startswith("missing") and (total in {None, 1000} or case == "partial")
+    async with web_session(org) as session:
+        await session.execute(text("SELECT set_config('app.current_user_id', :actor, true)"), {"actor": str(actor)})
+        repo = DeclarationReviewRepository(session, org)
+        item = await repo.lock_import(lease.import_id)
+        rows = await repo.list_candidates(item.id)
+        evidence = await repo.evidence_for([row.id for row in rows])
+        issues = await repo.issues_for_import(item.id)
+        approval = DeclarationApprovalService(session, org, actor)
+        for lock in (False, True):
+            try:
+                await approval.load_plan(item, rows, evidence, issues, for_update=lock)
+            except ApprovalConflict as exc:
+                assert not preview["can_approve"], exc
+            else:
+                assert preview["can_approve"], preview
+    assert preview["can_approve"] == expected, preview
+    if not expected:
+        message = " ".join(issue["message"] for issue in preview["issues"])
+        if case.startswith("missing"):
+            assert "MEA-Nenner" in message and "lehnen" in message
+            if case == "missing_rejected":
+                assert "akzeptieren" in message
+        else:
+            final_scale = 2000 if case == "rescaled" else 1000
+            assert f"{total:,} von {final_scale:,}".replace(",", ".") in message
+        if case == "mixed":
+            assert "mehrere Nenner" not in message and "Summe" in message
+        if case == "restore":
+            assert "wieder auf" in message
+        return
+    response = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": revision, "idempotency_key": "existing-share-review-0001",
+    })
+    assert response.status_code == 200, response.text
+    async with get_tenant_session(org) as session:
+        current = await session.get(Property, prop.id)
+        shares = list(await session.scalars(select(Unit.mea).where(Unit.property_id == prop.id).order_by(Unit.number)))
+        assert shares == (stored if total is None else reading + stored[len(reading):])
+        if case == "rental":
+            assert current.street == "Neu 1" and current.mea_denominator is None
+            assert response.json()["summary"]["rules_created"] == 1

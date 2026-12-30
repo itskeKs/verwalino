@@ -2180,6 +2180,15 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
                 details_json,
             )
         )
+    # A correct reading can become incomplete when a reviewer rejects a unit.
+    # Keep the coverage on the same managed check as an initial total mismatch.
+    if imported.mode == "EXISTING_PROPERTY" and output.mea_set_status == "COMPLETE" and not any(
+        issue.details_json and issue.details_json.get("mea_set_status") == "COMPLETE" for issue in draft_issues
+    ):
+        draft_issues.append(DraftIssue(
+            "MEA_TOTAL_INVALID", "BLOCKER", "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
+            None, {"mea_set_status": "COMPLETE"},
+        ))
     unique_issues: dict[tuple[str | int | None, ...], DraftIssue] = {}
     for position, issue in enumerate(draft_issues):
         key = (issue.code, issue.severity, issue.message, issue.candidate_stable_key)

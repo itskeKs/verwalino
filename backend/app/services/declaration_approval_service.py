@@ -46,8 +46,8 @@ _CONFLICT_MESSAGES = {
     "INDIVIDUAL_REVIEW_REQUIRED": "Mindestens ein Vorschlag muss einzeln geprüft werden.",
     "DOCUMENT_ARCHIVED": "Mindestens ein Dokument dieses Imports ist archiviert. "
                          "Der Import kann deshalb nicht übernommen werden.",
-    "TARGET_CHANGED": "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. "
-                      "Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.",
+    "TARGET_CHANGED": "Der alte Wert passt nicht mehr zum aktuellen Stand des Objekts. "
+                      "Lehnen Sie diesen Vorschlag ab.",
     "UNIT_MATCH_NOT_FOUND": "Die Einheit mit dieser Nummer ist im Objekt nicht mehr zu finden. "
         "Bitte lehnen Sie die Vorschläge für diese Einheit ab oder laden Sie die Seite nach einer Änderung am Objekt neu.",
     "AMBIGUOUS_UNIT_MATCH": "Die Nummer gehört im Objekt zu mehreren Einheiten. "

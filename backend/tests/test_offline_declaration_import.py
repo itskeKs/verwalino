@@ -21,9 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SCAN = ROOT / "docs/acceptance/data/teilungserklaerung-lindenallee-12.pdf"
 
 
-async def _queue_scan(client, documents: Path, monkeypatch) -> tuple[str, str]:
+async def _queue_scan(client, documents: Path, monkeypatch, *, target=None) -> tuple[str, str]:
     monkeypatch.setattr(storage, "_store", LocalFsDocumentStore(documents))
-    created = await client.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})
+    payload = {"mode": "EXISTING_PROPERTY", "target_property_id": target} if target else {"mode": "NEW_PROPERTY"}
+    created = await client.post("/api/declaration-imports", json=payload)
     import_id = created.json()["id"]
     uploaded = await client.post(
         f"/api/declaration-imports/{import_id}/documents",
@@ -159,10 +160,12 @@ async def test_core_answer_changes_only_the_second_units_evidence_or_location(
     second, = [row for row in units if row["subject_key"] == "unit:2"]
     assert second["proposed_value_json"]["mea"] == {"kind": "MEA", "numerator": 450, "denominator": 1000}
     assert {source["pdf_page"] for source in second["evidence"]} == {1}
-    expected_quote = "2 Wohnung / Dachgeschoss 450 / 1.000" if answer == "passage-not-on-page" else (
-        "2 Wohnung / Obergeschoss 450 / 1.000"
-    )
-    assert {source["quote"] for source in second["evidence"]} == {expected_quote}
+    quotes = {"2 Wohnung", "Wohnung", "Obergeschoss", "450 / 1.000"}
+    if answer == "passage-not-on-page":
+        quotes = {"2 Wohnung / Dachgeschoss 450 / 1.000"}
+    elif answer == "two-locations":
+        quotes.add("Wohnung / Obergeschoss")
+    assert {source["quote"] for source in second["evidence"]} == quotes
     preview = (await client_a_admin.get(f"{base}/approval-preview")).json()
     blockers = [issue for issue in preview["issues"] if issue["severity"] == "BLOCKER" and issue["resolution_status"] == "OPEN"]
     location = second["proposed_value_json"]["location"]

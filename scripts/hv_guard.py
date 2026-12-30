@@ -29,11 +29,25 @@ PROD_NAMES = ("hausverwaltung-db-1", "hausverwaltung-app-1", "hausverwaltung_pgd
 DOCKER_DESTRUCTIVE = re.compile(
     r"\bdocker(?:-compose)?\b[^|;&]*\b(rm|stop|kill|restart|down|prune|volume\s+rm|"
     r"container\s+rm|system\s+prune|rename|update)\b")
-# Reviewed at feat/portable-docker f28bbca; a changed stack needs a fresh review.
+# Reviewed at main 3ea61481 (2026-12-30, the stack as of v0.7.0); a changed stack needs a fresh review.
 PORTABLE_FILES = {
-    "infra/docker-compose.yml": "3ed4ad60cce94fc1cedc181217bac3b659d3b5892d6af64e1ed54cf94d0d7fc1",
+    "infra/docker-compose.yml": "cbaf6ac7b68c95f5137cb4a800585e700a914ab21041c1e4164bbba88a9acc2b",
     "infra/Caddyfile": "6dd9a73b44d736d04f9fbaf17c292e515f21ced9d1bb753a92981ca0dbf61d49",
 }
+# Read by the stack but neither checked nor derived in private_config: a set value is refused.
+REFUSED_VARIABLES = (
+    "VERWALINO_DATA_DIR", "HV_CLAMAV_DATABASE_DIR", "HV_SMTP_HOST", "HV_SMTP_PORT", "HV_SMTP_FROM",
+    "HV_SMTP_SECURITY", "HV_SMTP_USERNAME", "HV_SMTP_PASSWORD", "HV_SMTP_TIMEOUT_SECONDS",
+    "HV_ERROR_TRACKING_DSN", "HV_ERROR_TRACKING_ENVIRONMENT", "HV_RELEASE_ID", "HV_SUPPORT_URL",
+    "HV_INVOICE_EXTRACTION_ENABLED",
+)
+# What the stack mounts from its own folder, with every parent below the root: a link there would hand the
+# containers another host path; without one the paths stay inside the checkout. The build context ".." is the
+# root itself. test-hv-guard.py fails when the stack names a relative source that is missing here.
+STACK_PATHS = ("infra", "infra/db", "infra/db/prod-init.sh", "infra/Caddyfile")
+# The same for folders that may be missing: the installer creates the data folders, and only the inbox
+# profile, which the guard does not allow, mounts the virus database.
+STACK_DATA_PATHS = ("infra/data", "infra/data/postgres", "infra/data/documents", "infra/clamav")
 # Removal of a session's own disposable acceptance stack (issue #193): only the
 # label-filtered removal loops of docs/operations/acceptance-cleanup.md, matched
 # in full; anything else stays denied.
@@ -144,18 +158,68 @@ def safe_git(argv, cwd):
     return True
 
 
-def absolute(path, cwd):
-    return os.path.realpath(os.path.join(cwd, path))
+def walk(path, cwd):
+    """Follow path as given, without normalizing it first; return its end, or None when a step is refused.
+
+    Every step starts from an existing directory that is no symbolic link, the end exists and is no link
+    either, and any error refuses. So ".." never cancels a component that is missing or leads elsewhere.
+    """
+    place = os.sep if os.path.isabs(path) else os.path.realpath(cwd)
+    try:
+        for part in path.split(os.sep):
+            if not stat.S_ISDIR(os.lstat(place).st_mode):  # False for a link, too
+                return None
+            if part == os.pardir:
+                place = os.path.dirname(place)
+            elif part not in ("", os.curdir):
+                place = os.path.join(place, part)
+        return None if stat.S_ISLNK(os.lstat(place).st_mode) else place
+    except (OSError, ValueError):
+        return None
+
+
+def exact_root(path, cwd, relative):
+    # Compose takes its project directory, and with it ./data, ./db, ./Caddyfile and the build context "..",
+    # from the path as given, not from the file a link leads to. So the path must walk to <root>/<relative>
+    # itself and end in the file name (no trailing "/", "/." or "/.."). <root> is the real path of the
+    # checkout or linked worktree (workspace_root).
+    name, first = os.path.basename(relative), path.split(os.sep)[0]
+    # Compose asks its remote loaders first, even when a folder of that name exists: "git@host:x/..",
+    # "ssh://..", "github.com/..". A relative path therefore starts with a dot or a reviewed name.
+    if (":" in path or path.startswith("//") or os.path.basename(path) != name or
+            not (first == "" or first.startswith(".") or first in (name, relative.split(os.sep)[0]))):
+        return None
+    end = walk(path, cwd)
+    root = end and workspace_root(end)
+    if not root or end != os.path.join(root, relative):
+        return None
+    # The working directory may be spelled through a link, and Compose applies ".." to that spelling as text.
+    # What it then names must be the same checkout, not a folder next to the link.
+    spelled = os.path.normpath(os.path.join(cwd, path))
+    if spelled.endswith(os.sep + relative) and os.path.realpath(spelled[:-len(relative)]) == root:
+        return root
+    return None
+
+
+def stack_paths_safe(root):
+    for path in STACK_PATHS + STACK_DATA_PATHS:
+        try:
+            if stat.S_ISLNK(os.lstat(os.path.join(root, path)).st_mode):
+                return False
+        except FileNotFoundError:
+            if path not in STACK_DATA_PATHS:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def reviewed_root(path, cwd, relative):
-    raw = os.path.join(cwd, path)
-    resolved = absolute(path, cwd)
-    root = workspace_root(resolved)
-    if not root or os.path.islink(raw) or resolved != os.path.join(root, relative):
+    root = exact_root(path, cwd, relative)
+    if not root:
         return None
     try:
-        with open(resolved, "rb") as source:
+        with open(os.path.join(root, relative), "rb") as source:
             if hashlib.sha256(source.read()).hexdigest() == PORTABLE_FILES[relative]:
                 return root
     except OSError:
@@ -164,14 +228,14 @@ def reviewed_root(path, cwd, relative):
 
 
 def private_config(path, cwd, root):
-    raw = os.path.join(cwd, path)
-    if os.path.islink(raw) or absolute(path, cwd) != os.path.join(root, ".env.selfhost"):
+    if exact_root(path, cwd, ".env.selfhost") != root:
         return False
+    file = os.path.join(root, ".env.selfhost")
     try:
-        info = os.stat(raw)
+        info = os.stat(file)
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 8192:
             return False
-        with open(raw) as source:
+        with open(file) as source:
             lines = source.read().splitlines()
         config = {}
         for line in lines:
@@ -200,16 +264,20 @@ def private_config(path, cwd, root):
         if mode == "local":
             if domain:
                 return False
-        elif mode == "https":
+        elif mode in ("https", "proxy"):
             if len(domain) > 253 or "." not in domain or not re.search(r"[a-z]", domain.rsplit(".", 1)[-1]):
                 return False
             if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in domain.split(".")):
                 return False
         else:
             return False
-        config.update(VERWALINO_ALLOWED_HOSTS=(domain + "," if mode == "https" else "") + "localhost,127.0.0.1",
-                      VERWALINO_COOKIE_SECURE="true" if mode == "https" else "false",
-                      VERWALINO_COOKIE_NAME="__Host-hv_session" if mode == "https" else "hv_session")
+        public = mode != "local"  # https and proxy serve the domain with a secure cookie; only https starts Caddy
+        config.update(VERWALINO_ALLOWED_HOSTS=(domain + "," if public else "") + "localhost,127.0.0.1",
+                      VERWALINO_PUBLIC_HOST=domain if public else "",  # host of the mail links
+                      VERWALINO_COOKIE_SECURE="true" if public else "false",
+                      VERWALINO_COOKIE_NAME="__Host-hv_session" if public else "hv_session")
+        if any(os.environ.get(key) for key in REFUSED_VARIABLES):  # the stack reads an empty value as unset
+            return False
         if all(key not in os.environ or os.environ[key] == value for key, value in config.items()):
             return config
         return False
@@ -244,8 +312,7 @@ def compose_allowed(argv, cwd):
     if "file" not in selected or not args:
         return False
     file = selected["file"][0]
-    test_root = workspace_root(absolute(file, cwd))
-    if test_root and absolute(file, cwd) == os.path.join(test_root, TEST_COMPOSE):
+    if exact_root(file, cwd, TEST_COMPOSE):
         overrides = set(aliases) | {"--project-directory", "--all-resources", "--compatibility", "--dry-run",
                                     "--ansi", "--parallel", "--progress", "--volumes"}
         return set(selected) == {"file"} and not any(
@@ -254,6 +321,8 @@ def compose_allowed(argv, cwd):
             for a in args[1:])
     root = reviewed_root(file, cwd, "infra/docker-compose.yml")
     if not root or set(selected) != {"project", "env", "file", "profile"} or selected["project"] != ["verwalino"]:
+        return False
+    if not stack_paths_safe(root):
         return False
     profiles = selected["profile"]
     config = private_config(selected["env"][0], cwd, root)
