@@ -29,9 +29,9 @@ PROD_NAMES = ("hausverwaltung-db-1", "hausverwaltung-app-1", "hausverwaltung_pgd
 DOCKER_DESTRUCTIVE = re.compile(
     r"\bdocker(?:-compose)?\b[^|;&]*\b(rm|stop|kill|restart|down|prune|volume\s+rm|"
     r"container\s+rm|system\s+prune|rename|update)\b")
-# Reviewed at feat/portable-docker f28bbca; a changed stack needs a fresh review.
+# Reviewed at main 3ea61481 (2026-12-30, the stack as of v0.7.0); a changed stack needs a fresh review.
 PORTABLE_FILES = {
-    "infra/docker-compose.yml": "3ed4ad60cce94fc1cedc181217bac3b659d3b5892d6af64e1ed54cf94d0d7fc1",
+    "infra/docker-compose.yml": "cbaf6ac7b68c95f5137cb4a800585e700a914ab21041c1e4164bbba88a9acc2b",
     "infra/Caddyfile": "6dd9a73b44d736d04f9fbaf17c292e515f21ced9d1bb753a92981ca0dbf61d49",
 }
 # Read by the stack but neither checked nor derived in private_config: a set value is refused.
