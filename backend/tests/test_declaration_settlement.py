@@ -2,6 +2,7 @@
 
 import ast
 import uuid
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -305,6 +306,52 @@ def test_existing_property_uses_current_confirmation_and_ignores_rejected_shares
     assert settled(blocker, candidate, mode="EXISTING_PROPERTY", scale=PropertyScale(True, 1000))
     candidate.review_status = "REJECTED"
     assert settled(blocker, candidate, mode="EXISTING_PROPERTY")
+
+
+def management(*values, status="ACCEPTED", operation="UPDATE"):
+    value = text(values[0]) if len(values) == 1 else {"alternatives": [text(value) for value in values]}
+    row = proposal("PROPERTY_FIELD", "property", value, field="management_type", status=status)
+    row.operation = operation
+    return row
+
+
+@pytest.mark.parametrize(("stored", "proposals", "blocked"), [
+    ("SEV", [], False),
+    ("WEG", [], True),
+    ("MIET", [], True),
+    ("MISCH", [], True),
+    ("WEG", [management("SEV")], False),
+    ("WEG", [management("SEV", status="PENDING")], False),
+    ("WEG", [management("SEV", status="REJECTED")], True),
+    ("SEV", [management("WEG")], True),
+    ("SEV", [management("WEG", status="REJECTED")], False),
+    ("SEV", [management("WEG", operation="KEEP")], False),
+    ("SEV", [management("SEV", "WEG")], True),
+    (None, [management("SEV", operation="KEEP")], False),
+    (None, [], True),
+])
+def test_only_the_final_sev_management_type_allows_a_short_total(stored, proposals, blocked):
+    blocker = issue("MEA_TOTAL_INVALID")
+    current = PropertyScale(True, 1000, units=(("1", Decimal(450)),), management_type=stored) if stored else None
+    rows = [unit("2", 450), *proposals]
+    if stored is None:
+        kept = scale()
+        kept.operation = "KEEP"
+        rows.append(kept)
+    graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=current)
+    assert [line.code for line in open_issues([blocker], graph)] == (["MEA_TOTAL_INVALID"] if blocked else [])
+
+
+def test_sev_excess_names_the_excess_instead_of_a_missing_unit():
+    blocker = issue("MEA_TOTAL_INVALID")
+    blocker.message = "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 450 von 1.000 Miteigentumsanteilen, 550 fehlen."
+    current = PropertyScale(True, 1000, units=(("1", Decimal(450)),), management_type="SEV")
+    graph = EffectiveGraph.from_candidates([unit("2", 600)], mode="EXISTING_PROPERTY", scale=current)
+    line, = open_issues([blocker], graph)
+    assert line.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
+    assert SETTLEMENTS[line.code].values(graph, line) == "Die Anteile ergeben 1.050 von 1.000."
+    assert settlement_hint(graph, line).startswith("Bitte korrigieren Sie ")
+    assert "wieder auf" not in settlement_hint(graph, line)
 
 
 def test_reading_current_issues_does_not_change_the_recorded_resolution():

@@ -241,7 +241,7 @@ PostgreSQL and documents under `infra/data/` by default. Back up the private con
 database and documents together; see the [portable data directory](DEPLOY.md#portable-data-directory).
 A signed multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
 The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
-([#6](https://github.com/itskeKs/verwalino/issues/6)), live acceptance of `--proxy` and of the
+([#6](https://github.com/itskeKs/verwalino/issues/6)), live acceptance of the
 inbox worker with ClamAV signatures is pending, and this is not yet a general production
 release. See
 [portable installation](DEPLOY.md#portable-docker-first-installation) for HTTPS,
