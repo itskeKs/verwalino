@@ -1371,15 +1371,30 @@ class TestT35Interest:
         assert "deshalb wurden 5 Prozentpunkte angewendet" in " ".join(text.split())
 
     @pytest.mark.asyncio
+    async def test_january_2027_interest_on_april_arrears(
+        self, client_a_admin, m7_seed, enabled_dunning_interest,
+    ):
+        response = await client_a_admin.post("/api/dunning/tenant", json=self.tenant_body(
+            m7_seed, period_start="2026-04-01", period_end="2026-04-30", reference_date="2027-01-15"))
+        assert response.status_code == 201, response.text
+        notice = response.json()
+        assert notice["principal_amount"] == "600.00"
+        january = [item["segments"][-1] for item in notice["interest_snapshot"]["items"]]
+        assert {(row["start"], row["days"], row["base_interest_rate"], row["annual_rate"])
+                for row in january} == {("2027-01-01", 15, "2.02", "7.02")}
+        # 600 x 7.02 x 15 / 36500 = 1.73095... EUR across rent and advance.
+        assert sum(Decimal(row["interest"]) for row in january) == Decimal("1.73")
+
+    @pytest.mark.asyncio
     async def test_missing_rate_returns_conflict_without_creating_a_draft(
         self, client_a_admin, m7_seed, enabled_dunning_interest,
     ):
         before = (await client_a_admin.get("/api/dunning")).json()
         response = await client_a_admin.post("/api/dunning/tenant", json=self.tenant_body(
-            m7_seed, reference_date="2027-01-01"))
+            m7_seed, reference_date="2027-07-01"))
         assert response.status_code == 409, response.text
         assert response.json()["detail"]["code"] == "base_interest_rate_missing"
-        assert "01.01.2027" in response.json()["detail"]["message"]
+        assert "01.07.2027" in response.json()["detail"]["message"]
         assert (await client_a_admin.get("/api/dunning")).json() == before
 
     @pytest.mark.asyncio
@@ -1812,7 +1827,8 @@ def _mutable_settings(response_json):
 async def test_dunning_settings_report_base_rate_coverage(client_a_admin):
     response = await client_a_admin.get("/api/dunning/settings")
     assert response.status_code == 200, response.text
-    assert response.json()[BASE_RATE_COVERED_UNTIL] == "2026-12-31"
+    assert response.json()[BASE_RATE_COVERED_UNTIL] == "2027-06-30"
+    assert (await client_a_admin.put("/api/dunning/settings", json=response.json())).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1922,7 +1938,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0253"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0254"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
