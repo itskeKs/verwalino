@@ -4865,6 +4865,7 @@ run, the four buttons of every proposal („Akzeptieren“, „Korrektur speiche
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
 Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
 refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+After reload, the heading, fields and unit references of a corrected proposal use the saved correction.
 The button of the decision on record is disabled while the comment (and, for „Korrektur speichern“, the corrected value) is
 unchanged, so a decided proposal does not offer the same decision again. A refusal that belongs to the comment (the
 server answers `COMMENT_REQUIRED` for a rejection without a comment, or for „Klärung anfordern“) shows at the „Kommentar“

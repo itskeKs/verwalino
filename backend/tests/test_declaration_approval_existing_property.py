@@ -557,6 +557,42 @@ async def reviewed_existing_property_import(seed_data: dict, request):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("untouched", [759072, 809072])
+async def test_complete_share_total_matches_in_preview_and_approval(
+    client_a_clerk, reviewed_existing_property_import, migrator_session, untouched,
+):
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item = reviewed_existing_property_import.item
+    migrator_session.add_all([
+        Unit(organization_id=item.organization_id, property_id=item.target_property_id, number="5",
+             location="", building_part="", usage_type="WOHNUNG", mea=untouched),
+        DeclarationCandidateIssue(
+            organization_id=item.organization_id, import_id=item.id, code="MEA_TOTAL_INVALID",
+            severity="BLOCKER", resolution_status="OPEN", message="Die Summe stimmt nicht.",
+            details_json={"mea_set_status": "COMPLETE"},
+        ),
+    ])
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    approval = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "existing-complete-shares-0001",
+    })
+    if untouched == 809072:
+        assert preview["can_approve"] and not preview["issues"]
+        assert approval.status_code == 200
+    else:
+        assert not preview["can_approve"]
+        line, = preview["issues"]
+        assert line["code"] == "MEA_TOTAL_INVALID" and line["resolution_status"] == "OPEN"
+        assert "Die Anteile ergeben 950.000 von 1.000.000." in line["message"]
+        assert "korrigieren" in line["message"] and "lehnen" in line["message"]
+        assert approval.status_code == 409
+        assert approval.json()["detail"]["code"] == "MEA_TOTAL_INVALID"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reviewed_existing_property_import", [False, True], indirect=True,
                          ids=["single-citations", "two-passages"])
 async def test_existing_property_approval_is_atomic_traceable_and_idempotent(
@@ -1105,7 +1141,88 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize("stored,proposed,coverage,confirmed,total", [
+    ([450, 450], [45, 450, 100], "COMPLETE", True, 595),
+    ([], [450, 400, 100], "COMPLETE", True, 950),
+    ([], [450, 400, 100], "COMPLETE", False, 950),
+    ([450, 450], [450, 450, 10], "COMPLETE", True, 910),
+    ([450, 450], [450, 450, 100], "COMPLETE", True, 1000),
+    ([400, 450, 100], [450], "COMPLETE", True, 1000),
+    ([450, 450], [450, 450, None], "COMPLETE", True, 900),
+    ([], [450, 400, 100], "PARTIAL", True, 950),
+])
+def test_existing_share_coverage_applies_to_the_final_plan(stored, proposed, coverage, confirmed, total):
+    from app.declarations.approval import ApprovalConflict, build_existing_approval_plan
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item = DeclarationImport(id=uuid.uuid4(), organization_id=uuid.uuid4(), mode="EXISTING_PROPERTY",
+                             target_property_id=uuid.uuid4(), initiated_by=uuid.uuid4())
+    prop = SimpleNamespace(
+        id=item.target_property_id, organization_id=item.organization_id, name="WEG", street="Straße 1",
+        zip_code="01234", city="Ort", management_type="WEG", mea_denominator=1000,
+        mea_scale_status="CONFIRMED" if confirmed else "LEGACY_UNCONFIRMED",
+    )
+    units = [SimpleNamespace(id=uuid.uuid4(), number=str(index), mea=share)
+             for index, share in enumerate(stored, 1)]
+    document = PropertyDocument(id=uuid.uuid4(), organization_id=item.organization_id, page_count=1)
+    rows = []
+    if not confirmed:
+        rows.append(_reviewed_candidate(
+            item, stable_key="property:denominator", candidate_type="PROPERTY_FIELD", subject_key="property",
+            field_key="mea_denominator", previous=_fact("INTEGER", 1000), value=_fact("INTEGER", 1000),
+        ))
+    for index, numerator in enumerate(proposed, 1):
+        number = str(index) if index < 3 else "G1"
+        subject = f"unit:{number}"
+        share = {"kind": "MEA", "numerator": 100 if numerator is None else numerator, "denominator": 1000}
+        if index <= len(stored):
+            rows.append(_reviewed_candidate(
+                item, stable_key=subject + ":number", candidate_type="UNIT_FIELD", subject_key=subject,
+                field_key="number", operation="KEEP", value=_fact("TEXT", number),
+            ))
+            rows.append(_reviewed_candidate(
+                item, stable_key=subject + ":mea", candidate_type="UNIT_FIELD", subject_key=subject,
+                field_key="mea", previous={**share, "numerator": stored[index - 1]}, value=share,
+            ))
+        else:
+            row = _reviewed_candidate(
+                item, stable_key=subject, candidate_type="UNIT_CREATE", subject_key=subject, operation="CREATE",
+                value={"number": _fact("TEXT", number), "usage_type": _fact("TEXT", "WOHNUNG"), "mea": share},
+            )
+            if numerator is None:
+                row.review_status = "REJECTED"
+            elif numerator == 10:
+                row.review_status = "CORRECTED"
+                row.corrected_value_json = row.proposed_value_json
+                row.proposed_value_json = {**row.proposed_value_json, "mea": {**share, "numerator": 100, "denominator": 10000}}
+            rows.append(row)
+    evidence = {}
+    for row in rows:
+        row.id = uuid.uuid4()
+        evidence[row.id] = [DeclarationCandidateEvidence(
+            id=uuid.uuid4(), organization_id=item.organization_id, candidate_id=row.id,
+            document_id=document.id, pdf_page=1, quote="Nachtrag",
+        )]
+    blocker = DeclarationCandidateIssue(
+        code="MIXED_MEA_DENOMINATOR" if total == 910 else "MEA_TOTAL_INVALID",
+        severity="BLOCKER", resolution_status="OPEN", details_json={"mea_set_status": coverage},
+    )
+
+    def plan():
+        return build_existing_approval_plan(item, rows, evidence, [blocker], [document], prop, units, [])
+
+    if coverage == "COMPLETE" and total != 1000 and proposed[-1] is not None:
+        with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as error:
+            plan()
+        assert f"Die Anteile ergeben {total} von 1.000." in error.value.values
+        assert "korrigieren" in error.value.values and "lehnen" in error.value.values
+    else:
+        assert plan().property_id == prop.id
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize("share,denominator,expected", [
+    (None, 1000, "Einheit 2: Der Miteigentumsanteil fehlt."),
     ("1500000.000000", 1000000, "Einheit 2: Anteil 1.500.000 von 1.000.000."),
     ("12.500000", 1000, "Einheit 2: Anteil 12,5 von 1.000."),
 ])
@@ -1113,7 +1230,7 @@ def test_invalid_share_uses_german_number_format(share, denominator, expected):
     from app.declarations.approval import ApprovalConflict, _checked_numerator
 
     with pytest.raises(ApprovalConflict) as error:
-        _checked_numerator(Decimal(share), "2", denominator, None)
+        _checked_numerator(Decimal(share) if share is not None else None, "2", denominator, None)
     assert error.value.values == expected
 
 

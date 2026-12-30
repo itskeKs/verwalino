@@ -1,14 +1,16 @@
 """Exercise the German instructions independently of the hint generators."""
 
 import re
+from decimal import Decimal
 from itertools import product
 from types import SimpleNamespace
 
 import pytest
 
 from app.declarations.settlement import (
-    SETTLEMENTS, EffectiveGraph, PropertyScale, accept_refusal, has_conflict, settlement_hint,
+    SETTLEMENTS, EffectiveGraph, PropertyScale, accept_refusal, has_conflict, open_issues, settlement_hint,
 )
+from app.services.declaration_review_service import _evaluated_issue
 from tests.test_declaration_settlement import competing_denominator, issue, proposal, rule, scale, text, unit
 
 pytestmark = pytest.mark.no_db
@@ -57,6 +59,7 @@ ACTIONS = {
     "Bitte korrigieren Sie den Vorschlag „Neue MEA-Skala“ auf einen gültigen Nenner oder lehnen Sie ihn ab.": "correct_den reject_den",
     "Bitte korrigieren Sie den Vorschlag „MEA-Nenner“ auf einen gültigen Nenner.": "correct_den",
     "Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“.": "accept_den correct_den",
+    "Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“ oder lehnen Sie ihn ab.": "accept_den correct_den reject_den",
     "Bitte behalten Sie einen Vorschlag für den MEA-Nenner, korrigieren Sie ihn bei Bedarf und lehnen Sie die übrigen Vorschläge ab.": "keep_den",
     "Bitte bestätigen Sie die Skala beim Objekt unter „MEA-Skala bestätigen“.": "confirm",
     "Ohne MEA-Nenner kann das neue Objekt nicht angelegt werden. Bitte akzeptieren oder korrigieren Sie den abgelehnten Vorschlag „MEA-Nenner“.": "accept_den correct_den",
@@ -371,6 +374,55 @@ def test_every_sentence_names_available_decisions_that_settle_the_blocker():
                 check(graph, blocker, seen, prefixes=True)
     assert exercised == SETTLEMENTS.keys()
     assert seen == ACTIONS.keys(), ACTIONS.keys() - seen
+
+
+@pytest.mark.parametrize(("confirmed", "denominator", "numerators", "expected"), [
+    (True, 10000, (4500, 4500, 1000), None),
+    (False, 1000, (450, 400, 100), "Die Anteile ergeben 950 von 1.000."),
+    (False, 1000, (450, 450, 100), None),
+])
+def test_preview_projects_pending_denominator_with_pending_shares(confirmed, denominator, numerators, expected):
+    stored = (("1", Decimal(450)), ("2", Decimal(450)), ("3", Decimal(100)))
+    prop = PropertyScale(confirmed, 1000 if confirmed else None, units=stored)
+    declared = scale()
+    declared.proposed_value_json["value"] = denominator
+    if confirmed:
+        declared.candidate_type = "MEA_RESCALE"
+    rows = [declared]
+    for (number, _), numerator in zip(stored, numerators, strict=True):
+        subject = f"unit:{number}"
+        rows.append(proposal("UNIT_FIELD", subject, text(number), field="number"))
+        share = unit(number, numerator, denominator).proposed_value_json["mea"]
+        rows.append(proposal("UNIT_FIELD", subject, share, field="mea"))
+    for row in rows:
+        row.operation = "KEEP" if row.field_key == "number" else "UPDATE"
+        row.review_status = "PENDING"
+    graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=prop)
+    blocker = issue("MEA_TOTAL_INVALID")
+    blocker.message = "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein."
+    current = open_issues([blocker], graph)
+    if expected is None:
+        assert [line.code for line in current] == []
+    else:
+        assert [line.code for line in current] == ["MEA_TOTAL_INVALID"]
+        assert expected in _evaluated_issue(current[0], graph, preview=True).message
+    assert not graph.has_confirmation()
+
+
+def test_new_property_preview_offers_missing_shares_on_unit_cards():
+    cards = [unit("1"), unit("2")]
+    for card in cards:
+        card.operation = "CREATE"
+        card.review_status = "PENDING"
+        del card.proposed_value_json["mea"]
+    declared = scale()
+    declared.review_status = "PENDING"
+    graph = EffectiveGraph.from_candidates([declared, *cards], mode="NEW_PROPERTY", scale=None)
+    blocker = issue("MEA_TOTAL_INVALID")
+    assert settlement_hint(graph, blocker) == "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
+    step, = SETTLEMENTS[blocker.code].steps(graph, blocker)["correct"]
+    assert set(step.decisions) == {card.id for card in cards}
+    assert not open_issues([blocker], graph.after(step))
 
 
 @pytest.mark.parametrize("status", STATUSES)
