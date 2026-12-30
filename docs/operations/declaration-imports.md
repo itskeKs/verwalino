@@ -467,6 +467,12 @@ to the denominator or scale triggers the share checks. A `KEEP` proposal or a
 correction back to the stored value leaves the share unchanged. If no such
 change remains, the checks clear even when the property has no denominator.
 
+When an import first confirms the scale, each active unit needs a valid share
+on that scale. An accepted or corrected share replaces even a missing or
+out-of-range stored value. If rejecting a proposal leaves a unit without a
+share, the preview names the unit and asks the reviewer to accept or correct
+its „Miteigentumsanteil“ proposal.
+
 Preview, hints and approval count every stored share, replacing only the shares
 that change and adding the shares of new units. For `COMPLETE` the final total
 must equal the accepted or corrected denominator, or the property's confirmed
@@ -1062,7 +1068,16 @@ their shape and review and approval continue. Each run keeps its versions. No mo
 retry asks again in a new run with current versions. Recorded evaluations remain readable and comparison
 reports changed versions under `contract_changes`.
 
-For new and existing properties approval projects a proposal’s citations to one source per approved value,
-document and page. A citation for the field takes precedence, otherwise the first validated citation wins.
-Its original index determines the source ID. All passages remain on the proposal. Different proposals
-writing the same value still face the collision guard.
+For new and existing properties, approval records one source per approved
+subject, field, value, document and PDF page within the import. Multiple
+passages on that page can support a field or competing alternatives. A citation
+for the field takes precedence, then a passage that contains the approved text,
+otherwise the first validated citation. Its original index determines the source
+ID. The proposal retains all original citations. Different proposals writing the
+same value still face the collision guard. Rule details remain in their separate
+field-specific sources.
+
+Review compares each proposed update with the current property or unit, even
+while other decisions are pending. A missing value, null and empty text all
+represent a blank field. A share without a confirmed scale has no comparable
+fraction. Approval repeats the comparison under lock.

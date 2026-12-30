@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -1079,6 +1080,104 @@ async def test_new_property_approval_is_atomic_and_traceable(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["units", "locations", "street", "name"])
+async def test_approval_projects_same_page_passages_per_field_and_preserves_review_evidence(
+    client_a_clerk, fully_reviewed_new_property_import, migrator_session, case,
+):
+    item = fully_reviewed_new_property_import.item
+    document = fully_reviewed_new_property_import.main
+    factory = async_sessionmaker(migrator_session.bind, expire_on_commit=False)
+    candidates = {row.stable_key: row for row in await migrator_session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    )}
+    candidates["property:mea-denominator"].proposed_value_json = {"kind": "INTEGER", "value": 1000}
+    passages = {}
+    if case == "name":
+        passages["property:name"] = [("name", "WEG Talstraße 111"), ("name", "Name der WEG Talstraße 111")]
+    if case == "street":
+        street = candidates["property:street"]
+        street.proposed_value_json = {"alternatives": [_text("Talstraße 110"), _text("Talstraße 111")]}
+        street.review_status = "CORRECTED"
+        street.corrected_value_json = _text("Talstraße 111")
+        passages["property:street"] = [("street", "Talstraße 110"), ("street", "Talstraße 111")]
+    units = [("1", 450, "Erdgeschoss"), ("2", 450, "Obergeschoss links"), ("G1", 100, "Hof")]
+    for number, share, location in units:
+        key = f"unit-create:unit:{number}"
+        values = {
+            "number": _text(number), "location": _text(location),
+            "usage_type": _text("STELLPLATZ" if number == "G1" else "WOHNUNG"),
+            "mea": {"kind": "MEA", "numerator": share, "denominator": 1000},
+        }
+        if number == "G1":
+            candidates[key] = _candidate(item, stable_key=key, candidate_type="UNIT_CREATE",
+                                         subject_key="unit:G1", value=values)
+            migrator_session.add(candidates[key])
+        candidate = candidates[key]
+        candidate.proposed_value_json = values
+        passages[key] = [(None, f"Einheit {number}")]
+        if case == "units":
+            passages[key] = [
+                ("number", f"Einheit {number}"), ("location", location),
+                ("usage_type", "Garage" if number == "G1" else "Wohnung"), ("mea", f"{share} / 1.000"),
+            ]
+        if case == "locations" and number == "2":
+            candidate.proposed_value_json = {
+                **values, "location": {"alternatives": [_text(location), _text("Obergeschoss rechts")]},
+            }
+            candidate.review_status = "CORRECTED"
+            candidate.corrected_value_json = values
+            passages[key] = [("location", location), ("location", "Obergeschoss rechts")]
+    await migrator_session.flush()
+    ids = [candidates[key].id for key in passages]
+    await migrator_session.execute(delete(DeclarationCandidateEvidence).where(
+        DeclarationCandidateEvidence.candidate_id.in_(ids)
+    ))
+    for key, rows in passages.items():
+        for field, quote in rows:
+            migrator_session.add(DeclarationCandidateEvidence(
+                organization_id=item.organization_id, candidate_id=candidates[key].id,
+                document_id=document.id, pdf_page=1, field_path=field, quote=quote,
+            ))
+    await migrator_session.commit()
+
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert preview["can_approve"], preview["issues"]
+    response = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "same-page-passages-0001",
+    })
+    assert response.status_code == 200 and response.json()["status"] == "APPLIED"
+    property_id = uuid.UUID(response.json()["property_id"])
+    async with factory() as session:
+        property_row = await session.get(Property, property_id)
+        assert property_row.street == "Talstraße 111" and property_row.mea_denominator == 1000
+        stored = (await session.scalars(
+            select(Unit).where(Unit.property_id == property_id).order_by(Unit.number)
+        )).all()
+        assert [(row.number, row.mea, row.location) for row in stored] == units
+        facts = (await session.scalars(
+            select(ApprovedFactSource).where(ApprovedFactSource.source_import_id == item.id)
+        )).all()
+        sources = {(row.subject_id, row.field_key): row.quote for row in facts}
+        if case == "street":
+            assert sources[property_id, "street"] == "Talstraße 111"
+        if case == "name":
+            assert sources[property_id, "name"] in {quote for _, quote in passages["property:name"]}
+        if case == "locations":
+            assert sources[stored[1].id, "location"] == "Obergeschoss links"
+        if case == "units":
+            for row in stored:
+                for field, quote in passages[f"unit-create:unit:{row.number}"]:
+                    assert sources[row.id, field] == quote
+        evidence = (await session.scalars(select(DeclarationCandidateEvidence).where(
+            DeclarationCandidateEvidence.candidate_id.in_(ids)
+        ))).all()
+        assert Counter((row.candidate_id, row.field_path, row.quote) for row in evidence) == Counter(
+            (candidates[key].id, field, quote) for key, rows in passages.items() for field, quote in rows
+        )
+
+
+@pytest.mark.asyncio
 async def test_approved_additional_management_fact_from_pipeline_persists_as_rule(
     client_a_clerk,
     fully_reviewed_new_property_import,
@@ -1568,6 +1667,7 @@ def _evidence_by_candidate(rows: list[DeclarationCandidateEvidence]) -> dict[uui
         ("archived_document", "DOCUMENT_ARCHIVED"),
         ("target_property", "TARGET_PROPERTY_NOT_ALLOWED"),
         ("rule_evidence_collision", "PROPERTY_RULE_SOURCE_COLLISION"),
+        ("duplicate_property_field", "CONFLICTING_PROPERTY_FIELD"),
     ],
 )
 async def test_new_property_plan_blocks_invalid_graphs_before_writes(
@@ -1662,6 +1762,13 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
             field_path=evidence[heating.id][0].field_path,
         )
         evidence[heating.id].append(collision)
+    elif case == "duplicate_property_field":
+        name = by_key["property:name"]
+        duplicate = _candidate(item, stable_key="property:second-name", candidate_type="PROPERTY_FIELD",
+                               subject_key=name.subject_key, field_key="name", value=name.proposed_value_json)
+        duplicate.id = uuid.uuid4()
+        candidates.append(duplicate)
+        evidence[duplicate.id] = list(evidence[name.id])
     else:  # pragma: no cover - parameter list is the test contract.
         raise AssertionError(case)
 
@@ -1826,6 +1933,22 @@ def test_unit_projection_prefers_field_citation_with_its_metadata_without_databa
     assert all(source.evidence.field_path == "facts[0].normalized_value" for source in sources if source != location)
 
 
+@pytest.mark.no_db
+@pytest.mark.parametrize('changed', ['quote', 'printed_page', 'section_ref'])
+def test_unit_projection_selects_one_passage_per_field_and_page_without_database(changed):
+    from app.declarations.approval import build_approval_plan
+    item, candidates, evidence, documents = _same_page_field_path_graph()
+    unit = next(candidate for candidate in candidates if candidate.candidate_type == 'UNIT_CREATE')
+    setattr(evidence[unit.id][-1], changed, 'Distinct synthetic citation metadata')
+    original = [_citation_snapshot(row) for row in evidence[unit.id]]
+    plan = build_approval_plan(item, candidates, evidence, [], documents)
+    reordered = build_approval_plan(item, candidates, {key: list(reversed(rows)) for key, rows in evidence.items()}, [], documents)
+    assert plan.fact_sources == reordered.fact_sources
+    sources = [source for source in plan.fact_sources if source.candidate_id == unit.id]
+    assert len(sources) == 4
+    assert [_citation_snapshot(row) for row in evidence[unit.id]] == original
+
+
 def test_unit_projection_preserves_generic_legacy_citations_without_database():
     from app.declarations.approval import build_approval_plan
     item, candidates, evidence, documents = _same_page_field_path_graph()
@@ -1865,7 +1988,7 @@ def test_unit_projection_retains_multiple_sources_and_original_indexes_without_d
 
 @pytest.mark.no_db
 @pytest.mark.parametrize('candidate_type,subject_kind', [('PROPERTY_FIELD', 'PROPERTY'), ('LEGAL_REFERENCE', 'LEGAL_REFERENCE'), ('ASSIGNMENT', 'ASSIGNMENT'), ('UNIT_FIELD', 'UNIT')])
-def test_projection_collapses_aliases_only_within_one_proposal_without_database(candidate_type, subject_kind):
+def test_projection_collapses_aliases_but_blocks_distinct_proposals_without_database(candidate_type, subject_kind):
     from app.declarations.approval import ApprovalConflict, EvidencePlan, _fact_sources, _validate_fact_source_collisions
     item = SimpleNamespace(organization_id=uuid.uuid4(), id=uuid.uuid4())
     candidate = SimpleNamespace(id=uuid.uuid4(), candidate_type=candidate_type, stable_key='synthetic-source')
@@ -1873,6 +1996,7 @@ def test_projection_collapses_aliases_only_within_one_proposal_without_database(
     citations = [EvidencePlan(document, 1, None, None, 'Synthetic citation', path) for path in ('opaque.a', 'opaque.b')]
     sources = _fact_sources(item, candidate, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations)
     assert [source.evidence for source in sources] == [citations[0]]
+    _validate_fact_source_collisions(sources)
     other = SimpleNamespace(id=uuid.uuid4(), candidate_type=candidate_type, stable_key="another-proposal")
     sources.extend(_fact_sources(item, other, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations))
     with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION') as exc:

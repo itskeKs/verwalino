@@ -15,11 +15,12 @@ The plain answer uses the key the pages carry, as a real request allows it. The 
 therefore no request schema, so ``unknown-document`` contradicts that schema on purpose: a real transport would turn
 such an answer into a schema failure (issue #876), and this form is what reaches the pipeline's own check behind it.
 
-``--core-answer`` changes the units in the core extraction. With ``passage-not-on-page`` apartment 2 cites
-“2 Wohnung / Dachgeschoss 450 / 1.000” on page 1, keeping its values. With ``two-locations`` the apartment
-has “Obergeschoss links” and “Obergeschoss rechts” for its location, both citing the actual passage.
-``without-unit-2`` omits apartment 2, ``no-units`` omits all units, and ``two-spellings`` gives apartment 2
-two spellings of its location with different quotes. All reach review.
+``--core-answer`` changes the units in the core extraction. Each field of a unit cites its own excerpt of the page.
+With ``passage-not-on-page`` every field of apartment 2 cites “2 Wohnung / Dachgeschoss 450 / 1.000” on page 1,
+keeping its value. With ``two-locations`` the apartment has “Obergeschoss links” and “Obergeschoss rechts” for its
+location, each citing a different excerpt of the actual passage. ``without-unit-2`` omits apartment 2, ``no-units``
+omits all units, and ``two-spellings`` gives apartment 2 two spellings of its location with different quotes.
+All reach review.
 
 The stored API key is neither decrypted nor used here (an instance has its own session secret, and no provider is
 called), so the saved key only has to exist, as for the real worker.
@@ -97,34 +98,38 @@ def fictional_provider(
         CoreExtractionOutput, DocumentInventoryOutput, EvidencePayload, FactPayload, IntegerValue,
         ReconciliationAnswer, RuleExtractionOutput, TargetedRecheckOutput, TextValue, UnitRecord,
     )
-    def evidence(quote):
-        return [EvidencePayload(document_key=document_id, pdf_page=1, quote=quote)]
+    def evidence(field, quote):
+        return EvidencePayload(document_key=document_id, pdf_page=1, quote=quote, field_path=field)
 
     facts = []
+
     def fact(subject, field, value, quote):
         facts.append(FactPayload(subject_key=subject, field=field, raw_value=quote, normalized_value=value,
-                                 confidence=.99, evidence=evidence(quote)))
+                                 confidence=.99, evidence=[evidence(field, quote)]))
     for field_name,value,quote in [('name','WEG Lindenallee 12','WEG Lindenallee 12'), ('street','Lindenallee 12','Lindenallee 12'),
                               ('zip_code','01234','01234'), ('city','Musterstadt','Musterstadt'), ('management_type','WEG','WEG Lindenallee 12')]:
         fact('property:main',field_name,TextValue(kind='TEXT',value=value),quote)
     fact('property:main','mea_denominator',IntegerValue(kind='INTEGER',value=1000),'1.000')
+
+    def unit(number, usage_type, location, share, location_quote=None):
+        label = "Wohnung" if usage_type == "WOHNUNG" else "Garage"
+        quotes = {"number": f"{number} {label}", "usage_type": label, "location": location_quote or location, "mea": share}
+        if number == "2" and core_answer == "passage-not-on-page":
+            quotes = dict.fromkeys(quotes, "2 Wohnung / Dachgeschoss 450 / 1.000")
+        return UnitRecord(number=number, usage_type=usage_type, location=location, share=share, confidence=.99,
+                          evidence=[evidence(field, quote) for field, quote in quotes.items()])
+
     units = []
     if core_answer != "no-units":
-        units.append(UnitRecord(number="1", usage_type="WOHNUNG", location="Erdgeschoss", share="450 / 1.000",
-                                confidence=.99, evidence=evidence("1 Wohnung / Erdgeschoss 450 / 1.000")))
+        units.append(unit("1", "WOHNUNG", "Erdgeschoss", "450 / 1.000"))
         if core_answer != "without-unit-2":
-            quote = ("2 Wohnung / Dachgeschoss 450 / 1.000" if core_answer == "passage-not-on-page"
-                     else "2 Wohnung / Obergeschoss 450 / 1.000")
-            readings = [("Obergeschoss", quote)]
+            readings = [("Obergeschoss", "Obergeschoss")]
             if core_answer == "two-locations":
-                readings = [("Obergeschoss links", quote), ("Obergeschoss rechts", quote)]
+                readings = [("Obergeschoss links", "Obergeschoss"), ("Obergeschoss rechts", "Wohnung / Obergeschoss")]
             elif core_answer == "two-spellings":
                 readings.append(("Obergeschoß", "2 Wohnung / Obergeschoß"))
-            for location, source in readings:
-                units.append(UnitRecord(number="2", usage_type="WOHNUNG", location=location, share="450 / 1.000",
-                                        confidence=.99, evidence=evidence(source)))
-        units.append(UnitRecord(number="G1", usage_type="STELLPLATZ", location="Garage / Hof", share="100 / 1.000",
-                                confidence=.99, evidence=evidence("G1 Garage / Hof 100 / 1.000")))
+            units.extend(unit("2", "WOHNUNG", location, "450 / 1.000", quote) for location, quote in readings)
+        units.append(unit("G1", "STELLPLATZ", "Garage / Hof", "100 / 1.000"))
     entry = {'document_key':document_id,'document_type':'DECLARATION','title':'Fiktive Teilungserklärung'}
     if inventory_answer == 'relation-to-unmatched-document':
         entry['relations'] = [{'relation_type':'REFERENCES','target_document_key':'Aufteilungsplan',
