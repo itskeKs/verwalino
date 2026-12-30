@@ -1065,6 +1065,133 @@ async def test_missing_teil_assignment_is_refused(
     await assert_empty_target(rent_db, import_target)
 
 
+async def assign_cash(api, run, cash, amount):
+    return (await teil_post(api, f'/api/weg-settlements/{run}/reserve-ledger/overrides', {
+        'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': str(amount), 'reason': 'Partial cash assignment'}))['id']
+
+
+async def reverse_cash(api, cash):
+    return (await teil_post(api, f'/api/payments/{cash}/reverse', {}))['id']
+
+
+async def assigned_storno(api, seed, storno_amount, amount):
+    """The Storno may be assigned by hand while its payment is still unassigned."""
+    w = _seed_weg(seed, iban=IBAN)
+    cash = await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS')
+    storno = await reverse_cash(api, cash)
+    run = await asset_draft(api, w, 2025)
+    entries = {}
+    for target, value in ((storno, storno_amount), (cash, amount)):
+        if value is not None:
+            entries[target] = await assign_cash(api, run, target, value)
+    await finalize_report(api, w, run)
+    listed = {row['payment_id']: Decimal(row['amount']) for row in (await ledger_of(api, run))['entries']}
+    # The ledger derives the Storno from its payment, whatever was assigned to the Storno.
+    assert listed == {cash: Decimal(amount), storno: -Decimal(amount)}
+    return w, cash, storno, run, entries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('storno_amount,amount', [
+    ('-1300.00', '100.00'), ('-1300.00', '0.00'), ('-50.00', '100.00'), ('0.00', '1300.00'), ('-100.00', '100.00'), (None, '0.00')])
+async def test_storno_assigned_before_its_payment_round_trips(
+        storno_amount, amount, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    w, _, _, run, _ = await assigned_storno(api, seed, storno_amount, amount)
+    corrected = await correction(api, run)
+    await finalize_report(api, w, corrected)
+    await assert_unchanged_round_trip(api, [run, corrected], rent_world, rent_db, import_target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['payment amount', 'swapped payments', 'unlisted Storno assignment', 'missing Storno assignment'])
+async def test_forged_storno_assignments_are_refused(
+        case, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    unlisted = case == 'unlisted Storno assignment'
+    w, cash, storno, run, entries = await assigned_storno(api, seed, None if unlisted else '-50.00', '100.00')
+    entity, refused = LEDGER, [entries[cash]]
+
+    def change(rows):
+        by_cash = {row['payment_id']: row for row in rows}
+        if case == 'payment amount':
+            by_cash[cash]['amount'] = '90.00'
+        elif case == 'swapped payments':
+            by_cash[cash].update(payment_id=storno, amount='-100.00')
+            by_cash[storno].update(payment_id=cash, amount='50.00')
+            refused.append(entries[storno])
+        elif unlisted:
+            refused[:] = [duplicate(rows, by_cash[cash], payment_id=storno, amount='-100.00')]
+        else:
+            rows.remove(by_cash[storno])
+        return rows
+
+    if case == 'missing Storno assignment':
+        entity, refused = 'settlement_run', [run]
+    archive = archive_with_entity_rows(await newest_first(api), LEDGER, change)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as target:
+        answer = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    assert (detail['code'], detail['entity'], detail['source_ids']) == ('IMPORT_RESERVE_LEDGER_STATE', entity, sorted(refused))
+    await assert_empty_target(rent_db, import_target)
+
+
+async def random_assignments(api, seed, key):
+    """Payments, Stornos and their assignments in a random order, then every report that lists them."""
+    rng = random.Random(key)
+    w = _seed_weg(seed, iban=IBAN)
+    runs = [await asset_draft(api, w, 2025)]
+    stornos, queues, later, own = {}, [], [], 0
+
+    def part(signed):
+        return (signed * rng.choice([0, 0, 25, 50, 77, 100]) / 100).quantize(Decimal('0.01'))
+
+    async def reverse(cash):
+        stornos[cash] = await reverse_cash(api, cash)
+
+    for month in range(1, rng.randint(3, 5)):
+        signed = Decimal(rng.choice(['1300.00', '541.67', '0.03'])) * rng.choice([1, 1, 1, -1])
+        cash = await payment(api, w, str(abs(signed)), kind='HAUSGELD_VORSCHUSS', direction='IN' if signed > 0 else 'OUT',
+                             when=f'2025-{month:02d}-01')
+        assign = ('assign', cash, part(signed))
+        order = rng.choice(['alone', 'storno assigned', 'storno assigned', 'storno derived', 'storno last', 'storno after report'])
+        if order == 'storno assigned':
+            own += 1
+        queues.append({'alone': [assign], 'storno derived': [('reverse', cash), assign], 'storno last': [assign, ('reverse', cash)],
+                       'storno assigned': [('reverse', cash), ('assign storno', cash, part(-signed)), assign],
+                       'storno after report': [assign]}[order])
+        if order == 'storno after report':
+            later.append(cash)
+    while queues:
+        queue = rng.choice(queues)
+        step, cash, *amount = queue.pop(0)
+        if step == 'reverse':
+            await reverse(cash)
+        else:
+            await assign_cash(api, runs[0], cash if step == 'assign' else stornos[cash], *amount)
+        queues = [queue for queue in queues if queue]
+    await finalize_report(api, w, runs[0])
+    for cash in later:
+        await reverse(cash)
+    runs.append(await asset_draft(api, w, 2026))
+    await finalize_report(api, w, runs[-1])
+    if rng.random() < .5:
+        runs.append(await correction(api, rng.choice(runs)))
+        await finalize_report(api, w, runs[-1])
+    return runs, own
+
+
+@pytest.mark.asyncio
+async def test_random_assignment_orders_round_trip_in_one_organization(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    histories = [await random_assignments(api, seed, f'1506-{number}') for number in range(24)]
+    assert sum(bool(own) for _, own in histories) >= 8
+    await assert_unchanged_round_trip(api, [run for runs, _ in histories for run in runs], rent_world, rent_db, import_target)
+
+
 @pytest.mark.asyncio
 async def test_restored_limits_count_a_tied_cent_once(isolated_reserve_admin, app_rw_session):
     api, seed = isolated_reserve_admin

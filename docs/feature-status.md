@@ -196,6 +196,7 @@ deactivated placeholder gives no access until an administrator reactivates the a
 import batches of every member are exported and restored with their archived actor, so a restored
 property, unit or contact they name keeps the deletion refusal of the source (#750,
 [details](operations/organization-export.md)). Reserve movements and payouts retain their history across
-finalization, corrections and reversals. The import checks that some order of live writes ends
-in the restored rows before committing (#1506). A real fresh-install import is maintainer
+finalization, corrections and reversals. The import checks the restored end state before committing:
+every movement a finalized statement lists is there, a statement lists the movements that
+belong to it, and the money limits hold (#1506). A real fresh-install import is maintainer
 acceptance; local validation uses two synthetic organizations in the test DB.

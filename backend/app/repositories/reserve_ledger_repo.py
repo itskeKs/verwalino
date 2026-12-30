@@ -16,6 +16,7 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.cost_chain import items_statement
 from app.repositories.person_repo import person_name
 from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
@@ -285,12 +286,15 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                WHERE r.organization_id=:org AND r.status='finalized'
                  AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
             ), held AS MATERIALIZED (
-              -- FUNDING has no entry id in a snapshot. Its payment identifies it.
+              -- A frozen row names a correction or an assignment by id and copies the amount of a correction and of
+              -- an assigned payment. The row of an assigned Storno carries the negated reserve cash of its payment,
+              -- whatever was assigned to the Storno. FUNDING has no entry id in a snapshot, its payment names it.
               SELECT entry_id, array_agg(DISTINCT statement_id) AS statements FROM (
                 SELECT e.id AS entry_id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
-                    AND l.id=e.id::text AND l.amount=e.amount::text
-                    AND (e.payment_id IS NULL AND l.component=e.component OR l.payment_id=e.payment_id::text)
-                 WHERE e.organization_id=:org AND e.component<>'FUNDING'
+                    AND l.id=e.id::text LEFT JOIN payment cash ON cash.organization_id=e.organization_id AND cash.id=e.payment_id
+                 WHERE e.organization_id=:org AND e.component<>'FUNDING' AND CASE WHEN e.payment_id IS NULL
+                         THEN l.component=e.component AND l.amount=e.amount::text
+                         ELSE l.payment_id=e.payment_id::text AND (cash.reverses_id IS NOT NULL OR l.amount=e.amount::text) END
                 UNION ALL
                 SELECT e.id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
                     AND l.payment_id=e.payment_id::text
@@ -418,9 +422,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         return {tuple(row[:3]): row.amount for row in rows}
 
     async def restored_costs(self):
-        rows = await self._session.execute(select(
-            CostEntry.id, CostEntry.superseded_by_id, CostEntry.status, CostEntry.gross_amount
-        ).where(CostEntry.organization_id == self._org_id))
+        rows = await self._session.execute(items_statement(), {'org': self._org_id})
         return {row.id: row for row in rows}
 
     async def funded_amount(self, cost_id, exclude_payment_id=None):

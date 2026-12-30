@@ -602,8 +602,10 @@ require a different split to reach the same standing withdrawals, payouts and ne
 
 Every frozen ledger line carrying a ledger entry ID must have that entry in the archive, including
 payment assignments on ordinary cash lines and negative late cash after a Storno. The import checks
-this reference by ID within the property. The separate check of ledger entries against statements
-also checks amounts, components or payment links where applicable.
+this reference by ID within the property. In the other direction, the import matches a correction by ID,
+component and amount, an assigned payment by ID, payment ID and amount, an assigned Storno by ID
+and payment ID, and a funding link by payment ID alone. The ledger shows a Storno with the negated
+reserve cash of its payment, whatever was assigned to the Storno by hand.
 It does not compare reasons, dates, cost references, payment status or payment amounts against
 snapshots, and a hand-edited archive can harm only the importing organization.
 
