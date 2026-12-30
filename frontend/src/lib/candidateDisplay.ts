@@ -115,17 +115,24 @@ function ruleRows(rule: Json, subjectKey: string, withTitle: boolean, unitName: 
   return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
+export function proposalValue(candidate: DeclarationCandidate) {
+  return candidate.review_status === "CORRECTED" && candidate.corrected_value_json
+    ? candidate.corrected_value_json : candidate.proposed_value_json;
+}
+
 // Matched units carry number and usage in separate proposals under the same subject.
 export function unitNameLookup(candidates: DeclarationCandidate[]) {
   const numbers = new Map<string, string>();
   const usages = new Map<string, string>();
-  for (const { candidate_type, subject_key, field_key, proposed_value_json } of candidates) {
+  for (const candidate of candidates) {
+    const { candidate_type, subject_key, field_key } = candidate;
+    const proposed = proposalValue(candidate);
     if (candidate_type === "UNIT_CREATE") {
-      if (proposed_value_json?.number) numbers.set(subject_key, factText("number", proposed_value_json.number));
-      if (proposed_value_json?.usage_type) usages.set(subject_key, factText("usage_type", proposed_value_json.usage_type));
+      if (proposed?.number) numbers.set(subject_key, factText("number", proposed.number));
+      if (proposed?.usage_type) usages.set(subject_key, factText("usage_type", proposed.usage_type));
     } else if (candidate_type === "UNIT_FIELD") {
-      if (field_key === "number") numbers.set(subject_key, factText(field_key, proposed_value_json));
-      if (field_key === "usage_type") usages.set(subject_key, factText(field_key, proposed_value_json));
+      if (field_key === "number") numbers.set(subject_key, factText(field_key, proposed));
+      if (field_key === "usage_type") usages.set(subject_key, factText(field_key, proposed));
     }
   }
   const counts = new Map<string, number>();
@@ -139,7 +146,7 @@ export function unitNameLookup(candidates: DeclarationCandidate[]) {
 
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
 export function candidateView(candidate: DeclarationCandidate, documentTitles: ReadonlyMap<string, string>, unitName: (key: string) => string = unitNameLookup([candidate])): CandidateView {
-  const proposed = candidate.proposed_value_json ?? {};
+  const proposed = proposalValue(candidate) ?? {};
   const base = { single: false, previous: "—", proposed: "—", rows: [] as DisplayRow[] };
   switch (candidate.candidate_type) {
     case "UNIT_CREATE": {
@@ -181,12 +188,12 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
     }
     case "UNIT_FIELD":
       return { ...base, single: true, heading: `Einheit ${unitName(candidate.subject_key)}: ${masterImportLabel(candidate.field_key ?? "")}`,
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
     case "MEA_RESCALE":
       return { ...base, single: true, heading: "Neue MEA-Skala",
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
     default:
       return { ...base, single: true, heading: masterImportLabel(candidate.field_key ?? ""),
-        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, candidate.proposed_value_json) };
+        previous: factText(candidate.field_key, candidate.previous_value_json), proposed: factText(candidate.field_key, proposed) };
   }
 }

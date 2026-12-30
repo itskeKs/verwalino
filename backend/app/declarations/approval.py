@@ -30,7 +30,7 @@ from app.declarations.schemas import (
 )
 from app.declarations.settlement import (
     SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
-    has_conflict, open_conflict_targets, open_issues, total_values,
+    complete_mea_set, has_conflict, open_conflict_targets, open_issues, total_values,
 )
 from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
 from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
@@ -608,9 +608,10 @@ def build_existing_approval_plan(
         raise ApprovalConflict("TARGET_PROPERTY_NOT_FOUND", values="Das ausgewählte Zielobjekt ist nicht mehr verfügbar.")
     graph = EffectiveGraph.from_candidates(
         candidates, mode=item.mode,
-        scale=PropertyScale(property_row.mea_scale_status == "CONFIRMED", property_row.mea_denominator),
+        scale=PropertyScale.from_property(property_row, units),
     )
-    issues = open_issues(issues, graph)
+    complete = any(complete_mea_set(issue) for issue in issues)
+    issues = open_issues(issues, graph, for_approval=True)
     _validate_review(candidates, issues, graph)
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -955,32 +956,25 @@ def build_existing_approval_plan(
         raise ApprovalConflict("DUPLICATE_UNIT_NUMBER", candidate_id=changed_numbers[duplicates[0]], values=duplicate_values(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
-    final_numerators: list[int] = []
-    if final_denominator is None:
-        _validate_fact_source_collisions(facts)
-        return ExistingApprovalPlan(
-            item.id, item.organization_id, property_row.id, dict(sorted(unit_subject_ids.items())), tuple(property_updates),
-            tuple(unit_updates), tuple(new_units), tuple(sorted(legal_references, key=lambda value: value.stable_key)),
-            tuple(sorted(assignments, key=lambda value: value.stable_key)),
-            tuple(sorted(document_relations, key=lambda value: value.stable_key)), tuple(new_rules),
-            tuple(rule_supersedes), tuple(sorted(facts, key=lambda value: str(value.id))), requested_denominator,
-            property_row.mea_scale_status != "CONFIRMED" and confirmation_requested,
-            property_row.mea_scale_status, property_row.mea_denominator,
-            tuple(sorted((document.id for document in documents if document.property_id is None), key=str)),
-        )
-    for unit in units:
-        numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
-        if isinstance(numerator_value, Mapping):
-            numerator_value = numerator_value.get("numerator")
-        final_numerators.append(_checked_numerator(
-            numerator_value, unit.number, final_denominator, update_subjects.get(("UNIT", unit.id, "mea"))
-        ))
-    for planned in new_units:
-        final_numerators.append(_checked_numerator(
-            planned.mea_numerator, planned.number, final_denominator, planned.candidate_id,
-        ))
-    if sum(final_numerators) > final_denominator:
-        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(sum(final_numerators), final_denominator))
+    if final_denominator is not None and graph.touches_mea():
+        for unit in units:
+            numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
+            if isinstance(numerator_value, Mapping):
+                numerator_value = numerator_value.get("numerator")
+            _checked_numerator(
+                numerator_value, unit.number, final_denominator, update_subjects.get(("UNIT", unit.id, "mea"))
+            )
+        for planned in new_units:
+            _checked_numerator(planned.mea_numerator, planned.number, final_denominator, planned.candidate_id)
+        total = graph.share_projection.total
+        error = graph.share_projection.error(complete=complete)
+        if error and error.code != "MEA_TOTAL_INVALID":
+            raise ApprovalConflict("OPEN_BLOCKER", values=error.message)
+        if error:
+            values = total_values(total, final_denominator)
+            if complete:
+                values += " Bitte korrigieren Sie einen falschen Anteil oder lehnen Sie einen fehlerhaften Vorschlag ab."
+            raise ApprovalConflict("MEA_TOTAL_INVALID", values=values)
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1016,7 +1010,11 @@ def _checked_numerator(value: object, number: str, denominator: int, candidate_i
         isinstance(value, bool) or not isinstance(value, (int, Decimal))
         or Decimal(value) != Decimal(value).to_integral_value() or not 0 <= value <= denominator
     ):
-        share = "fehlt" if value is None else str(value).replace(".", ",")
+        if value is None:
+            raise ApprovalConflict(
+                "INVALID_MEA", candidate_id=candidate_id, values=f"Einheit {number}: Der Miteigentumsanteil fehlt."
+            )
+        share = str(value).replace(".", ",")
         if isinstance(value, (int, Decimal)) and not isinstance(value, bool):
             share = _number(value)
         raise ApprovalConflict(
