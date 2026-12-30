@@ -19,7 +19,7 @@ import type { DecisionLock } from "../components/declarations/CandidateDecision"
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
-import { factText } from "../lib/candidateDisplay";
+import { candidateView, factText } from "../lib/candidateDisplay";
 import { keyName } from "../lib/ruleDisplay";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -45,8 +45,17 @@ function readableError(error: unknown): string {
   return error instanceof Error ? errorMessage(error) : "Die Review-Daten konnten nicht geladen werden.";
 }
 
-/** Why the approval is closed: the count of undecided proposals only when there are some, each hint that closes it by its message. */
-function ApprovalBlockers({ pendingCount, hints }: { pendingCount: number; hints: CandidateIssue[] }) {
+function focusCandidate(candidateId: string) {
+  const heading = document.getElementById(candidateId);
+  heading?.scrollIntoView?.({ block: "start" });
+  heading?.focus({ preventScroll: true });
+}
+
+function ApprovalBlockers({ pendingCount, hints, headings }: {
+  pendingCount: number;
+  hints: CandidateIssue[];
+  headings: ReadonlyMap<string, string>;
+}) {
   const pending = pendingCount > 0 ? `Es ${pendingCount === 1 ? "ist noch 1 Vorschlag" : `sind noch ${pendingCount} Vorschläge`} ohne Entscheidung` : null;
   // Only a blocker is a „gesperrter Hinweis“; a rule that needs clarification is a warning, and its line says what it is.
   const blocked = hints.some((issue) => issue.severity === "BLOCKER");
@@ -56,7 +65,17 @@ function ApprovalBlockers({ pendingCount, hints }: { pendingCount: number; hints
     : hints.length > 0 ? "" : "Es gibt gesperrte Hinweise.";
   return <>
     <p>Die Freigabe ist noch nicht möglich:{lead && ` ${lead}`}</p>
-    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => <li key={issue.id}><BreakableText>{issue.message}</BreakableText></li>)}</ul>}
+    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => {
+      const id = issue.candidate_id;
+      const heading = id && headings.get(id);
+      return <li key={issue.id}>
+        {id && heading && <>
+          <button type="button" className="link-button max-w-full text-left" aria-controls={id}
+            onClick={() => focusCandidate(id)}><BreakableText>{heading}</BreakableText></button>:{" "}
+        </>}
+        <BreakableText>{issue.message}</BreakableText>
+      </li>;
+    })}</ul>}
   </>;
 }
 
@@ -133,7 +152,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const documentTitles = useMemo(() => new Map(documents.map((document) => [document.id, document.title])), [documents]);
   // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
   const importHints = useMemo(
-    () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
+    () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN" && !issue.id.startsWith("preview-")),
     [preview],
   );
   // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the rules
@@ -150,6 +169,9 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       .map(candidate => [candidate.subject_key, factText("number", candidate.proposed_value_json?.number)]));
     return (key: string) => numbers.get(key) ?? keyName(key);
   }, [candidates]);
+  const candidateHeadings = useMemo(() => new Map(
+    candidates.map(candidate => [candidate.id, candidateView(candidate, documentTitles, unitName).heading]),
+  ), [candidates, documentTitles, unitName]);
   const grouped = useMemo(() => {
     const initial: Record<GroupKey, DeclarationCandidate[]> = { master: [], units: [], assignments: [], rules: [], clarifications: [] };
     for (const candidate of candidates) initial[groupFor(candidate)].push(candidate);
@@ -297,7 +319,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           ))}
           <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
-            {!preview.can_approve && <ApprovalBlockers pendingCount={preview.pending_candidate_ids.length} hints={approvalBlockers} />}
+            {!preview.can_approve && <ApprovalBlockers pendingCount={preview.pending_candidate_ids.length} hints={approvalBlockers} headings={candidateHeadings} />}
             <div className="actions"><button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button></div>
           </section>
         </>

@@ -518,17 +518,40 @@ async def test_preview_blocks_an_accepted_rule_that_still_needs_clarification(
     rule_value = _allocation_rule_payload("VALID")
     rule_value.update(unresolved_value)
     review_import.rule.proposed_value_json = rule_value
+    item = review_import.item
+    extra = [
+        DeclarationCandidate(
+            organization_id=item.organization_id, import_id=item.id, stable_key=f"fact:property:new:{field}",
+            candidate_type="PROPERTY_FIELD", subject_key="property:new", field_key=field, operation="CREATE",
+            proposed_value_json={"kind": "INTEGER" if field == "mea_denominator" else "TEXT", "value": value},
+            confidence=Decimal("0.99"), risk_class="CRITICAL", requires_individual_review=True, review_status="PENDING",
+        )
+        for field, value in {
+            "name": "Talstraße", "zip_code": "40217", "city": "Düsseldorf", "management_type": "WEG",
+            "mea_denominator": 1000,
+        }.items()
+    ]
+    unit = _unit_create_candidate(item, "unit-create:1", "unit:1", "1", 1000)
+    unit.proposed_value_json["usage_type"] = {"kind": "TEXT", "value": "WOHNUNG"}
+    extra.append(unit)
+    review_session.add_all(extra)
+    await review_session.flush()
+    for candidate in extra:
+        await _add_evidence(review_session, item, candidate)
     await review_session.commit()
     revision = review_import.item.draft_revision
     for candidate in (
         review_import.street,
         review_import.rule,
+        *extra,
         review_import.safe,
         review_import.blocker,
     ):
+        rejected = candidate in (review_import.safe, review_import.blocker)
         reviewed = await client_a_clerk.patch(
             f"/api/declaration-imports/{review_import.item.id}/candidates/{candidate.id}",
-            json={"draft_revision": revision, "decision": "ACCEPTED"},
+            json={"draft_revision": revision, "decision": "REJECTED" if rejected else "ACCEPTED",
+                  "comment": "Nicht übernehmen." if rejected else None},
         )
         assert reviewed.status_code == 200
         revision = reviewed.json()["draft_revision"]
@@ -664,7 +687,7 @@ async def test_typed_correction_resolves_and_reverting_it_reopens_local_conflict
     assert "CONFLICTING_FACT_ALTERNATIVES" not in {item["code"] for item in preview.json()["issues"]}
     reverted = await client_a_clerk.patch(
         f"/api/declaration-imports/{review_import.item.id}/candidates/{review_import.street.id}",
-        json={"draft_revision": 5, "decision": "ACCEPTED"},
+        json={"draft_revision": 5, "decision": "NEEDS_CLARIFICATION", "comment": "Noch prüfen."},
     )
     assert reverted.status_code == 200
     await review_session.refresh(issue)
@@ -1300,3 +1323,79 @@ async def test_every_comment_required_class_and_mismatched_candidate_are_hidden(
             json={"draft_revision": 3, "decision": "REJECTED"},
         )
         assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_quote_decision_records_the_reviewer_and_clarification_reopens_it(
+    client_a_clerk, review_session, review_import, seed_data
+):
+    item, candidate = review_import.item, review_import.street
+    issue = DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
+        code="EVIDENCE_QUOTE_NOT_FOUND", severity="BLOCKER", resolution_status="OPEN",
+        message="Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.",
+    )
+    review_session.add(issue)
+    await review_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+    card = next(row for row in cards if row["id"] == str(candidate.id))
+    assert card["issues"][0]["message"] == (
+        f"{issue.message} Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
+    )
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert next(row for row in preview["issues"] if row["code"] == issue.code)["message"] == issue.message
+    accepted = await client_a_clerk.patch(
+        f"{base}/candidates/{candidate.id}", json={"draft_revision": 3, "decision": "ACCEPTED"}
+    )
+    assert accepted.status_code == 200
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "RESOLVED"
+    assert issue.resolved_by == seed_data["user_a_clerk_id"] and issue.resolved_at is not None
+    reopened = await client_a_clerk.patch(
+        f"{base}/candidates/{candidate.id}",
+        json={"draft_revision": 4, "decision": "NEEDS_CLARIFICATION", "comment": "Seite noch einmal prüfen."},
+    )
+    assert reopened.status_code == 200
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "OPEN" and issue.resolved_by is None and issue.resolved_at is None
+
+
+@pytest.mark.asyncio
+async def test_two_locations_require_a_correction_without_changing_the_pending_count(
+    client_a_clerk, review_session, review_import
+):
+    item = review_import.item
+    unit = _unit_create_candidate(item, "unit-create:2", "unit:2", "2", 450)
+    unit.proposed_value_json["location"] = {"alternatives": [
+        {"kind": "TEXT", "value": "Obergeschoss links"}, {"kind": "TEXT", "value": "Obergeschoss rechts"},
+    ]}
+    review_session.add(unit)
+    await review_session.flush()
+    await _add_evidence(review_session, item, unit)
+    review_session.add(DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=unit.id,
+        code="CONFLICTING_ALTERNATIVES", severity="BLOCKER", resolution_status="OPEN", message="Zwei Werte",
+    ))
+    await review_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    before = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    refused = await client_a_clerk.patch(
+        f"{base}/candidates/{unit.id}", json={"draft_revision": 3, "decision": "ACCEPTED"}
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "PROPOSAL_HAS_ALTERNATIVES"
+    assert (await client_a_clerk.get(f"{base}/approval-preview")).json() == before
+    corrected = {**unit.proposed_value_json, "location": {"kind": "TEXT", "value": "Obergeschoss links"}}
+    response = await client_a_clerk.patch(
+        f"{base}/candidates/{unit.id}",
+        json={"draft_revision": 3, "decision": "CORRECTED", "corrected_value": corrected},
+    )
+    assert response.status_code == 200
+    cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+    card = next(row for row in cards if row["id"] == str(unit.id))
+    assert card["corrected_value_json"] == corrected and card["review_status"] == "CORRECTED"
+    after = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert after["draft_revision"] == 4
+    assert set(after["pending_candidate_ids"]) == set(before["pending_candidate_ids"]) - {str(unit.id)}
+    assert {row["code"] for row in after["issues"]} == {"UNRESOLVED_BLOCKER"}

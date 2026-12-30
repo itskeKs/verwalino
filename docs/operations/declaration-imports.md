@@ -38,7 +38,7 @@ is named here by the product:
 | --- | --- | --- | --- |
 | page reading (`read_page`, [Reading stage](#reading-stage-adr-0017)) | the reading model, „Dokumente einlesen“ (`document_model`) | one locally rendered PNG page per request | only pages without a usable text layer; no tools, no fallback to another model |
 | regular extraction (`inventory`, `extract_core`, `extract_rules`, `reconcile`) | the extraction model, „Informationen extrahieren“ (`model`) | bounded text batches (text layer or transcripts) or structured intermediate results | no images, no tools, no `previous_response_id` |
-| Vision recheck | the extraction model | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular passes with images; a rendering failure is fail closed |
+| Vision recheck | the extraction model | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular passes with images; a rendering failure skips the recheck with a warning |
 | Eval candidates | Luna `low`, Terra and Luna with Mini router | exclusively the same gold set | no automatic promotion and no production routing |
 
 The local `route_escalation` router uses only reproducible signals. It is not a learned
@@ -56,8 +56,9 @@ or online-learning router and uses no model confidence:
 The router sorts and deduplicates pages and limits them with
 `HV_DECLARATION_MAX_RECHECK_PAGES`; additional calls remain bounded by
 `HV_DECLARATION_MAX_RECHECK_CALLS` and by token, cost and deadline limits. A selected
-page that cannot be rendered is not uploaded in an alternative form and leads to Human
-Review.
+page that cannot be rendered skips the entire recheck. The pipeline sends no partial
+page set and records a `VISION_RENDER_UNAVAILABLE` warning for that page. The reviewer
+still sees any unresolved evidence or domain issues.
 
 The production pipeline path currently calls the router with
 `provider_failure=None`. Provider failures are therefore not redirected to vision,
@@ -106,13 +107,18 @@ OpenAI-compatible API. For a compatible API, an answer of this length needs an e
 timeout above 270 seconds. A request that runs out of time fails with
 `PROVIDER_TIMEOUT`.
 
-Every **Evidence-Quote** must appear locally on the exact
+The automatic **Evidence-Quote** check requires a match on the exact
 `(document_key, pdf_page)` given. The validator normalizes Unicode, line breaks,
 whitespace and hyphens and requires a non-empty, contiguous match. A page number,
 section number or model text is not a substitute for evidence. Error codes such as
 `EVIDENCE_QUOTE_NOT_FOUND`, `UNKNOWN_EVIDENCE_DOCUMENT` and
 `EVIDENCE_PAGE_OUT_OF_RANGE` contain no document text and must not carry it into the
 ledger, logs or tickets either.
+
+When the automatic check cannot find a passage, the reviewer compares the proposed
+value with the cited page. Accepting the proposal records the reviewer's decision
+to take responsibility for that comparison. The review command records the actor
+and time of the decision and of the blocker resolution.
 
 Common precheck errors are `PDF_SIZE_LIMIT_EXCEEDED`,
 `PDF_PAGE_LIMIT_EXCEEDED`, `PDF_UNREADABLE`, `PDF_ENCRYPTED_FORBIDDEN`,
@@ -413,6 +419,74 @@ or discard the draft, and only then take responsibility.
 Conflicts remain `NEEDS_CLARIFICATION`; the system gives no legal advice. MEA
 (co-ownership shares, Miteigentumsanteile) are to be treated as numerator/denominator;
 a scale is never silently supplemented or converted.
+
+The import attaches evidence and value checks to the affected field, rule variant
+or document relation. A unit proposed as a whole has one notice per blocker code.
+The review evaluates the current proposals. A correction replaces the proposed value
+while the decision is `CORRECTED`. Rejected proposals drop out of the checks on values,
+references and totals. Changing a decision can reopen a blocker. The review command
+records resolution changes with the acting reviewer and time. Preview and approval
+evaluate the same rules against the current property scale, so a later confirmation
+at the property can settle a blocker without another review command or a change to
+the recorded decision.
+
+| Blocker | What settles it |
+|---|---|
+| `EVIDENCE_QUOTE_NOT_FOUND` | Accept, correct or reject the cited proposal. For a notice without a proposal, decide all proposals. |
+| `EVIDENCE_PAGE_OUT_OF_RANGE` | Reject the proposal with the invalid page. |
+| `UNKNOWN_RULE_RELATION_TARGET` | Reject the rule or correct its references to active targets in the import. |
+| `EFFECTIVE_RULE_CONFLICT_UNRESOLVED` | Reject or correct a rule so the conflict clears. Every variant of a referenced rule must be rejected or corrected for that reference to clear. |
+| `ASSIGNMENT_UNIT_REFERENCE_INVALID` | Reject the assignment, remove the reference or correct it to an active unit in the import. |
+| `AMBIGUOUS_UNIT_MATCH` | Reject the unit or correct its number to a free number. Approval checks availability against existing units. |
+| `MEA_CANONICAL_SCALE_UNCONFIRMED` | Accept or correct the denominator, confirm the scale at the property where available, or reject all proposals affecting shares. To confirm at the property with an undecided denominator, first reject that proposal. |
+| `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
+| `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
+| `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
+| `ALLOCATION_TOTAL_INVALID` | Correct the complete allocation to 100 percent or an equivalent whole fraction, or reject the rule. |
+| `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
+| `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
+| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
+| `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
+| `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
+
+The hint reflects the current decisions and the property scale. It names only
+decisions the review accepts, that are not already on record and that settle
+the blocker, together where necessary. For scale confirmation it points to
+the denominator proposal or the property, never the share carrying the notice.
+When the hint has no specific step to offer, it says that the blocker remains
+open and that reviewers can revisit decisions or correct proposals.
+
+For MEA checks, a `KEEP` proposal represents the existing value even after a
+correction or rejection. The confirmed denominator and unchanged shares still
+count. Hints name only the proposals that can change the result. If both the
+denominator and the new scale need correction, the hint names both.
+
+For an existing property, the three checks on the declared denominator, mixed
+denominators and the total clear when no active proposal affects shares.
+`UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
+
+A proposal with competing values must be corrected to one value or rejected.
+Accepting it returns 422 `PROPOSAL_HAS_ALTERNATIVES` before the review command,
+so the decision, draft revision and pending count stay as they were.
+
+Once every proposal has a decision and no blocker or unresolved rule remains,
+the preview builds the same approval plan as publication. It reads the documents,
+current property, units, rules, assignments and document relations without writing.
+A refusal appears with its German explanation and the proposal when the plan can
+identify one. For example, rejecting a unit can leave the shares at 550 of 1,000
+even after the last open proposal has been decided. The preview reports both values.
+The preview lists each distinct spelling of a duplicate number, including both
+G1 and g1 when they compare equal. If a previously matched unit can no longer
+be identified uniquely, the preview links to a proposal for that unit. Reject
+its proposals or reload after the property changes. A share on a different scale
+shows the unit, fraction and required denominator. The link opens the share
+proposal for a matched unit or the creation proposal for a new unit. If a scale
+change lacks shares, the link opens the scale proposal and the message lists the
+missing units and both denominators. Publication includes the same values in
+its refusal.
+Publication repeats the checks with row locks and enforces the current permissions,
+audience and quotas.
 
 Every saved decision raises the draft revision, and the server refuses a decision that carries an older one with
 409 `STALE_DRAFT_REVISION`. The review page therefore sends one decision at a time: it disables the decision buttons of

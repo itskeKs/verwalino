@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import CheckConstraint, delete, func, select, text
+from sqlalchemy import CheckConstraint, delete, event, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from app.models import Base
@@ -1409,7 +1409,7 @@ async def test_new_property_approval_rejects_archived_document_without_writes(
     )
     assert response.status_code == 409
     assert response.json()["detail"] == {"code": "DOCUMENT_ARCHIVED", "message": (
-        "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden.")}
+        "Mindestens ein Dokument dieses Imports ist archiviert. Der Import kann deshalb nicht übernommen werden. Archiviert: teilung.pdf.")}
 
     engine = create_async_engine(settings.database_url)
     try:
@@ -1660,6 +1660,22 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
     with pytest.raises(ApprovalConflict) as exc:
         build_approval_plan(item, candidates, evidence, issues, documents)
     assert exc.value.code == expected
+    from app.services.declaration_approval_service import _conflict
+
+    sentence = _conflict(expected).detail["message"]
+    assert sentence.endswith(".") and expected not in sentence
+    if case in {"dangling_rule", "self_rule", "duplicate_rule_relation", "invalid_allocation"}:
+        assert exc.value.candidate_id == by_key["rule:heating"].id
+    if case == "dangling_unit":
+        assert exc.value.candidate_id == by_key["assignment:parking"].id
+    if case in {"long_property", "missing_evidence"}:
+        assert exc.value.candidate_id == by_key["property:name"].id
+    if case == "duplicate_unit_number":
+        assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
+        assert exc.value.values == "Mehrfach vorhanden: 1."
+    if case == "mea_mismatch":
+        assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
+        assert exc.value.values == "Nenner: 999.999 und 1.000.000."
 
 
 @pytest.mark.asyncio
@@ -1816,10 +1832,152 @@ def test_unit_projection_retains_multiple_sources_and_original_indexes_without_d
 def test_identical_projection_aliases_do_not_change_other_fact_source_consumers_without_database(candidate_type, subject_kind):
     from app.declarations.approval import ApprovalConflict, EvidencePlan, _fact_sources, _validate_fact_source_collisions
     item = SimpleNamespace(organization_id=uuid.uuid4(), id=uuid.uuid4())
-    candidate = SimpleNamespace(candidate_type=candidate_type, stable_key='synthetic-source')
+    candidate = SimpleNamespace(id=uuid.uuid4(), candidate_type=candidate_type, stable_key='synthetic-source')
     document = uuid.uuid4()
     citations = [EvidencePlan(document, 1, None, None, 'Synthetic citation', path) for path in ('opaque.a', 'opaque.b')]
     sources = _fact_sources(item, candidate, subject_kind, 'synthetic', 'details', _text('Synthetic'), citations)
     assert len(sources) == 2
-    with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION'):
+    with pytest.raises(ApprovalConflict, match='APPROVED_FACT_SOURCE_COLLISION') as exc:
         _validate_fact_source_collisions(sources)
+    assert exc.value.candidate_id == candidate.id
+
+
+@pytest.mark.no_db
+def test_new_property_plan_uses_current_settlement_and_reports_remaining_shares():
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item, candidates, evidence, documents = _same_page_field_path_graph()
+    unit = next(row for row in candidates if row.subject_key == "unit:2")
+    notice = DeclarationCandidateIssue(
+        candidate_id=unit.id, code="EVIDENCE_QUOTE_NOT_FOUND", severity="BLOCKER", resolution_status="OPEN"
+    )
+    plan = build_approval_plan(item, candidates, evidence, [notice], documents)
+    assert len(plan.units) == 3
+    assert notice.resolution_status == "OPEN"
+    unit.review_status = "REJECTED"
+    with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as exc:
+        build_approval_plan(item, candidates, evidence, [notice], documents)
+    assert exc.value.values == "Die Anteile ergeben 550 von 1.000."
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("opposite_decision", ["REJECTED", "CORRECTED"])
+def test_both_plans_keep_the_rule_value_but_drop_resolved_conflict_edges(opposite_decision):
+    from app.declarations.approval import build_approval_plan, build_existing_approval_plan
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item, candidates, evidence, documents = _same_page_field_path_graph()
+    rules = []
+    for subject in ("rule:first", "rule:other"):
+        rule = _candidate(item, stable_key=subject, candidate_type="RULE", subject_key=subject, value={
+            "title": "Kosten", "topic": "costs", "summary": "Nach MEA", "scope": {}, "effect": {},
+            "clarification_needed": False, "conflicts_with_subject_keys": ["rule:other"] if not rules else [],
+        })
+        rule.id = uuid.uuid4()
+        rule.requires_individual_review = True
+        evidence[rule.id] = [DeclarationCandidateEvidence(
+            id=uuid.uuid4(), organization_id=item.organization_id, candidate_id=rule.id,
+            document_id=documents[0].id, pdf_page=1, quote=subject,
+        )]
+        rules.append(rule)
+    first, other = rules
+    other.review_status = opposite_decision
+    if opposite_decision == "CORRECTED":
+        other.corrected_value_json = {**other.proposed_value_json, "title": "Andere Kosten"}
+    issue = DeclarationCandidateIssue(
+        candidate_id=first.id, code="EFFECTIVE_RULE_CONFLICT_UNRESOLVED", severity="BLOCKER",
+        resolution_status="OPEN",
+    )
+    new = build_approval_plan(item, [*candidates, *rules], evidence, [issue], documents)
+    assert not new.rule_relations
+    item.mode = "EXISTING_PROPERTY"
+    item.target_property_id = uuid.uuid4()
+    prop = SimpleNamespace(
+        id=item.target_property_id, organization_id=item.organization_id, name="WEG", street="Straße 1",
+        zip_code="01234", city="Ort", management_type="WEG", mea_denominator=1000, mea_scale_status="CONFIRMED",
+    )
+    existing = build_existing_approval_plan(item, rules, evidence, [issue], documents, prop, [], [])
+    for planned in (new.rules, existing.rules_created):
+        rule = next(row for row in planned if row.source_stable_key == first.subject_key)
+        assert not rule.conflicts_with_subject_keys
+        assert rule.approved_value_json["conflicts_with_subject_keys"] == ["rule:other"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("code", "stable_key", "message"), [
+    ("INCOMPLETE_UNIT", "unit-create:unit:1", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
+    ("INCOMPLETE_PROPERTY", "property:name", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
+    ("MEA_TOTAL_INVALID", "unit-create:unit:1", "Die Anteile ergeben 500.000 von 1.000.000."),
+    ("DUPLICATE_UNIT_NUMBER", "unit-create:unit:2", "Mehrfach vorhanden: 1."),
+    ("DANGLING_UNIT_REFERENCE", "assignment:parking", "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird."),
+    ("DANGLING_RULE_REFERENCE", "rule:heating", "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird."),
+    ("EVIDENCE_REQUIRED", "property:name", "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle."),
+    ("", "unit-create:unit:2", ""),
+])
+async def test_new_property_preview_and_approval_use_the_same_plan(
+    client_a_clerk, fully_reviewed_new_property_import, migrator_session, code, stable_key, message,
+):
+    from app.core.db import get_engine
+
+    item = fully_reviewed_new_property_import.item
+    candidate = await migrator_session.scalar(select(DeclarationCandidate).where(
+        DeclarationCandidate.organization_id == item.organization_id,
+        DeclarationCandidate.import_id == item.id, DeclarationCandidate.stable_key == stable_key,
+    ))
+    if code in {"INCOMPLETE_PROPERTY", "MEA_TOTAL_INVALID"}:
+        candidate.review_status = "REJECTED"
+    elif code == "INCOMPLETE_UNIT":
+        candidate.proposed_value_json = {k: v for k, v in candidate.proposed_value_json.items() if k != "usage_type"}
+    elif code == "DUPLICATE_UNIT_NUMBER":
+        candidate.proposed_value_json = {**candidate.proposed_value_json, "number": _text("1")}
+    elif code == "DANGLING_UNIT_REFERENCE":
+        candidate.proposed_value_json = {**candidate.proposed_value_json, "unit_subject_key": _text("unit:missing")}
+    elif code == "DANGLING_RULE_REFERENCE":
+        candidate.proposed_value_json = {**candidate.proposed_value_json, "supersedes_subject_keys": ["rule:missing"]}
+    elif code == "EVIDENCE_REQUIRED":
+        await migrator_session.execute(text("""DELETE FROM declaration_candidate_evidence
+            WHERE organization_id=:org AND candidate_id=:candidate"""), {"org": item.organization_id, "candidate": candidate.id})
+    else:
+        migrator_session.add(DeclarationCandidateIssue(
+            organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
+            code="EVIDENCE_QUOTE_NOT_FOUND", severity="BLOCKER", resolution_status="OPEN", message="Beleg",
+        ))
+    candidate_id = str(candidate.id)
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    writes = []
+
+    def record_writes(_connection, _cursor, statement, _parameters, context, _executemany):
+        if context.isinsert or context.isupdate or context.isdelete or statement.lstrip().split()[0].upper() in {
+            "INSERT", "UPDATE", "DELETE", "TRUNCATE", "MERGE",
+        }:
+            writes.append(statement)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "before_cursor_execute", record_writes)
+    try:
+        preview = await client_a_clerk.get(f"{base}/approval-preview")
+    finally:
+        event.remove(engine, "before_cursor_execute", record_writes)
+    assert not writes
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["can_approve"] is (not code) and not body["pending_candidate_ids"]
+    assert body["draft_revision"] == item.draft_revision
+    if code:
+        line, = body["issues"]
+        assert line["id"] == f"preview-approval:{code}" and line["code"] == code
+        assert line["severity"] == "BLOCKER" and message in line["message"] and code not in line["message"]
+        if code != "MEA_TOTAL_INVALID":
+            assert line["candidate_id"] == candidate_id
+    else:
+        assert not body["issues"]
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "preview-new-property-0001",
+    })
+    if code:
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
+        assert approved.json()["detail"]["message"] == line["message"]
+    else:
+        assert approved.status_code == 200
