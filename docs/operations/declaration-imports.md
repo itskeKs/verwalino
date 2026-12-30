@@ -497,9 +497,11 @@ A stored share counts on the property's scale. A proposal that fits two stored
 units leaves both open. A share for a unit the property does not have counts
 nothing, and approval refuses it by its own rule. Management type and denominator
 are the ones the property will have: open, accepted and corrected proposals count
-before the stored value. When one proposal alone is behind the sentence, the
-notice links to its card. Approval requires a decision on every proposal and
-refuses with the sentence the preview shows.
+before the stored value. The review page shows the sentence under „Hinweise zum
+Import“, whether the import stored it or not; when one proposal alone is behind a
+blocking sentence, its line under „Übernahme“ links to that card. Approval
+requires a decision on every proposal and refuses with the sentence the preview
+shows.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 A proposal with competing values must be corrected to one value or rejected.

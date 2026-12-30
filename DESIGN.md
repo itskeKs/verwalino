@@ -4833,10 +4833,12 @@ An inventory answer that does not fit the import's documents is explained the sa
 `UNKNOWN_INVENTORY_DOCUMENT` („Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört …“) and
 `MISSING_INVENTORY_DOCUMENT` („Die Antwort des Modells enthält nicht alle Dokumente dieses Imports …“) each end with
 what to do: „Bitte starten Sie einen neuen Import. Besteht das Problem weiter, wenden Sie sich an den Betreiber.“ A relation
-whose target matches none of the uploaded documents does not fail the import. The review screen („Teilungserklärung prüfen“) shows the
-open issues that belong to no proposal in a card „Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card`
-of a group with an `h2` and the `.declaration-issues` list, one line per issue as „Hinweis: …“ / „Prüfen: …“; the card is
-absent when there are none). A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
+whose target matches none of the uploaded documents does not fail the import. The review screen („Teilungserklärung prüfen“) shows every
+open line of the approval preview once as a notice: on the card of its proposal when that card shows it, otherwise in a card
+„Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card` of a group with an `h2` and the
+`.declaration-issues` list, one line per notice as „Hinweis: …“ / „Prüfen: …“ / „Freigabe gesperrt: …“; the card is absent when there
+are none). A line the server only derives for the preview counts like a stored one. „Übernahme“ names the blockers and unclear rules
+again as what closes the approval. A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
 The state after approval determines the count and share figures. A shortfall warns for SEV, an excess blocks when shares or the scale change,
 and an exact total clears the notice. While a unit has no single known share the notice shows no figures and names up to
 five units: „Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil
@@ -4895,7 +4897,7 @@ If a correction requires both „MEA-Nenner“ and „Neue MEA-Skala“, the hin
 Unchanged values (`KEEP`) still count in MEA checks. For an unchanged share of 300 and a new share
 of 800 against a denominator of 1,000, the hint points to the new unit alone.
 Without a specific step, the hint reads „Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.“
-A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
+A line without a proposal shows the message alone with the relevant values. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.
