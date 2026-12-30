@@ -150,3 +150,11 @@ def test_one_instalment_and_missing_hausgeld():
                                  owners, date(2026, 1, 1), END, 2026, 1)
     assert share('-50', [{'unit_id': '2', 'owner_profile_id': 'B', 'annual_advance': '600'}]) == D('-8.34')
     assert share('50', []) is None
+
+
+def test_settlement_records_one_payment_part_for_two_levies_of_one_day():
+    due = date(2026, 6, 5)
+    claims = [ExpectedCharge(2026, 6, SZ, D(3000), due_date=due) for _ in range(2)]
+    receipt = pay(BERND, SZ, 6000, date(2026, 6, 20), unit=U2)
+    _, parts = parts_of([receipt], claims)
+    assert [(part.due, part.amount) for part in parts[receipt.payment_id]] == [(due, 6000)]

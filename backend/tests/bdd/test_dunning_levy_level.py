@@ -44,13 +44,15 @@ def create_notice_of_unit_two(world):
 
 @given("Anna's unit was reminded about the first levy on 10 June and again on 12 June 2026")
 def reminded_twice(world):
-    for reference_date, expected in (("2026-06-10", (1, "0.00", "3000.00")), ("2026-06-12", (2, "0.00", "3000.00"))):
-        notice = create_notice(world, reference_date)
+    second = (2, "2.50", "3002.50") if world.data.get("fees_held") else (2, "0.00", "3000.00")
+    for reference_date, expected in (("2026-06-10", (1, "0.00", "3000.00")), ("2026-06-12", second)):
+        notice = create_notice(world, reference_date, period=("2026-06-01", "2026-06-05"))
         assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == expected, notice
         issued = world.act("POST", f"/api/dunning/{notice['id']}/issue")
         assert issued.status_code == 200, world.describe_response()
 
 
+@when("Anna paid her 3000 euro share of the first levy on 20 June 2026")
 @given("Anna paid her 3000 euro share of the first levy on 20 June 2026")
 def paid_first_levy(world):
     account = bank_account(world)
@@ -84,3 +86,34 @@ def one_item_for_the_unit(world):
 @then(parsers.parse('the notice is addressed to "{names}"'))
 def addressed_to(world, names):
     assert world.data["notice"]["addressee"] == names, world.data["notice"]
+
+
+@given("the owners resolved a fee of 2.50 euros for levels 2 and 3")
+def resolved_fees(world):
+    response = world.act("PUT", f"/api/properties/{world.data['property']['id']}/dunning-fees", json={
+        "fees": [{"level": level, "amount": "2.50", "resolved_on": "2026-03-12"} for level in (2, 3)]})
+    assert response.status_code == 200, world.describe_response()
+    world.data["fees_held"] = True
+
+
+@given("a further roof repair levy of 5000 euros was recorded for 5 June 2026")
+def further_levy(world):
+    create(world, "/api/special-levies", {
+        **levy_payload(world), "amount": "5000.00", "due_date": "2026-06-05",
+        "resolution_id": world.data["levy_resolution"]["id"]})
+
+
+@when(parsers.parse("the manager creates a notice for Anna's unit for 1 to 5 June as of {day:d} June 2026"))
+def early_june_notice(world, day):
+    world.data["notice"] = create_notice(world, f"2026-06-{day:02d}", period=("2026-06-01", "2026-06-05"))
+
+
+@then("it lists two levies of 3000.00 euros due on 5 June")
+def both_levies(world):
+    rows = world.data["notice"]["included_items"]
+    assert [(row["due_date"], row["open_amount"]) for row in rows] == [("2026-06-05", "3000.00")] * 2
+
+
+@when("the manager issues that notice")
+def issue_both(world):
+    assert world.act("POST", f"/api/dunning/{world.data['notice']['id']}/issue").status_code == 200, world.describe_response()
