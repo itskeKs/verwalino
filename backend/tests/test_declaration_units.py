@@ -267,7 +267,7 @@ def test_fixture_unit_set_survives_batch_boundaries_and_reconciliation():
 def test_only_passage_that_supplies_location_is_preferred_at_approval():
     from types import SimpleNamespace
     from uuid import uuid4
-    from app.declarations.approval import _validated_evidence, project_fact_evidence
+    from app.declarations.approval import _validated_evidence, projected_fact_evidence
     from app.declarations.pipeline import _unit_evidence
 
     document = uuid4()
@@ -277,7 +277,7 @@ def test_only_passage_that_supplies_location_is_preferred_at_approval():
     citations = _unit_evidence(facts, {"deed": document})
     validated = _validated_evidence(None, citations, {document: SimpleNamespace(page_count=1)})
     assert len(validated) == 2
-    (_, source), = project_fact_evidence("location", validated)
+    (_, source), = projected_fact_evidence("location", {"kind": "TEXT", "value": "Obergeschoss"}, validated)
     assert source.quote == "Wohnung im Obergeschoss"
 
 

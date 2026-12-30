@@ -4882,6 +4882,7 @@ server answers `COMMENT_REQUIRED` for a rejection without a comment, or for „K
 field in the field-refusal style („Bitte begründen Sie die Ablehnung im Kommentarfeld.“, „Bitte begründen Sie den
 Klärungsbedarf.“), takes the focus and goes away with the next edit; no generic input message replaces it.
 Each proposal card shows only its open notices, including the guidance on how to settle a blocker.
+When the stored value has changed since extraction, the affected card and „Übernahme“ show the refusal even while other decisions are pending. Rejecting that proposal clears the refusal.
 If the server refuses acceptance of competing values, the card asks the reviewer to correct or reject the proposal.
 The decision and count stay as they were.
 Under „Übernahme“ a closed approval shows the number of undecided proposals only when it is above zero

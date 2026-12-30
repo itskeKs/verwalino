@@ -16,7 +16,7 @@ from app.declarations.approval import (
     ExistingApprovalPlan,
     ExistingFieldUpdate,
     deterministic_id,
-    project_fact_evidence,
+    projected_fact_evidence,
     value_fingerprint,
 )
 from app.models.approved_fact_source import ApprovedFactSource
@@ -356,7 +356,7 @@ class PropertyKnowledgeRepository:
             await self._supersede_and_insert_fact_source(plan, update, approved_at, label)
         for planned in plan.units_created:
             for field_key, value_json in planned.value_fields.items():
-                for index, evidence in project_fact_evidence(field_key, planned.evidence):
+                for index, evidence in projected_fact_evidence(field_key, value_json, planned.evidence):
                     self._session.add(ApprovedFactSource(
                         id=deterministic_id(plan.organization_id, plan.import_id, "fact_source", f"{planned.stable_key}:{field_key}:{value_fingerprint(value_json)}:{evidence.document_id}:{evidence.pdf_page}:{index}"),
                         organization_id=self._organization_id, property_id=plan.property_id,
@@ -420,7 +420,7 @@ class PropertyKnowledgeRepository:
             source.status = "SUPERSEDED"
             source.valid_to = approved_at
         fingerprint = value_fingerprint(update.value_json)
-        for index, evidence in project_fact_evidence(update.field_key, update.evidence):
+        for index, evidence in projected_fact_evidence(update.field_key, update.value_json, update.evidence):
             self._session.add(ApprovedFactSource(
                 id=deterministic_id(plan.organization_id, plan.import_id, "fact_source", f"existing:{update.subject_kind}:{update.subject_id}:{update.field_key}:{fingerprint}:{evidence.document_id}:{evidence.pdf_page}:{index}"),
                 organization_id=self._organization_id, property_id=plan.property_id,

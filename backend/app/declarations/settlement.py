@@ -43,6 +43,7 @@ class ShareProjection:
     total: int
     denominator: int | None
     shares: tuple[tuple[str, int, int], ...]
+    missing_share: tuple[uuid.UUID, str] | None
 
     def error(self, *, complete: bool) -> ValidationIssue | None:
         if not self.writes:
@@ -185,7 +186,7 @@ class EffectiveGraph:
         units = self.scale.units if self.scale else None
         stored = {number: share for number, share in units or ()}
         numbers = {
-            row.subject_key: normalize_unit_number(number)
+            row.subject_key: number
             for row in self.candidates_by_id.values()
             if row.candidate_type == "UNIT_FIELD" and row.field_key == "number"
             and (number := _text_value(row.previous_value_json or row.proposed_value_json))
@@ -210,7 +211,7 @@ class EffectiveGraph:
                 share = _mea_value(value.get("mea"))
             elif row.candidate_type == "UNIT_FIELD" and row.field_key == "mea":
                 share = _mea_value(value)
-                number = numbers.get(row.subject_key)
+                number = normalize_unit_number(numbers.get(row.subject_key, ""))
                 if number in stored:
                     if share and self.scale.confirmed and share == (stored[number], self.scale.denominator):
                         continue
@@ -222,13 +223,29 @@ class EffectiveGraph:
             writes.append(row)
             if share:
                 shares.append((row.subject_key, *share))
+        missing_share = None
         if units is None:
             untouched = sum(numerator for row, (numerator, _) in _shares(self) if row.operation == "KEEP")
         else:
             untouched = sum(int(share) for number, share in units if number not in replaced and share is not None)
+            if writes:
+                for row in self.candidates_by_id.values():
+                    if (row.candidate_type != "UNIT_FIELD" or row.field_key != "mea"
+                            or row.operation == "KEEP" or row.review_status != "REJECTED"):
+                        continue
+                    number = numbers.get(row.subject_key)
+                    if number is None:
+                        continue
+                    key = normalize_unit_number(number)
+                    if key in stored and stored[key] is None and key not in replaced:
+                        missing_share = (
+                            row.id,
+                            f"Einheit {number}: Bitte akzeptieren oder korrigieren Sie den Vorschlag „Miteigentumsanteil“.",
+                        )
+                        break
         denominator = self._declared_denominator()
         total = untouched + sum(numerator for _, numerator, _ in shares)
-        return ShareProjection(tuple(writes), untouched, total, denominator, tuple(shares))
+        return ShareProjection(tuple(writes), untouched, total, denominator, tuple(shares), missing_share)
 
     def mea_proposals(self) -> Iterator[Candidate]:
         return iter(self.share_projection.writes)
@@ -1265,7 +1282,9 @@ def open_issues(
         # A correction can change the reason a complete set fails.
         if graph.mode == "EXISTING_PROPERTY" and complete_mea_set(issue) and graph.scale and graph.scale.units is not None:
             error = graph.share_projection.error(complete=True)
-            if error is None or (for_approval and error.code == "MEA_TOTAL_INVALID"):
+            if error is None or (
+                error.code == "MEA_TOTAL_INVALID" and (for_approval or graph.share_projection.missing_share)
+            ):
                 continue
             if error.code != issue.code:
                 issue = DeclarationCandidateIssue(
@@ -1278,9 +1297,15 @@ def open_issues(
                 result.append(issue)
         elif issue.resolution_status == "OPEN":
             result.append(issue)
-    # A partial reading can fit by itself but exceed the denominator once
-    # untouched units are counted. There may be no recorded extraction issue.
+    # Missing or excessive shares can surface only after overlaying the live units.
     if not for_approval and graph.mode == "EXISTING_PROPERTY" and graph.scale and graph.scale.units is not None:
+        if graph.share_projection.missing_share:
+            candidate_id, hint = graph.share_projection.missing_share
+            result.append(DeclarationCandidateIssue(
+                id="preview-approval:INVALID_MEA", code="INVALID_MEA", severity="BLOCKER",
+                candidate_id=candidate_id, message=hint, resolution_status="OPEN",
+            ))
+            return result
         error = graph.share_projection.error(complete=False)
         if error and error.code == "MEA_TOTAL_INVALID" and not any(issue.code == error.code for issue in result):
             result.append(DeclarationCandidateIssue(
