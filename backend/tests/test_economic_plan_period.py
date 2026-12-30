@@ -24,13 +24,6 @@ RECHECK_PERIODS = [
 ]
 
 PLANS = "/api/economic-plans"
-EXACT_CONFLICT = {
-    "code": "plan_period_conflict",
-    "message": (
-        "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. "
-        "Änderungen sind nur über eine Korrektur dieses Plans möglich."
-    ),
-}
 OVERLAP_CONFLICT = {
     "code": "plan_period_conflict",
     "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
@@ -57,12 +50,26 @@ async def finalize(api, plan, amount="1200.00"):
     return response.json()
 
 
-async def refuse_duplicate(api, plan, amount="1800.00"):
+def exact_conflict(existing):
+    """The refusal of a second plan of a period names the plan in force and carries it."""
+    name = f"Wirtschaftsplan {existing['plan_year']}"
+    return {
+        "code": "plan_period_conflict",
+        "message": (
+            f"Für diesen Zeitraum ist bereits der {name} dieses Objekts finalisiert. "
+            "Änderungen sind nur über eine Korrektur dieses Plans möglich."
+        ),
+        "existing_plan_id": existing["id"],
+        "existing_plan_name": name,
+    }
+
+
+async def refuse_duplicate(api, plan, existing, amount="1800.00"):
     values = plan_values(amount)
     await attest_fixture(api, "economic_plan", plan["id"], values)
     response = await api.post(f"{PLANS}/{plan['id']}/finalize", json=values)
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == EXACT_CONFLICT
+    assert response.json()["detail"] == exact_conflict(existing)
 
 
 async def correction(api, plan):
@@ -95,7 +102,7 @@ async def test_plan_finalization_rechecks_drafts_against_newly_finalized_period(
     assert first.status_code == 200, first.text
     second = await api.post(f"/api/economic-plans/{plans[1]['id']}/finalize", json=values)
     assert second.status_code == status, second.text
-    assert second.json()["detail"] == (EXACT_CONFLICT if first_period == second_period else OVERLAP_CONFLICT)
+    assert second.json()["detail"] == (exact_conflict(plans[0]) if first_period == second_period else OVERLAP_CONFLICT)
     assert (await api.get(f"/api/economic-plans/{plans[1]['id']}")).json()["status"] == "draft"
 
 
@@ -269,7 +276,7 @@ async def test_previous_proposal_uses_previous_property_period(client_a_admin, a
     preview = answer.json()
     assert (preview["period_start"], preview["period_end"]) == ("2024-04-01", "2025-03-31")
     assert preview["planned_costs"][0]["planned_amount"] == "1234.56"
-    await finalized_plan(api, april, "2025-04-01", "2026-03-31")
+    existing = await finalized_plan(api, april, "2025-04-01", "2026-03-31")
     plan = await create(api, "/api/economic-plans/previous", {**body,
         "expected_source_digest": preview["source_digest"], "planned_costs": preview["planned_costs"],
         "reserve_contribution_total": preview["reserve_contribution_total"]})
@@ -278,7 +285,7 @@ async def test_previous_proposal_uses_previous_property_period(client_a_admin, a
     await attest_fixture(api, "economic_plan", plan["id"], values)
     rejected = await api.post(f"{PLANS}/{plan['id']}/finalize", json=values)
     assert rejected.status_code == 409, rejected.text
-    assert rejected.json()["detail"] == EXACT_CONFLICT
+    assert rejected.json()["detail"] == exact_conflict(existing)
 
 
 async def test_paid_hausgeld_and_finalized_periods_survive_property_change(client_a_admin, april):
@@ -344,7 +351,7 @@ async def test_rejected_plan_preserves_both_records_and_the_single_finalization_
     assert all(row["lines"] for row in before)
     rejected = await api.post(f"{PLANS}/{second['id']}/finalize", json=values)
     assert rejected.status_code == 409, rejected.text
-    assert rejected.json()["detail"] == EXACT_CONFLICT
+    assert rejected.json()["detail"] == exact_conflict(first)
     assert await records() == before
     events = await migrator_session.scalars(text("""
         SELECT entity_id FROM audit_event WHERE organization_id=:org AND action='economic_plan.finalized'
@@ -361,7 +368,8 @@ async def test_concurrent_finalizations_have_one_winner(client_a_admin):
         await attest_fixture(api, "economic_plan", plan["id"], values)
     results = await asyncio.gather(*(api.post(f"{PLANS}/{plan['id']}/finalize", json=values) for plan in plans))
     assert sorted(result.status_code for result in results) == [200, 409]
-    assert next(result for result in results if result.status_code == 409).json()["detail"] == EXACT_CONFLICT
+    winner, loser = sorted(results, key=lambda result: result.status_code)
+    assert loser.json()["detail"] == exact_conflict(winner.json())
     rows = (await api.get(PLANS, params={"property_id": plans[0]["property_id"]})).json()
     assert sorted(row["status"] for row in rows) == ["draft", "finalized"]
 
@@ -373,7 +381,7 @@ async def test_zero_plan_reserves_its_period(client_a_admin):
     await attest_fixture(api, "economic_plan", first["id"], values)
     response = await api.post(f"{PLANS}/{first['id']}/finalize", json=values)
     assert response.status_code == 200, response.text
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, first)
 
 
 @pytest.mark.parametrize("first_end,second_start,second_end", [
@@ -392,7 +400,7 @@ async def test_open_correction_reserves_the_period_for_its_successor(client_a_ad
     first, second = await plan_pair(api, await period_property(api, month=1))
     await finalize(api, first)
     replacement = await correction(api, first)
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, first)
     await finalize(api, replacement)
 
 
@@ -415,12 +423,12 @@ async def test_only_the_correction_chain_can_replace_an_exact_period(client_a_ad
         assert [(row["period_month"], row["amount"]) for row in response.json()] == list(enumerate(rates, 1))
 
     original = await finalize(api, first)
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, original)
     await check_soll(original, "1200.00", ["100.00"] * 12)
     replacement = await correction(api, first)
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, original)
     corrected = await finalize(api, replacement, "1500.00")
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, corrected)
     await check_soll(corrected, "1500.00", ["125.00"] * 12)
     successor = await finalize(api, await correction(api, corrected), "1000.00")
     await check_soll(successor, "1000.00", ["83.34"] * 4 + ["83.33"] * 8)
@@ -450,10 +458,10 @@ async def test_legacy_duplicates_cannot_both_be_replaced(client_a_admin, migrato
     """), {"first": first["id"], "second": second["id"]})
     await migrator_session.commit()
     second_correction = await correction(api, second)
-    await refuse_duplicate(api, second_correction)
+    await refuse_duplicate(api, second_correction, first)
     first_correction = await correction(api, first)
     await finalize(api, first_correction)
-    await refuse_duplicate(api, second_correction)
+    await refuse_duplicate(api, second_correction, first_correction)
 
 
 async def test_fristen_counts_one_plan_through_payment_reversal_and_retry(worker_tenant):
@@ -470,14 +478,14 @@ async def test_fristen_counts_one_plan_through_payment_reversal_and_retry(worker
     baseline = await overdue()
     await finalize(api, first)
     assert await overdue() == baseline + 3
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, first)
     assert await overdue() == baseline + 3
     payment = await booked(api, data, 2026, 1, hausgeld=True, value_date="2026-01-05")
     assert await overdue() == baseline + 2
     reversal = await api.post(f"/api/payments/{payment['id']}/reverse", json={"note": "Test reversal"})
     assert reversal.status_code == 201, reversal.text
     assert await overdue() == baseline + 3
-    await refuse_duplicate(api, second)
+    await refuse_duplicate(api, second, first)
     assert await overdue() == baseline + 3
 
 
@@ -518,7 +526,8 @@ async def test_sibling_scopes_and_another_property_keep_independent_plans(worker
         expected[plan["id"]] = scope
     duplicate = await create(api, PLANS, body)
     expected[duplicate["id"]] = body["accounting_scope_id"]
-    await refuse_duplicate(api, duplicate)
+    # `plan` is the finalized plan of the same scope, not one of the sibling scope or of the other property.
+    await refuse_duplicate(api, duplicate, plan)
     for plan_id, scope in expected.items():
         assert (await api.get(f"{PLANS}/{plan_id}")).json()["accounting_scope_id"] == scope
         assert (await client_b_admin.get(f"{PLANS}/{plan_id}")).status_code == 404
@@ -654,7 +663,7 @@ async def test_requested_dates_reach_scope_validation_unchanged(monkeypatch, mon
         SimpleNamespace(get_by_id=AsyncMock(return_value=prop)))
     service = module.EconomicPlanService(AsyncMock(), uuid4(), uuid4())
     service._plans = AsyncMock()
-    service._plans.has_conflicting_period.return_value = False
+    service._plans.conflicting_plan.return_value = None
     service._plans.last_finalized_before.return_value = SimpleNamespace(period_end=date(2025, 12, 31))
     service._plans.create.side_effect = lambda plan: plan
     service._audit = AsyncMock()

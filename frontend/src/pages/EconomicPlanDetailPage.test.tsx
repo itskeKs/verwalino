@@ -381,6 +381,39 @@ it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s w
   } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
 
+const periodRefusal = "Für diesen Zeitraum ist bereits der Wirtschaftsplan 2027 dieses Objekts finalisiert. Änderungen sind nur über eine Korrektur dieses Plans möglich.";
+it("links the plan named by the period refusal and opens it without the refusal", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return draft as never;
+    if (path === "/api/economic-plans/old") return { ...draft, id: "old", status: "finalized", draft_inputs: null } as never;
+    return [] as never;
+  });
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, periodRefusal, "plan_period_conflict", undefined,
+    { code: "plan_period_conflict", message: periodRefusal, existing_plan_id: "old", existing_plan_name: "Wirtschaftsplan 2027" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Finalisieren" }));
+  await confirmInApp("Finalisieren");
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent(`Fehler: ${periodRefusal}`);
+  const link = within(refusal).getByRole("link", { name: "Wirtschaftsplan 2027" });
+  expect(link).toHaveAttribute("href", "/wirtschaftsplaene/old");
+  fireEvent.click(link);
+  expect(await screen.findByRole("heading", { name: "Wirtschaftsplan 2027 Finalisiert" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+it("shows a period refusal that carries no plan as the sentence alone", async () => {
+  const message = "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.";
+  mocks();
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, "plan_period_conflict", undefined,
+    { code: "plan_period_conflict", message }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Finalisieren" }));
+  await confirmInApp("Finalisieren");
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent(`Fehler: ${message}`);
+  expect(within(refusal).queryByRole("link")).not.toBeInTheDocument();
+});
+
 it("keeps the stored result visible when the failed request left it on the server", async () => {
   const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7200.00", monthly_amount: "600.00" };
   mocks({ ...draft, lines: [advance] });

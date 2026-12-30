@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { ApiError } from "../api/client";
 import type { EconomicPlan } from "../api/types";
 import { formatDate } from "../lib/format";
 import { economicPlanStatusLabels as STATUS_LABELS } from "../lib/domainLabels";
@@ -12,6 +14,19 @@ type Props = {
   end?: string;
 };
 
+function PlanLink({ id, children }: { id: string; children: ReactNode }) {
+  return <Link className="link underline" to={`/wirtschaftsplaene/${id}`}>{children}</Link>;
+}
+
+/** The sentence of a `plan_period_conflict` refusal; the name of the plan it carries becomes a link to that plan. */
+export function PlanPeriodRefusal({ error }: { error: ApiError }) {
+  const { existing_plan_id: id, existing_plan_name: name } =
+    (error.payload ?? {}) as { existing_plan_id?: string; existing_plan_name?: string };
+  const [before, after] = name ? error.message.split(name) : [error.message];
+  if (!id || after === undefined) return <>{error.message}</>;
+  return <>{before}<PlanLink id={id}>{name}</PlanLink>{after}</>;
+}
+
 export function ExistingPlanNotice({ plans, propertyId, scopeId, start, end }: Props) {
   if (!propertyId || !start || !end) return null;
   const matches = plans.filter(plan => plan.property_id === propertyId
@@ -24,9 +39,9 @@ export function ExistingPlanNotice({ plans, propertyId, scopeId, start, end }: P
       <p>Für den Zeitraum {formatDate(start)} bis {formatDate(end)} gibt es bereits {matches.length === 1
         ? "einen Wirtschaftsplan" : `${matches.length} Wirtschaftspläne`}:</p>
       <ul>{matches.map(plan => <li key={plan.id}>
-        <Link className="link underline" to={`/wirtschaftsplaene/${plan.id}`}>
+        <PlanLink id={plan.id}>
           Wirtschaftsplan {plan.plan_year} ({STATUS_LABELS[plan.status] ?? "Unbekannter Status"})
-        </Link>
+        </PlanLink>
       </li>)}</ul>
       {matches.some(plan => plan.status === "finalized") &&
         <p>Einen finalisierten Wirtschaftsplan ändern Sie nur über „Korrektur erstellen“.</p>}

@@ -61,8 +61,9 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         )
         return {plan_id: str(scope_id) for plan_id, scope_id in rows}
 
-    async def has_conflicting_period(self, plan: EconomicPlan, *, same_bounds: bool = False) -> bool:
-        """Different bounds conflict only with an active finalized plan sharing a day.
+    async def conflicting_plan(self, plan: EconomicPlan, *, same_bounds: bool = False) -> EconomicPlan | None:
+        """The finalized plan that stands in the way of this period, the one in force first.
+        Different bounds conflict only with an active finalized plan sharing a day.
         For equal bounds an active plan always blocks. While its correction is open
         it also blocks independent drafts, but lets corrections compete so older
         duplicates can be resolved. A finalized successor stands on its own.
@@ -92,7 +93,8 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
                 EconomicPlan.period_end >= plan.period_start,
                 or_(EconomicPlan.period_start != plan.period_start, EconomicPlan.period_end != plan.period_end),
             )
-        return (await self._session.execute(stmt.limit(1))).scalar_one_or_none() is not None
+        stmt = stmt.order_by(EconomicPlan.superseded_by_id.is_not(None), EconomicPlan.created_at.desc(), EconomicPlan.id)
+        return (await self._session.execute(stmt.limit(1))).scalar_one_or_none()
 
     async def last_finalized_before(self, property_id: uuid.UUID, day: date) -> EconomicPlan | None:
         stmt = (self._base_query()

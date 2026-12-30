@@ -166,15 +166,43 @@ def try_second_plan(browser_world):
     browser_world.run(run())
 
 
-@then("the second economic plan remains a draft with the period refusal")
+PERIOD_REFUSAL = ("Fehler: Für diesen Zeitraum ist bereits der Wirtschaftsplan 2026 dieses Objekts finalisiert. "
+                  "Änderungen sind nur über eine Korrektur dieses Plans möglich.")
+
+
+@then("the period refusal names the finalized plan and links it")
+def check_period_refusal(browser_world, existing_plan):
+    async def run():
+        refusal = browser_world.page.get_by_role("alert").filter(has_text=PERIOD_REFUSAL)
+        await expect(refusal).to_be_visible()
+        link = refusal.get_by_role("link", name="Wirtschaftsplan 2026", exact=True)
+        await expect(link).to_have_attribute("href", f"/wirtschaftsplaene/{existing_plan['id']}")
+
+    browser_world.run(run())
+
+
+@when("the manager follows the link in the refusal")
+def follow_refusal_link(browser_world):
+    browser_world.run(
+        browser_world.page.get_by_role("alert").get_by_role("link", name="Wirtschaftsplan 2026", exact=True).click())
+
+
+@then("the finalized 2026 economic plan opens without the refusal")
+def check_linked_plan(browser_world, existing_plan):
+    async def run():
+        page = browser_world.page
+        await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Finalisiert")).to_be_visible()
+        await expect(page).to_have_url(re.compile(f"/wirtschaftsplaene/{existing_plan['id']}$"))
+        await expect(page.get_by_text("Für diesen Zeitraum ist bereits")).to_have_count(0)
+
+    browser_world.run(run())
+
+
+@then("the second economic plan is still a draft")
 def check_second_draft(browser_world):
     async def run():
         page = browser_world.page
-        await expect(page.get_by_text(
-            "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. "
-            "Änderungen sind nur über eine Korrektur dieses Plans möglich."
-        )).to_be_visible()
-        await page.reload()
+        await page.go_back()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Entwurf")).to_be_visible()
 
     browser_world.run(run())

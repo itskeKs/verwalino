@@ -55,10 +55,12 @@ from the loaded list and still allow creation. Finalization refuses a second pla
 while a finalized plan is in force, even if the new draft is a correction. While
 a correction is open, its original blocks independent drafts only. This lets the
 first correction succeed when older duplicates are both under correction.
-The refusal is HTTP 409 `plan_period_conflict` with „Für diesen Zeitraum gibt es bereits
-einen finalisierten Wirtschaftsplan dieses Objekts. Änderungen sind nur über eine
-Korrektur dieses Plans möglich.“ Dates alone determine the period, regardless of
-plan year, amounts or payments (#1168).
+The refusal is HTTP 409 `plan_period_conflict` with „Für diesen Zeitraum ist bereits der
+Wirtschaftsplan 2026 dieses Objekts finalisiert. Änderungen sind nur über eine Korrektur
+dieses Plans möglich.“ (the year is that of the plan in force). Its `detail` carries that plan
+as `existing_plan_id` and `existing_plan_name`, and the plan page shows the name in the
+sentence as a link to it. Dates alone determine the period, regardless of plan year, amounts
+or payments (#1168).
 
 WEG annual runs use the
 same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at

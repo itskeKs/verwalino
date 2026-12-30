@@ -390,7 +390,7 @@ class EconomicPlanService:
         if not explicit_period:
             # Defaults must also fit the admitted accounting scope.
             await scope.prepare_new(plan, accounting_scope_id)
-        if await self._plans.has_conflicting_period(plan):
+        if await self._plans.conflicting_plan(plan):
             raise HTTPException(409, {
                 "code": "plan_period_conflict",
                 "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
@@ -452,16 +452,20 @@ class EconomicPlanService:
     ) -> EconomicPlan:
         plan = await self._get_draft_or_404(plan_id)
         computation_basis = await begin_computation(self._session, self._org_id, plan, 'finalize')
-        if await self._plans.has_conflicting_period(plan):
+        if await self._plans.conflicting_plan(plan):
             raise HTTPException(409, {
                 "code": "plan_period_conflict",
                 "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
             })
-        if await self._plans.has_conflicting_period(plan, same_bounds=True):
+        existing = await self._plans.conflicting_plan(plan, same_bounds=True)
+        if existing is not None:
+            name = f"Wirtschaftsplan {existing.plan_year}"
             raise HTTPException(409, {
                 "code": "plan_period_conflict",
-                "message": "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. "
+                "message": f"Für diesen Zeitraum ist bereits der {name} dieses Objekts finalisiert. "
                            "Änderungen sind nur über eine Korrektur dieses Plans möglich.",
+                "existing_plan_id": str(existing.id),
+                "existing_plan_name": name,
             })
         inp, result = await self._compute_engine(plan, inputs)
 

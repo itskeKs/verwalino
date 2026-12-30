@@ -7,7 +7,10 @@ Feature: One finalized economic plan per period and accounting scope
     When the manager opens the 2026 economic plan form at <width> pixels
     Then the form links the finalized plan and explains how to correct it
     When the manager creates another plan anyway, confirms its basis, calculates and tries to finalize
-    Then the second economic plan remains a draft with the period refusal
+    Then the period refusal names the finalized plan and links it
+    When the manager follows the link in the refusal
+    Then the finalized 2026 economic plan opens without the refusal
+    And the second economic plan is still a draft
 
     Examples:
       | width |
