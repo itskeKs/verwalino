@@ -209,6 +209,7 @@ def private_config(path, cwd, root):
             return False
         public = mode != "local"  # https and proxy serve the domain with a secure cookie; only https starts Caddy
         config.update(VERWALINO_ALLOWED_HOSTS=(domain + "," if public else "") + "localhost,127.0.0.1",
+                      VERWALINO_PUBLIC_HOST=domain if public else "",  # host of the mail links
                       VERWALINO_COOKIE_SECURE="true" if public else "false",
                       VERWALINO_COOKIE_NAME="__Host-hv_session" if public else "hv_session")
         if all(key not in os.environ or os.environ[key] == value for key, value in config.items()):

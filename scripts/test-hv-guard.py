@@ -174,6 +174,19 @@ class GuardTests(unittest.TestCase):
         config.write_text(self.config_text.replace("MODE=local", "MODE=proxy"))
         self.block(self.compose("ps"))
 
+    def test_mail_link_host_in_the_environment_matches_the_mode(self):
+        # VERWALINO_PUBLIC_HOST is the host of password-reset and invitation links.
+        config = self.repo / ".env.selfhost"
+        for mode, domain, profile in (("local", "", ""), ("https", "verwaltung.example.org", "--profile https"),
+                                      ("proxy", "verwaltung.example.org", "")):
+            config.write_text(self.config_text.replace("MODE=local", f"MODE={mode}").replace(
+                "VERWALINO_DOMAIN=\n", f"VERWALINO_DOMAIN={domain}\n"))
+            command = self.compose("ps", self.repo, profile)
+            with self.subTest(mode=mode, host="derived"), patch.dict(os.environ, {"VERWALINO_PUBLIC_HOST": domain}):
+                self.allow(command)
+            with self.subTest(mode=mode, host="foreign"), patch.dict(os.environ, {"VERWALINO_PUBLIC_HOST": "attacker.example"}):
+                self.block(command)
+
     def test_relative_and_equals_options(self):
         self.allow("docker compose -p verwalino --env-file=.env.selfhost --file=infra/docker-compose.yml --profile=ops ps")
         self.allow("docker compose --project-name=verwalino --env-file ../.env.selfhost -f docker-compose.yml --profile ops ps", self.repo / "infra")
