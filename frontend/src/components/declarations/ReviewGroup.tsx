@@ -73,11 +73,12 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
         {candidates.map((candidate) => {
           const selectable = isSafeForBulk(candidate);
           const view = candidateView(candidate, documentTitles, unitName);
+          const openIssues = candidate.issues.filter((issue) => issue.resolution_status === "OPEN");
           return (
             <article className="declaration-candidate grid gap-4 [&>*]:!my-0" key={candidate.id}>
               <header>
                 <div>
-                  <h3><BreakableText>{view.heading}</BreakableText></h3>
+                  <h3 id={candidate.id} tabIndex={-1}><BreakableText>{view.heading}</BreakableText></h3>
                   <p aria-label={`Prüfstatus: ${reviewStatusLabels[candidate.review_status]}`}><strong>Aktion:</strong> {operationLabels[candidate.operation]} · <strong>Konfidenz:</strong> {formatDecimal(candidate.confidence)} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {reviewStatusLabels[candidate.review_status]}</p>
                 </div>
                 {selectable && (
@@ -96,7 +97,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
                   : <p>—</p>}</section>
               </div>}
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
-              {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
+              {openIssues.length > 0 && <ul className="declaration-issues">{openIssues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
               <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>
