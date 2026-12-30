@@ -409,6 +409,14 @@ def test_preview_projects_pending_denominator_with_pending_shares(confirmed, den
     assert not graph.has_confirmation()
 
 
+def test_short_amendment_total_never_counts_untouched_shares_as_a_unit():
+    prop = PropertyScale(True, 1000, units=(("1", Decimal(300)), ("2", Decimal(300))))
+    graph = EffectiveGraph.from_candidates([unit("3", 100)], mode="EXISTING_PROPERTY", scale=prop)
+    line, = open_issues([issue("MIXED_MEA_DENOMINATOR")], graph)
+    assert line.code == "MEA_TOTAL_INVALID"
+    assert line.message == "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein."
+
+
 def test_new_property_preview_offers_missing_shares_on_unit_cards():
     cards = [unit("1"), unit("2")]
     for card in cards:

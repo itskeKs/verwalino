@@ -51,7 +51,14 @@ class ShareProjection:
             [*self.shares, ("untouched", self.untouched, self.denominator or 0)],
             self.denominator, "COMPLETE" if complete else "PARTIAL",
         )
-        return next(iter(issues), None)
+        error = next(iter(issues), None)
+        if error and error.code == "MEA_TOTAL_INVALID" and self.total < self.denominator:
+            # The untouched entry stands for any number of units, so the unit count of the message would be wrong.
+            return ValidationIssue(
+                error.code, error.severity,
+                "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
+            )
+        return error
 
 
 @dataclass(frozen=True, slots=True)
