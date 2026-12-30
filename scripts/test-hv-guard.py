@@ -161,6 +161,19 @@ class GuardTests(unittest.TestCase):
                 "VERWALINO_DOMAIN=\n", "VERWALINO_DOMAIN=verwaltung.example.org\n"))
             self.allow(self.compose("up -d --no-deps caddy", root, "--profile https"), root)
 
+    def test_proxy_mode_runs_without_the_https_profile(self):
+        config = self.repo / ".env.selfhost"
+        config.write_text(self.config_text.replace("MODE=local", "MODE=proxy").replace(
+            "VERWALINO_DOMAIN=\n", "VERWALINO_DOMAIN=verwaltung.example.org\n"))
+        for tail in ("ps", "up -d --no-deps --wait --wait-timeout 120 app", "stop"):
+            with self.subTest(tail=tail):
+                self.allow(self.compose(tail))
+        # The bundled Caddy belongs to https mode only: no profile, no caddy service.
+        self.block(self.compose("ps", self.repo, "--profile https"))
+        self.block(self.compose("up -d --no-deps caddy"))
+        config.write_text(self.config_text.replace("MODE=local", "MODE=proxy"))
+        self.block(self.compose("ps"))
+
     def test_relative_and_equals_options(self):
         self.allow("docker compose -p verwalino --env-file=.env.selfhost --file=infra/docker-compose.yml --profile=ops ps")
         self.allow("docker compose --project-name=verwalino --env-file ../.env.selfhost -f docker-compose.yml --profile ops ps", self.repo / "infra")

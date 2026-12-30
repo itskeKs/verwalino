@@ -200,16 +200,17 @@ def private_config(path, cwd, root):
         if mode == "local":
             if domain:
                 return False
-        elif mode == "https":
+        elif mode in ("https", "proxy"):
             if len(domain) > 253 or "." not in domain or not re.search(r"[a-z]", domain.rsplit(".", 1)[-1]):
                 return False
             if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in domain.split(".")):
                 return False
         else:
             return False
-        config.update(VERWALINO_ALLOWED_HOSTS=(domain + "," if mode == "https" else "") + "localhost,127.0.0.1",
-                      VERWALINO_COOKIE_SECURE="true" if mode == "https" else "false",
-                      VERWALINO_COOKIE_NAME="__Host-hv_session" if mode == "https" else "hv_session")
+        public = mode != "local"  # https and proxy serve the domain with a secure cookie; only https starts Caddy
+        config.update(VERWALINO_ALLOWED_HOSTS=(domain + "," if public else "") + "localhost,127.0.0.1",
+                      VERWALINO_COOKIE_SECURE="true" if public else "false",
+                      VERWALINO_COOKIE_NAME="__Host-hv_session" if public else "hv_session")
         if all(key not in os.environ or os.environ[key] == value for key, value in config.items()):
             return config
         return False
