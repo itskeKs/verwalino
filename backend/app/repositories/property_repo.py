@@ -19,35 +19,39 @@ class PropertyRepository(TenantRepository[Property]):
         return bool(await self._session.scalar(text('SELECT financial_property_exists(:org,:property)'),
             {'org': self._org_id, 'property': property_id}))
 
-    async def list_effective_rules_for_update(
-        self, property_id: uuid.UUID
+    async def list_effective_rules(
+        self, property_id: uuid.UUID, *, for_update: bool = False
     ) -> tuple[PropertyRule, ...]:
-        result = await self._session.execute(
+        statement = (
             select(PropertyRule)
             .where(PropertyRule.organization_id == self._org_id)
             .where(PropertyRule.property_id == property_id)
             .where(PropertyRule.status == "EFFECTIVE")
             .order_by(PropertyRule.stable_key, PropertyRule.id)
-            .with_for_update()
         )
+        if for_update:
+            statement = statement.with_for_update()
+        result = await self._session.execute(statement)
         return tuple(result.scalars().all())
 
-    async def list_assignments_for_update(
-        self, property_id: uuid.UUID
+    async def list_assignments(
+        self, property_id: uuid.UUID, *, for_update: bool = False
     ) -> tuple[PropertyAssignment, ...]:
-        result = await self._session.execute(
+        statement = (
             select(PropertyAssignment)
             .where(PropertyAssignment.organization_id == self._org_id)
             .where(PropertyAssignment.property_id == property_id)
             .order_by(PropertyAssignment.stable_key, PropertyAssignment.id)
-            .with_for_update()
         )
+        if for_update:
+            statement = statement.with_for_update()
+        result = await self._session.execute(statement)
         return tuple(result.scalars().all())
 
-    async def list_document_relations_for_update(
-        self, property_id: uuid.UUID
+    async def list_document_relations(
+        self, property_id: uuid.UUID, *, for_update: bool = False
     ) -> tuple[PropertyDocumentRelation, ...]:
-        result = await self._session.execute(
+        statement = (
             select(PropertyDocumentRelation)
             .where(PropertyDocumentRelation.organization_id == self._org_id)
             .where(PropertyDocumentRelation.property_id == property_id)
@@ -57,6 +61,8 @@ class PropertyRepository(TenantRepository[Property]):
                 PropertyDocumentRelation.relation_type,
                 PropertyDocumentRelation.id,
             )
-            .with_for_update()
         )
+        if for_update:
+            statement = statement.with_for_update()
+        result = await self._session.execute(statement)
         return tuple(result.scalars().all())

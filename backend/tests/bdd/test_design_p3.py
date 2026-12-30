@@ -556,7 +556,7 @@ async def unclear_rule(browser_world):
     page = browser_world.page
     reasons = page.get_by_role("region", name="Übernahme", exact=True).get_by_role("listitem")
     closing = "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden."
-    await expect(reasons).to_have_text([closing])
+    await expect(reasons).to_have_text([f"Regel: Tierhaltung: {closing}"])
     card = page.locator("article.declaration-candidate", has=page.get_by_role("heading", name="Tierhaltung"))
     await card.get_by_label("Kommentar", exact=True).fill("Nicht übernehmen.")
     await card.get_by_role("button", name="Ablehnen", exact=True).click()

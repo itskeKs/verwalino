@@ -197,7 +197,7 @@ def test_usage_type_guidance_oracle_matches_unchanged_approval_contract():
 
     values = json.loads((Path(__file__).parent / 'fixtures/declaration_eval_cases.json').read_text())['fixed_core_contract']['usage_type_values']
     item = SimpleNamespace(organization_id=uuid4(), id=uuid4())
-    candidate = SimpleNamespace(stable_key='unit-create:unit:synthetic', subject_key='unit:synthetic')
+    candidate = SimpleNamespace(id=uuid4(), stable_key='unit-create:unit:synthetic', subject_key='unit:synthetic')
     for value in [*values, 'synthetic-unsupported-kind', 'wohnung']:
         fact = FactPayload(subject_key=candidate.subject_key, field='usage_type', raw_value='Synthetic source wording',
             normalized_value=TextValue(kind='TEXT', value=value), confidence=1,

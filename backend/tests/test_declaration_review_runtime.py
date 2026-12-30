@@ -1,8 +1,12 @@
 """Ordinary runtime SQL cannot impersonate the trusted semantic review runtime."""
+import json
+import re
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from app.core.db import get_tenant_session
+from app.core.db import get_review_tenant_session, get_tenant_session
+from app.declarations.settlement import SETTLEMENTS
 from tests.test_derived_source_access import committed_scope as committed_scope,actor_session
 from tests.test_financial_scope_boundary import scope_seed as scope_seed,worker_tenant as worker_tenant
 from tests.test_declaration_import_api import isolated_document_store as isolated_document_store,enable_declaration_imports as enable_declaration_imports
@@ -22,9 +26,12 @@ async def test_ordinary_runtime_cannot_supply_unvalidated_correction(committed_s
                 await db.execute(text(COMMAND),command_params(params,decision='CORRECTED',correction='{}'))
 
 
-async def test_ordinary_runtime_cannot_mark_managed_issue_resolved(committed_scope):
+@pytest.mark.parametrize("code", [
+    "CONFLICTING_ALTERNATIVES", "EVIDENCE_QUOTE_NOT_FOUND", "MEA_CANONICAL_SCALE_UNCONFIRMED",
+])
+async def test_ordinary_runtime_cannot_mark_managed_issue_resolved(committed_scope, code):
     seed=committed_scope;params=await review_seed(seed)
-    await mutate(text("INSERT INTO declaration_candidate_issue(organization_id,import_id,candidate_id,code,severity,message) VALUES(:org,:job,:candidate,'CONFLICTING_ALTERNATIVES','BLOCKER','Synthetic')"),params)
+    await managed_issue(params, code)
     async with synthetic_enforcement(seed),get_tenant_session(params['org']) as db:
         await actor_session(db,params['actor'])
         await db.execute(text("SELECT set_config('app.review_validated','true',true)"))
@@ -36,11 +43,61 @@ async def test_ordinary_runtime_cannot_mark_managed_issue_resolved(committed_sco
 ISSUE_COMMAND='SELECT apply_declaration_issue_revalidation(:org,:job,:revision,CAST(:effects AS jsonb))'
 
 
-async def managed_issue(params):
+async def managed_issue(params, code="CONFLICTING_ALTERNATIVES"):
     import uuid
     issue=uuid.uuid4()
-    await mutate(text("INSERT INTO declaration_candidate_issue(id,organization_id,import_id,candidate_id,code,severity,message) VALUES(:issue,:org,:job,:candidate,'CONFLICTING_ALTERNATIVES','BLOCKER','Synthetic')"),{**params,'issue':issue})
+    await mutate(text("""INSERT INTO declaration_candidate_issue
+        (id,organization_id,import_id,candidate_id,code,severity,message)
+        VALUES(:issue,:org,:job,:candidate,:code,'BLOCKER','Synthetic')"""), {**params, "issue": issue, "code": code})
     return issue
+
+
+@pytest.mark.parametrize(("signature", "clause"), [
+    ("apply_declaration_issue_revalidation(uuid,uuid,integer,jsonb)", r"issue\.code NOT IN"),
+    ("apply_declaration_review_before_context(uuid,uuid,integer,uuid[],text,jsonb,text,boolean)", r"q\.code IN"),
+])
+async def test_both_review_commands_manage_exactly_the_settlement_table(migrator_session, signature, clause):
+    definition = await migrator_session.scalar(
+        text("SELECT pg_get_functiondef(CAST(:signature AS regprocedure))"), {"signature": signature}
+    )
+    lists = re.findall(clause + r"\s*\(([^)]*)\)", definition)
+    assert len(lists) == 1
+    codes = re.findall(r"'([A-Z_]+)'", lists[0])
+    assert len(codes) == len(set(codes))
+    assert set(codes) == SETTLEMENTS.keys()
+
+
+@pytest.mark.parametrize("code", ["EVIDENCE_QUOTE_NOT_FOUND", "MEA_CANONICAL_SCALE_UNCONFIRMED"])
+async def test_review_command_records_and_reopens_a_new_managed_blocker(committed_scope, code):
+    params = await review_seed(committed_scope)
+    issue = await managed_issue(params, code)
+    status = text("""SELECT resolution_status,resolved_by,resolved_at FROM declaration_candidate_issue
+        WHERE organization_id=:org AND import_id=:job AND id=:issue""")
+    lookup = {**params, "issue": issue}
+    async with synthetic_enforcement(committed_scope), get_review_tenant_session(params["org"]) as db:
+        await actor_session(db, params["actor"])
+        assert await db.scalar(text(COMMAND), command_params(params)) == 2
+        effects = json.dumps([{"id": str(issue), "resolution_status": "RESOLVED"}])
+        await db.execute(text(ISSUE_COMMAND), {**params, "revision": 2, "effects": effects})
+        resolved = (await db.execute(status, lookup)).one()
+        assert resolved.resolution_status == "RESOLVED"
+        assert resolved.resolved_by == params["actor"] and resolved.resolved_at is not None
+        assert await db.scalar(text(COMMAND), command_params(
+            params, revision=2, decision="REJECTED", comment="Synthetic rejection"
+        )) == 3
+        assert (await db.execute(status, lookup)).one() == ("OPEN", None, None)
+
+
+async def test_review_command_refuses_unknown_issue_code(committed_scope):
+    params = await review_seed(committed_scope)
+    issue = await managed_issue(params, "UNKNOWN_REVIEW_CODE")
+    async with synthetic_enforcement(committed_scope), get_review_tenant_session(params["org"]) as db:
+        await actor_session(db, params["actor"])
+        assert await db.scalar(text(COMMAND), command_params(params)) == 2
+        effects = json.dumps([{"id": str(issue), "resolution_status": "RESOLVED"}])
+        with pytest.raises(DBAPIError, match="INVALID_ISSUE_EFFECTS"):
+            async with db.begin_nested():
+                await db.execute(text(ISSUE_COMMAND), {**params, "revision": 2, "effects": effects})
 
 
 @pytest.mark.parametrize('runtime',['web','worker'])
@@ -56,7 +113,6 @@ async def test_review_role_cannot_be_assumed_or_commands_called_by_other_runtime
 
 
 async def test_review_role_has_only_graph_reads_and_narrow_commands(committed_scope):
-    from app.core.db import get_review_tenant_session
     seed=committed_scope;params=await review_seed(seed)
     async with synthetic_enforcement(seed),get_review_tenant_session(params['org']) as db:
         await actor_session(db,params['actor'])
@@ -73,8 +129,6 @@ async def test_review_role_has_only_graph_reads_and_narrow_commands(committed_sc
 
 
 async def test_issue_revalidation_requires_same_transaction_actor_import_and_revision(committed_scope):
-    import json
-    from app.core.db import get_review_tenant_session
     seed=committed_scope;params=await review_seed(seed);issue=await managed_issue(params)
     other=await review_seed(seed)
     async with synthetic_enforcement(seed):
@@ -105,8 +159,6 @@ async def test_issue_revalidation_requires_same_transaction_actor_import_and_rev
     {'resolution_status':'RESOLVED','message':'Forged'},
 ])
 async def test_issue_command_cannot_rewrite_source_or_resolution_identity(committed_scope,effect):
-    import json
-    from app.core.db import get_review_tenant_session
     seed=committed_scope;params=await review_seed(seed);issue=await managed_issue(params)
     async with synthetic_enforcement(seed),get_review_tenant_session(params['org']) as db:
         await actor_session(db,params['actor'])
@@ -143,7 +195,6 @@ async def test_review_validator_failure_after_decision_rolls_back_all_effects(co
     ('GRANT SELECT ON person TO app_review','REVOKE SELECT ON person FROM app_review'),
 ])
 async def test_review_connection_rejects_role_drift(seed_data,change,repair):
-    from app.core.db import get_review_tenant_session
     try:
         await mutate(text(change),{})
         with pytest.raises(RuntimeError,match='isolated app_review'):
@@ -181,8 +232,6 @@ async def test_review_receipt_cannot_cross_committed_transaction_on_same_backend
 
 
 async def test_review_context_cannot_resolve_another_import_issue(committed_scope):
-    import json
-    from app.core.db import get_review_tenant_session
     seed=committed_scope;params=await review_seed(seed);other=await review_seed(seed);other_issue=await managed_issue(other)
     async with synthetic_enforcement(seed),get_review_tenant_session(params['org']) as db:
         await actor_session(db,params['actor'])
