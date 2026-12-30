@@ -2198,6 +2198,19 @@ fourth scenario of the P5 feature carries a probe for each of these; the scenari
 calculated correction of the statement (a finalized one keeps the unit numbers of the day it was frozen), so its unit buttons
 are measured at 900, 960, 1024 and 360 px.
 
+On „Wirtschaftspläne“, a full-width live warning (`Notice tone="warning" live`) sits directly above
+„Anlegen“ or „Plan aus Vorjahr anlegen“. Both forms match property and exact target dates in the loaded
+list, narrowing to the preparation scope once selected. The buttons stay enabled. The warning reads
+„Für den Zeitraum 01.01.2026 bis 31.12.2026 gibt es bereits einen Wirtschaftsplan:“ or
+„Für den Zeitraum 01.01.2026 bis 31.12.2026 gibt es bereits 2 Wirtschaftspläne:“.
+Each plan has a `link underline` link such as „Wirtschaftsplan 2026 (Entwurf)“ or
+„Wirtschaftsplan 2026 (Finalisiert)“. If any match is finalized, the last line reads
+„Einen finalisierten Wirtschaftsplan ändern Sie nur über „Korrektur erstellen“.“
+The manual form at 1280 px ([before](docs/assets/design/german-amount-forms/existing-plan-before-1280.png),
+[after](docs/assets/design/german-amount-forms/existing-plan-after-1280.png)) and 360 px
+([before](docs/assets/design/german-amount-forms/existing-plan-before-360.png),
+[after](docs/assets/design/german-amount-forms/existing-plan-after-360.png)) shows the same period.
+
 A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
 bestätigen“, the confirmations of „Korrektur“, the confirmation of the CSV import and the page-level choices „Archivierte anzeigen“,
 „Archivierte Unterlagen anzeigen“ and „Datenbereich anlegen …“) carries `choice-hang`: its 8 px of padding hang into the

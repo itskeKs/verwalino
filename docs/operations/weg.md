@@ -2,6 +2,14 @@
 
 Special levies and PDF invitations to owners' meetings.
 
+## Changing a Wirtschaftsplan
+
+Under „Wirtschaftspläne“, choose the property and both dates. The form links existing plans
+for that period across all loaded scopes until you select an „Abrechnungskreis“, then only
+for that scope. Open an existing „Entwurf“ to continue it. For a „Finalisiert“ plan, follow
+its link and choose „Korrektur erstellen“. „Anlegen“ can create another draft, but you
+cannot finalize a second plan for that period in the same scope.
+
 ## Assigning a unit to its owner
 
 The Wirtschaftsplan and the annual settlement need an owner of every unit with a MEA on the first day of

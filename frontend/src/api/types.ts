@@ -1099,6 +1099,7 @@ export interface DocumentAddressee {
 }
 
 export interface EconomicPlan {
+  accounting_scope_id?: string | null;
   addressees?: DocumentAddressee[];
   id: string;
   organization_id: string;

@@ -15,7 +15,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Sequence
 
-from sqlalchemy import select, or_
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import aliased
+
+from app.models.accounting_scope import AccountingScopeBinding
 
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
@@ -47,16 +50,48 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
-    async def has_conflicting_period(self, plan: EconomicPlan) -> bool:
-        """A visible finalized period overlaps this plan with different bounds."""
-        stmt = (self._base_query()
-            .where(EconomicPlan.property_id == plan.property_id,
-                EconomicPlan.status == "finalized",
-                EconomicPlan.superseded_by_id.is_(None),
+    async def scope_ids(self, plan_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+        if not plan_ids:
+            return {}
+        rows = await self._session.execute(
+            select(AccountingScopeBinding.economic_plan_id, AccountingScopeBinding.scope_id).where(
+                AccountingScopeBinding.organization_id == self._org_id,
+                AccountingScopeBinding.economic_plan_id.in_(plan_ids),
+            ).order_by(AccountingScopeBinding.created_at, AccountingScopeBinding.id)
+        )
+        return {plan_id: str(scope_id) for plan_id, scope_id in rows}
+
+    async def has_conflicting_period(self, plan: EconomicPlan, *, same_bounds: bool = False) -> bool:
+        """Different bounds conflict only with an active finalized plan sharing a day.
+        For equal bounds an active plan always blocks. While its correction is open
+        it also blocks independent drafts, but lets corrections compete so older
+        duplicates can be resolved. A finalized successor stands on its own.
+        """
+        stmt = self._base_query().where(
+            EconomicPlan.property_id == plan.property_id,
+            EconomicPlan.status == "finalized",
+        )
+        active = EconomicPlan.superseded_by_id.is_(None)
+        if same_bounds:
+            related = aliased(EconomicPlan)
+            visible = select(related.id).where(related.organization_id == self._org_id)
+            correction = visible.where(related.superseded_by_id == plan.id).exists()
+            pending = visible.where(
+                related.id == EconomicPlan.superseded_by_id, related.status == "draft"
+            ).exists()
+            stmt = stmt.where(
+                EconomicPlan.id != plan.id,
+                EconomicPlan.period_start == plan.period_start,
+                EconomicPlan.period_end == plan.period_end,
+                or_(active, and_(pending, ~correction)),
+            )
+        else:
+            stmt = stmt.where(
+                active,
                 EconomicPlan.period_start <= plan.period_end,
                 EconomicPlan.period_end >= plan.period_start,
-                or_(EconomicPlan.period_start != plan.period_start,
-                    EconomicPlan.period_end != plan.period_end)))
+                or_(EconomicPlan.period_start != plan.period_start, EconomicPlan.period_end != plan.period_end),
+            )
         return (await self._session.execute(stmt.limit(1))).scalar_one_or_none() is not None
 
     async def last_finalized_before(self, property_id: uuid.UUID, day: date) -> EconomicPlan | None:

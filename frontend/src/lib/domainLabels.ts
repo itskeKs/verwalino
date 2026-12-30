@@ -14,6 +14,7 @@ export const usageLabels: Record<UsageType, string> = {
 export const bankAccountTypeLabels: Record<BankAccountType, string> = {
   LAUFEND: "Laufendes Konto", RUECKLAGE: "Rücklage", KAUTION: "Kaution",
 };
+export const economicPlanStatusLabels: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 export const documentLabels: Record<string, string> = { active: "Aktiv", superseded: "Ersetzt" };
 export const originLabels: Record<string, string> = { MANUAL: "Manuell", DERIVED: "Aus Zahlungen ermittelt" };
 export const runLabels: Record<string, string> = {

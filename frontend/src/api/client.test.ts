@@ -195,6 +195,7 @@ describe("api client", () => {
     ["settlement_period_conflict", "Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags."],
     ["settlement_period_conflict", "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts."],
     ["plan_period_conflict", "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts."],
+    ["plan_period_conflict", "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. Änderungen sind nur über eine Korrektur dieses Plans möglich."],
   ])("keeps the German message of a coded period refusal (%s)", async (code, message) => {
     vi.mocked(fetch).mockResolvedValue(response({ detail: { code, message } }, 409));
 

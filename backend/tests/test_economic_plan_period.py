@@ -1,6 +1,13 @@
 """Property periods in economic plans, WEG payments and immutable originals."""
+import asyncio
 from decimal import Decimal
+from uuid import uuid4
+
 import pytest
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
+
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 from tests.settlement_period_support import period_data_cleanup  # noqa: F401
 from tests.settlement_period_support import period_property, create, statement, booked, finalized_plan, period_scope
 from tests.financial_coverage_helpers import attest_fixture
@@ -13,8 +20,53 @@ RECHECK_PERIODS = [
     (("2025-01-01", "2025-12-31"), ("2025-07-01", "2026-06-30"), 409),
     (("2025-07-01", "2025-09-30"), ("2025-08-01", "2025-08-31"), 409),
     (("2025-07-01", "2025-09-30"), ("2025-04-01", "2025-12-31"), 409),
-    (("2025-07-01", "2025-09-30"), ("2025-07-01", "2025-09-30"), 200),
+    (("2025-07-01", "2025-09-30"), ("2025-07-01", "2025-09-30"), 409),
 ]
+
+PLANS = "/api/economic-plans"
+EXACT_CONFLICT = {
+    "code": "plan_period_conflict",
+    "message": (
+        "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. "
+        "Änderungen sind nur über eine Korrektur dieses Plans möglich."
+    ),
+}
+OVERLAP_CONFLICT = {
+    "code": "plan_period_conflict",
+    "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
+}
+
+
+async def plan_pair(api, data):
+    body = {"property_id": data["property"]["id"], "plan_year": 2026, "monthly_due_day": 1}
+    return await create(api, PLANS, body), await create(api, PLANS, body)
+
+
+def plan_values(amount):
+    return {
+        "planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Garten", "planned_amount": amount}],
+        "reserve_contribution_total": "0.00",
+    }
+
+
+async def finalize(api, plan, amount="1200.00"):
+    values = plan_values(amount)
+    await attest_fixture(api, "economic_plan", plan["id"], values)
+    response = await api.post(f"{PLANS}/{plan['id']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def refuse_duplicate(api, plan, amount="1800.00"):
+    values = plan_values(amount)
+    await attest_fixture(api, "economic_plan", plan["id"], values)
+    response = await api.post(f"{PLANS}/{plan['id']}/finalize", json=values)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == EXACT_CONFLICT
+
+
+async def correction(api, plan):
+    return await create(api, f"{PLANS}/{plan['id']}/correction", {})
 
 
 async def period_draft_plans(api, data, first_period, second_period):
@@ -43,12 +95,8 @@ async def test_plan_finalization_rechecks_drafts_against_newly_finalized_period(
     assert first.status_code == 200, first.text
     second = await api.post(f"/api/economic-plans/{plans[1]['id']}/finalize", json=values)
     assert second.status_code == status, second.text
-    if status == 409:
-        assert second.json()["detail"] == {
-            "code": "plan_period_conflict",
-            "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
-        }
-    assert (await api.get(f"/api/economic-plans/{plans[1]['id']}")).json()["status"] == ("draft" if status == 409 else "finalized")
+    assert second.json()["detail"] == (EXACT_CONFLICT if first_period == second_period else OVERLAP_CONFLICT)
+    assert (await api.get(f"/api/economic-plans/{plans[1]['id']}")).json()["status"] == "draft"
 
 
 @pytest.mark.engine_m4_20
@@ -56,7 +104,14 @@ async def test_plan_finalization_rechecks_drafts_against_newly_finalized_period(
 async def test_weg_finalization_rechecks_drafts_against_newly_finalized_period(client_a_admin, first_period, second_period, status):
     api = client_a_admin
     data = await period_property(api, month=1)
-    plans = await period_draft_plans(api, data, first_period, second_period)
+    if first_period == second_period:
+        plan = await create(api, PLANS, {
+            "property_id": data["property"]["id"], "plan_year": 2025,
+            "period_start": first_period[0], "period_end": first_period[1],
+        })
+        plans = (plan, plan)
+    else:
+        plans = await period_draft_plans(api, data, first_period, second_period)
     plan_values = {"planned_costs": [], "reserve_contribution_total": "0.00"}
     await attest_fixture(api, "economic_plan", plans[0]["id"], plan_values)
     first_plan = await api.post(f"/api/economic-plans/{plans[0]['id']}/finalize", json=plan_values)
@@ -70,23 +125,21 @@ async def test_weg_finalization_rechecks_drafts_against_newly_finalized_period(c
     await attest_fixture(api, "settlement", runs[0]["id"], values)
     first = await api.post(f"/api/weg-settlements/{runs[0]['id']}/finalize", json=values)
     assert first.status_code == 200, first.text
-    # Retire the old plan so the second draft can use its own current finalized plan.
-    correction = await api.post(f"/api/economic-plans/{plans[0]['id']}/correction")
-    assert correction.status_code == 201, correction.text
-    await attest_fixture(api, "economic_plan", plans[1]["id"], plan_values)
-    second_plan = await api.post(f"/api/economic-plans/{plans[1]['id']}/finalize", json=plan_values)
-    assert second_plan.status_code == 200, second_plan.text
+    if first_period != second_period:
+        # Retire the old plan so the second draft can use its own current finalized plan.
+        await correction(api, plans[0])
+        await attest_fixture(api, "economic_plan", plans[1]["id"], plan_values)
+        second_plan = await api.post(f"/api/economic-plans/{plans[1]['id']}/finalize", json=plan_values)
+        assert second_plan.status_code == 200, second_plan.text
     await attest_fixture(api, "settlement", runs[1]["id"], values)
     second = await api.post(f"/api/weg-settlements/{runs[1]['id']}/finalize", json=values)
     # A second statement of exactly the same period is refused too (#1067): one statement stands for a period.
-    expected = 409 if first_period == second_period else status
-    assert second.status_code == expected, second.text
-    if expected == 409:
-        assert second.json()["detail"] == {
-            "code": "settlement_period_conflict",
-            "message": "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.",
-        }
-    assert (await api.get(f"/api/weg-settlements/{runs[1]['id']}")).json()["status"] == ("draft" if expected == 409 else "finalized")
+    assert second.status_code == status, second.text
+    assert second.json()["detail"] == {
+        "code": "settlement_period_conflict",
+        "message": "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.",
+    }
+    assert (await api.get(f"/api/weg-settlements/{runs[1]['id']}")).json()["status"] == "draft"
 
 
 @pytest.fixture
@@ -216,10 +269,16 @@ async def test_previous_proposal_uses_previous_property_period(client_a_admin, a
     preview = answer.json()
     assert (preview["period_start"], preview["period_end"]) == ("2024-04-01", "2025-03-31")
     assert preview["planned_costs"][0]["planned_amount"] == "1234.56"
+    await finalized_plan(api, april, "2025-04-01", "2026-03-31")
     plan = await create(api, "/api/economic-plans/previous", {**body,
         "expected_source_digest": preview["source_digest"], "planned_costs": preview["planned_costs"],
         "reserve_contribution_total": preview["reserve_contribution_total"]})
     assert (plan["period_start"], plan["period_end"]) == ("2025-04-01", "2026-03-31")
+    values = plan["draft_inputs"]
+    await attest_fixture(api, "economic_plan", plan["id"], values)
+    rejected = await api.post(f"{PLANS}/{plan['id']}/finalize", json=values)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["detail"] == EXACT_CONFLICT
 
 
 async def test_paid_hausgeld_and_finalized_periods_survive_property_change(client_a_admin, april):
@@ -265,6 +324,223 @@ async def test_identical_plan_period_stays_allowed(client_a_admin, april):
     second = await create(client_a_admin, "/api/economic-plans", body)
     assert first["id"] != second["id"]
     assert (second["period_start"], second["period_end"]) == (first["period_start"], first["period_end"])
+
+
+async def test_rejected_plan_preserves_both_records_and_the_single_finalization_event(client_a_admin, migrator_session):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    first = await finalized_plan(api, data, "2026-01-01", "2026-12-31")
+    second = await create(api, PLANS, {"property_id": data["property"]["id"], "plan_year": 2026})
+    values = plan_values("1800.00")
+    await attest_fixture(api, "economic_plan", second["id"], values)
+    computed = await api.post(f"{PLANS}/{second['id']}/compute", json=values)
+    assert computed.status_code == 200, computed.text
+
+    async def records():
+        return [(await api.get(f"{PLANS}/{plan['id']}")).json() for plan in (first, second)]
+
+    before = await records()
+    assert [row["status"] for row in before] == ["finalized", "draft"]
+    assert all(row["lines"] for row in before)
+    rejected = await api.post(f"{PLANS}/{second['id']}/finalize", json=values)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["detail"] == EXACT_CONFLICT
+    assert await records() == before
+    events = await migrator_session.scalars(text("""
+        SELECT entity_id FROM audit_event WHERE organization_id=:org AND action='economic_plan.finalized'
+          AND entity_id IN (:first, :second)
+    """), {"org": first["organization_id"], "first": first["id"], "second": second["id"]})
+    assert [str(entity) for entity in events] == [first["id"]]
+
+
+async def test_concurrent_finalizations_have_one_winner(client_a_admin):
+    api = client_a_admin
+    plans = await plan_pair(api, await period_property(api, month=1))
+    values = plan_values("1200.00")
+    for plan in plans:
+        await attest_fixture(api, "economic_plan", plan["id"], values)
+    results = await asyncio.gather(*(api.post(f"{PLANS}/{plan['id']}/finalize", json=values) for plan in plans))
+    assert sorted(result.status_code for result in results) == [200, 409]
+    assert next(result for result in results if result.status_code == 409).json()["detail"] == EXACT_CONFLICT
+    rows = (await api.get(PLANS, params={"property_id": plans[0]["property_id"]})).json()
+    assert sorted(row["status"] for row in rows) == ["draft", "finalized"]
+
+
+async def test_zero_plan_reserves_its_period(client_a_admin):
+    api = client_a_admin
+    first, second = await plan_pair(api, await period_property(api, month=1))
+    values = {"planned_costs": [], "reserve_contribution_total": "0.00"}
+    await attest_fixture(api, "economic_plan", first["id"], values)
+    response = await api.post(f"{PLANS}/{first['id']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    await refuse_duplicate(api, second)
+
+
+@pytest.mark.parametrize("first_end,second_start,second_end", [
+    ("2026-06-30", "2026-07-01", "2026-12-31"),
+    ("2026-12-31", "2027-01-01", "2027-12-31"),
+])
+async def test_adjacent_plans_both_finalize(client_a_admin, first_end, second_start, second_end):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    await finalized_plan(api, data, "2026-01-01", first_end)
+    await finalized_plan(api, data, second_start, second_end)
+
+
+async def test_open_correction_reserves_the_period_for_its_successor(client_a_admin):
+    api = client_a_admin
+    first, second = await plan_pair(api, await period_property(api, month=1))
+    await finalize(api, first)
+    replacement = await correction(api, first)
+    await refuse_duplicate(api, second)
+    await finalize(api, replacement)
+
+
+async def test_only_the_correction_chain_can_replace_an_exact_period(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    first, second = await plan_pair(api, data)
+
+    async def check_soll(plan, total, rates):
+        advance = next(line for line in plan["lines"] if line["line_type"] == "OWNER_ADVANCE")
+        assert advance["planned_amount"] == total
+        ledger = await api.get(f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
+            "period_start": plan["period_start"], "period_end": plan["period_end"], "economic_plan_id": plan["id"],
+        })
+        assert ledger.status_code == 200, ledger.text
+        assert ledger.json()["soll_total"] == total
+        assert [(row["period_month"], row["soll"]) for row in ledger.json()["open_items"]] == list(enumerate(rates, 1))
+        response = await api.get(f"{PLANS}/{plan['id']}/hausgeld-booking")
+        assert response.status_code == 200, response.text
+        assert [(row["period_month"], row["amount"]) for row in response.json()] == list(enumerate(rates, 1))
+
+    original = await finalize(api, first)
+    await refuse_duplicate(api, second)
+    await check_soll(original, "1200.00", ["100.00"] * 12)
+    replacement = await correction(api, first)
+    await refuse_duplicate(api, second)
+    corrected = await finalize(api, replacement, "1500.00")
+    await refuse_duplicate(api, second)
+    await check_soll(corrected, "1500.00", ["125.00"] * 12)
+    successor = await finalize(api, await correction(api, corrected), "1000.00")
+    await check_soll(successor, "1000.00", ["83.34"] * 4 + ["83.33"] * 8)
+
+
+async def test_a_different_overlap_is_available_while_the_original_is_under_correction(client_a_admin, april):
+    api = client_a_admin
+    original = await finalized_plan(api, april, "2025-07-01", "2025-09-30")
+    body = {"property_id": original["property_id"], "plan_year": 2025,
+            "period_start": "2025-08-01", "period_end": "2025-12-31"}
+    blocked = await api.post(PLANS, json=body)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"] == OVERLAP_CONFLICT
+    await correction(api, original)
+    await finalize(api, await create(api, PLANS, body))
+
+
+async def test_legacy_duplicates_cannot_both_be_replaced(client_a_admin, migrator_session):
+    api = client_a_admin
+    first, second = await plan_pair(api, await period_property(api, month=1))
+    await finalize(api, first)
+    # Reproduce the old state without going through the new finalization guard.
+    await migrator_session.execute(text("""
+        UPDATE economic_plan AS b SET status='finalized', finalized_at=a.finalized_at,
+            finalized_by=a.finalized_by, snapshot_payload=a.snapshot_payload, snapshot_sha256=a.snapshot_sha256
+        FROM economic_plan AS a WHERE a.id=:first AND b.id=:second AND a.organization_id=b.organization_id
+    """), {"first": first["id"], "second": second["id"]})
+    await migrator_session.commit()
+    second_correction = await correction(api, second)
+    await refuse_duplicate(api, second_correction)
+    first_correction = await correction(api, first)
+    await finalize(api, first_correction)
+    await refuse_duplicate(api, second_correction)
+
+
+async def test_fristen_counts_one_plan_through_payment_reversal_and_retry(worker_tenant):
+    api, _ = worker_tenant
+    data = await period_property(api, month=1)
+    first, second = await plan_pair(api, data)
+
+    async def overdue():
+        response = await api.get("/api/fristen", params={"reference_date": "2026-03-10"})
+        assert response.status_code == 200, response.text
+        row = next(item for item in response.json() if item["kind"] == "OFFENE_POSTEN")
+        return 0 if row["status"] == "OK" else int(row["detail"].split()[0])
+
+    baseline = await overdue()
+    await finalize(api, first)
+    assert await overdue() == baseline + 3
+    await refuse_duplicate(api, second)
+    assert await overdue() == baseline + 3
+    payment = await booked(api, data, 2026, 1, hausgeld=True, value_date="2026-01-05")
+    assert await overdue() == baseline + 2
+    reversal = await api.post(f"/api/payments/{payment['id']}/reverse", json={"note": "Test reversal"})
+    assert reversal.status_code == 201, reversal.text
+    assert await overdue() == baseline + 3
+    await refuse_duplicate(api, second)
+    assert await overdue() == baseline + 3
+
+
+async def test_sibling_scopes_and_another_property_keep_independent_plans(worker_tenant, client_b_admin, migrator_session):
+    api, seed = worker_tenant
+    other = await period_property(api, month=1)
+    unbound = await finalized_plan(api, other, "2026-01-01", "2026-12-31")
+    assert unbound["accounting_scope_id"] is None
+    prop = await create(api, "/api/properties", {"name": "Gartenweg", "management_type": "WEG", "mea_denominator": 1000})
+    person = await create(api, "/api/persons", {"first_name": "Anna", "last_name": "Brandt"})
+    owner = await create(api, "/api/owner-profiles", {"person_id": person["id"]})
+    houses = []
+    for number, label in enumerate(("Haus A", "Haus B"), 1):
+        unit = await create(api, "/api/units", {
+            "property_id": prop["id"], "number": str(number), "usage_type": "WOHNUNG", "area": "100", "mea": "500",
+        })
+        await create(api, "/api/ownership", {
+            "unit_id": unit["id"], "owner_profile_id": owner["id"], "valid_from": "2020-01-01",
+        })
+        houses.append((str(uuid4()), unit["id"], label))
+    for scope, unit, label in houses:
+        ids = dict(org=seed["org_a_id"], actor=seed["user_a_admin_id"], prop=prop["id"], scope=scope, unit=unit, label=label)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope
+            (id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+            VALUES (:scope,:org,:prop,'WEG',:label,'2020-01-01',false,'REVIEWED',:actor)"""), ids)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id)
+            VALUES (:org,:scope,:prop,:unit)"""), ids)
+        await migrator_session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+            VALUES (:org,:scope,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    await migrator_session.commit()
+
+    expected = {unbound["id"]: None}
+    for scope, _, _ in houses:
+        body = {"property_id": prop["id"], "plan_year": 2026, "accounting_scope_id": scope}
+        plan = await create(api, PLANS, body)
+        assert plan["accounting_scope_id"] == scope
+        assert (await finalize(api, plan))["accounting_scope_id"] == scope
+        expected[plan["id"]] = scope
+    duplicate = await create(api, PLANS, body)
+    expected[duplicate["id"]] = body["accounting_scope_id"]
+    await refuse_duplicate(api, duplicate)
+    for plan_id, scope in expected.items():
+        assert (await api.get(f"{PLANS}/{plan_id}")).json()["accounting_scope_id"] == scope
+        assert (await client_b_admin.get(f"{PLANS}/{plan_id}")).status_code == 404
+
+    def count_bindings(conn, cursor, statement, *args):
+        if "accounting_scope_binding" in statement.lower():
+            queries.append(statement)
+
+    for params in ({}, {"property_id": prop["id"]}):
+        queries = []
+        event.listen(Engine, "before_cursor_execute", count_bindings)
+        try:
+            response = await api.get(PLANS, params=params)
+        finally:
+            event.remove(Engine, "before_cursor_execute", count_bindings)
+        assert response.status_code == 200, response.text
+        assert len(queries) == 1
+        listed = {row["id"]: row["accounting_scope_id"] for row in response.json()}
+        assert listed == {key: value for key, value in expected.items() if not params or value is not None}
+        beta = await client_b_admin.get(PLANS, params=params)
+        assert beta.status_code == 200, beta.text
+        assert not any(row["id"] in expected for row in beta.json())
 
 
 @pytest.mark.parametrize("month", [1, 4])

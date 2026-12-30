@@ -45,13 +45,22 @@ the gap before the regular 1 April 2026–31 March 2027 plan. The transition can
 finalized and used for a WEG settlement. Reversed periods, periods longer than
 twelve months and dates outside these boundaries return 422.
 
-Creating or finalizing a plan returns 409 when its period overlaps a visible
-finalized, non-superseded plan for the same property, unless both bounds are
-identical (repeat/correction plans). For finalized bounds `[a, b]` and new bounds
-`[s, e]`, the conflict predicate is
-`a <= e AND b >= s AND (a != s OR b != e)`. Contained and containing periods,
-shared starts or ends and overlap on a boundary day all conflict, subject to the
-plan-date boundaries above. Drafts never block creation. WEG annual runs use the
+For the same property and accounting scope, creating or finalizing a plan returns 409
+if it shares even one day with an active finalized plan and the bounds differ.
+Adjacent periods pass. Drafts never block. A plan under correction does not block
+different bounds, so a wrong period can be replaced. A replaced plan never blocks.
+
+For identical bounds, both creation forms link matching drafts and finalized plans
+from the loaded list and still allow creation. Finalization refuses a second plan
+while a finalized plan is in force, even if the new draft is a correction. While
+a correction is open, its original blocks independent drafts only. This lets the
+first correction succeed when older duplicates are both under correction.
+The refusal is HTTP 409 `plan_period_conflict` with „Für diesen Zeitraum gibt es bereits
+einen finalisierten Wirtschaftsplan dieses Objekts. Änderungen sind nur über eine
+Korrektur dieses Plans möglich.“ Dates alone determine the period, regardless of
+plan year, amounts or payments (#1168).
+
+WEG annual runs use the
 same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at
 finalization, compares with the standing statements of the whole reserve, identical bounds included
 ([one standing statement per period](#which-statement-stands-for-a-period-of-a-reserve-1067)). Superseded documents do not block creation. Checks use normal

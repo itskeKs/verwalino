@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, when, then, parsers, scenarios
 
-from tests.bdd.steps.browser_common import fill_date
+from tests.bdd.steps.browser_common import expect_date, fill_date
 from tests.settlement_period_support import create, period_property
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
@@ -321,6 +321,8 @@ def open_unit_browser(browser_world, width, tmp_path):
         await b.visit('/wirtschaftsplaene')
         await page.get_by_role('button', name='+ Neuer Wirtschaftsplan', exact=True).click()
         await b.select('WEG-Objekt *', data['property']['id'])
+        await page.get_by_label('Wirtschaftsjahr *', exact=True).fill('2026')
+        await expect_date(page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
         due = page.get_by_label('Fälligkeitstag (monatl.)', exact=True)
         await expect(due).to_have_value('1')
         await due.fill('29')

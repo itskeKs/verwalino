@@ -457,6 +457,12 @@ class EconomicPlanService:
                 "code": "plan_period_conflict",
                 "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
             })
+        if await self._plans.has_conflicting_period(plan, same_bounds=True):
+            raise HTTPException(409, {
+                "code": "plan_period_conflict",
+                "message": "Für diesen Zeitraum gibt es bereits einen finalisierten Wirtschaftsplan dieses Objekts. "
+                           "Änderungen sind nur über eine Korrektur dieses Plans möglich.",
+            })
         inp, result = await self._compute_engine(plan, inputs)
 
         payload = {**build_plan_snapshot_payload(inp, result), **self._adopted_snapshot_inputs(plan, inputs)}

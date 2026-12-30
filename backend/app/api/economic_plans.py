@@ -218,7 +218,12 @@ def _line_out(ln: EconomicPlanLine) -> PlanLineOut:
     )
 
 
-def _plan_out(plan: EconomicPlan, lines: list[EconomicPlanLine]) -> EconomicPlanOut:
+async def _single_plan_out(db: AsyncSession, plan: EconomicPlan, lines: list[EconomicPlanLine]) -> EconomicPlanOut:
+    scopes = await EconomicPlanRepository(db, plan.organization_id).scope_ids([plan.id])
+    return _plan_out(plan, lines, scopes.get(plan.id))
+
+
+def _plan_out(plan: EconomicPlan, lines: list[EconomicPlanLine], scope_id: str | None) -> EconomicPlanOut:
     snapshot = plan.snapshot_payload or {}
     draft_inputs = snapshot.get("draft_inputs")
     if plan.status == "draft":
@@ -244,7 +249,7 @@ def _plan_out(plan: EconomicPlan, lines: list[EconomicPlanLine]) -> EconomicPlan
         superseded_by_id=str(plan.superseded_by_id) if plan.superseded_by_id else None,
         lines=[_line_out(ln) for ln in lines],
         draft_inputs=draft_inputs,
-        accounting_scope_id=snapshot.get("previous_actuals", {}).get("accounting_scope_id"),
+        accounting_scope_id=scope_id,
     )
 
 
@@ -259,7 +264,8 @@ async def list_plans(
 ):
     repo = EconomicPlanRepository(db, auth.organization_id)
     plans = await (repo.list_by_property(property_id) if property_id else repo.list_active())
-    return [_plan_out(p, []) for p in plans]
+    scopes = await repo.scope_ids([p.id for p in plans])
+    return [_plan_out(p, [], scopes.get(p.id)) for p in plans]
 
 
 @router.post("/previous/preview")
@@ -285,7 +291,7 @@ async def create_previous_plan(
         expected_source_digest=body.expected_source_digest,
         planned_costs=[row.model_dump() for row in body.planned_costs],
         reserve_contribution_total=body.reserve_contribution_total)
-    return _plan_out(plan, [])
+    return await _single_plan_out(db, plan, [])
 
 
 @router.get("/{plan_id}", response_model=EconomicPlanOut)
@@ -300,7 +306,7 @@ async def get_plan(
         raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
-    return _plan_out(plan, list(lines))
+    return await _single_plan_out(db, plan, list(lines))
 
 
 @router.post("", response_model=EconomicPlanOut, status_code=201)
@@ -321,7 +327,7 @@ async def create_plan(
         monthly_due_day=body.monthly_due_day,
         management_mandate_id=uuid.UUID(body.management_mandate_id) if body.management_mandate_id else None,
     )
-    return _plan_out(plan, [])
+    return await _single_plan_out(db, plan, [])
 
 
 @router.post("/{plan_id}/compute", response_model=EconomicPlanOut)
@@ -338,7 +344,7 @@ async def compute_plan(
         return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
-    return _plan_out(plan, list(lines))
+    return await _single_plan_out(db, plan, list(lines))
 
 
 @router.post("/{plan_id}/finalize", response_model=EconomicPlanOut)
@@ -356,7 +362,7 @@ async def finalize_plan(
         return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
-    return _plan_out(plan, list(lines))
+    return await _single_plan_out(db, plan, list(lines))
 
 
 @router.post("/{plan_id}/correction", response_model=EconomicPlanOut, status_code=201)
@@ -368,7 +374,7 @@ async def create_plan_correction(
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
     plan = await svc.create_correction_run(plan_id)
     lines = await EconomicPlanLineRepository(db, auth.organization_id).list_for_plan(plan.id)
-    return _plan_out(plan, list(lines))
+    return await _single_plan_out(db, plan, list(lines))
 
 
 @router.get("/{plan_id}/hausgeld-booking", response_model=list[HausgeldRowOut])
