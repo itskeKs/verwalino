@@ -295,6 +295,10 @@ FORWARDS: dict[tuple[str, str], tuple[str, ...]] = {
         "engine/payment_refusals.py::refusal_detail",),
     ("services/ai_settings_service.py::write_settings", "confirmation_required_message()"): (
         "services/ai_settings_service.py::confirmation_required_message",),
+    ("services/declaration_approval_service.py::_conflict", "conflict_message()"): (
+        "services/declaration_approval_service.py::_CONFLICT_MESSAGE",
+        "services/declaration_approval_service.py::_CONFLICT_MESSAGES",
+    ),
     ("services/document_mail_service.py::render", "str(exc)"): ("services/meeting_pdf.py",),
     ("services/document_mail_service.py::send", "str(exc)"): (
         "services/mail_service.py::validate_configuration", "services/mail_service.py::validate_address"),

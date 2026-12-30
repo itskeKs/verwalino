@@ -15,6 +15,11 @@ The plain answer uses the key the pages carry, as a real request allows it. The 
 therefore no request schema, so ``unknown-document`` contradicts that schema on purpose: a real transport would turn
 such an answer into a schema failure (issue #876), and this form is what reaches the pipeline's own check behind it.
 
+``--core-answer`` changes the core extraction and reconciliation for apartment 2. With ``passage-not-on-page`` every
+field cites “2 Wohnung / Dachgeschoss 450 / 1.000” on page 1, keeping its value. With ``two-locations`` the apartment
+has “Obergeschoss links” and “Obergeschoss rechts” for its location, each citing a different excerpt of the actual
+passage. Both reach review.
+
 The stored API key is neither decrypted nor used here (an instance has its own session secret, and no provider is
 called), so the saved key only has to exist, as for the real worker.
 
@@ -24,7 +29,7 @@ from what the administrator saved under Einstellungen; the instance has the queu
     cd <repository>/backend && . ../scripts/test-env.sh && uv run --locked --extra dev --extra ops \\
       python -m tests.offline_declaration_import --organization "<name or id>" \\
       --documents "$(sed -n 's/^scratch=//p' /tmp/hausverwaltung-acceptance.lock/instance)/documents" \\
-      [--inventory-answer relation-to-unmatched-document|unknown-document]
+      [--inventory-answer relation-to-unmatched-document|unknown-document] [--core-answer passage-not-on-page|two-locations]
 """
 from __future__ import annotations
 
@@ -61,17 +66,26 @@ INVENTORY_ANSWERS = {
 }
 
 
+CORE_ANSWERS = {
+    "passage-not-on-page": ("NEEDS_REVIEW", None),
+    "two-locations": ("NEEDS_REVIEW", None),
+}
+
+
 def _usage(model: str) -> ProviderUsage:
     """What one offline call consumed: a small reported usage, at no cost for a model without a price (as a provider
     reports it; the offline providers have no price provider of their own, so the pipeline prices them as OpenAI)."""
     return ProviderUsage(17, 11, Decimal("0.000001") if model_price(model, "openai") else Decimal("0"), 1)
 
 
-def fictional_provider(document_id, usage: ProviderUsage | None = None, inventory_answer: str | None = None):
+def fictional_provider(
+    document_id, usage: ProviderUsage | None = None, inventory_answer: str | None = None, core_answer: str | None = None,
+):
     """The offline extraction provider for the fictional Lindenallee declaration: its units and shares.
 
     ``inventory_answer`` is one of ``INVENTORY_ANSWERS``: the inventory then relates to a document that was not
     uploaded, or names a document of its own that is not in the import.
+    ``core_answer`` is one of ``CORE_ANSWERS`` and changes only the second apartment.
     """
     from app.declarations.fake_provider import FakeDeclarationProvider
     from app.declarations.schemas import (
@@ -79,22 +93,27 @@ def fictional_provider(document_id, usage: ProviderUsage | None = None, inventor
         ReconciliationOutput, RuleExtractionOutput, TargetedRecheckOutput, TextValue,
     )
     facts = []
+
     def fact(subject, field, value, quote):
-        unit_quotes = {'unit:1':'1 Wohnung / Erdgeschoss 450 / 1.000',
-                       'unit:2':'2 Wohnung / Obergeschoss 450 / 1.000',
-                       'unit:G1':'G1 Garage / Hof 100 / 1.000'}
-        facts.append(FactPayload(subject_key=subject,field=field,raw_value=quote,normalized_value=value,confidence=.99,
-            evidence=[EvidencePayload(document_key=document_id,pdf_page=1,quote=unit_quotes.get(subject,quote))]))
+        if subject == "unit:2" and core_answer == "passage-not-on-page":
+            quote = "2 Wohnung / Dachgeschoss 450 / 1.000"
+        facts.append(FactPayload(subject_key=subject, field=field, raw_value=quote, normalized_value=value, confidence=.99,
+            evidence=[EvidencePayload(document_key=document_id, pdf_page=1, quote=quote, field_path=field)]))
     for field_name,value,quote in [('name','WEG Lindenallee 12','WEG Lindenallee 12'), ('street','Lindenallee 12','Lindenallee 12'),
                               ('zip_code','01234','01234'), ('city','Musterstadt','Musterstadt'), ('management_type','WEG','WEG Lindenallee 12')]:
         fact('property:main',field_name,TextValue(kind='TEXT',value=value),quote)
     fact('property:main','mea_denominator',IntegerValue(kind='INTEGER',value=1000),'1.000')
     for number,share,kind,location in [('1',450,'WOHNUNG','Erdgeschoss'),('2',450,'WOHNUNG','Obergeschoss'),('G1',100,'STELLPLATZ','Garage / Hof')]:
         subject = f'unit:{number}'
-        fact(subject,'number',TextValue(kind='TEXT',value=number),number)
-        fact(subject,'usage_type',TextValue(kind='TEXT',value=kind),'Wohnung' if kind=='WOHNUNG' else 'Garage')
-        fact(subject,'location',TextValue(kind='TEXT',value=location),location)
-        fact(subject,'mea',MeaFraction(kind='MEA',numerator=share,denominator=1000),str(share))
+        usage_label = "Wohnung" if kind == "WOHNUNG" else "Garage"
+        fact(subject, "number", TextValue(kind="TEXT", value=number), f"{number} {usage_label}")
+        fact(subject, "usage_type", TextValue(kind="TEXT", value=kind), usage_label)
+        if number == "2" and core_answer == "two-locations":
+            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss links"), "Obergeschoss")
+            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss rechts"), "Wohnung / Obergeschoss")
+        else:
+            fact(subject, "location", TextValue(kind="TEXT", value=location), location)
+        fact(subject, "mea", MeaFraction(kind="MEA", numerator=share, denominator=1000), f"{share} / 1.000")
     entry = {'document_key':document_id,'document_type':'DECLARATION','title':'Fiktive Teilungserklärung'}
     if inventory_answer == 'relation-to-unmatched-document':
         entry['relations'] = [{'relation_type':'REFERENCES','target_document_key':'Aufteilungsplan',
@@ -155,9 +174,12 @@ async def _saved_settings(db, organization_id):
 class _OfflineWorker(DeclarationImportWorker):
     """The real worker; only the pipeline's providers are the offline ones, built per claimed import."""
 
-    def __init__(self, store: DocumentStore, gate, inventory_answer: str | None = None, **options) -> None:
+    def __init__(
+        self, store: DocumentStore, gate, inventory_answer: str | None = None, core_answer: str | None = None, **options,
+    ) -> None:
         super().__init__(**options)
         self._store, self._gate, self._inventory_answer = store, gate, inventory_answer
+        self._core_answer = core_answer
         self.records: list[ImportRecords] = []
 
     async def _run_claimed(self, lease: WorkerLease) -> WorkerResult:
@@ -172,7 +194,8 @@ class _OfflineWorker(DeclarationImportWorker):
                 .order_by(DeclarationImportDocument.sequence_no).limit(1))
         extraction_model, reading_model = identities or (effective.model, effective.document_model)
         key = str(document_id)
-        extraction = ModelRecording(fictional_provider(key, _usage(extraction_model), self._inventory_answer), extraction_model)
+        provider = fictional_provider(key, _usage(extraction_model), self._inventory_answer, self._core_answer)
+        extraction = ModelRecording(provider, extraction_model)
         reader = FakeDocumentReadingProvider(transcripts={(key, 1): lindenallee_reading_blocks()}, usage=_usage(reading_model))
         records = ImportRecords(lease.import_id, reading_model, extraction_model, reader.reads, extraction.calls)
         self.records.append(records)
@@ -192,17 +215,18 @@ def _saved_settings_without_the_key():
 
 
 async def process_queued_imports(
-    organization_id: uuid.UUID, *, store: DocumentStore, gate=None, inventory_answer: str | None = None
+    organization_id: uuid.UUID, *, store: DocumentStore, gate=None, inventory_answer: str | None = None,
+    core_answer: str | None = None,
 ) -> OfflineRun:
     """Process every queued declaration import of the organization once and return what the providers were asked.
 
     ``gate`` makes the page reading slow like a real model call, so that the lease has to be renewed meanwhile;
-    ``inventory_answer`` is one of ``INVENTORY_ANSWERS``.
+    ``inventory_answer`` is one of ``INVENTORY_ANSWERS`` and ``core_answer`` one of ``CORE_ANSWERS``.
     """
     results: list[WorkerResult] = []
     with _saved_settings_without_the_key():
         worker = _OfflineWorker(
-            store, gate, inventory_answer, **({"sleep": gate.release_after_renewal} if gate is not None else {}))
+            store, gate, inventory_answer, core_answer, **({"sleep": gate.release_after_renewal} if gate is not None else {}))
         for _ in range(MAX_IMPORTS):
             results.append(await worker.run_once(organization_id=organization_id))
             if results[-1].code in {"IDLE", "DECLARATION_IMPORT_DISABLED", "SCHEMA_NOT_READY"}:
@@ -246,9 +270,13 @@ async def offline_worker_engine():
         await engine.dispose()
 
 
-async def _main(organization_id: uuid.UUID, store: DocumentStore, inventory_answer: str | None) -> OfflineRun:
+async def _main(
+    organization_id: uuid.UUID, store: DocumentStore, inventory_answer: str | None, core_answer: str | None = None,
+) -> OfflineRun:
     async with offline_worker_engine():
-        return await process_queued_imports(organization_id, store=store, inventory_answer=inventory_answer)
+        return await process_queued_imports(
+            organization_id, store=store, inventory_answer=inventory_answer, core_answer=core_answer,
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -258,6 +286,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--inventory-answer", choices=sorted(INVENTORY_ANSWERS),
                         help="what the stand-in inventory says: a relation to a document that matches none of the import's, or a document "
                              "that is not in the import (the import then fails before any extraction call)")
+    parser.add_argument("--core-answer", choices=sorted(CORE_ANSWERS),
+                        help="a missing passage or two locations for apartment 2 in extraction and reconciliation")
     arguments = parser.parse_args(argv)
     from app.core.config import settings
     from app.core.declaration_test_database import require_disposable_database_settings
@@ -265,9 +295,9 @@ def main(argv: list[str] | None = None) -> int:
 
     require_disposable_database_settings(settings)
     run = asyncio.run(_main(_organization_id(arguments.organization), LocalFsDocumentStore(arguments.documents),
-                            arguments.inventory_answer))
+                            arguments.inventory_answer, arguments.core_answer))
     print("\n".join(run.lines()))
-    expected = INVENTORY_ANSWERS.get(arguments.inventory_answer, ("NEEDS_REVIEW", None))
+    expected = INVENTORY_ANSWERS.get(arguments.inventory_answer, CORE_ANSWERS.get(arguments.core_answer, ("NEEDS_REVIEW", None)))
     return 0 if run.imports and all((item.status, item.error_code) == expected for item in run.imports) else 1
 
 
