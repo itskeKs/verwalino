@@ -196,8 +196,10 @@ class EffectiveGraph:
                 ):
                     writes.append(row)
                 continue
-            if row.candidate_type == "UNIT_CREATE" and isinstance(value, dict) and "mea" in value:
-                share = _mea_value(value["mea"])
+            if row.candidate_type == "UNIT_CREATE" and isinstance(value, dict) and (
+                self.mode == "NEW_PROPERTY" or "mea" in value
+            ):
+                share = _mea_value(value.get("mea"))
             elif row.candidate_type == "UNIT_FIELD" and row.field_key == "mea":
                 share = _mea_value(value)
                 number = numbers.get(row.subject_key)
@@ -265,8 +267,6 @@ class EffectiveGraph:
         values = [
             _integer_value(effective_value(row)) for row in self.denominator_proposals()
             if core_subject_prefix(row.subject_key) == "property"
-            and (self.mode != "EXISTING_PROPERTY" or not self.scale or self.scale.units is None
-                 or row.review_status in {"ACCEPTED", "CORRECTED"})
         ]
         if not values and self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.confirmed:
             return self.scale.denominator if self.scale.denominator and self.scale.denominator > 0 else None

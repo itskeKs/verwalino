@@ -471,8 +471,11 @@ Preview, hints and approval count every stored share, replacing only the shares
 that change and adding the shares of new units. For `COMPLETE` the final total
 must equal the accepted or corrected denominator, or the property's confirmed
 denominator if the import leaves it unchanged. For `PARTIAL` or `UNKNOWN` the
-total may be lower. The preview includes pending proposals in the projected
-total so reviewers can see the effect of accepting them.
+total may be lower. The preview counts pending shares and uses the proposed
+„MEA-Nenner“ or „Neue MEA-Skala“ while the decision is pending. Approval
+still requires a decision on every proposal. For a new property with a
+`COMPLETE` reading, reviewers can correct missing shares on the unit cards
+even when none of the units has a share yet.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 A proposal with competing values must be corrected to one value or rejected.
