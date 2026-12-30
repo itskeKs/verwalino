@@ -238,6 +238,8 @@ def open_monitor_rental(browser_world):
     async def run():
         page = browser_world.page
         await browser_world.visit("/fristen")
+        # Two different days: the field starts at today, and a fill that equals it queries nothing.
+        await fill_date(field(page, "Stichtag"), "2026-12-30")
         await fill_date(field(page, "Stichtag"), "2026-12-31")
         await browser_world.select("Abrechnungskreis", browser_world.world.data["deadline_scopes"]["MIET"]["id"])
         await expect(page.get_by_text("Betriebskostenabrechnung", exact=True)).to_be_visible()
@@ -306,6 +308,8 @@ def revoke_weg_scope(browser_world):
     assert answer.status_code == 204, world.describe_response()
 
     async def requery():
+        # Two different days: the field starts at today, and a fill that equals it queries nothing.
+        await fill_date(field(browser_world.page, "Stichtag"), "2026-12-29")
         await fill_date(field(browser_world.page, "Stichtag"), "2026-12-30")
     browser_world.run(requery())
 

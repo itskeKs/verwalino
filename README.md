@@ -18,17 +18,18 @@
 
 # Verwalino
 
-> **Project status (2026-12-11).** Verwalino is in active development and has no 1.0
-> release; the latest release is [v0.5.1](https://github.com/itskeKs/verwalino/releases/latest)
-> (2026-11-30), and `main` is ahead of it. **In place**
+> **Project status (2026-12-29, version 0.7.0).** Verwalino is in active development and has
+> no 1.0 release; published versions are on the
+> [releases page](https://github.com/itskeKs/verwalino/releases). **In place**
 > ([docs/feature-status.md](docs/feature-status.md)): properties and units, leases, the tenant
 > ledger with bank import, operating and heating cost statements, WEG plans and settlements,
-> dunning; 127 feature files (556 scenarios) run as automated checks, and the
+> dunning; 146 feature files (676 scenarios) run as automated checks, and the
 > [core journeys](docs/acceptance/journeys.md) are written for blind acceptance runs.
 > **Not done:** photos, bank retrieval (PSD2/FinTS) and the tenant portal are not built, other
-> areas are partial (same file), public registration for the hosted service is not open, the
-> full functional walkthrough of every screen has not taken place yet (it follows once the open
-> issues are worked off), and [tier 1 and tier 2 issues](https://github.com/itskeKs/verwalino/issues?q=is%3Aissue%20is%3Aopen%20label%3Atier%3A1%2Ctier%3A2)
+> areas are partial (same file), the AI import of large declarations of division is not
+> reliable yet ([AI features](#ai-features)), public registration for the hosted service is not
+> open, the full functional walkthrough of every screen has not taken place yet, and
+> [tier 1 and tier 2 issues](https://github.com/itskeKs/verwalino/issues?q=is%3Aissue%20is%3Aopen%20label%3Atier%3A1%2Ctier%3A2)
 > (launch blockers, work before launch) are open. Do not use it as the only system for real
 > property management yet; test it with a copy of your own data.
 
@@ -44,15 +45,20 @@ isolated organization. Public registration for the hosted service is not open ye
 | --- | --- |
 | ![Work overview](docs/assets/design/foundation/heute-1280.png) | ![Property list with search and import buttons](docs/assets/design/foundation/objekte-1280.png) |
 
-Screenshots show synthetic demo data.
+Screenshots show synthetic demo data. All screens share one light design (no dark mode, no
+appearance choice) that adapts down to 360 px, for example the
+[work overview](docs/assets/design/foundation/heute-360.png) and the
+[property list](docs/assets/design/foundation/objekte-360.png) on a phone; more captures are
+listed in [DESIGN.md](DESIGN.md#reference-captures).
 
 ## Features
 
 - **Access and organization:** login with a second factor (TOTP; optional when
   self-hosted), user administration with invitations and password recovery by e-mail
   (both need SMTP), admin/clerk/read-only roles, password changes and session revocation,
-  management mandates, export, import and deletion of an organization, and a work
-  overview with due tasks, deadlines, dossiers, and monthly rent figures.
+  management mandates, export, import and deletion of an organization, and a searchable work
+  overview (Heute) with due tasks and deadlines, their dossiers, and monthly rent and vacancy
+  figures.
 - **Properties and units:** rental, WEG, SEV, and mixed properties; unit areas and
   co-ownership shares (MEA); meters and readings; CSV master-data import;
   AI-assisted declaration-of-division import and property knowledge with sources
@@ -60,26 +66,32 @@ Screenshots show synthetic demo data.
   configures a provider; browsing and search of approved knowledge need no model; see
   [AI features](#ai-features)).
 - **People and tenancies:** contacts, tenant and owner profiles, vendors, leases,
-  tenant and owner changes, lease contracts and move-in/out protocols, and
-  effective-date rent history with graduated (Staffelmiete) and index-linked rent
-  (Indexmiete).
+  tenant and owner changes, move-in/out protocols, a lease contract sheet with parties, unit,
+  rent and deposit but without contract clauses (marked „Vorlage; rechtliche Prüfung
+  erforderlich“), and effective-date rent history with graduated (Staffelmiete) and
+  index-linked rent (Indexmiete).
 - **Tenant ledger, bank and payments:** day-accurate expected charges, tenant
   ledgers and the Hausgeld account of each WEG unit, payment booking and reversal, CSV/CAMT bank-file import with
-  previews, match suggestions and split booking, and SEPA monthly rent files.
+  previews, match suggestions, a review of each transaction with its suggested allocation,
+  split booking, and SEPA monthly rent files.
 - **Vouchers and costs:** cost entry and confirmation, BetrKV categories, voucher
   upload and cost adoption, e-invoice XML extraction and model-assisted reading of scanned invoices,
   an inbox (Posteingang) with a review chain, clarification cases, and GoBD
   immutability, reversal, and correction.
 - **Operating and heating cost statements:** calculation, finalization, PDF and
-  corrections; allocation keys, pro rata and vacancy; property batch drafts,
-  advance-payment proposals, and internal heating allocation or external billing.
-- **WEG:** economic plans and prior-year proposals, annual settlements and PDFs,
-  paid owner contributions (Hausgeld), the maintenance reserve ledger, asset reports,
-  special levies, day-accurate owner changes, meetings, minutes, resolution register,
-  and invitation PDFs.
-- **Dunning, deadlines, tasks:** three dunning levels, organization-specific fees and optional automatic default interest,
-  selected draft batches, a derived deadline monitor, and tasks with follow-ups
-  from property and unit pages and on the dashboard.
+  corrections, also of several linked tenant statements together; allocation keys, pro rata
+  and vacancy; property batch drafts, advance-payment proposals, and internal heating
+  allocation or external billing.
+- **WEG:** economic plans and prior-year proposals, booking the monthly Hausgeld from a
+  finalized plan, annual settlements and PDFs, paid owner contributions (Hausgeld), the
+  maintenance reserve ledger, asset reports, special levies, day-accurate owner changes,
+  meetings, minutes, resolution register, and invitation PDFs. Co-owners of a unit share one
+  Hausgeld account and one owner notice; the economic plan, special levy and annual
+  settlement still charge them by their shares.
+- **Dunning, deadlines, tasks:** three dunning levels, fees per organization for tenants and
+  per WEG property for owners, optional automatic default interest, reminder drafts from the
+  open rent items, selected draft batches, a derived deadline monitor, and tasks with
+  follow-ups from property and unit pages and on the dashboard.
 - **Documents, communication, reports:** property/unit/person documents, letter
   templates and recipient PDFs, email dispatch when SMTP is configured, CSV and
   DATEV exports, a per-property year overview with an Anlage V mapping aid (tax
@@ -105,6 +117,15 @@ application-owned key and no automatic fallback to another provider.
   model, reconciliation, local validation and one bounded vision recheck
   pass. It proposes units, co-ownership shares and rules. It is not an
   autonomous agent: the model has no tools and cannot change data.
+  **It is not reliable yet, above all for large declarations:** with some selectable models
+  an import cannot finish, and none has finished with any of the three Anthropic models tried
+  ([#1595](https://github.com/itskeKs/verwalino/issues/1595)); units can be missing at the review without the page
+  saying so ([#1594](https://github.com/itskeKs/verwalino/issues/1594)); a blocker can remain that no decision
+  removes, so the import cannot be applied
+  ([#1593](https://github.com/itskeKs/verwalino/issues/1593)); and a slow model or a long declaration can run into the
+  time limit per request, after which each retry repeats the extraction requests already paid
+  for ([#1596](https://github.com/itskeKs/verwalino/issues/1596)). Compare the proposed units and shares with the
+  document.
 - **Invoice reading:** an invoice PDF without structured data (a scan or an
   ordinary PDF) is read by the organization's two models: the reading model for pages
   without a text layer, then the extraction model for the invoice fields and a
@@ -145,9 +166,9 @@ application-owned key and no automatic fallback to another provider.
 **Not established yet:** no model is marked as evaluated. Live extraction
 quality, vision input and Q&A acceptance are tracked in
 [#399](https://github.com/itskeKs/verwalino/issues/399), and the Anthropic
-transport has not been validated live. The evidence check confirms that a quote
-appears on the cited page; whether it supports the value is the reviewer's
-call. Details: [declaration imports](docs/operations/declaration-imports.md),
+transport has not been validated live for invoices, inbox documents or Q&A. The
+evidence check confirms that a quote appears on the cited page; whether it supports the value
+is the reviewer's call. Details: [declaration imports](docs/operations/declaration-imports.md),
 [ADR 0014](docs/adr/0014-provider-neutral-ai-runtime.md).
 
 ## Quick start
@@ -192,6 +213,12 @@ signed in. There is no default password; the token expires after 24 hours, and
   `restore` and `update` work; read
   [Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
   first.
+- **Data in Docker volumes:** releases up to v0.6.0 keep the database and the documents in the
+  volumes `verwalino_pgdata` and `verwalino_documents`. With the installer and Compose file of
+  a later release, `start`, `admin`, `backup`, `restore` and `update` refuse until
+  `bash scripts/self-host.sh move-data` has moved them into the data directory; read
+  [Existing installations with named volumes](DEPLOY.md#existing-installations-with-named-volumes)
+  first.
 - **Backup and restore:** `bash scripts/self-host.sh backup [--out DIR]`, and to recover
   `stop`, then `restore FILE [--yes]`; keep `.env.selfhost` separately
   ([backup and restore](DEPLOY.md#portable-backup-and-restore)).
@@ -214,7 +241,8 @@ PostgreSQL and documents under `infra/data/` by default. Back up the private con
 database and documents together; see the [portable data directory](DEPLOY.md#portable-data-directory).
 A signed multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
 The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
-([#6](https://github.com/itskeKs/verwalino/issues/6)), and this is not yet a general production
+([#6](https://github.com/itskeKs/verwalino/issues/6)), live acceptance of `--proxy` and of the
+inbox worker with ClamAV signatures is pending, and this is not yet a general production
 release. See
 [portable installation](DEPLOY.md#portable-docker-first-installation) for HTTPS,
 image verification and selection, operation, backups, and the remaining
@@ -265,8 +293,9 @@ error tracking is [off by default](DEPLOY.md#request-ids-and-optional-error-trac
 The MVP for in-house use is complete. The hosted service runs on the hosted server, using the
 portable installer and the [hosted deploy workflow](DEPLOY.md#hosted-server); public
 registration is not open, and the legal obligations for a public launch are tracked in
-[#26](https://github.com/itskeKs/verwalino/issues/26). Open work is picked by tier label:
-`tier:1` launch blockers, `tier:2` before launch, `tier:3` after launch.
+[#26](https://github.com/itskeKs/verwalino/issues/26). Open work is ordered by the
+[outcomes in the roadmap](docs/roadmap.md#outcomes); tier labels mark urgency: `tier:1` launch
+blockers, `tier:2` before launch, `tier:3` after launch.
 See the [roadmap](docs/roadmap.md), [feature status](docs/feature-status.md), and
 [open domain questions](https://github.com/itskeKs/verwalino/issues?q=is%3Aissue%20is%3Aopen%20label%3Aquestion).
 
