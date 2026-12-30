@@ -1045,7 +1045,12 @@ the core denominator and combines the original records with any targeted recheck
 
 Records with the same normalized number and kind merge unless different named building parts distinguish them.
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
-An unreadable number requires matching kind, share and passage. Equivalent spellings retain all citations,
+Each row with an unreadable number represents a separate unit within one answer, even for identical rows.
+Across core answers and rechecks, the first equal row matches the first, the second matches the second,
+and so on. The largest count in any one answer survives. Equality uses normalized kind, share, location,
+building part, area and heated area. A missing location differs from a named one. Citations and confidence
+do not decide the match. The review labels these units „Einheit ohne lesbare Nummer“.
+Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.
 Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
 and adds the proposed usage for repeated numbers when available. This applies to headings,
@@ -1062,8 +1067,12 @@ declared total block approval even when another unit has alternative readings.
 Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
 multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
 shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
-A short total blocks a new property (`COMPLETE`) unless its management type is SEV, and warns on an
-existing one (`UNKNOWN`). An excess blocks both. The import notice retains `mea_set_status` for review and has no page to recheck.
+Review recalculates the count, total and gap from current decisions, including corrections and excluding
+rejected creations. For existing properties, unchanged units and rejected updates retain their stored shares.
+A short total blocks a new property (`COMPLETE`) and warns for SEV or an existing property with
+`UNKNOWN` coverage. An excess replaces the shortfall with a blocker. An exact total clears the notice.
+If no units were read for a new property, approval is blocked even for SEV. The review directs the user
+to create the property under „Objekte“ and then enter its units manually. The import notice retains `mea_set_status` for review and has no page to recheck.
 
 The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per
 page without text and up to two targeted rechecks when due. The first three passes run per batch. Shorter

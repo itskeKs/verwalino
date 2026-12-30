@@ -4054,7 +4054,8 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
             final_scale = 2000 if case == "rescaled" else 1000
             assert f"{total:,} von {final_scale:,}".replace(",", ".") in message
         if case == "mixed":
-            assert "mehrere Nenner" not in message and "Summe" in message
+            assert "mehrere Nenner" not in message
+            assert "Erfasst sind 3 Einheiten mit 910 von 1.000 Miteigentumsanteilen, 90 fehlen." in message
         if case in {"restore", "weg_part"}:
             assert "wieder auf" in message
         if case.endswith("_excess"):

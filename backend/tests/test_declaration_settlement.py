@@ -339,7 +339,10 @@ def test_only_the_final_sev_management_type_allows_a_short_total(stored, proposa
         kept.operation = "KEEP"
         rows.append(kept)
     graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=current)
-    assert [line.code for line in open_issues([blocker], graph)] == (["MEA_TOTAL_INVALID"] if blocked else [])
+    line, = open_issues([blocker], graph)
+    assert (line.code, line.severity) == (
+        ("MEA_TOTAL_INVALID", "BLOCKER") if blocked else ("MEA_TOTAL_STATUS_UNKNOWN", "WARNING")
+    )
 
 
 def test_sev_excess_names_the_excess_instead_of_a_missing_unit():
@@ -759,3 +762,28 @@ def test_ambiguous_assignment_hint_names_the_repeated_number():
         "Die Zuordnung nennt die Einheit „1“, die es in diesem Import mehrfach gibt. "
         "Bitte geben Sie den Einheiten unterschiedliche Nummern oder lehnen Sie die Zuordnung ab."
     )
+
+
+@pytest.mark.parametrize("management_type", ["WEG", "SEV"])
+@pytest.mark.parametrize("share,expected", [(450, "100 fehlen."), (500, "50 fehlen."), (550, ""), (600, "1.050 von 1.000.")])
+def test_existing_warning_tracks_live_total_and_corrections(management_type, share, expected):
+    from app.services.declaration_review_service import _evaluated_issue
+
+    warning = issue("MEA_TOTAL_STATUS_UNKNOWN")
+    warning.severity = "WARNING"
+    warning.details_json = {"mea_set_status": "UNKNOWN"}
+    warning.message = "Es fehlen Einheiten: 100 fehlen."
+    current = PropertyScale(True, 1000, units=(("1", Decimal(450)),), management_type=management_type)
+    row = unit("2", 450)
+    row.review_status = "CORRECTED"
+    row.corrected_value_json = unit("2", share).proposed_value_json
+    graph = EffectiveGraph.from_candidates([row], mode="EXISTING_PROPERTY", scale=current)
+    lines = open_issues([warning], graph)
+    if not expected:
+        assert not lines
+        return
+    line, = lines
+    message = _evaluated_issue(line, graph, preview=True).message
+    assert expected in message
+    assert line.severity == ("BLOCKER" if share == 600 else "WARNING")
+    assert ("Es fehlen Einheiten" in message) == (share < 550)

@@ -414,7 +414,7 @@ def test_short_amendment_total_never_counts_untouched_shares_as_a_unit():
     graph = EffectiveGraph.from_candidates([unit("3", 100)], mode="EXISTING_PROPERTY", scale=prop)
     line, = open_issues([issue("MIXED_MEA_DENOMINATOR")], graph)
     assert line.code == "MEA_TOTAL_INVALID"
-    assert line.message == "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein."
+    assert line.message == "Es fehlen Einheiten: Erfasst sind 3 Einheiten mit 700 von 1.000 Miteigentumsanteilen, 300 fehlen."
 
 
 def test_new_property_preview_offers_missing_shares_on_unit_cards():

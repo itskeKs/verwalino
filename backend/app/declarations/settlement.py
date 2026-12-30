@@ -47,21 +47,12 @@ class ShareProjection:
     shares: tuple[tuple[str, int, int], ...]
     missing_share: tuple[uuid.UUID, str] | None
 
-    def error(self, *, complete: bool) -> ValidationIssue | None:
-        if not self.writes:
-            return None
+    def notice(self, coverage: str, unit_count: int) -> ValidationIssue | None:
         issues = validate_mea_totals(
             [*self.shares, ("untouched", self.untouched, self.denominator or 0)],
-            self.denominator, "COMPLETE" if complete else "PARTIAL",
+            self.denominator, coverage, unit_count=unit_count,
         )
-        error = next(iter(issues), None)
-        if error and error.code == "MEA_TOTAL_INVALID" and self.total < self.denominator:
-            # The untouched entry stands for any number of units, so the unit count of the message would be wrong.
-            return ValidationIssue(
-                error.code, error.severity,
-                "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
-            )
-        return error
+        return next(iter(issues), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,16 +315,44 @@ class EffectiveGraph:
             values = {_text_value(row.proposed_value_json) for row in rows if row.operation == "KEEP"}
         return next(iter(values)) if len(values) == 1 else None
 
+    def no_units_read(self) -> bool:
+        return self.mode == "NEW_PROPERTY" and not any(
+            row.candidate_type == "UNIT_CREATE" for row in self.candidates_by_id.values()
+        )
+
     def required_coverage(self, recorded: str) -> str:
         """Decide whether the final shares must reach the denominator, for preview, hints and approval.
 
         An SEV property may hold only some units of a house, so only an excess is an error there.
         """
-        return "PARTIAL" if self._management_type() == "SEV" else recorded
+        return "PARTIAL" if self._management_type() == "SEV" and not self.no_units_read() else recorded
 
     def share_error(self, *, complete: bool) -> ValidationIssue | None:
-        coverage = self.required_coverage("COMPLETE" if complete else "PARTIAL")
-        return self.share_projection.error(complete=coverage == "COMPLETE")
+        if not self.touches_mea():
+            return None
+        notice = self.current_share_notice("COMPLETE" if complete else "PARTIAL")
+        return notice if notice and notice.severity == "BLOCKER" else None
+
+    def current_share_notice(self, coverage: str) -> ValidationIssue | None:
+        """Recompute the reading from decisions, retaining unchanged shares on existing properties."""
+        if coverage == "COMPLETE" and self.required_coverage(coverage) == "PARTIAL":
+            coverage = "UNKNOWN"  # SEV still shows a shortfall as information.
+        if self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.units is not None:
+            projection = self.share_projection
+            count = len(self.scale.units) + sum(row.candidate_type == "UNIT_CREATE" for row in projection.writes)
+            return projection.notice(coverage, count)
+        shares = self._mea_values()
+        issues = validate_mea_totals(
+            [(str(index), *share) for index, share in enumerate(shares)], self._declared_denominator(), coverage,
+        )
+        notice = next(iter(issues), None)
+        if notice and notice.code in {"MEA_TOTAL_INVALID", "MEA_TOTAL_STATUS_UNKNOWN"} and not shares:
+            if self.no_units_read():
+                return replace(notice, message=notice.message + (
+                    " Bitte legen Sie unter „Objekte“ das Objekt und anschließend die Einheiten manuell an."
+                ))
+            return replace(notice, message="Es ist keine Einheit mit Miteigentumsanteilen zur Übernahme vorgesehen.")
+        return notice
 
     def _mea_values(self) -> list[tuple[int, int]]:
         values: list[tuple[int, int]] = []
@@ -361,18 +380,8 @@ class EffectiveGraph:
         denominator = self._declared_denominator()
         if denominator is None:
             return False
-        if self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.units is not None:
-            error = self.share_error(complete=complete_mea_set(issue))
-            return error is None or error.code != issue.code
-        results = validate_mea_totals(
-            [
-                (f"effective:{index}", numerator, denominator)
-                for index, (numerator, denominator) in enumerate(self._mea_values())
-            ],
-            denominator,
-            self.required_coverage(mea_set_status),
-        )
-        return not any(result.code == issue.code for result in results)
+        notice = self.current_share_notice(mea_set_status)
+        return notice is None or notice.code != issue.code
 
     def _number_rows(self) -> Iterator[tuple[Candidate, str]]:
         active = {row.subject_key for row in self.candidates_by_id.values() if row.review_status != "REJECTED"}
@@ -634,6 +643,8 @@ def _number(value: int | Decimal) -> str:
 
 
 def _total_values(graph, issue):
+    if graph.no_units_read():
+        return ""
     denominator = graph._declared_denominator()
     if not denominator:
         return ""
@@ -1307,19 +1318,24 @@ def open_issues(
 ) -> list[DeclarationCandidateIssue]:
     """Evaluate the current graph without changing the audit record."""
     result = []
+    live = graph.mode == "EXISTING_PROPERTY" and graph.scale and graph.scale.units is not None
     for issue in issues:
-        # A correction can change the reason a complete set fails.
-        if graph.mode == "EXISTING_PROPERTY" and complete_mea_set(issue) and graph.scale and graph.scale.units is not None:
-            error = graph.share_error(complete=True)
-            if error is None or (
-                error.code == "MEA_TOTAL_INVALID" and (for_approval or graph.share_projection.missing_share)
-            ):
+        coverage = issue.details_json.get("mea_set_status") if isinstance(issue.details_json, dict) else None
+        total_notice = issue.code in {"MEA_TOTAL_INVALID", "MEA_TOTAL_STATUS_UNKNOWN"} and coverage in (
+            "COMPLETE", "UNKNOWN", "PARTIAL",
+        )
+        if total_notice or (live and complete_mea_set(issue)):
+            if live and not graph.touches_mea() and coverage == "COMPLETE":
                 continue
-            if error.code != issue.code or graph.required_coverage("COMPLETE") != "COMPLETE":
-                issue = DeclarationCandidateIssue(
-                    id=issue.id, code=error.code, severity=issue.severity, message=error.message,
-                    resolution_status=issue.resolution_status, details_json=issue.details_json,
-                )
+            if live and graph.share_projection.missing_share:
+                continue
+            error = graph.current_share_notice(coverage)
+            if error is None or (for_approval and error.code == "MEA_TOTAL_INVALID"):
+                continue
+            issue = DeclarationCandidateIssue(
+                id=issue.id, code=error.code, severity=error.severity, message=error.message,
+                resolution_status="OPEN", details_json=issue.details_json,
+            )
         settlement = SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
         if settlement is not None:
             if not settlement.settled(graph, issue):
@@ -1327,7 +1343,7 @@ def open_issues(
         elif issue.resolution_status == "OPEN":
             result.append(issue)
     # Missing or excessive shares can surface only after overlaying the live units.
-    if not for_approval and graph.mode == "EXISTING_PROPERTY" and graph.scale and graph.scale.units is not None:
+    if not for_approval and live:
         if graph.share_projection.missing_share:
             candidate_id, hint = graph.share_projection.missing_share
             result.append(DeclarationCandidateIssue(

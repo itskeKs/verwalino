@@ -2077,7 +2077,9 @@ async def test_new_sev_property_takes_over_a_part_of_the_house(
     await migrator_session.commit()
     base = f"/api/declaration-imports/{item.id}"
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
-    assert preview["can_approve"] and not preview["issues"], preview
+    assert preview["can_approve"], preview
+    warning, = preview["issues"]
+    assert warning["severity"] == "WARNING" and "500.000 fehlen." in warning["message"]
     approved = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": item.draft_revision, "idempotency_key": "new-sev-property-0001",
     })
@@ -2208,3 +2210,100 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
         assert approved.json()["detail"]["message"] == line["message"]
     else:
         assert approved.status_code == 200
+
+
+@pytest.mark.no_db
+def test_unreadable_numbers_on_two_floors_survive_through_approval():
+    from dataclasses import asdict
+    from app.declarations.approval import build_approval_plan
+    from app.declarations.pipeline import _assemble_reconciliation
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    source = [dict(document_key="source", pdf_page=1, quote="Miteigentumsanteile")]
+    core = CoreExtractionOutput(units=[
+        dict(number=number, usage_type=usage, location=location, share=share, confidence=1, evidence=source)
+        for number, usage, location, share in [
+            ("[unreadable]", "WOHNUNG", "Erdgeschoss", "450"),
+            ("[unreadable]", "WOHNUNG", "Obergeschoss", "450"),
+            ("G1", "STELLPLATZ", None, "100"),
+        ]
+    ], facts=[dict(subject_key="property", field="mea_denominator", raw_value="1.000",
+                   normalized_value={"kind": "INTEGER", "value": 1000}, confidence=1, evidence=source)])
+    output, _ = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode)
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, validate_reconciliation(output, {"source": 1}, 1000),
+                                       {"source": documents[0].id}, None, [])
+    creates = [d for d in drafts if d.candidate_type == "UNIT_CREATE"]
+    assert len(creates) == 3
+    assert not issues
+    for i, draft in enumerate(creates):
+        row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                         subject_key=draft.subject_key, value=draft.proposed_value_json)
+        row.id = uuid.uuid4()
+        evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(e))
+                            for e in draft.evidence]
+        if "number" not in row.proposed_value_json:
+            row.review_status = "CORRECTED"
+            row.corrected_value_json = {**row.proposed_value_json, "number": _text(str(i + 1))}
+        rows.append(row)
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert sorted(u.mea_numerator for u in plan.units) == [100, 450, 450]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("management", ["WEG", "SEV"])
+@pytest.mark.parametrize("change,expected", [
+    (None, "900 von 1.000 Miteigentumsanteilen, 100 fehlen."),
+    (600, "Die Anteile ergeben 1.050 von 1.000."),
+    (500, "950 von 1.000 Miteigentumsanteilen, 50 fehlen."),
+    (550, ""),
+    ("reject", "1 Einheit mit 450 von 1.000 Miteigentumsanteilen, 550 fehlen."),
+    ("empty", "Es wurden keine Einheiten erkannt."),
+])
+def test_current_share_notice_and_approval(management, change, expected):
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+    from app.services.declaration_review_service import _evaluated_issue
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = rows[:-1] if change != "empty" else rows[:-3]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text(management)
+    if change == "reject":
+        rows[-1].review_status = "REJECTED"
+    elif isinstance(change, int):
+        value = rows[-1].proposed_value_json
+        rows[-1].review_status = "CORRECTED"
+        rows[-1].corrected_value_json = {**value, "mea": {**value["mea"], "numerator": change}}
+    notice = DeclarationCandidateIssue(
+        id=uuid.uuid4(), code="MEA_TOTAL_INVALID", severity="BLOCKER", resolution_status="OPEN",
+        message=("Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet."
+                 if change == "empty" else
+                 "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 900 von 1.000 Miteigentumsanteilen, 100 fehlen."),
+        details_json={"mea_set_status": "COMPLETE"},
+    )
+    graph = EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None)
+    current = open_issues([notice], graph)
+    blocked = bool(expected) and (management == "WEG" or change in {"empty", 600})
+    if expected:
+        line, = [_evaluated_issue(i, graph, preview=True) for i in current]
+        assert expected in line.message
+        assert line.severity == ("BLOCKER" if blocked else "WARNING")
+        if change == 600:
+            assert "Es fehlen" not in line.message
+        if change in {500, 600, "reject"}:
+            assert "100 fehlen." not in line.message
+        if change == "empty":
+            assert "manuell" in line.message
+    else:
+        assert not current
+    if blocked:
+        with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
+            build_approval_plan(item, rows, evidence, [notice], documents)
+        if change == "empty":
+            assert expected in exc.value.values
+    else:
+        build_approval_plan(item, rows, evidence, [notice], documents)

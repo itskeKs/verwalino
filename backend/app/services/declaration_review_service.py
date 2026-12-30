@@ -490,6 +490,8 @@ def _evaluated_issue(issue: DeclarationCandidateIssue, graph: EffectiveGraph, *,
     if preview and issue.candidate_id is not None and issue.code != "MEA_CANONICAL_SCALE_UNCONFIRMED":
         return line
     values = settlement.values(graph, issue) if preview and settlement.values else None
+    if issue.code == "MEA_TOTAL_INVALID" and graph.no_units_read():
+        return line
     hint = settlement_hint(graph, issue)
     line.message = " ".join(filter(None, (issue.message, values, hint)))
     return line

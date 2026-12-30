@@ -145,7 +145,7 @@ def test_a_readable_share_wins_and_equal_areas_and_building_parts_collect_source
         assert [[source.pdf_page for source in f.evidence] for f in facts if f.field == field] == [[1, 2]]
 
 
-def test_unreadable_numbers_need_a_shared_passage_and_equal_share():
+def test_unreadable_numbers_keep_every_row_in_one_answer():
     records = [
         _unit("[unreadable]"),
         _unit("[unreadable]", "45/100"),
@@ -153,7 +153,7 @@ def test_unreadable_numbers_need_a_shared_passage_and_equal_share():
         _unit("[unreadable]", page=2),
     ]
     facts, _, _ = merge_units(records, 1000)
-    assert len({f.subject_key for f in facts}) == 3
+    assert len({f.subject_key for f in facts}) == 4
     assert all(f.field != "number" for f in facts)
 
 
@@ -334,3 +334,28 @@ def test_one_missing_share_and_excess_totals(status):
     excess, = validate_mea_totals([("unit:1", 999, 1000), ("unit:2", 2, 1000)], 1000, status)
     assert (excess.code, excess.severity) == ("MEA_TOTAL_INVALID", "BLOCKER")
     assert excess.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
+
+
+@pytest.mark.parametrize("counts", [(3,), (3, 3), (2, 3)])
+def test_unreadable_numbers_keep_maximum_equal_rows_across_answers(counts):
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+
+    def rows(page, count):
+        return [_unit("[unreadable]", "50/1.000", page, usage_type="STELLPLATZ") for _ in range(count)]
+
+    core = _merge_core([CoreExtractionOutput(units=rows(i, n), facts=[]) for i, n in enumerate(counts, 1)])
+    answer = ReconciliationAnswer(facts=[], rules=[])
+    for check in (None, TargetedRecheckOutput(units=rows(3, 3))):
+        output, _ = _assemble_reconciliation(core, answer, "NEW_PROPERTY", check)
+        assert len([f for f in output.facts if f.field == "mea"]) == 3
+
+
+def test_unreadable_number_missing_location_normalizes_to_empty_not_eg():
+    from app.declarations.pipeline import _assemble_reconciliation
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+
+    core = CoreExtractionOutput(units=[_unit("[unreadable]", location="EG")], facts=[])
+    check = TargetedRecheckOutput(units=[_unit("[unreadable]")])
+    output, _ = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), "NEW_PROPERTY", check)
+    assert len({f.subject_key for f in output.facts}) == 2

@@ -87,7 +87,7 @@ def validate_mea_totals(
     mea_values: list[tuple[str, int, int]],
     declared_mea_denominator: int | None,
     mea_set_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"],
-    *, uncertain: bool = False,
+    *, uncertain: bool = False, unit_count: int | None = None,
 ) -> list[ValidationIssue]:
     """Check shares with integer arithmetic and preserve partial amendment sets."""
     if not _is_positive_int(declared_mea_denominator):
@@ -127,7 +127,8 @@ def validate_mea_totals(
         return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING",
                                 message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.")]
     if numerator_total < declared_mea_denominator and mea_set_status != "PARTIAL":
-        count = len(mea_values)
+        # A live projection represents all unchanged units with one subtotal.
+        count = len(mea_values) if unit_count is None else unit_count
         missing = declared_mea_denominator - numerator_total
         whole = f"{declared_mea_denominator:,}".replace(",", ".")
         if not count:

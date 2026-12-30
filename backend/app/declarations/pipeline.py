@@ -1847,9 +1847,21 @@ def _validate_inventory_evidence(
     return issues
 
 
+def _unit_readings(values):
+    records = []
+    for item in values:
+        answer = object()
+        for unit in item.units:
+            if unit._answer is None:
+                unit = unit.model_copy()
+                unit._answer = answer
+            records.append(unit)
+    return records
+
+
 def _merge_core(values: Sequence[CoreExtractionOutput]) -> CoreExtractionOutput:
     facts, additional = _merge_facts([output.facts for output in values]), _merge_additional([output.additional_facts for output in values])
-    return CoreExtractionOutput(units=[unit for item in values for unit in item.units], facts=facts, additional_facts=additional)
+    return CoreExtractionOutput(units=_unit_readings(values), facts=facts, additional_facts=additional)
 
 
 def _merge_rules(values: Sequence[RuleExtractionOutput]) -> RuleExtractionOutput:
@@ -1941,7 +1953,7 @@ def _merge_recheck(output: ReconciliationAnswer, recheck: TargetedRecheckOutput)
 
 def _merge_rechecks(values: Sequence[TargetedRecheckOutput]) -> TargetedRecheckOutput:
     return TargetedRecheckOutput(
-        units=[unit for item in values for unit in item.units],
+        units=_unit_readings(values),
         facts=_merge_facts([item.facts for item in values]),
         rules=_merge_models([item.rules for item in values]),
         additional_facts=_merge_additional([item.additional_facts for item in values]),

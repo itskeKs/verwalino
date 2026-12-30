@@ -8,7 +8,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, create_model, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.core.iban import validate_iban
@@ -280,6 +280,9 @@ class ExtractedFact(FactPayload):
 
 
 class UnitRecord(StrictModel):
+    # Local provenance only, preserved when merged answers enter a recheck.
+    _answer: object | None = PrivateAttr(default=None)
+
     number: str = Field(min_length=1, max_length=120)
     usage_type: Literal["WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"]
     share: str = Field(min_length=1, max_length=200)

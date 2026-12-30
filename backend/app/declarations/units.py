@@ -28,37 +28,43 @@ def text_identity(field: str, value: str) -> str:
 
 
 def _unreadable_groups(records: list[UnitRecord], shares: dict[str, MeaFraction | None]) -> list[list[UnitRecord]]:
-    """Without a number, a common passage must also identify the reading."""
-    parents = list(range(len(records)))
-    passages = {}
-
-    def root(index: int) -> int:
-        while parents[index] != index:
-            parents[index] = parents[parents[index]]
-            index = parents[index]
-        return index
-
-    for index, record in enumerate(records):
-        share = shares[record.share]
-        identity = Fraction(share.numerator, share.denominator) if share else normalize_evidence_text(record.share)
-        for source in record.evidence:
-            key = (identity, source.document_key, source.pdf_page, normalize_evidence_text(source.quote))
-            previous = passages.setdefault(key, index)
-            parents[root(index)] = root(previous)
+    # Never merge two unreadable rows within one answer, even identical rows.
+    # Across answers match the kth occurrence of the same normalized fields
+    # (ignoring citations and confidence), keeping the maximum multiplicity.
+    # Readable numbers still group by number, kind and unambiguous building part.
+    counts = defaultdict(int)
     groups = defaultdict(list)
-    for index, record in enumerate(records):
-        groups[root(index)].append(record)
-    return list(groups.values())
+    for record in records:
+        share = shares[record.share]
+        fraction = Fraction(share.numerator, share.denominator) if share else normalize_evidence_text(record.share)
+        texts = tuple(
+            "" if value == UNREADABLE_MARKER else value
+            for value in (text_identity("location", record.location or ""),
+                          text_identity("building_part", record.building_part or ""))
+        )
+        areas = tuple((Decimal(area.value), area.unit) if area else None for area in (record.area, record.heated_area))
+        key = (record.usage_type, fraction, texts, areas)
+        counts[record._answer, key] += 1
+        groups[key, counts[record._answer, key]].append(record)
+    return [groups[key] for key in sorted(groups, key=repr)]
 
 
 def _groups(records: list[UnitRecord], shares: dict[str, MeaFraction | None]) -> dict[str, list[list[UnitRecord]]]:
     by_kind = defaultdict(list)
-    distinct = {record.model_dump_json(): record for record in records}
+    unreadable = []
+    distinct = {}
+    for record in records:
+        if normalize_unit_number(record.number) == UNREADABLE_MARKER:
+            unreadable.append(record)
+        else:
+            distinct[record.model_dump_json()] = record
     for identity in sorted(distinct):
         record = distinct[identity]
         by_kind[normalize_unit_number(record.number), record.usage_type].append(record)
 
     groups = defaultdict(list)
+    if unreadable:
+        groups[UNREADABLE_MARKER] = _unreadable_groups(unreadable, shares)
     for (number, _), readings in sorted(by_kind.items()):
         parts = defaultdict(list)
         for record in readings:
@@ -69,11 +75,7 @@ def _groups(records: list[UnitRecord], shares: dict[str, MeaFraction | None]) ->
             groups_for_kind = [parts[key] for key in sorted(parts)]
         else:
             groups_for_kind = [readings]
-        for group in groups_for_kind:
-            if number == UNREADABLE_MARKER:
-                groups[number].extend(_unreadable_groups(group, shares))
-            else:
-                groups[number].append(group)
+        groups[number].extend(groups_for_kind)
     return groups
 
 

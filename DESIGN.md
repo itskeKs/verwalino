@@ -4836,7 +4836,10 @@ what to do: „Bitte starten Sie einen neuen Import. Besteht das Problem weiter,
 whose target matches none of the uploaded documents does not fail the import. The review screen („Teilungserklärung prüfen“) shows the
 open issues that belong to no proposal in a card „Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card`
 of a group with an `h2` and the `.declaration-issues` list, one line per issue as „Hinweis: …“ / „Prüfen: …“; the card is
-absent when there are none). A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ With no units it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
+absent when there are none). A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
+The current decisions determine the count and share figures. A shortfall warns for SEV, an excess blocks,
+and an exact total clears the notice. With no units read for a new property, the blocker directs the reviewer
+to create the property and its units manually under „Objekte“. A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ With no units it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
 auf), the other document as the answer names it, the page, and that the reference could not be matched to an uploaded
 document. Nothing scrolls horizontally at 360 px.
 

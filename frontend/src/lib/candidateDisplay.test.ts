@@ -136,3 +136,9 @@ describe("a MEA figure", () => {
     expect(factText("construction_year", { kind: "INTEGER", value: 1998 })).toBe("1998");
   });
 });
+
+it("labels an unreadable unit number in German", () => {
+  const view = candidateView(candidate({ candidate_type: "UNIT_CREATE", subject_key: "unit:[unreadable]#2",
+    proposed_value_json: { location: text("EG") } }), titles);
+  expect(view.heading).toBe("Einheit ohne lesbare Nummer · EG");
+});
