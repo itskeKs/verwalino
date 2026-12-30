@@ -1,3 +1,4 @@
+import type { EconomicPlan } from "../api/types";
 import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -23,7 +24,7 @@ beforeEach(() => {
   post = vi.spyOn(api, "post").mockImplementation(async path => path.endsWith("/preview") ? proposal : { id: "new" });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-function app(props = properties) { return <AuthCtx.Provider value={auth}><MemoryRouter><Routes><Route path="/" element={<PreviousPlan properties={props} />} /><Route path="/wirtschaftsplaene/:id" element={<h1>Neuer Detailplan</h1>} /></Routes></MemoryRouter></AuthCtx.Provider>; }
+function app(props = properties, plans: EconomicPlan[] = []) { return <AuthCtx.Provider value={auth}><MemoryRouter><Routes><Route path="/" element={<PreviousPlan properties={props} plans={plans} />} /><Route path="/wirtschaftsplaene/:id" element={<h1>Neuer Detailplan</h1>} /></Routes></MemoryRouter></AuthCtx.Provider>; }
 async function open() { fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" })); await screen.findByText(/Nur ein Vorschlag/); }
 async function select() {
   await open();
@@ -222,4 +223,23 @@ it("says in German that the server could not be reached", async () => {
   expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   expect(alert).not.toHaveTextContent("Failed to fetch");
   vi.unstubAllGlobals();
+});
+
+it("matches the preparation scope and leap-year end when the plan list refreshes", async () => {
+  post.mockResolvedValueOnce({ ...proposal, period_start: "2026-03-01", period_end: "2027-02-28" });
+  const view = render(app());
+  await select();
+  chooseOption(screen.getByLabelText("scope-read"), "prior");
+  chooseOption(screen.getByLabelText("scope-prepare"), "future");
+  fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
+  await screen.findByDisplayValue("7.000,00");
+  const plan = { id: "target", property_id: "p", plan_year: 2027, status: "draft",
+    period_start: "2027-03-01", period_end: "2028-02-29", accounting_scope_id: "future" } as EconomicPlan;
+  const other = { ...plan, id: "source", accounting_scope_id: "prior" };
+  view.rerender(app(properties, [other]));
+  expect(screen.queryByText(/gibt es bereits/)).toBeNull();
+  view.rerender(app(properties, [other, plan]));
+  expect(screen.getByText(/Für den Zeitraum 01.03.2027 bis 29.02.2028 gibt es bereits einen Wirtschaftsplan:/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Wirtschaftsplan 2027 (Entwurf)" })).toHaveAttribute("href", "/wirtschaftsplaene/target");
+  expect(post).toHaveBeenCalledTimes(1);
 });

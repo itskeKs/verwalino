@@ -415,12 +415,16 @@ async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_famil
         assert (await client_a_admin.post(f"/api/settlements/{rental_id}/{action}", json=_extras_for_exit(m3_seed))).status_code == 503
     for action in ("compute", "finalize"):
         assert (await client_a_admin.post(f"/api/weg-settlements/{weg.json()['id']}/{action}", json=weg_values(m4_seed))).status_code == 503
-    for endpoint, create_extra, body in [
-        ("/api/economic-plans", {"plan_year": 2025}, {"planned_costs": [], "reserve_contribution_total": "0"}),
-        ("/api/weg-settlements/asset-reports", {}, {"reserve_override_reason": "Reviewed synthetic reserve totals", "reserve_opening_balance": "0", "bank_balances": [], "receivables": [], "payables": []}),
+    correction = await client_a_admin.post(f"/api/economic-plans/{plan_id}/correction")
+    assert correction.status_code == 201, correction.text
+    report = await client_a_admin.post("/api/weg-settlements/asset-reports", json={
+        "property_id": m4_seed["property"], "period_start": "2025-01-01", "period_end": "2025-12-31"})
+    assert report.status_code == 201, report.text
+    for endpoint, created, body in [
+        ("/api/economic-plans", correction, correction.json()["draft_inputs"]),
+        ("/api/weg-settlements/asset-reports", report, {"reserve_override_reason": "Reviewed synthetic reserve totals",
+            "reserve_opening_balance": "0", "bank_balances": [], "receivables": [], "payables": []}),
     ]:
-        created = await client_a_admin.post(endpoint, json={"property_id": m4_seed["property"],
-            "period_start": "2025-01-01", "period_end": "2025-12-31", **create_extra})
         for action in ("compute", "finalize"):
             response = await client_a_admin.post(f"{endpoint}/{created.json()['id']}/{action}", json=body)
             assert response.status_code == 503, response.text

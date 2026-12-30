@@ -6,6 +6,7 @@ import { headerRow } from "../lib/utils";
 import { categoryLabel, distributionLabel } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
+import { PlanPeriodRefusal } from "../components/ExistingPlanNotice";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { HausgeldBooking } from "../components/HausgeldBooking";
 import { personName } from "../lib/personName";
@@ -13,7 +14,7 @@ import { personName } from "../lib/personName";
  * Wirtschaftsplan detail (M4): planned-cost editor, compute (per-owner monthly
  * Hausgeld), finalize, PDF, correction.
  */
-import { useEffect, useState, useCallback, useContext, useRef } from "react";
+import { useEffect, useState, useCallback, useContext, useRef, type ReactNode } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getEconomicPlan,
@@ -108,7 +109,7 @@ export function EconomicPlanDetailPage() {
   const [amountError, setAmountError] = useState<AmountRefusal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<ReactNode>(null);
   const actionErrorCard = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -122,6 +123,8 @@ export function EconomicPlanDetailPage() {
     let current = true;
     setLoading(true);
     setError(null);
+    // A link to another plan keeps this page mounted: the refusal belongs to the plan it was raised on.
+    setActionError(null);
     Promise.all([
       getEconomicPlan(planId).then(async pl => ({ pl, units: await listUnits(pl.property_id).catch(() => []) })),
       listProperties(), listCostCategories(), listOwnerProfiles(), listPersons(),
@@ -222,7 +225,8 @@ export function EconomicPlanDetailPage() {
       // A refused calculation discards the draft's stored result on the server: show what it holds now.
       const stored = planId ? await getEconomicPlan(planId).catch(() => null) : null;
       if (stored) setPlan(stored);
-      setActionError(errorMessage(err));
+      setActionError(err instanceof ApiError && err.code === "plan_period_conflict"
+        ? <PlanPeriodRefusal error={err} /> : errorMessage(err));
     } finally {
       setBusy(false);
     }

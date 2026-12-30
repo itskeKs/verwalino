@@ -1,4 +1,4 @@
-import { dateValue } from "../test/date";
+import { dateValue, typeDate } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -289,4 +289,47 @@ it("asks for the property without dashes, breaks a long name and names an unknow
   expect(cells[4]).toHaveTextContent("Unbekannter Status");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   expect(nativeSelect(screen.getByRole("combobox", { name: "WEG-Objekt *" })).options[0].text).toBe("Objekt wählen");
+});
+
+it.each([
+  [null, ["a", "c", "b", "legacy"]],
+  ["x", ["a", "c"]],
+  ["y", ["b"]],
+  ["z", []],
+] as const)("names only matching plans before submission for scope %s", async (scope, ids) => {
+  const period = { period_start: "2026-01-01", period_end: "2026-12-31" };
+  const form = { ...period, property_id: "p", accounting_scope_id: scope, plan_year: 2026 };
+  const plan = { ...form, status: "draft", reserve_contribution_total: "0.00" };
+  sessionStorage.setItem("economic-plan-form-draft", JSON.stringify({ identity: "org-a:user-a", form, showForm: true }));
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans") return [
+      { ...plan, id: "a", accounting_scope_id: "x", status: "finalized" },
+      { ...plan, id: "c", accounting_scope_id: "x" },
+      { ...plan, id: "b", accounting_scope_id: "y" },
+      { ...plan, id: "legacy", accounting_scope_id: null },
+      { ...plan, id: "other", property_id: "other" },
+      { ...plan, id: "short", period_end: "2026-06-30" },
+    ] as never;
+    if (path === "/api/properties") return [{ id: "p", name: "Haus", management_type: "WEG" }] as never;
+    if (path.includes("/settlement-periods")) return [{ ...period, year: 2026, label: "2026" }] as never;
+    if (path.includes("/page?")) return { items: [], next_cursor: null } as never;
+    return { id: scope, property_id: "p", scope_type: "WEG", label: "Haus" } as never;
+  });
+  const post = vi.spyOn(api, "post").mockResolvedValue({ id: "new" });
+  renderPage();
+  await screen.findAllByText("Details");
+  const links = () => screen.queryAllByRole("link", { name: /^Wirtschaftsplan 2026/ });
+  expect(links().map(link => link.getAttribute("href"))).toEqual(ids.map(id => "/wirtschaftsplaene/" + id));
+  expect(!!screen.queryByText(/Einen finalisierten Wirtschaftsplan ändern/)).toBe(ids[0] === "a");
+  if (ids.length) {
+    expect(screen.getByText(/Für den Zeitraum 01.01.2026 bis 31.12.2026/)).toHaveTextContent(
+      ids.length === 1 ? "einen Wirtschaftsplan:" : `${ids.length} Wirtschaftspläne:`);
+    expect(links()[0]).toHaveTextContent(ids[0] === "a" ? "(Finalisiert)" : "(Entwurf)");
+  }
+  typeDate(screen.getByLabelText("Zeitraum bis *"), "");
+  expect(links()).toHaveLength(0);
+  typeDate(screen.getByLabelText("Zeitraum bis *"), "31.12.2026");
+  expect(links()).toHaveLength(ids.length);
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  expect(post).toHaveBeenCalledWith("/api/economic-plans", expect.objectContaining(form));
 });
