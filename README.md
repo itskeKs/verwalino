@@ -42,7 +42,7 @@ isolated organization. Public registration for the hosted service is not open ye
 
 | Work overview | Property list |
 | --- | --- |
-| ![Work overview with a due-task list and selected record dossier](docs/assets/design/work-overview/after-1440.png) | ![Property list with search and import buttons](docs/assets/design/themes-klar-properties-1280.png) |
+| ![Work overview](docs/assets/design/foundation/heute-1280.png) | ![Property list with search and import buttons](docs/assets/design/foundation/objekte-1280.png) |
 
 Screenshots show synthetic demo data.
 
