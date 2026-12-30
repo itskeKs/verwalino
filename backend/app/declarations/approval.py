@@ -522,7 +522,7 @@ def build_approval_plan(
         raise ApprovalConflict("AMBIGUOUS_PROPERTY_SUBJECT", candidate_id=next(reversed(property_subject_keys.values())))
     denominator = property_values["mea_denominator"]
     assert isinstance(denominator, int)
-    _validate_units(units, denominator)
+    _validate_units(units, denominator, graph.required_coverage("COMPLETE"))
     unit_keys = {unit.subject_key for unit in units}
     for assignment in assignments:
         if assignment.unit_subject_key is not None and assignment.unit_subject_key not in unit_keys:
@@ -965,7 +965,7 @@ def build_existing_approval_plan(
         for planned in new_units:
             _checked_numerator(planned.mea_numerator, planned.number, final_denominator, planned.candidate_id)
         total = graph.share_projection.total
-        error = graph.share_projection.error(complete=complete)
+        error = graph.share_error(complete=complete)
         if error and error.code != "MEA_TOTAL_INVALID":
             raise ApprovalConflict("OPEN_BLOCKER", values=error.message)
         if error:
@@ -1413,7 +1413,7 @@ def _validate_property(
     }, candidate_ids=candidate_ids)
 
 
-def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
+def _validate_units(units: Sequence[PlannedUnit], denominator: int, coverage: str) -> None:
     if not units:
         raise ApprovalConflict("INCOMPLETE_UNIT", values="Es ist keine Einheit zur Übernahme vorgesehen.")
     subjects = set()
@@ -1437,7 +1437,7 @@ def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
                 values=denominator_values([denominator, *(row.mea_denominator for row in units)]),
             )
     results = validate_mea_totals(
-        [(unit.subject_key, unit.mea_numerator, unit.mea_denominator) for unit in units], denominator, "COMPLETE"
+        [(unit.subject_key, unit.mea_numerator, unit.mea_denominator) for unit in units], denominator, coverage
     )
     if any(issue.severity == "BLOCKER" for issue in results):
         raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(

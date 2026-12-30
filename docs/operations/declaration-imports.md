@@ -446,7 +446,7 @@ the recorded decision.
 | `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
 | `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
-| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the recorded coverage, or restore a rejected unit that completes the total. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the recorded coverage, or restore a rejected unit that completes the total. For an SEV property only a total above the denominator blocks. |
 | `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
@@ -477,7 +477,11 @@ Preview, hints and approval count every stored share, replacing only the shares
 that change and adding the shares of new units. For `COMPLETE` the final total
 must equal the accepted or corrected denominator, or the property's confirmed
 denominator if the import leaves it unchanged. For `PARTIAL` or `UNKNOWN` the
-total may be lower. The preview counts pending shares and uses the proposed
+total may be lower. An SEV property may hold only some units of a house, so its
+total may be lower with every coverage, for a new and for an existing property;
+only a total above the denominator is refused. The management type is the one
+the property will have: an open, accepted or corrected proposal for it counts
+before the stored value. The preview counts pending shares and uses the proposed
 „MEA-Nenner“ or „Neue MEA-Skala“ while the decision is pending. Approval
 still requires a decision on every proposal. For a new property with a
 `COMPLETE` reading, reviewers can correct missing shares on the unit cards
@@ -1058,8 +1062,8 @@ declared total block approval even when another unit has alternative readings.
 Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
 multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
 shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
-A short total blocks a new property (`COMPLETE`) and warns on an existing one (`UNKNOWN`). An excess blocks
-both. The import notice retains `mea_set_status` for review and has no page to recheck.
+A short total blocks a new property (`COMPLETE`) unless its management type is SEV, and warns on an
+existing one (`UNKNOWN`). An excess blocks both. The import notice retains `mea_set_status` for review and has no page to recheck.
 
 The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per
 page without text and up to two targeted rechecks when due. The first three passes run per batch. Shorter

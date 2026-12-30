@@ -27,12 +27,14 @@ class PropertyScale:
     denominator: int | None
     confirmable: bool = True
     units: tuple[tuple[str, Decimal | None], ...] | None = None
+    management_type: str | None = None
 
     @classmethod
     def from_property(cls, prop, units, *, confirmable=True):
         return cls(
             prop.mea_scale_status == "CONFIRMED", prop.mea_denominator, confirmable,
             tuple((normalize_unit_number(unit.number), unit.mea) for unit in units),
+            prop.management_type,
         )
 
 
@@ -306,6 +308,33 @@ class EffectiveGraph:
         unique = set(values)
         return next(iter(unique)) if len(unique) == 1 else None
 
+    def _management_type(self) -> str | None:
+        rows = [
+            row for row in self.candidates_by_id.values()
+            if row.candidate_type == "PROPERTY_FIELD" and row.field_key == "management_type"
+        ]
+        values = {
+            _text_value(effective_value(row)) for row in rows
+            if row.operation != "KEEP" and row.review_status != "REJECTED"
+        }
+        if not values and self.scale:
+            return self.scale.management_type
+        if not values:
+            # Review writes have no property access. A KEEP records the unchanged type.
+            values = {_text_value(row.proposed_value_json) for row in rows if row.operation == "KEEP"}
+        return next(iter(values)) if len(values) == 1 else None
+
+    def required_coverage(self, recorded: str) -> str:
+        """Decide whether the final shares must reach the denominator, for preview, hints and approval.
+
+        An SEV property may hold only some units of a house, so only an excess is an error there.
+        """
+        return "PARTIAL" if self._management_type() == "SEV" else recorded
+
+    def share_error(self, *, complete: bool) -> ValidationIssue | None:
+        coverage = self.required_coverage("COMPLETE" if complete else "PARTIAL")
+        return self.share_projection.error(complete=coverage == "COMPLETE")
+
     def _mea_values(self) -> list[tuple[int, int]]:
         values: list[tuple[int, int]] = []
         seen: set[tuple[str, tuple[int, int]]] = set()
@@ -333,7 +362,7 @@ class EffectiveGraph:
         if denominator is None:
             return False
         if self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.units is not None:
-            error = self.share_projection.error(complete=complete_mea_set(issue))
+            error = self.share_error(complete=complete_mea_set(issue))
             return error is None or error.code != issue.code
         results = validate_mea_totals(
             [
@@ -341,7 +370,7 @@ class EffectiveGraph:
                 for index, (numerator, denominator) in enumerate(self._mea_values())
             ],
             denominator,
-            mea_set_status,
+            self.required_coverage(mea_set_status),
         )
         return not any(result.code == issue.code for result in results)
 
@@ -1281,12 +1310,12 @@ def open_issues(
     for issue in issues:
         # A correction can change the reason a complete set fails.
         if graph.mode == "EXISTING_PROPERTY" and complete_mea_set(issue) and graph.scale and graph.scale.units is not None:
-            error = graph.share_projection.error(complete=True)
+            error = graph.share_error(complete=True)
             if error is None or (
                 error.code == "MEA_TOTAL_INVALID" and (for_approval or graph.share_projection.missing_share)
             ):
                 continue
-            if error.code != issue.code:
+            if error.code != issue.code or graph.required_coverage("COMPLETE") != "COMPLETE":
                 issue = DeclarationCandidateIssue(
                     id=issue.id, code=error.code, severity=issue.severity, message=error.message,
                     resolution_status=issue.resolution_status, details_json=issue.details_json,
@@ -1306,7 +1335,7 @@ def open_issues(
                 candidate_id=candidate_id, message=hint, resolution_status="OPEN",
             ))
             return result
-        error = graph.share_projection.error(complete=False)
+        error = graph.share_error(complete=False)
         if error and error.code == "MEA_TOTAL_INVALID" and not any(issue.code == error.code for issue in result):
             result.append(DeclarationCandidateIssue(
                 id="preview-approval:MEA_TOTAL_INVALID", code=error.code, severity=error.severity,

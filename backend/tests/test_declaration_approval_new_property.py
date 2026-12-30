@@ -2024,6 +2024,71 @@ def test_new_property_plan_uses_current_settlement_and_reports_remaining_shares(
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize(("management", "case", "total"), [
+    ("SEV", "part", None), ("SEV", "all", None), ("SEV", "excess", "1.450"),
+    ("WEG", "part", "550"), ("WEG", "all", None), ("WEG", "excess", "1.450"),
+])
+def test_new_property_needs_the_full_share_total_unless_it_is_sev(management, case, total):
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item, candidates, evidence, documents = _same_page_field_path_graph()
+    kind = next(row for row in candidates if row.field_key == "management_type")
+    # A deed names the owners' association. The reviewer corrects the management type.
+    kind.review_status, kind.corrected_value_json = "CORRECTED", _text(management)
+    unit = next(row for row in candidates if row.subject_key == "unit:2")
+    if case == "part":
+        unit.review_status = "REJECTED"
+    elif case == "excess":
+        share = {"kind": "MEA", "numerator": 900, "denominator": 1000}
+        unit.review_status, unit.corrected_value_json = "CORRECTED", {**unit.proposed_value_json, "mea": share}
+    notice = DeclarationCandidateIssue(
+        code="MEA_TOTAL_INVALID", severity="BLOCKER", resolution_status="OPEN",
+        details_json={"mea_set_status": "COMPLETE"},
+    )
+    for issues in ([], [notice]):
+        if total:
+            with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER" if issues else "MEA_TOTAL_INVALID") as exc:
+                build_approval_plan(item, candidates, evidence, issues, documents)
+            assert exc.value.values == f"Die Anteile ergeben {total} von 1.000."
+        else:
+            plan = build_approval_plan(item, candidates, evidence, issues, documents)
+            assert [row.mea_numerator for row in plan.units] == ([450, 100] if case == "part" else [450, 450, 100])
+
+
+@pytest.mark.asyncio
+async def test_new_sev_property_takes_over_a_part_of_the_house(
+    client_a_clerk, fully_reviewed_new_property_import, migrator_session,
+):
+    from app.core.db import get_worker_tenant_session
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item = fully_reviewed_new_property_import.item
+    rows = {row.stable_key: row for row in await migrator_session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    )}
+    rows["property:type"].proposed_value_json = _text("SEV")
+    rows["unit-create:unit:1"].review_status = "REJECTED"
+    migrator_session.add(DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, code="MEA_TOTAL_INVALID",
+        severity="BLOCKER", resolution_status="OPEN", message="Es fehlen Einheiten.",
+        details_json={"mea_set_status": "COMPLETE"},
+    ))
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert preview["can_approve"] and not preview["issues"], preview
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "new-sev-property-0001",
+    })
+    assert approved.status_code == 200, approved.text
+    property_id = uuid.UUID(approved.json()["property_id"])
+    async with get_worker_tenant_session(item.organization_id) as session:
+        units = (await session.execute(select(Unit.number, Unit.mea).where(Unit.property_id == property_id))).all()
+    assert [tuple(row) for row in units] == [("2", 500_000)]
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize("opposite_decision", ["REJECTED", "CORRECTED"])
 def test_both_plans_keep_the_rule_value_but_drop_resolved_conflict_edges(opposite_decision):
     from app.declarations.approval import build_approval_plan, build_existing_approval_plan

@@ -3908,6 +3908,12 @@ async def test_duplicate_unit_review_preserves_stored_units(seed_data, client_a_
     ("restore", [], [450, 450, 100], 900),
     ("rental", [None, None], [45, 450, 100], None),
     ("sev", [100], [100, 400, 400, 90], None),
+    ("sev_part", [450], [450, 450, 100], 900),
+    ("sev_full", [450], [450, 450, 100], 1000),
+    ("sev_excess", [450], [450, 450, 101], 1001),
+    ("weg_part", [450], [450, 450, 100], 900),
+    ("weg_full", [450], [450, 450, 100], 1000),
+    ("weg_excess", [450], [450, 450, 101], 1001),
     ("reject", [450, 450], [45, 450, 100], None),
     ("equal", [450, 450], [45, 450, 100], None),
     ("partial", [], [450, 400, 100], 950),
@@ -3928,7 +3934,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
     org = seed_data["org_a_id"]
     actor = seed_data["user_a_admin_id"]
     confirmed = case not in {"confirm", "rental", "missing", "missing_rejected"}
-    management = {"rental": "MIET", "sev": "SEV"}.get(case, "WEG")
+    management = "MIET" if case == "rental" else "SEV" if case.startswith("sev") else "WEG"
     async with get_tenant_session(org) as session:
         prop = Property(
             organization_id=org, name="Haus", street="Alt 1", zip_code="40213", city="Düsseldorf",
@@ -4000,7 +4006,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
         new = row.candidate_type == "UNIT_CREATE"
         share = row.field_key == "mea" or new
         if ((case in {"rental", "reject"} and share) or (case in {"rental", "missing_rejected"} and row.field_key == "mea_denominator")
-                or (new and case in {"sev", "equal"}) or (case == "restore" and row.subject_key == "unit:G1")):
+                or (new and case in {"sev", "equal"}) or (case in {"restore", "sev_part", "weg_part"} and row.subject_key == "unit:G1")):
             decision = {"decision": "REJECTED", "comment": "Nicht übernehmen"}
         elif case in {"mixed", "rescaled"} and new:
             numerator, scale = (10, 1000) if case == "mixed" else (201, 2000)
@@ -4021,7 +4027,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
                 unit.mea = 900
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
     assert not preview["pending_candidate_ids"], preview
-    expected = not case.startswith("missing") and (total in {None, 1000} or case == "partial")
+    expected = not case.startswith("missing") and (total in {None, 1000} or case in {"partial", "sev_part"})
     async with web_session(org) as session:
         await session.execute(text("SELECT set_config('app.current_user_id', :actor, true)"), {"actor": str(actor)})
         repo = DeclarationReviewRepository(session, org)
@@ -4049,8 +4055,10 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
             assert f"{total:,} von {final_scale:,}".replace(",", ".") in message
         if case == "mixed":
             assert "mehrere Nenner" not in message and "Summe" in message
-        if case == "restore":
+        if case in {"restore", "weg_part"}:
             assert "wieder auf" in message
+        if case.endswith("_excess"):
+            assert "größer als der erklärte Nenner" in message and "lehnen" in message
         return
     response = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": revision, "idempotency_key": "existing-share-review-0001",
@@ -4059,7 +4067,8 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
     async with get_tenant_session(org) as session:
         current = await session.get(Property, prop.id)
         shares = list(await session.scalars(select(Unit.mea).where(Unit.property_id == prop.id).order_by(Unit.number)))
-        assert shares == (stored if total is None else reading + stored[len(reading):])
+        taken = reading[:2] if case == "sev_part" else reading
+        assert shares == (stored if total is None else taken + stored[len(taken):])
         if case == "rental":
             assert current.street == "Neu 1" and current.mea_denominator is None
             assert response.json()["summary"]["rules_created"] == 1
