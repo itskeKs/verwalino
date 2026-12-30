@@ -255,6 +255,28 @@ class GuardTests(unittest.TestCase):
         self.allow("docker compose -p verwalino --env-file=.env.selfhost --file=infra/docker-compose.yml --profile=ops ps")
         self.allow("docker compose --project-name=verwalino --env-file ../.env.selfhost -f docker-compose.yml --profile ops ps", self.repo / "infra")
 
+    def test_compose_paths_that_change_under_normalization(self):
+        # "link/.." is the checkout once the link is followed, and the link's own parent when read as text.
+        outside = Path(self.temp.name).resolve() / "outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside)
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        (outside / "link").symlink_to(self.repo / "scripts")
+        good = self.compose("ps")
+        compose, env = f"{self.repo}/infra/docker-compose.yml", f"{self.repo}/.env.selfhost"
+        crooked = f"{outside}/link/../infra/docker-compose.yml"
+        for command in (good.replace(f"-f {compose}", f"-f {crooked}"),
+                        good.replace(f"-f {compose}", f"--file={crooked}"),
+                        good.replace(f"-f {compose}", "-f ../outside/link/../infra/docker-compose.yml"),
+                        good.replace(f"--env-file {env}", f"--env-file {outside}/link/../.env.selfhost"),
+                        good.replace(f"--env-file {env}", f"--env-file={outside}/link/../.env.selfhost"),
+                        f"docker compose -f {outside}/link/../infra/docker-compose.declaration-test.yml up -d"):
+            with self.subTest(command=command):
+                self.block(command)
+        # ".." that crosses no link names the same file either way.
+        self.allow(good.replace(compose, f"{self.repo}/infra/../infra/docker-compose.yml")
+                   .replace(env, f"{self.repo}/infra/../.env.selfhost"))
+
     def test_portable_rejects_overrides_and_unreviewed_paths(self):
         good = self.compose("ps")
         bad = [good.replace("--project-name verwalino", "--project-name hausverwaltung"),

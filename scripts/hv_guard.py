@@ -157,6 +157,12 @@ def absolute(path, cwd):
     return os.path.realpath(os.path.join(cwd, path))
 
 
+def unambiguous(path, cwd):
+    # A tool may drop "link/.." as text before it follows the link: both readings must name one file.
+    raw = os.path.join(cwd, path)
+    return os.path.realpath(os.path.normpath(raw)) == os.path.realpath(raw)
+
+
 def reviewed_root(path, cwd, relative):
     raw = os.path.join(cwd, path)
     resolved = absolute(path, cwd)
@@ -255,6 +261,8 @@ def compose_allowed(argv, cwd):
             return False
         selected.setdefault(key, []).append(value)
     if "file" not in selected or not args:
+        return False
+    if not all(unambiguous(path, cwd) for path in selected["file"] + selected.get("env", [])):
         return False
     file = selected["file"][0]
     test_root = workspace_root(absolute(file, cwd))
