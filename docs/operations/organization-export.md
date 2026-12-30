@@ -568,8 +568,11 @@ Late cash for an earlier year must have been booked after finalization and befor
 Every frozen override must match its archived entry, including date, reason, signed amount, unit,
 counter-entry and evidence links. The import checks the remaining amount against the counters
 listed in that statement. A frozen payment assignment or funding link must survive a correction.
-For a payout still present in the archive, the import checks the payment amount and the cost and
-resolution references against the statement. A frozen payout can outlive its payment record.
+Every frozen payout or payment assignment requires its booked payment. The import checks the
+payout amount and the cost and resolution references against the statement. For an assigned
+Hausgeld payment, it checks the assigned share and the full payment amount where the annual
+statement records it. A funding link added in a later correction leaves the original statement's
+payment note as its evidence.
 Even a replaced statement that lists an original must list all its counter-entries.
 An opening belongs only in the first
 ledger period and a deleted draft cannot excuse a missing opening.

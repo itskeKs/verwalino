@@ -1,7 +1,7 @@
 """Explicit property/scope source queries for reserve development."""
 from collections import defaultdict
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from sqlalchemy import select, text, and_, or_, func, bindparam
 
 from app.models.payment import Payment
@@ -20,11 +20,50 @@ from app.repositories.base import TenantRepository
 from app.repositories.person_repo import person_name
 from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
+from app.engine.payment_placement import signed
+from app.engine.payment_record import NETTED, RECEIVED
 from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries, override_row
 
 
 def matches_frozen_override(line, entry, current_amount):
     return line == override_row(entry, current_amount)
+
+
+def matches_frozen_payment(line, payment, entry, record):
+    """Match the cash row and, for an assignment, the underlying payment decision."""
+    if (not payment or payment.status != 'booked' or line.get('payment_id') != str(payment.id)
+            or line.get('date') != str(payment.value_date)
+            or line.get('owner_profile_id') != (str(payment.owner_profile_id) if payment.owner_profile_id else None)):
+        return False
+    kind = line.get('kind')
+    component = line.get('component', kind)
+    if kind not in (component, 'LATE_CASH'):
+        return False
+    if component == 'WITHDRAWAL':
+        amount = signed(payment) if kind == 'LATE_CASH' else -signed(payment)
+        return ('id' not in line and payment.payment_type == 'RUECKLAGENENTNAHME'
+                and line.get('amount') == format(amount, '.2f')
+                and line.get('cost_entry_id') == str(payment.reserve_cost_entry_id)
+                and line.get('register_entry_id') == str(payment.reserve_register_entry_id)
+                and line.get('reason') == (entry.reason if entry else payment.note))
+    if (not entry or component != entry.component or entry.component != 'CONTRIBUTION'
+            or payment.payment_type != 'HAUSGELD_VORSCHUSS' or entry.payment_id != (payment.reverses_id or payment.id)
+            or line.get('id') != str(entry.id) or line.get('bank_account_id') != str(payment.bank_account_id)
+            or line.get('amount') != format(-entry.amount if payment.reverses_id else entry.amount, '.2f')
+            or line.get('reason') != entry.reason):
+        return False
+    if any(part.get('movement_id') != str(payment.id) or part.get('type') != payment.payment_type
+           or part.get('owner_profile_id') != str(payment.owner_profile_id) for part in record):
+        return False
+    # Block credits freeze the full signed payment. Cash can be a remainder after
+    # an earlier statement, so only use it for an older record of a whole receipt.
+    if any('credit' in part for part in record):
+        try:
+            return sum(Decimal(part['credit']) for part in record) == signed(payment)
+        except (InvalidOperation, KeyError, TypeError):
+            return False
+    return all(part.get('role') not in (RECEIVED, NETTED) or part.get('cash') == format(signed(payment), '.2f')
+               for part in record)
 
 
 class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
@@ -341,7 +380,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                      bool_or(s.id=ANY(e.held) AND s.period_start=e.period_start AND s.period_end=e.period_end) AS counted
                 FROM entry e JOIN statement s ON s.property_id=e.property_id GROUP BY e.id
             )
-            SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id, e.unit_id, e.property_id,
+            SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id, e.unit_id, e.property_id, e.created_at,
                    e.period_start, e.period_end, e.entry_date, e.reason, e.register_entry_id, e.held, pair.not_first, e.status='draft' AND NOT pair.counted AS drafted,
                    e.status='finalized' AND NOT COALESCE(e.held_by_own OR e.cash_held,false) OR pair.late
                      OR NOT e.original_held<@e.held
@@ -351,13 +390,14 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         payments = await self._session.execute(select(
             Payment.id, Payment.reserve_cost_entry_id, Payment.amount, Payment.status, Payment.reverses_id, Payment.reversed_by_id,
             Payment.reserve_register_entry_id, Payment.payment_type, Payment.direction, Payment.note, Payment.value_date, Payment.property_id,
+            Payment.owner_profile_id, Payment.bank_account_id,
         ).where(Payment.organization_id == self._org_id))
         return {row.id: row for row in rows}, {row.id: row for row in payments}
 
     async def statements_missing_entries(self, entries, payments):
         """Check each frozen movement against its archived source, including replaced statements."""
         rows = await self._session.execute(text("""
-            SELECT r.id AS statement_id, r.property_id, x AS line,
+            SELECT r.id AS statement_id, r.property_id, r.finalized_at, x AS line,
                    CASE WHEN COALESCE(x->>'component',x->>'kind')='WITHDRAWAL' THEN EXISTS(
                      SELECT 1 FROM audit_event a JOIN settlement_run owner
                        ON owner.organization_id=a.organization_id AND owner.id=a.entity_id
@@ -377,12 +417,27 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         by_id = {str(entry.id): entry for entry in entries.values()}
         cash = {str(payment.id): payment for payment in payments.values()}
         funding = {entry.payment_id: entry for entry in entries.values() if entry.component == 'FUNDING'}
+        records = defaultdict(list)
+        if any(entry.component == 'CONTRIBUTION' and entry.payment_id for entry in entries.values()):
+            parts = await self._session.execute(text("""
+                SELECT r.id, x->>'movement_id', x
+                FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(r.snapshot_payload->'inputs'->'payment_record')='array'
+                       THEN r.snapshot_payload->'inputs'->'payment_record' ELSE '[]' END) x
+                WHERE r.organization_id=:org AND r.status='finalized' AND r.run_type='WEG_JAHRESABRECHNUNG'
+                  AND x->>'movement_id' IN (
+                    SELECT p.id::text FROM payment p JOIN reserve_ledger_entry e
+                      ON e.organization_id=p.organization_id AND e.payment_id=COALESCE(p.reverses_id,p.id)
+                    WHERE p.organization_id=:org AND e.component='CONTRIBUTION')
+            """), {'org': self._org_id})
+            for statement_id, payment_id, part in parts:
+                records[statement_id, payment_id].append(part)
         counters = defaultdict(list)
         for entry in entries.values():
             if entry.reverses_entry_id:
                 counters[entry.reverses_entry_id].append(entry)
         failed = set()
-        for statement_id, property_id, line, missing_funding in rows:
+        for statement_id, property_id, finalized_at, line, missing_funding in rows:
             if missing_funding:
                 # The funding link may have the same reason as the payment note.
                 failed.add(statement_id)
@@ -395,26 +450,16 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 current = entry.amount + sum(c.amount for c in counters[entry.id] if statement_id in c.held)
                 if not matches_frozen_override(line, entry, current):
                     failed.add(statement_id)
-            elif 'id' in line:
-                entry = by_id.get(str(line['id']))
-                payment = cash.get(str(line.get('payment_id')))
-                if (not entry or not payment or statement_id not in entry.held or entry.component != 'CONTRIBUTION'
-                        or entry.payment_id != (payment.reverses_id or payment.id)
-                        or line.get('amount') != format(-entry.amount if payment.reverses_id else entry.amount, '.2f')
-                        or line.get('reason') != entry.reason or line.get('date') != str(payment.value_date)
-                        or line.get('component', line.get('kind')) != entry.component):
-                    failed.add(statement_id)
-            elif line.get('component', line.get('kind')) == 'WITHDRAWAL' and (payment := cash.get(str(line.get('payment_id')))):
-                link = funding.get(payment.reverses_id or payment.id)
-                amount = payment.amount if payment.direction == 'OUT' else -payment.amount
-                if line.get('kind') == 'LATE_CASH':
-                    amount = -amount
-                if (payment.property_id != property_id or payment.payment_type != 'RUECKLAGENENTNAHME'
-                        or line.get('amount') != format(amount, '.2f') or line.get('date') != str(payment.value_date)
-                        or line.get('cost_entry_id') != str(payment.reserve_cost_entry_id)
-                        or line.get('register_entry_id') != str(payment.reserve_register_entry_id)
-                        or link and (statement_id not in link.held or line.get('reason') != link.reason)
-                        or not link and line.get('reason') != payment.note):
+            elif 'id' in line or line.get('component', line.get('kind')) == 'WITHDRAWAL':
+                payment_id = str(line.get('payment_id'))
+                payment = cash.get(payment_id)
+                entry = by_id.get(str(line.get('id')))
+                if payment and 'id' not in line:
+                    link = funding.get(payment.reverses_id or payment.id)
+                    if link and link.created_at <= finalized_at:
+                        entry = link
+                if (not payment or payment.property_id != property_id or entry and statement_id not in entry.held
+                        or not matches_frozen_payment(line, payment, entry, records.get((statement_id, payment_id), ()))):
                     failed.add(statement_id)
         return failed
 
