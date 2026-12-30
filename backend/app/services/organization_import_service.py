@@ -26,7 +26,7 @@ from app.core.quotas import get_quota_plan
 from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
-from app.engine.reserve_restore import Movement, excess_contributions, unreachable_funding
+from app.engine.reserve_restore import Movement, unreachable_funding
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size, settlement_block_references
 from app.services.organization_export_service import import_store, inventory
@@ -370,7 +370,7 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
-async def check_reserve_history(repo, id_map, payouts, entities):
+async def check_reserve_history(repo, id_map, payouts):
     def reject(entity, failed, sentence):
         if failed:
             ids = sorted(source for source, target in id_map[entity].items() if uuid.UUID(target) in failed)
@@ -409,35 +409,24 @@ async def check_reserve_history(repo, id_map, payouts, entities):
     reject(ledger, invalid,
            'Im Archiv passt die Rücknahme einer Rücklagenkorrektur nicht zu ihrem ursprünglichen Betrag.')
 
-    units = defaultdict(list)
+    contributions = defaultdict(list)
     for key in net:
         row = entries[key]
         if row.unit_id is not None:
-            units[(row.property_id, row.period_start, row.period_end, row.unit_id)].append(key)
-    if units:
-        # Unit and owner IDs break cent ties in the original plan. Allocate in the
-        # archive's identity space and check the resulting room on the restored units.
-        original_units = {new: old for old, new in id_map.get('unit', {}).items() if old != new}
-        changed_owners = any(old != new for old, new in id_map.get('owner_profile', {}).items())
-        plans = {}
-        if original_units or changed_owners:
-            plans = {id_map['economic_plan'][row['id']]: row['snapshot_payload']
-                     for row in entities.get('economic_plan', []) if row.get('snapshot_payload')}
-        limits, pools = await repo.restored_contribution_limits(original_units, plans)
-        amounts = {unit: sum(net[key] for key in keys) for unit, keys in units.items()}
+            contributions[(row.property_id, row.period_start, row.period_end)].append(key)
+    if contributions:
+        limits = await repo.restored_contribution_limits()
         invalid = set()
-        for unit, keys in units.items():
-            if unit not in limits:
+        for period, keys in contributions.items():
+            if period not in limits:
                 refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            if amounts[unit] > limits[unit]:
+            if sum(net[key] for key in keys) > limits[period]:
                 invalid.update(keys)
             else:
-                invalid.update(key for key in keys if entries[key].amount > limits[unit])
-        if not invalid:
-            for unit in excess_contributions(amounts, pools):
-                invalid.update(units[unit])
+                invalid.update(key for key in keys if entries[key].amount > limits[period])
         reject(ledger, invalid,
-               'Im Archiv übersteigt eine Zuführungskorrektur den Rücklagenanteil des gebuchten Hausgelds ihrer Einheit.')
+               'Im Archiv übersteigen die Zuführungskorrekturen den Rücklagenanteil des gebuchten Hausgelds '
+               'der Liegenschaft im Abrechnungszeitraum.')
 
     movements = [Movement(row.cost_entry_id, row.amount if row.component == 'WITHDRAWAL' else -row.amount,
                           bool(net[row.id]), not row.drafted)
@@ -1198,7 +1187,7 @@ async def import_organization(db, auth, source):
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
         payouts = [row['id'] for row in entities.get('payment', []) if row.get('reserve_cost_entry_id')]
         if entities.get('reserve_ledger_entry') or entities.get('settlement_run') or payouts:
-            await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts, entities)
+            await check_reserve_history(ReserveLedgerRepository(db, auth.organization_id), id_map, payouts)
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
                       for name, rows in entities.items() if name in id_map}
         with refuse_database_error('Der Abschluss des Archivimports konnte nicht protokolliert werden.'):

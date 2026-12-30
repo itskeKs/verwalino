@@ -4,66 +4,12 @@ Follow corrections in dependency order. A timestamp cannot prove the order
 of movements within an item. The bounds therefore test totals and individual
 amounts without requiring a particular split into intermediate balances.
 """
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Hashable, Iterable, Mapping
 from decimal import Decimal
 from typing import NamedTuple
 
 ZERO = Decimal(0)
-
-
-def excess_contributions(amounts, pools):
-    """Find uncovered units when a payment could have used different historical plans.
-
-    A pool has one total and a maximum for each unit. Independent shares can be
-    spent first. For the remaining demand, augment along paths of unused room,
-    allowing a previous allocation to move to another payer of the same unit.
-    """
-    demand = dict(amounts)
-    shared = []
-    for total, shares in pools:
-        if total < sum(shares.values()):
-            shared.append((total, shares))
-        else:
-            for unit in demand.keys() & shares.keys():
-                demand[unit] -= shares[unit]
-    demand = {unit: amount for unit, amount in demand.items() if amount > 0}
-    if not demand:
-        return set()
-
-    source, sink = object(), object()
-    room = defaultdict(dict)
-    for unit, amount in demand.items():
-        room[unit][sink] = amount
-    for total, shares in shared:
-        pool = object()
-        room[source][pool] = total
-        for unit, amount in shares.items():
-            if unit in demand:
-                room[pool][unit] = amount
-                room[unit][pool] = ZERO
-
-    while True:
-        previous = {source: None}
-        pending = deque([source])
-        while pending and sink not in previous:
-            start = pending.popleft()
-            for end, amount in room[start].items():
-                if amount > 0 and end not in previous:
-                    previous[end] = start
-                    pending.append(end)
-        if sink not in previous:
-            return {unit for unit in demand if room[unit][sink] > 0}
-        path = []
-        end = sink
-        while end is not source:
-            start = previous[end]
-            path.append((start, end))
-            end = start
-        amount = min(room[start][end] for start, end in path)
-        for start, end in path:
-            room[start][end] -= amount
-            room[end][start] = room[end].get(start, ZERO) + amount
 
 
 class Movement(NamedTuple):

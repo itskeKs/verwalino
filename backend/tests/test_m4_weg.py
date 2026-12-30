@@ -232,7 +232,8 @@ def m4_withdrawal_seed(m4_seed):
     return {**m4_seed, 'ce_garten': str(receipt)}
 
 
-async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legacy_due_day=..., plan_year=2025):
+async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legacy_due_day=..., plan_year=2025,
+                                    administration="3000.00"):
     """Create + finalize a Wirtschaftsplan with the two owners' MEA shares."""
     resp = await client.post("/api/economic-plans", json={
         "property_id": m4_seed["property"],
@@ -245,11 +246,11 @@ async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legac
     if legacy_due_day is not ...:
         with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
             cursor.execute('UPDATE economic_plan SET monthly_due_day=%s WHERE id=%s', (legacy_due_day, plan_id))
-    # Planned: Gartenpflege 4000 + Verwalter 3000 = 7000 cost; reserve 6000.
+    # Defaults: Gartenpflege 4000 + Verwalter 3000 = 7000 cost; reserve 6000.
     body = {
         "planned_costs": [
             {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "4000.00", "cost_group": "UMLAGEFAEHIG"},
-            {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": "3000.00", "cost_group": "NICHT_UMLAGEFAEHIG"},
+            {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": administration, "cost_group": "NICHT_UMLAGEFAEHIG"},
         ],
         "reserve_contribution_total": reserve,
     }

@@ -1,5 +1,4 @@
 """Explicit property/scope source queries for reserve development."""
-from collections import defaultdict
 import json
 from decimal import Decimal
 from sqlalchemy import select, text, and_, or_, func, bindparam
@@ -341,86 +340,73 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         return {row.id: row for row in rows}, {row.id: row for row in payments}
 
     async def statements_missing_entries(self):
-        """Frozen overrides must survive export even when the last ledger row was dropped."""
+        """Every frozen ledger ID must survive, including assignments on Storno cash lines."""
         rows = await self._session.scalars(text("""
             SELECT DISTINCT r.id FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
                 CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries')='array'
                      THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]' END) x
              WHERE r.organization_id=:org AND r.status='finalized' AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
-               AND x->>'kind'='OVERRIDE' AND NOT EXISTS(SELECT 1 FROM reserve_ledger_entry e
-                 WHERE e.organization_id=:org AND e.property_id=r.property_id AND e.id::text=x->>'id'
-                   AND e.component=x->>'component' AND e.amount::text=x->>'amount')
+               AND x->>'id' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reserve_ledger_entry e
+                 WHERE e.organization_id=:org AND e.property_id=r.property_id AND e.id::text=x->>'id')
         """), {'org': self._org_id})
         return set(rows)
 
-    async def restored_contribution_limits(self, original_units=None, original_plans=None):
-        """Bound historical headroom by payment, including replaced plans and former owners.
+    async def restored_contribution_limits(self):
+        """Bound contributions across the property and period used by live headroom.
 
-        Unassigned cash consumes its entire share. Split assigned cash and its
-        reserve share across all units held at booking, using the live cent allocation.
-        Keep positive historical room even if a later Storno consumed it.
+        A later sale or correction can change which units a payer held. If all
+        units yield the same rounded share, every subset yields that share too.
+        Otherwise use the received cash as the upper bound.
         """
         rows = await self._session.execute(text("""
             WITH needed AS (
-              SELECT DISTINCT e.property_id, r.period_start, r.period_end, e.unit_id FROM reserve_ledger_entry e
+              SELECT DISTINCT e.property_id, r.period_start, r.period_end FROM reserve_ledger_entry e
                 JOIN settlement_run r ON r.organization_id=e.organization_id AND r.id=e.settlement_run_id
                WHERE e.organization_id=:org AND e.unit_id IS NOT NULL
             ), assigned AS (
-              SELECT p.id, p.property_id, p.value_date, p.owner_profile_id,
+              SELECT p.id, p.property_id, p.value_date,
                      CASE WHEN p.reverses_id IS NULL THEN a.amount ELSE -a.amount END AS credited,
                      CASE WHEN p.direction='IN' THEN p.amount ELSE -p.amount END AS signed
-                FROM reserve_ledger_entry a JOIN payment p ON p.organization_id=a.organization_id AND COALESCE(p.reverses_id,p.id)=a.payment_id
-                 AND p.status='booked'
+                FROM reserve_ledger_entry a JOIN payment p ON p.organization_id=a.organization_id
+                  AND COALESCE(p.reverses_id,p.id)=a.payment_id AND p.status='booked'
                WHERE a.organization_id=:org AND a.component='CONTRIBUTION'
             ), plan AS MATERIALIZED (
-              SELECT s.id, s.property_id, s.period_start, s.period_end, original.payload->'result'->'owners' AS owners,
-                     reserve_plan_cells(original.payload,s.reserve_contribution_total,s.period_start) AS planned
-                FROM economic_plan s CROSS JOIN LATERAL (
-                  SELECT COALESCE(CAST(:plans AS jsonb)->s.id::text,s.snapshot_payload) AS payload
-                ) original WHERE s.organization_id=:org AND s.status='finalized'
+              SELECT s.id, s.property_id, s.period_start, s.period_end, s.snapshot_payload->'result'->'owners' AS owners,
+                     reserve_plan_cells(s.snapshot_payload,s.reserve_contribution_total,s.period_start) AS planned
+                FROM economic_plan s WHERE s.organization_id=:org AND s.status='finalized'
                  AND EXISTS(SELECT 1 FROM assigned p WHERE p.property_id=s.property_id
                    AND p.value_date BETWEEN s.period_start AND s.period_end)
-            ), held AS (
-              SELECT p.*, ARRAY(
-                SELECT DISTINCT COALESCE(CAST(:units AS jsonb)->>h.unit_id::text,h.unit_id::text)
-                FROM ownership_history h JOIN unit u
-                  ON u.organization_id=h.organization_id AND u.id=h.unit_id
-                WHERE h.organization_id=:org AND u.property_id=p.property_id AND h.owner_profile_id=p.owner_profile_id
-                  AND h.valid_from<=p.value_date AND (h.valid_to IS NULL OR h.valid_to>p.value_date)
-              ) AS units FROM assigned p
-            ), split AS (
-              SELECT n.property_id, n.period_start, n.period_end, n.unit_id, p.id AS payment_id,
-                     plan.id AS plan_id, GREATEST(booked.amount-credited.amount,0) AS amount
-                FROM needed n JOIN held p ON p.property_id=n.property_id AND p.value_date BETWEEN n.period_start AND n.period_end
-                JOIN plan ON plan.property_id=p.property_id AND p.value_date BETWEEN plan.period_start AND plan.period_end
-                CROSS JOIN LATERAL reserve_unit_cash(p.signed,p.units,plan.planned,plan.owners) booked
-                JOIN LATERAL reserve_unit_cash(p.credited,p.units,plan.planned,
-                  (SELECT jsonb_agg(jsonb_build_object('unit_id',c->>'unit_id','annual_advance',c->>'amount'))
-                     FROM jsonb_array_elements(plan.planned) c)) credited ON credited.unit_id=booked.unit_id
-               WHERE booked.unit_id=COALESCE(CAST(:units AS jsonb)->>n.unit_id::text,n.unit_id::text)
-            ), totals AS (
-              SELECT *, sum(amount) OVER (PARTITION BY property_id,period_start,period_end,payment_id,plan_id) AS total
-                FROM split
+            ), unit_totals AS MATERIALIZED (
+              SELECT plan_id, unit_id, sum(reserve) AS reserve, sum(advance) AS advance
+                FROM (
+                  SELECT plan.id AS plan_id, c->>'unit_id' AS unit_id, (c->>'amount')::numeric AS reserve, 0 AS advance
+                    FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.planned) c
+                  UNION ALL
+                  SELECT plan.id, o->>'unit_id', 0, (o->>'annual_advance')::numeric
+                    FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.owners) o
+                ) cells GROUP BY plan_id,unit_id
+            ), shares AS (
+              SELECT p.id, p.property_id, p.value_date, p.credited, p.signed,
+                     min(round(p.signed*u.reserve/NULLIF(u.advance,0),2)) AS smallest,
+                     max(round(p.signed*u.reserve/NULLIF(u.advance,0),2)) AS largest
+                FROM assigned p LEFT JOIN plan ON plan.property_id=p.property_id
+                  AND p.value_date BETWEEN plan.period_start AND plan.period_end
+                LEFT JOIN unit_totals u ON u.plan_id=plan.id
+               GROUP BY p.id,p.property_id,p.value_date,p.credited,p.signed,plan.id
             ), room AS (
-              SELECT property_id, period_start, period_end, unit_id, payment_id, max(amount) AS amount, max(total) AS total
-                FROM totals GROUP BY 1,2,3,4,5
+              -- Keep the most room a payment could have supplied under one plan.
+              -- A later Storno cannot erase room that was already used.
+              SELECT property_id, value_date, id, GREATEST(0, max(CASE
+                       WHEN smallest=largest OR signed<0 THEN largest-credited
+                       ELSE signed END)) AS amount
+                FROM shares GROUP BY property_id,value_date,id
             )
-            SELECT n.property_id, n.period_start, n.period_end, n.unit_id, room.payment_id, room.amount, room.total
-              FROM needed n LEFT JOIN room USING (property_id,period_start,period_end,unit_id)
-        """), {'org': self._org_id, 'units': json.dumps(original_units or {}), 'plans': json.dumps(original_plans or {})})
-        limits = defaultdict(Decimal)
-        shares = defaultdict(dict)
-        totals = {}
-        for row in rows:
-            unit = tuple(row[:4])
-            limits[unit] += row.amount or Decimal(0)
-            if row.payment_id:
-                payment = (*unit[:3], row.payment_id)
-                shares[payment][unit] = row.amount
-                totals[payment] = row.total
-        # The best room for each unit may come from different versions of the
-        # plan. A payment must also fit within its largest whole split.
-        return limits, [(totals[payment], room) for payment, room in shares.items()]
+            SELECT n.property_id, n.period_start, n.period_end, COALESCE(sum(room.amount),0) AS amount
+              FROM needed n LEFT JOIN room ON room.property_id=n.property_id
+                AND room.value_date BETWEEN n.period_start AND n.period_end
+             GROUP BY n.property_id,n.period_start,n.period_end
+        """), {'org': self._org_id})
+        return {tuple(row[:3]): row.amount for row in rows}
 
     async def restored_costs(self):
         rows = await self._session.execute(select(

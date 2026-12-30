@@ -20,6 +20,7 @@ from tests.test_organization_export import export_store as export_store, unpack
 from tests.test_organization_import import (
     archive_with_entity_rows, import_target as import_target, repack, source_organization_deleted,
 )
+from tests.test_ownership_change import correct
 from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
 from tests.test_reserve_ledger import (
     add_entry, correct_cost, evidence_body, finalize_declared, isolated_reserve_admin as isolated_reserve_admin,
@@ -84,22 +85,6 @@ async def test_every_database_component_and_counter_has_a_round_trip(rent_db):
         'OPENING', 'WITHDRAWAL', 'WITHDRAWAL counter', 'ADJUSTMENT', 'ADJUSTMENT counter',
         'FUNDING', 'CONTRIBUTION payment', 'CONTRIBUTION unit', 'CONTRIBUTION unit counter',
     }
-
-
-@pytest.mark.no_db
-def test_contributions_cannot_combine_different_plans_or_reuse_another_payers_share():
-    from app.engine.reserve_restore import excess_contributions
-
-    # Each payer has room for €100 in either of two units under different
-    # plans. Their common unit can use both payments, but only once each.
-    pools = [(Decimal(100), {'a': Decimal(100), 'b': Decimal(100)}),
-             (Decimal(100), {'b': Decimal(100), 'c': Decimal(100)})]
-    assert not excess_contributions({'a': Decimal(100), 'b': Decimal(100)}, pools)
-    assert not excess_contributions({'a': Decimal(100), 'c': Decimal(100)}, pools)
-    assert excess_contributions({'a': Decimal(100), 'b': Decimal('0.01'), 'c': Decimal(100)}, pools)
-    # Unrelated cash cannot cover a shortfall in this group.
-    assert excess_contributions({'a': Decimal(100), 'b': Decimal(100), 'c': Decimal(100)},
-                                [*pools, (Decimal(100), {'d': Decimal(100)})])
 
 
 async def teil_assignment(api, seed):
@@ -244,9 +229,9 @@ async def test_teil_assignment_in_finalized_annual_round_trips(
     await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target)
 
 
-async def assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_target):
+async def assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_target, *, draft=None):
     before = {run: await ledger_of(api, run) for run in runs}
-    assert all(ledger['frozen'] for ledger in before.values())
+    assert all(ledger['frozen'] == (run != draft) for run, ledger in before.items())
     archive = await api.post('/api/organizations/export')
     assert archive.status_code == 200, archive.text
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
@@ -256,7 +241,16 @@ async def assert_unchanged_round_trip(api, runs, rent_world, rent_db, import_tar
         ids = restored.json()['id_map']
         identities = {old: new for mapping in ids.values() for old, new in mapping.items()}
         for run, ledger in before.items():
-            assert await ledger_of(target, ids['settlement_run'][run]) == remap(ledger, identities)
+            actual = await ledger_of(target, ids['settlement_run'][run])
+            expected = remap(ledger, identities)
+            if run == draft:
+                # Drafts are recomputed with the restored plan and new IDs break ties in the display order.
+                plan = await target.get(f"/api/economic-plans/{expected['economic_plan_id']}")
+                assert plan.status_code == 200, plan.text
+                expected['economic_plan_sha256'] = plan.json()['snapshot_sha256']
+                for rows in (actual['entries'], expected['entries']):
+                    rows.sort(key=lambda row: json.dumps(row, sort_keys=True))
+            assert actual == expected
 
 
 async def corrected_history(api, w, case):
@@ -822,16 +816,15 @@ async def restored_limits(session, seed, w, units):
         SELECT set_config('app.current_org_id',:org,true), set_config('app.current_user_id',:actor,true)
     """), {'org': str(org), 'actor': str(seed['user_a_admin_id'])})
     repo = ReserveLedgerRepository(session, org)
-    limits, _ = await repo.restored_contribution_limits()
+    limits = await repo.restored_contribution_limits()
     period = (uuid.UUID(w['property']), date(2025, 1, 1), date(2025, 12, 31))
-    for unit in units:
-        unit_id = uuid.UUID(unit)
-        headroom, net = (await session.execute(text("""
-            SELECT reserve_contribution_headroom(:org,:run,:unit),
-                   (SELECT COALESCE(sum(amount),0) FROM reserve_ledger_entry WHERE organization_id=:org AND unit_id=:unit)
-        """), {'org': org, 'run': uuid.UUID(w['run']), 'unit': unit_id})).one()
-        assert limits[(*period, unit_id)] >= headroom + net
-        yield headroom, net, limits[(*period, unit_id)]
+    headroom, net = (await session.execute(text("""
+        SELECT sum(reserve_contribution_headroom(:org,:run,unit_id)),
+               (SELECT COALESCE(sum(amount),0) FROM reserve_ledger_entry WHERE organization_id=:org AND unit_id IS NOT NULL)
+        FROM unnest(CAST(:units AS uuid[])) AS unit_id
+    """), {'org': org, 'run': uuid.UUID(w['run']), 'units': units})).one()
+    assert limits[period] >= headroom + net
+    return headroom, net, limits[period]
 
 
 @pytest.mark.asyncio
@@ -840,13 +833,12 @@ async def test_restored_limits_cover_the_live_headroom_and_net_contribution(
         isolated_reserve_admin, app_rw_session, storno):
     api, seed = isolated_reserve_admin
     w = await unit_history(api, seed, storno=storno)
-    values = [value async for value in restored_limits(app_rw_session, seed, w, [w['u1']])]
-    headroom, net, limit = values[0]
+    headroom, net, limit = await restored_limits(app_rw_session, seed, w, [w['u1']])
     assert (headroom, net) == (-20 if storno else 480, 20)
     assert limit >= 500
 
 
-async def three_unit_history(api, direction, amounts, *, weights=(500, 300, 200), paid='2600.00'):
+async def three_unit_world(api, weights=(500, 300, 200)):
     prop = await teil_post(api, '/api/properties', {'name': 'WEG', 'management_type': 'WEG', 'mea_denominator': 1000})
     person = await teil_post(api, '/api/persons', {'first_name': 'Anna', 'last_name': 'Albers'})
     owner = await teil_post(api, '/api/owner-profiles', {'person_id': person['id']})
@@ -855,49 +847,127 @@ async def three_unit_history(api, direction, amounts, *, weights=(500, 300, 200)
         unit = await teil_post(api, '/api/units', {'property_id': prop['id'], 'number': str(number),
                                                   'usage_type': 'WOHNUNG', 'area': '70', 'mea': str(mea)})
         units.append(unit['id'])
-        await teil_post(api, '/api/ownership', {'unit_id': unit['id'], 'owner_profile_id': owner['id'],
-                                               'valid_from': '2020-01-01'})
+        holding = await teil_post(api, '/api/ownership', {'unit_id': unit['id'], 'owner_profile_id': owner['id'],
+                                                          'valid_from': '2020-01-01'})
     bank = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'LAUFEND',
                                                       'iban': IBAN, 'label': 'WEG Giro'})
-    w = {'property': prop['id'], 'owner_a': owner['id'], 'bank_giro': bank['id']}
+    reserve = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'RUECKLAGE',
+                                                         'label': 'Reserve'})
+    w = {'property': prop['id'], 'owner_a': owner['id'], 'bank_giro': bank['id'], 'bank_ruecklage': reserve['id']}
+    return w, units, holding
+
+
+async def assign_hausgeld(api, w, paid):
     cash = await payment(api, w, paid, kind='HAUSGELD_VORSCHUSS')
     w['run'] = await asset_draft(api, w, 2025)
     assigned = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
         'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '100.00',
         'reason': 'Partial cash assignment'})
     assert assigned.status_code == 201, assigned.text
+    return cash
+
+
+async def three_unit_history(api, direction, amounts, *, weights=(500, 300, 200), paid='2600.00', starts=()):
+    w, units, holding = await three_unit_world(api, weights)
+    cash = await assign_hausgeld(api, w, paid)
     if direction == 'OUT':
         cash = await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS', direction='OUT')
         assigned = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
             'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '-1100.00', 'reason': 'Refund'})
         assert assigned.status_code == 201, assigned.text
     w['plan'] = await _create_and_finalize_plan(api, w)
-    for unit, amount in zip(units, amounts, strict=True):
+    for start in starts:
+        corrected = await correct(api, holding, valid_from=start)
+        assert corrected.status_code == 201, corrected.text
+        holding = corrected.json()
+    if starts:
+        await add_berta(api, units[2], '2020-01-01', valid_to='2025-05-31')
+    for unit, amount in zip(units[:2] if starts else units, amounts, strict=True):
         added = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
             'component': 'CONTRIBUTION', 'unit_id': unit, 'amount': amount, 'reason': 'Reconciled'})
         assert added.status_code == 201, added.text
     return w, units, cash
 
 
+async def add_berta(api, unit, start, **dates):
+    person = await teil_post(api, '/api/persons', {'first_name': 'Berta', 'last_name': 'Berger'})
+    owner = await teil_post(api, '/api/owner-profiles', {'person_id': person['id']})
+    await teil_post(api, '/api/ownership', {'unit_id': unit, 'owner_profile_id': owner['id'],
+                                           'valid_from': start, **dates})
+
+
+async def sell_to_berta(api, unit):
+    holding = (await api.get('/api/ownership', params={'unit_id': unit})).json()[0]
+    ended = await api.patch(f"/api/ownership/{holding['id']}", json={'valid_to': '2024-12-31'})
+    assert ended.status_code == 200, ended.text
+    await add_berta(api, unit, '2025-01-01')
+
+
 @pytest.mark.asyncio
-async def test_import_uses_the_archived_unit_order_for_a_tied_cent(isolated_reserve_admin, app_rw_session):
+async def test_different_unit_ratios_preserve_the_live_rounded_share(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    w, units, _ = await three_unit_world(api)
+    await sell_to_berta(api, units[0])
+    await sell_to_berta(api, units[1])
+    await assign_hausgeld(api, w, '2600.00')
+    await _create_and_finalize_plan(api, w, administration='3000.06')
+    # The 20% unit's €1,200 / €2,600.01 rounds to €1,200 on €2,600 of cash.
+    # The whole plan's €6,000 / €13,000.06 gives only €1,199.99.
+    await teil_post(api, f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", {
+        'component': 'CONTRIBUTION', 'unit_id': units[2], 'amount': '1100.00', 'reason': 'Reconciled'})
+    await finalize_report(api, w, w['run'])
+    await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('finalized', [False, True])
+@pytest.mark.parametrize('third', ['220.00', '10.00'])
+async def test_sale_after_contributions_round_trips(
+        finalized, third, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    w, units, _ = await three_unit_history(api, 'IN', ['550.00', '330.00', third])
+    run = w['run']
+    if finalized:
+        await finalize_report(api, w, run)
+    await sell_to_berta(api, units[2])
+    await assert_unchanged_round_trip(api, [run], rent_world, rent_db, import_target, draft=None if finalized else run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('starts', [('2025-06-01',), ('2025-04-01', '2025-06-01')])
+async def test_corrected_start_before_contributions_round_trips(
+        starts, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, _ = isolated_reserve_admin
+    w, _, _ = await three_unit_history(api, 'IN', ['687.50', '412.50'], starts=starts)
+    await finalize_report(api, w, w['run'])
+    await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target)
+
+
+@pytest.mark.asyncio
+async def test_missing_teil_assignment_is_refused(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    w, _, assigned = await teil_assignment(api, seed)
+    ledger = await ledger_of(api, w['run'])
+    assert any(row.get('id') == assigned for row in ledger['entries'])
+    archive = archive_with_entity_rows(await newest_first(api), LEDGER, lambda rows: [])
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as target:
+        answer = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    assert detail['code'] == 'IMPORT_RESERVE_LEDGER_STATE'
+    assert detail['entity'] == 'settlement_run' and detail['source_ids'] == [w['run']]
+    await assert_empty_target(rent_db, import_target)
+
+
+@pytest.mark.asyncio
+async def test_restored_limits_count_a_tied_cent_once(isolated_reserve_admin, app_rw_session):
     api, seed = isolated_reserve_admin
     w, units, _ = await three_unit_history(api, 'IN', ['1.00'] * 3, weights=(400, 400, 200), paid='2600.02')
-    first, second = sorted(units[:2])
-    # Simulate a collision remapping that reverses the order of the tied units.
-    original_ids = {first: second, second: first, units[2]: units[2]}
-    session = app_rw_session
-    org = seed['org_a_id']
-    await session.execute(text("""
-        SELECT set_config('app.current_org_id',:org,true), set_config('app.current_user_id',:actor,true)
-    """), {'org': str(org), 'actor': str(seed['user_a_admin_id'])})
-    payload = await session.scalar(text('SELECT snapshot_payload FROM economic_plan WHERE organization_id=:org AND id=:plan'),
-                                   {'org': org, 'plan': uuid.UUID(w['plan'])})
-    repo = ReserveLedgerRepository(session, org)
-    limits, _ = await repo.restored_contribution_limits(original_ids, {w['plan']: remap(payload, original_ids)})
-    period = (uuid.UUID(w['property']), date(2025, 1, 1), date(2025, 12, 31))
-    assert limits[(*period, uuid.UUID(first))] == Decimal('440.00')
-    assert limits[(*period, uuid.UUID(second))] == Decimal('440.01')
+    headroom, net, limit = await restored_limits(app_rw_session, seed, w, units)
+    assert headroom + net == limit == Decimal('1100.01')
 
 
 @pytest.mark.asyncio
@@ -909,11 +979,8 @@ async def test_restored_limits_handle_a_three_unit_payer_and_signed_assignments(
     if storno:
         answer = await api.post(f'/api/payments/{cash}/reverse')
         assert answer.status_code == 201, answer.text
-    values = [value async for value in restored_limits(app_rw_session, seed, w, units)]
-    expected = [Decimal(value) for value in (550, 330, 220)]
-    if direction == 'OUT':
-        expected = [Decimal(value) for value in (800, 480, 320)]
-    assert [limit for _, _, limit in values] == expected
+    _, _, limit = await restored_limits(app_rw_session, seed, w, units)
+    assert limit == (1600 if direction == 'OUT' else 1100)
 
 
 @pytest.mark.asyncio

@@ -567,16 +567,18 @@ Late cash for an earlier year must have been booked after finalization and befor
 Even a replaced statement that lists an original must list all its counter-entries.
 An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
 
-Export with access to **all Abrechnungskreise of the property**. An archive missing the payments
-or plans needed to support a unit contribution is refused. Each original and the unit's combined
-net contributions must fit the reserve share left by assigned Hausgeld payments. The import uses
-the live allocation of the payment and its assigned amount across the payer's units. Tied cents
-follow the archived unit IDs, even if the import renews them. The combined amount across the
-units cannot exceed the largest total that payment could have supplied under one plan.
-For example, a remaining €1,100 split by weights of 50%, 30% and 20% gives limits
-of €550, €330 and €220 respectively. Later reversals
-(Storno), plan corrections and sales do not reduce that historical limit. A counter-entry cannot
-exceed its original and the net must stay between zero and the original amount.
+Export with access to **all Abrechnungskreise of the property**. For each property and settlement
+period, each original unit contribution and the combined net contributions across all units must
+fit the remaining reserve share of the assigned Hausgeld payments. For each payment the import
+uses the largest remaining share across the finalized plans covering its value date. If a plan
+yields different rounded shares for different units, or no plan yields a share, the upper bound
+for an incoming payment is the Hausgeld received. For refunds the import uses the largest signed
+share less the signed assignment. A later Storno preserves room that was available before the reversal.
+
+The import checks the total without reconstructing the payer's ownership at booking. For example,
+€2,600 of Hausgeld with a €1,200 reserve share and €100 already assigned leaves €1,100 across
+the property. A later sale or a corrected ownership start can change the split across units.
+A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
 
 A withdrawal or adjustment stands or is cancelled in full. For each cost item the import checks
 draws, payouts and adjustments against its gross and the funding carried from earlier items.
@@ -588,8 +590,10 @@ take-back ceiling (#1167) is refused.
 **Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
 require a different split to reach the same standing withdrawals, payouts and net funding.
 
-To accept genuine exports after a Storno or correction, the import checks final balances, funding
-and contribution limits and matches frozen overrides by ID, component and amount only.
+Every frozen ledger line carrying a ledger entry ID must have that entry in the archive, including
+payment assignments on ordinary cash lines and negative late cash after a Storno. The import checks
+this reference by ID within the property. The separate check of ledger entries against statements
+also checks amounts, components or payment links where applicable.
 It does not compare reasons, dates, cost references, payment status or payment amounts against
 snapshots, and a hand-edited archive can harm only the importing organization.
 
