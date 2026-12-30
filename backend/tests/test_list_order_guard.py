@@ -143,6 +143,7 @@ BYTE_ORDER = {
 
 # Python sorts by a name, or by a key that the guard cannot follow, with the reason the code-point order stays.
 FROZEN_SORTS = {
+    "declarations/share_total.py:_ordered_units": "refusal messages use unit number length, then printed text (#1594)",
     "engine/snapshot.py:build_asset_report_payload": "the frozen asset report and its checksum",
     "engine/snapshot.py:build_plan_snapshot_payload": "the frozen economic plan and its checksum",
     "engine/snapshot.py:build_weg_snapshot_payload": "the frozen annual statement and its checksum",

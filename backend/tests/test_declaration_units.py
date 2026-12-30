@@ -327,11 +327,17 @@ def test_unreadable_share_cannot_hide_an_excess_or_make_alternatives_additive(mo
 
 @pytest.mark.parametrize("status", ["COMPLETE", "UNKNOWN"])
 def test_one_missing_share_and_excess_totals(status):
-    from app.declarations.validation import validate_mea_totals
+    from app.declarations.share_total import ShareState, UnitShare, share_total
 
-    short, = validate_mea_totals([("unit:1", 999, 1000)], 1000, status)
+    def total(*shares):
+        return share_total(ShareState(
+            new=status == "COMPLETE", units=tuple(UnitShare(str(i), (n, 1000)) for i, n in enumerate(shares)),
+            denominator=1000, sev=False, complete=False, changed=True, units_read=True, read=True,
+        ))
+
+    short = total(999)
     assert short.message == "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 999 von 1.000 Miteigentumsanteilen, 1 fehlt."
-    excess, = validate_mea_totals([("unit:1", 999, 1000), ("unit:2", 2, 1000)], 1000, status)
+    excess = total(999, 2)
     assert (excess.code, excess.severity) == ("MEA_TOTAL_INVALID", "BLOCKER")
     assert excess.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
 

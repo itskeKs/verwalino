@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
@@ -18,6 +17,7 @@ from app.declarations.schemas import (
     TextValue,
     core_subject_prefix,
 )
+from app.declarations.share_total import ShareState, UnitShare, share_total
 from app.declarations.shares import allocation_share
 from app.declarations.evidence import EvidenceTextIndex, validate_quote_on_known_page
 
@@ -61,16 +61,9 @@ def validate_reconciliation(
     issues.extend(_validate_unit_numbers(output))
     issues.extend(_validate_rules(output, subject_keys))
 
-    mea_values = _mea_values(output, issues)
-    unit_keys = {fact.subject_key for fact in output.facts if core_subject_prefix(fact.subject_key) == "unit"}
-    issues.extend(
-        validate_mea_totals(
-            mea_values,
-            declared_mea_denominator,
-            output.mea_set_status,
-            uncertain={key for key, _, _ in mea_values} != unit_keys,
-        )
-    )
+    finding = share_total(_reading_state(output, issues, declared_mea_denominator))
+    if finding is not None:
+        issues.append(ValidationIssue(code=finding.code, severity=finding.severity, message=finding.message))
     issues.extend(validate_allocation_formulas(output.rules))
     issues.extend(
         ValidationIssue(
@@ -81,67 +74,6 @@ def validate_reconciliation(
         for _ in output.unresolved_issues
     )
     return issues
-
-
-def validate_mea_totals(
-    mea_values: list[tuple[str, int, int]],
-    declared_mea_denominator: int | None,
-    mea_set_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"],
-    *, uncertain: bool = False, unit_count: int | None = None,
-) -> list[ValidationIssue]:
-    """Check shares with integer arithmetic and preserve partial amendment sets."""
-    if not _is_positive_int(declared_mea_denominator):
-        return [
-            ValidationIssue(
-                code="MEA_DECLARED_DENOMINATOR_INVALID",
-                severity="BLOCKER",
-                message="Der erklärte Nenner der Miteigentumsanteile fehlt oder ist ungültig.",
-            )
-        ]
-
-    assert declared_mea_denominator is not None
-    denominators = {denominator for _, _, denominator in mea_values}
-    denominators.add(declared_mea_denominator)
-    if len(denominators) > 1:
-        return [
-            ValidationIssue(
-                code="MIXED_MEA_DENOMINATOR",
-                severity="BLOCKER",
-                message="Die Miteigentumsanteile verwenden mehrere Nenner.",
-            )
-        ]
-
-    # Only unambiguous shares count toward a definite excess.
-    counts = Counter(key for key, _, _ in mea_values)
-    has_alternatives = len(counts) != len(mea_values)
-    numerator_total = sum(numerator for key, numerator, _ in mea_values if counts[key] == 1)
-    if numerator_total > declared_mea_denominator:
-        return [ValidationIssue(
-            code="MEA_TOTAL_INVALID", severity="BLOCKER",
-            message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
-        )]
-    if (uncertain or has_alternatives) and mea_set_status != "PARTIAL":
-        if mea_set_status == "COMPLETE":
-            return [ValidationIssue(code="MEA_TOTAL_INVALID", severity="BLOCKER",
-                                    message="Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.")]
-        return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING",
-                                message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.")]
-    if numerator_total < declared_mea_denominator and mea_set_status != "PARTIAL":
-        # A live projection represents all unchanged units with one subtotal.
-        count = len(mea_values) if unit_count is None else unit_count
-        missing = declared_mea_denominator - numerator_total
-        whole = f"{declared_mea_denominator:,}".replace(",", ".")
-        if not count:
-            message = f"Es wurden keine Einheiten erkannt. Von {whole} Miteigentumsanteilen ist keiner zugeordnet."
-        else:
-            units = "ist 1 Einheit" if count == 1 else f"sind {count} Einheiten"
-            total = f"{numerator_total:,}".replace(",", ".")
-            gap = "1 fehlt" if missing == 1 else f"{missing:,} fehlen".replace(",", ".")
-            message = f"Es fehlen Einheiten: Erfasst {units} mit {total} von {whole} Miteigentumsanteilen, {gap}."
-        if mea_set_status == "COMPLETE":
-            return [ValidationIssue(code="MEA_TOTAL_INVALID", severity="BLOCKER", message=message)]
-        return [ValidationIssue(code="MEA_TOTAL_STATUS_UNKNOWN", severity="WARNING", message=message)]
-    return []
 
 
 def validate_allocation_formulas(rules: list[RulePayload]) -> list[ValidationIssue]:
@@ -338,32 +270,38 @@ def _validate_rules(
     return issues
 
 
-def _mea_values(
-    output: ReconciliationOutput, issues: list[ValidationIssue]
-) -> list[tuple[str, int, int]]:
-    values: list[tuple[str, int, int]] = []
+def _reading_state(
+    output: ReconciliationOutput, issues: list[ValidationIssue], denominator: int | None,
+) -> ShareState:
+    """The state right after reading. The property's own units and type are only known in the review."""
+    shares: dict[str, set[tuple[int, int] | None]] = {
+        fact.subject_key: set() for fact in output.facts if core_subject_prefix(fact.subject_key) == "unit"
+    }
+    numbers: dict[str, str] = {}
     for index, fact in _distinct_facts(output):
+        value = fact.normalized_value
+        if fact.field == "number" and isinstance(getattr(value, "value", None), str):
+            numbers.setdefault(fact.subject_key, value.value)
         if fact.field != "mea":
             continue
-        if not isinstance(fact.normalized_value, MeaFraction):
-            issues.append(
-                ValidationIssue(
-                    code="MEA_VALUE_TYPE_INVALID",
-                    severity="BLOCKER",
-                    message="Ein Miteigentumsanteil hat keinen exakten Bruchwert.",
-                    subject_key=fact.subject_key,
-                    about=("fact", index),
-                )
-            )
+        if isinstance(value, MeaFraction):
+            shares.setdefault(fact.subject_key, set()).add((value.numerator, value.denominator))
             continue
-        values.append(
-            (
-                fact.subject_key,
-                fact.normalized_value.numerator,
-                fact.normalized_value.denominator,
-            )
-        )
-    return values
+        shares.setdefault(fact.subject_key, set()).add(None)
+        issues.append(ValidationIssue(
+            code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER",
+            message="Ein Miteigentumsanteil hat keinen exakten Bruchwert.",
+            subject_key=fact.subject_key, about=("fact", index),
+        ))
+    complete = output.mea_set_status == "COMPLETE"
+    return ShareState(
+        new=complete, denominator=denominator if _is_positive_int(denominator) else None,
+        units=tuple(
+            UnitShare(numbers.get(subject), next(iter(values)) if len(values) == 1 else None)
+            for subject, values in shares.items()
+        ),
+        sev=False, complete=complete, changed=True, units_read=bool(shares), read=True,
+    )
 
 
 def _allocation_total_invalid(subject_key: str, index: int) -> ValidationIssue:

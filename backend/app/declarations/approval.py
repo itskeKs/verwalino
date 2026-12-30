@@ -30,11 +30,11 @@ from app.declarations.schemas import (
     RulePayload,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
-    complete_mea_set, has_conflict, open_conflict_targets, open_issues, total_values,
+    SHARE_TOTAL_CODES, TERMINAL, EffectiveGraph, PropertyScale, _number, blocker_message, denominator_values, duplicate_values,
+    effective_value, has_conflict, open_conflict_targets, open_issues,
 )
 from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
-from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
+from app.declarations.validation import validate_allocation_formulas
 from app.models.declaration_candidate import (
     DeclarationCandidate,
     DeclarationCandidateEvidence,
@@ -331,11 +331,11 @@ def _validate_review(
 ) -> None:
     for issue in issues:
         if issue.severity == "BLOCKER":
-            if issue.candidate_id is not None:
+            if issue.candidate_id is not None and issue.code not in SHARE_TOTAL_CODES:
                 raise ApprovalConflict("OPEN_BLOCKER", candidate_id=issue.candidate_id)
-            settlement = SETTLEMENTS.get(issue.code)
-            values = settlement.values(graph, issue) if settlement and settlement.values else None
-            raise ApprovalConflict("OPEN_BLOCKER", values=values or issue.message)
+            raise ApprovalConflict(
+                "OPEN_BLOCKER", candidate_id=issue.candidate_id, values=blocker_message(issue, graph),
+            )
     for candidate in candidates:
         if candidate.operation == "DELETE":
             raise ApprovalConflict("DELETE_NOT_ALLOWED", candidate_id=candidate.id)
@@ -522,7 +522,7 @@ def build_approval_plan(
         raise ApprovalConflict("AMBIGUOUS_PROPERTY_SUBJECT", candidate_id=next(reversed(property_subject_keys.values())))
     denominator = property_values["mea_denominator"]
     assert isinstance(denominator, int)
-    _validate_units(units, denominator, graph.required_coverage("COMPLETE"))
+    _validate_units(units, denominator)
     unit_keys = {unit.subject_key for unit in units}
     for assignment in assignments:
         if assignment.unit_subject_key is not None and assignment.unit_subject_key not in unit_keys:
@@ -611,8 +611,7 @@ def build_existing_approval_plan(
         candidates, mode=item.mode,
         scale=PropertyScale.from_property(property_row, units),
     )
-    complete = any(complete_mea_set(issue) for issue in issues)
-    issues = open_issues(issues, graph, for_approval=True)
+    issues = open_issues(issues, graph)
     _validate_review(candidates, issues, graph)
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -952,9 +951,6 @@ def build_existing_approval_plan(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
     if final_denominator is not None and graph.touches_mea():
-        if graph.share_projection.missing_share:
-            candidate_id, hint = graph.share_projection.missing_share
-            raise ApprovalConflict("INVALID_MEA", candidate_id=candidate_id, values=hint)
         for unit in units:
             numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
             if isinstance(numerator_value, Mapping):
@@ -964,15 +960,6 @@ def build_existing_approval_plan(
             )
         for planned in new_units:
             _checked_numerator(planned.mea_numerator, planned.number, final_denominator, planned.candidate_id)
-        total = graph.share_projection.total
-        error = graph.share_error(complete=complete)
-        if error and error.code != "MEA_TOTAL_INVALID":
-            raise ApprovalConflict("OPEN_BLOCKER", values=error.message)
-        if error:
-            values = total_values(total, final_denominator)
-            if complete:
-                values += " Bitte korrigieren Sie einen falschen Anteil oder lehnen Sie einen fehlerhaften Vorschlag ab."
-            raise ApprovalConflict("MEA_TOTAL_INVALID", values=values)
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1413,9 +1400,7 @@ def _validate_property(
     }, candidate_ids=candidate_ids)
 
 
-def _validate_units(units: Sequence[PlannedUnit], denominator: int, coverage: str) -> None:
-    if not units:
-        raise ApprovalConflict("INCOMPLETE_UNIT", values="Es ist keine Einheit zur Übernahme vorgesehen.")
+def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
     subjects = set()
     for unit in units:
         if unit.subject_key in subjects:
@@ -1436,13 +1421,6 @@ def _validate_units(units: Sequence[PlannedUnit], denominator: int, coverage: st
                 "MIXED_MEA_DENOMINATOR", candidate_id=unit.candidate_id,
                 values=denominator_values([denominator, *(row.mea_denominator for row in units)]),
             )
-    results = validate_mea_totals(
-        [(unit.subject_key, unit.mea_numerator, unit.mea_denominator) for unit in units], denominator, coverage
-    )
-    if any(issue.severity == "BLOCKER" for issue in results):
-        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(
-            sum(unit.mea_numerator for unit in units), denominator
-        ))
 
 
 def _validate_unit_bounds(unit: PlannedUnit) -> None:

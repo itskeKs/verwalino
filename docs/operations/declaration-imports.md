@@ -445,8 +445,9 @@ the recorded decision.
 | `ALLOCATION_TOTAL_INVALID` | Correct the complete allocation to 100 percent or an equivalent whole fraction, or reject the rule. |
 | `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
-| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
-| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the recorded coverage, or restore a rejected unit that completes the total. For an SEV property only a total above the denominator blocks. |
+| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until all agree with the final denominator. If stored shares stay on the old scale, reject all changes to shares and the scale or take back the rejected shares. |
+| `INVALID_MEA` | Accept or correct the rejected share of the named unit. If the import holds no share for it, enter the share at the property (only while the scale stays unchanged) or reject all changes to shares and the scale. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares add up, or restore rejected units. For an SEV property a total above the denominator or a new property without any unit blocks. |
 | `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
@@ -467,25 +468,38 @@ to the denominator or scale triggers the share checks. A `KEEP` proposal or a
 correction back to the stored value leaves the share unchanged. If no such
 change remains, the checks clear even when the property has no denominator.
 
-When an import first confirms the scale, each active unit needs a valid share
-on that scale. An accepted or corrected share replaces even a missing or
-out-of-range stored value. If rejecting a proposal leaves a unit without a
-share, the preview names the unit and asks the reviewer to accept or correct
-its „Miteigentumsanteil“ proposal.
+The sentence about the share total comes from one function, `share_total` in
+`app/declarations/share_total.py`. Its input is the state after approval: every
+unit with its final share, the final denominator and management type, and whether
+approval changes a share or the scale. Pending proposals count as accepted. It
+never reads the stored text of a notice. The first matching row applies:
 
-Preview, hints and approval count every stored share, replacing only the shares
-that change and adding the shares of new units. For `COMPLETE` the final total
-must equal the accepted or corrected denominator, or the property's confirmed
-denominator if the import leaves it unchanged. For `PARTIAL` or `UNKNOWN` the
-total may be lower. An SEV property may hold only some units of a house, so its
-total may be lower with every coverage, for a new and for an existing property;
-only a total above the denominator is refused. The management type is the one
-the property will have: an open, accepted or corrected proposal for it counts
-before the stored value. The preview counts pending shares and uses the proposed
-„MEA-Nenner“ or „Neue MEA-Skala“ while the decision is pending. Approval
-still requires a decision on every proposal. For a new property with a
-`COMPLETE` reading, reviewers can correct missing shares on the unit cards
-even when none of the units has a share yet.
+| Final state | Result |
+|---|---|
+| New property, no unit read | Blocker, also for SEV. The way on is to create the property and its units under „Objekte“. |
+| No single valid denominator and no change to shares or scale | No notice |
+| No single valid denominator, and a share or the scale changes | Blocker `MEA_DECLARED_DENOMINATOR_INVALID` |
+| A known share is on another scale | Blocker `MIXED_MEA_DENOMINATOR`, naming the units and both denominators, without a sum |
+| A share or the scale changes, and a stored unit keeps no valid share | Blocker `INVALID_MEA`, naming the unit |
+| The known shares exceed the denominator and shares and scale are unchanged | No notice |
+| The known shares exceed the denominator and a share or the scale changes | Blocker `MEA_TOTAL_INVALID`, also for SEV. The sum appears only when every share is known. |
+| Every share is known and the sum equals the denominator, or the import read no unit, share or denominator | No notice |
+| No unit left | Blocker for every new property, including SEV. For an existing property the same rule applies as in the next two rows. |
+| A unit has no single known share | A sentence without figures that names the units |
+| The sum is below the denominator | The number of units, the sum and the missing shares |
+
+The last two rows block a new property unless it is SEV. For an existing property
+the last three rows block only if an old notice explicitly records `COMPLETE`,
+approval changes a share or the scale, and the final management type is not SEV.
+Otherwise these findings are warnings (`MEA_TOTAL_STATUS_UNKNOWN`) without a step.
+
+A stored share counts on the property's scale. A proposal that fits two stored
+units leaves both open. A share for a unit the property does not have counts
+nothing, and approval refuses it by its own rule. Management type and denominator
+are the ones the property will have: open, accepted and corrected proposals count
+before the stored value. When one proposal alone is behind the sentence, the
+notice links to its card. Approval requires a decision on every proposal and
+refuses with the sentence the preview shows.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 A proposal with competing values must be corrected to one value or rejected.
@@ -903,7 +917,8 @@ The model supplies WOHNUNG, GEWERBE, STELLPLATZ or SONSTIGE in the unit record.
 Code projects it to a TEXT fact for review. Approval still requires the exact canonical spelling.
 Garages and parking spaces use STELLPLATZ. The printed share includes the denominator from the row
 or heading. An unreadable number or share uses `[unreadable]`. A number that cannot be read has no
-number fact. Such records merge only for the same kind, share and a common cited passage.
+number fact. How such records are matched is described under
+[Units and shares](#units-and-shares-1594).
 Cost allocations accept a percentage or fraction in text and decimal values with unit „%“.
 A bare number or a mixture of percentages and fractions still needs review.
 Descriptive inventory is not duplicated as a normative rule or additional fact.
@@ -1061,18 +1076,14 @@ The correction editor displays and submits the JSON with its exact unit keys.
 When an assignment refers to a number shared by several units, the hint asks reviewers to give
 the units distinct numbers or reject the assignment. Changing a number does not rewrite a reference.
 
-The share reader accepts a single final full stop on any recognized form. Definite shares above the
-declared total block approval even when another unit has alternative readings.
+The share reader accepts a single final full stop on any recognized form.
 
 Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
 multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
 shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
-Review recalculates the count, total and gap from current decisions, including corrections and excluding
-rejected creations. For existing properties, unchanged units and rejected updates retain their stored shares.
-A short total blocks a new property (`COMPLETE`) and warns for SEV or an existing property with
-`UNKNOWN` coverage. An excess replaces the shortfall with a blocker. An exact total clears the notice.
-If no units were read for a new property, approval is blocked even for SEV. The review directs the user
-to create the property under „Objekte“ and then enter its units manually. The import notice retains `mea_set_status` for review and has no page to recheck.
+The review states the share total from the final state of the decisions, whether or not the import stored a
+notice ([decision table](#review-and-domain-limits)).
+The import notice retains `mea_set_status` for review and has no page to recheck.
 
 The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per
 page without text and up to two targeted rechecks when due. The first three passes run per batch. Shorter

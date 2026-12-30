@@ -993,7 +993,7 @@ def test_duplicate_unit_number_validation_includes_bare_unit_subjects() -> None:
 
     issues = validate_reconciliation(output, {"d": 1}, declared_mea_denominator=1)
 
-    assert [issue.code for issue in issues] == ["DUPLICATE_UNIT_NUMBER"]
+    assert [issue.code for issue in issues] == ["DUPLICATE_UNIT_NUMBER", "MEA_TOTAL_STATUS_UNKNOWN"]
 
 
 def test_additional_management_fact_becomes_a_valid_narrow_rule_candidate() -> None:

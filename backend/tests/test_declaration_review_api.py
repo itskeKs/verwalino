@@ -922,7 +922,7 @@ async def test_effective_graph_revalidates_global_mea_total_and_duplicate_unit_n
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mea_set_status", "corrected_numerator"),
-    [("COMPLETE", 400), ("PARTIAL", 300), ("UNKNOWN", 300)],
+    [("COMPLETE", 400), ("PARTIAL", 400), ("UNKNOWN", 400)],
 )
 async def test_global_mea_revalidation_preserves_original_set_status_semantics(
     client_a_clerk,
@@ -1398,7 +1398,8 @@ async def test_two_locations_require_a_correction_without_changing_the_pending_c
     after = (await client_a_clerk.get(f"{base}/approval-preview")).json()
     assert after["draft_revision"] == 4
     assert set(after["pending_candidate_ids"]) == set(before["pending_candidate_ids"]) - {str(unit.id)}
-    assert {row["code"] for row in after["issues"]} == {"UNRESOLVED_BLOCKER"}
+    # The fixture reads no denominator, which a new property needs.
+    assert {row["code"] for row in after["issues"]} == {"UNRESOLVED_BLOCKER", "MEA_DECLARED_DENOMINATOR_INVALID"}
 
 
 @pytest.mark.asyncio

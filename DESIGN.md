@@ -4837,9 +4837,11 @@ whose target matches none of the uploaded documents does not fail the import. Th
 open issues that belong to no proposal in a card „Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card`
 of a group with an `h2` and the `.declaration-issues` list, one line per issue as „Hinweis: …“ / „Prüfen: …“; the card is
 absent when there are none). A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
-The current decisions determine the count and share figures. A shortfall warns for SEV, an excess blocks,
-and an exact total clears the notice. With no units read for a new property, the blocker directs the reviewer
-to create the property and its units manually under „Objekte“. A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ With no units it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
+The state after approval determines the count and share figures. A shortfall warns for SEV, an excess blocks when shares or the scale change,
+and an exact total clears the notice. While a unit has no single known share the notice shows no figures and names up to
+five units: „Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil
+feststeht. Betroffen: Einheit G1.“ With no units read for a new property, the blocker directs the reviewer
+to create the property and its units manually under „Objekte“. A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ When all units are rejected it reads „Es ist keine Einheit zur Übernahme vorgesehen.“ When none were read for a new property it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
 auf), the other document as the answer names it, the page, and that the reference could not be matched to an uploaded
 document. Nothing scrolls horizontally at 360 px.
 

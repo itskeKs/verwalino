@@ -1649,7 +1649,7 @@ def _evidence_by_candidate(rows: list[DeclarationCandidateEvidence]) -> dict[uui
         ("property_subject", "AMBIGUOUS_PROPERTY_SUBJECT"),
         ("duplicate_unit_subject", "DUPLICATE_UNIT_SUBJECT"),
         ("duplicate_unit_number", "DUPLICATE_UNIT_NUMBER"),
-        ("mea_mismatch", "MIXED_MEA_DENOMINATOR"),
+        ("mea_mismatch", "OPEN_BLOCKER"),
         ("missing_evidence", "EVIDENCE_REQUIRED"),
         ("dangling_unit", "DANGLING_UNIT_REFERENCE"),
         ("dangling_document", "DANGLING_DOCUMENT_REFERENCE"),
@@ -1683,7 +1683,9 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
     if case == "property_subject":
         by_key["property:city"].subject_key = "property:other"
     elif case == "duplicate_unit_subject":
-        duplicate = _candidate(item, stable_key="unit-create:duplicate", candidate_type="UNIT_CREATE", subject_key="unit:1", value=by_key["unit-create:unit:1"].proposed_value_json or {})
+        # A share of 0 keeps the total exact, so only the repeated subject is wrong.
+        value = {**by_key["unit-create:unit:1"].proposed_value_json, "mea": {"kind": "MEA", "numerator": 0, "denominator": 1_000_000}}
+        duplicate = _candidate(item, stable_key="unit-create:duplicate", candidate_type="UNIT_CREATE", subject_key="unit:1", value=value)
         duplicate.id = uuid.uuid4()
         candidates.append(duplicate)
         evidence[duplicate.id] = list(evidence[by_key["unit-create:unit:1"].id])
@@ -1790,7 +1792,7 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
         assert exc.value.values == "Mehrfach vorhanden: 1."
     if case == "mea_mismatch":
         assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
-        assert exc.value.values == "Nenner: 999.999 und 1.000.000."
+        assert "Betroffen: Einheit 2. Nenner: 999.999 und 1.000.000. Bitte " in exc.value.values
 
 
 @pytest.mark.asyncio
@@ -2018,9 +2020,13 @@ def test_new_property_plan_uses_current_settlement_and_reports_remaining_shares(
     assert len(plan.units) == 3
     assert notice.resolution_status == "OPEN"
     unit.review_status = "REJECTED"
-    with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as exc:
+    with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
         build_approval_plan(item, candidates, evidence, [notice], documents)
-    assert exc.value.values == "Die Anteile ergeben 550 von 1.000."
+    assert exc.value.values == (
+        "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen. "
+        "Die Anteile ergeben 550 von 1.000. "
+        "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie eine abgelehnte Einheit wieder auf."
+    )
 
 
 @pytest.mark.no_db
@@ -2048,9 +2054,9 @@ def test_new_property_needs_the_full_share_total_unless_it_is_sev(management, ca
     )
     for issues in ([], [notice]):
         if total:
-            with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER" if issues else "MEA_TOTAL_INVALID") as exc:
+            with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
                 build_approval_plan(item, candidates, evidence, issues, documents)
-            assert exc.value.values == f"Die Anteile ergeben {total} von 1.000."
+            assert f"Die Anteile ergeben {total} von 1.000. Bitte " in exc.value.values
         else:
             plan = build_approval_plan(item, candidates, evidence, issues, documents)
             assert [row.mea_numerator for row in plan.units] == ([450, 100] if case == "part" else [450, 450, 100])
@@ -2088,6 +2094,68 @@ async def test_new_sev_property_takes_over_a_part_of_the_house(
     async with get_worker_tenant_session(item.organization_id) as session:
         units = (await session.execute(select(Unit.number, Unit.mea).where(Unit.property_id == property_id))).all()
     assert [tuple(row) for row in units] == [("2", 500_000)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("case", "severity", "sentence"), [
+    ("unreadable", "BLOCKER", (
+        "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil "
+        "feststeht. Betroffen: Einheit 2. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
+    )),
+    ("two_readings", "BLOCKER", (
+        "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil "
+        "feststeht. Betroffen: Einheit 2. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
+    )),
+    ("sev_rejected", "WARNING", (
+        "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 500.000 von 1.000.000 Miteigentumsanteilen, 500.000 fehlen."
+    )),
+    ("weg_rejected", "BLOCKER", (
+        "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 500.000 von 1.000.000 Miteigentumsanteilen, 500.000 fehlen. "
+        "Die Anteile ergeben 500.000 von 1.000.000. "
+        "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie eine abgelehnte Einheit wieder auf."
+    )),
+    ("all_rejected", "BLOCKER", (
+        "Es ist keine Einheit zur Übernahme vorgesehen. Bitte nehmen Sie die abgelehnten Einheiten wieder auf."
+    )),
+])
+async def test_share_total_sentence_follows_the_final_state_without_a_stored_notice(
+    client_a_clerk, fully_reviewed_new_property_import, migrator_session, case, severity, sentence,
+):
+    """The import read every share exactly, so it stored no notice. Only the decisions open the gap."""
+    item = fully_reviewed_new_property_import.item
+    rows = {row.stable_key: row for row in await migrator_session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    )}
+    first, second = rows["unit-create:unit:1"], rows["unit-create:unit:2"]
+    # Nothing else in the import may refer to a rejected unit.
+    rows["assignment:parking"].review_status = rows["rule:heating"].review_status = "REJECTED"
+    value = second.proposed_value_json
+    if case == "unreadable":
+        second.proposed_value_json = {key: part for key, part in value.items() if key != "mea"}
+    elif case == "two_readings":
+        second.proposed_value_json = {**value, "mea": {"alternatives": [
+            value["mea"], {**value["mea"], "numerator": 400_000},
+        ]}}
+    else:
+        second.review_status = "REJECTED"
+    if case == "all_rejected":
+        first.review_status = "REJECTED"
+    if case == "sev_rejected":
+        rows["property:type"].proposed_value_json = _text("SEV")
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    line, = preview["issues"]
+    assert (line["severity"], line["message"]) == (severity, sentence)
+    assert preview["can_approve"] == (severity == "WARNING")
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "share-total-new-property-0001",
+    })
+    if severity == "WARNING":
+        assert approved.status_code == 200, approved.text
+    else:
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == "OPEN_BLOCKER"
+        assert approved.json()["detail"]["message"].endswith(sentence)
 
 
 @pytest.mark.no_db
@@ -2197,6 +2265,7 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
     if code:
         line, = body["issues"]
         assert line["id"] == f"preview-approval:{code}" and line["code"] == code
+        refusal = "OPEN_BLOCKER" if code == "MEA_TOTAL_INVALID" else code
         assert line["severity"] == "BLOCKER" and message in line["message"] and code not in line["message"]
         if code != "MEA_TOTAL_INVALID":
             assert line["candidate_id"] == candidate_id
@@ -2206,8 +2275,8 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
         "draft_revision": item.draft_revision, "idempotency_key": "preview-new-property-0001",
     })
     if code:
-        assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
-        assert approved.json()["detail"]["message"] == line["message"]
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == refusal
+        assert approved.json()["detail"]["message"].endswith(line["message"])
     else:
         assert approved.status_code == 200
 
@@ -2263,7 +2332,7 @@ def test_unreadable_numbers_on_two_floors_survive_through_approval():
     ("reject", "1 Einheit mit 450 von 1.000 Miteigentumsanteilen, 550 fehlen."),
     ("empty", "Es wurden keine Einheiten erkannt."),
 ])
-def test_current_share_notice_and_approval(management, change, expected):
+def test_final_share_total_and_approval(management, change, expected):
     from app.declarations.approval import ApprovalConflict, build_approval_plan
     from app.declarations.settlement import EffectiveGraph, open_issues
     from app.models.declaration_candidate import DeclarationCandidateIssue
