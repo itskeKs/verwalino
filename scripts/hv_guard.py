@@ -34,6 +34,15 @@ PORTABLE_FILES = {
     "infra/docker-compose.yml": "3ed4ad60cce94fc1cedc181217bac3b659d3b5892d6af64e1ed54cf94d0d7fc1",
     "infra/Caddyfile": "6dd9a73b44d736d04f9fbaf17c292e515f21ced9d1bb753a92981ca0dbf61d49",
 }
+# Read by the stack but neither checked nor derived in private_config: a set value is refused.
+REFUSED_VARIABLES = (
+    "VERWALINO_DATA_DIR", "HV_CLAMAV_DATABASE_DIR", "HV_SMTP_HOST", "HV_SMTP_PORT", "HV_SMTP_FROM",
+    "HV_SMTP_SECURITY", "HV_SMTP_USERNAME", "HV_SMTP_PASSWORD", "HV_SMTP_TIMEOUT_SECONDS",
+    "HV_ERROR_TRACKING_DSN", "HV_ERROR_TRACKING_ENVIRONMENT", "HV_RELEASE_ID", "HV_SUPPORT_URL",
+    "HV_INVOICE_EXTRACTION_ENABLED",
+)
+# The default data folders, mounted writable: a link there would hand the containers another host folder.
+DATA_PATHS = ("infra/data", "infra/data/postgres", "infra/data/documents")
 # Removal of a session's own disposable acceptance stack (issue #193): only the
 # label-filtered removal loops of docs/operations/acceptance-cleanup.md, matched
 # in full; anything else stays denied.
@@ -212,6 +221,8 @@ def private_config(path, cwd, root):
                       VERWALINO_PUBLIC_HOST=domain if public else "",  # host of the mail links
                       VERWALINO_COOKIE_SECURE="true" if public else "false",
                       VERWALINO_COOKIE_NAME="__Host-hv_session" if public else "hv_session")
+        if any(os.environ.get(key) for key in REFUSED_VARIABLES):  # the stack reads an empty value as unset
+            return False
         if all(key not in os.environ or os.environ[key] == value for key, value in config.items()):
             return config
         return False
@@ -256,6 +267,9 @@ def compose_allowed(argv, cwd):
             for a in args[1:])
     root = reviewed_root(file, cwd, "infra/docker-compose.yml")
     if not root or set(selected) != {"project", "env", "file", "profile"} or selected["project"] != ["verwalino"]:
+        return False
+    # reviewed_root resolved infra/ itself, so without a link these paths stay inside the checkout.
+    if any(os.path.islink(os.path.join(root, path)) for path in DATA_PATHS):
         return False
     profiles = selected["profile"]
     config = private_config(selected["env"][0], cwd, root)

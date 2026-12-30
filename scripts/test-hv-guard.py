@@ -9,7 +9,9 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,8 @@ PORTABLE = SOURCE / ".coddy/worktrees/feat-portable-docker"
 if not (PORTABLE / "scripts/self-host.sh").exists():
     PORTABLE = SOURCE
 REAL_RUN = subprocess.run
+MODES = (("local", "", ""), ("https", "verwaltung.example.org", "--profile https"),
+         ("proxy", "verwaltung.example.org", ""))
 
 
 class GuardTests(unittest.TestCase):
@@ -110,6 +114,18 @@ class GuardTests(unittest.TestCase):
                 f"--mount type=bind,src={root}/infra/Caddyfile,dst=/etc/caddy/Caddyfile,readonly "
                 "caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile")
 
+    def each_mode(self):
+        """Write the private configuration of each mode and yield its allowed `ps` call."""
+        for mode, domain, profile in MODES:
+            (self.repo / ".env.selfhost").write_text(self.config_text.replace("MODE=local", f"MODE={mode}").replace(
+                "VERWALINO_DOMAIN=\n", f"VERWALINO_DOMAIN={domain}\n"))
+            yield mode, self.compose("ps", self.repo, profile)
+
+    @staticmethod
+    def stack_variables():
+        # Every interpolation of the stack under review; `$$` is a literal dollar.
+        return set(re.findall(r"(?<!\$)\$\{?([A-Za-z_]\w*)", (SOURCE / "infra/docker-compose.yml").read_text()))
+
     def test_git_read_and_staging(self):
         for command in ("git diff -- docker-compose.prod.yml", "git diff --cached -- infra/docker-compose.yml",
                         "git diff --stat -- docker-compose.prod.yml", "git add -- infra/docker-compose.yml",
@@ -186,6 +202,54 @@ class GuardTests(unittest.TestCase):
                 self.allow(command)
             with self.subTest(mode=mode, host="foreign"), patch.dict(os.environ, {"VERWALINO_PUBLIC_HOST": "attacker.example"}):
                 self.block(command)
+
+    def test_every_stack_variable_is_checked_or_refused(self):
+        checked = guard.private_config(".env.selfhost", str(self.repo), str(self.repo))
+        self.assertEqual(self.stack_variables() - set(checked) - set(guard.REFUSED_VARIABLES), set())
+
+    def test_unchecked_stack_variables_must_be_unset_or_empty(self):
+        for mode, command in self.each_mode():
+            with self.subTest(mode=mode, value="empty"), patch.dict(os.environ, dict.fromkeys(guard.REFUSED_VARIABLES, "")):
+                self.allow(command)
+            for name in guard.REFUSED_VARIABLES:
+                with self.subTest(mode=mode, name=name), patch.dict(os.environ, {name: "override"}):
+                    self.block(command)
+
+    def test_stack_variables_cannot_be_set_inside_the_command(self):
+        for mode, command in self.each_mode():
+            self.allow(command)
+            for name in sorted(self.stack_variables()):
+                for form in (f"{name}=/tmp/x {command}", f"env {name}=/tmp/x {command}",
+                             f"export {name}=/tmp/x; {command}", f"export {name}=/tmp/x && {command}",
+                             f"export {name}=/tmp/x\n{command}", f"{name}=/tmp/x\n{command}",
+                             f"{command} {name}=/tmp/x"):
+                    with self.subTest(mode=mode, form=form):
+                        self.block(form)
+
+    def test_default_data_folders_must_not_be_links(self):
+        data = self.repo / "infra/data"
+        self.addCleanup(shutil.rmtree, data, ignore_errors=True)
+        for mode, command in self.each_mode():
+            with self.subTest(mode=mode, data="missing"):
+                self.allow(command)
+            for folder in (data / "postgres", data / "documents"):
+                folder.mkdir(parents=True)
+            with self.subTest(mode=mode, data="folders"):
+                self.allow(command)
+            shutil.rmtree(data)
+            for path in (data, data / "postgres", data / "documents"):
+                # Outside the checkout, inside it, and dangling.
+                for target in (Path(self.temp.name), self.repo / "backend", self.repo / "missing"):
+                    path.parent.mkdir(exist_ok=True)
+                    path.symlink_to(target)
+                    with self.subTest(mode=mode, path=path.name, target=target.name):
+                        self.block(command)
+                    path.unlink()
+                    shutil.rmtree(data, ignore_errors=True)
+        linked = self.worktree / "infra/data"
+        linked.symlink_to(Path(self.temp.name))
+        self.addCleanup(linked.unlink)
+        self.block(self.compose("ps", self.worktree), self.worktree)
 
     def test_relative_and_equals_options(self):
         self.allow("docker compose -p verwalino --env-file=.env.selfhost --file=infra/docker-compose.yml --profile=ops ps")
