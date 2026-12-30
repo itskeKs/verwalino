@@ -30,7 +30,7 @@ from app.declarations.schemas import (
 )
 from app.declarations.settlement import (
     SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
-    has_conflict, open_conflict_targets, open_issues, total_values,
+    complete_mea_set, has_conflict, open_conflict_targets, open_issues, total_values,
 )
 from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
 from app.models.declaration_candidate import (
@@ -610,7 +610,8 @@ def build_existing_approval_plan(
         candidates, mode=item.mode,
         scale=PropertyScale(property_row.mea_scale_status == "CONFIRMED", property_row.mea_denominator),
     )
-    issues = open_issues(issues, graph)
+    complete = any(complete_mea_set(issue) for issue in issues)
+    issues = open_issues(issues, graph, for_approval=True)
     _validate_review(candidates, issues, graph)
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -957,6 +958,8 @@ def build_existing_approval_plan(
         ))
     final_numerators: list[int] = []
     if final_denominator is None:
+        if complete:
+            raise ApprovalConflict("INVALID_MEA_DENOMINATOR", values="Dem Objekt fehlt der MEA-Nenner.")
         _validate_fact_source_collisions(facts)
         return ExistingApprovalPlan(
             item.id, item.organization_id, property_row.id, dict(sorted(unit_subject_ids.items())), tuple(property_updates),
@@ -979,8 +982,12 @@ def build_existing_approval_plan(
         final_numerators.append(_checked_numerator(
             planned.mea_numerator, planned.number, final_denominator, planned.candidate_id,
         ))
-    if sum(final_numerators) > final_denominator:
-        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(sum(final_numerators), final_denominator))
+    total = sum(final_numerators)
+    if total > final_denominator or (complete and total != final_denominator):
+        values = total_values(total, final_denominator)
+        if complete:
+            values += " Bitte korrigieren Sie einen falschen Anteil oder lehnen Sie einen fehlerhaften Vorschlag ab."
+        raise ApprovalConflict("MEA_TOTAL_INVALID", values=values)
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1016,7 +1023,11 @@ def _checked_numerator(value: object, number: str, denominator: int, candidate_i
         isinstance(value, bool) or not isinstance(value, (int, Decimal))
         or Decimal(value) != Decimal(value).to_integral_value() or not 0 <= value <= denominator
     ):
-        share = "fehlt" if value is None else str(value).replace(".", ",")
+        if value is None:
+            raise ApprovalConflict(
+                "INVALID_MEA", candidate_id=candidate_id, values=f"Einheit {number}: Der Miteigentumsanteil fehlt."
+            )
+        share = str(value).replace(".", ",")
         if isinstance(value, (int, Decimal)) and not isinstance(value, bool):
             share = _number(value)
         raise ApprovalConflict(

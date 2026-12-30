@@ -232,9 +232,6 @@ class EffectiveGraph:
         mea_set_status = details.get("mea_set_status")
         if mea_set_status not in {"COMPLETE", "PARTIAL", "UNKNOWN"}:
             return False
-        if self.mode == "EXISTING_PROPERTY" and self.all_decided():
-            # The approval plan includes untouched units in the final total.
-            mea_set_status = "PARTIAL"
         denominator = self._declared_denominator()
         if denominator is None:
             return False
@@ -916,8 +913,6 @@ def _mixed_steps(graph, issue):
 
 def _total_steps(graph, issue):
     steps = {}
-    if graph.mode == "EXISTING_PROPERTY" and not graph.all_decided():
-        steps.update(_decide_all(graph, issue))
     denominator = graph._declared_denominator()
     rows = [row for row in graph.mea_proposals() if row.candidate_type != "MEA_RESCALE"]
     available = denominator - sum(numerator for row, (numerator, _) in _shares(graph) if row.operation == "KEEP")
@@ -1052,8 +1047,6 @@ def _mixed_say(graph, issue, kinds):
 
 
 def _total_say(graph, issue, kinds):
-    if "decide" in kinds:
-        return _ALL_DECIDED
     actions = []
     shares = list(_shares(graph))
     editable = [row for row, _ in shares if row.operation != "KEEP"]
@@ -1145,10 +1138,23 @@ SETTLEMENTS: dict[str, Settlement] = {
 }
 
 
-def open_issues(issues: Iterable[DeclarationCandidateIssue], graph: EffectiveGraph) -> list[DeclarationCandidateIssue]:
+def complete_mea_set(issue: DeclarationCandidateIssue) -> bool:
+    return (
+        issue.code in {"MEA_TOTAL_INVALID", "MIXED_MEA_DENOMINATOR", "MEA_DECLARED_DENOMINATOR_INVALID"}
+        and isinstance(issue.details_json, dict) and issue.details_json.get("mea_set_status") == "COMPLETE"
+    )
+
+
+def open_issues(
+    issues: Iterable[DeclarationCandidateIssue], graph: EffectiveGraph, *, for_approval: bool = False,
+) -> list[DeclarationCandidateIssue]:
     """Evaluate the current graph without changing the audit record."""
     result = []
     for issue in issues:
+        # Only the existing-property planner knows the shares of untouched units.
+        if (for_approval and graph.mode == "EXISTING_PROPERTY" and graph.all_decided()
+                and issue.code == "MEA_TOTAL_INVALID" and complete_mea_set(issue)):
+            continue
         settlement = SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
         if settlement is not None:
             if not settlement.settled(graph, issue):

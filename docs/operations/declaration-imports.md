@@ -446,7 +446,7 @@ the recorded decision.
 | `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
 | `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
-| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the declared coverage. For a decided amendment, the imported shares may fall below the denominator. Approval checks the final total including untouched units. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the recorded coverage. Preview and approval count untouched units together with accepted and corrected shares. For `COMPLETE` the final total must equal the denominator. For `PARTIAL` or `UNKNOWN` it may be lower. |
 | `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
@@ -462,8 +462,9 @@ correction or rejection. The confirmed denominator and unchanged shares still
 count. Hints name only the proposals that can change the result. If both the
 denominator and the new scale need correction, the hint names both.
 
-For an existing property, the three checks on the declared denominator, mixed
-denominators and the total clear when no active proposal affects shares.
+For an existing property, the proposal checks on the declared denominator,
+mixed denominators and the total clear when no active proposal affects shares.
+A recorded `COMPLETE` set still requires a full total in the final plan.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 A proposal with competing values must be corrected to one value or rejected.

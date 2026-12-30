@@ -192,7 +192,7 @@ class DeclarationReviewService:
         candidates = await self._reviews.list_candidates(import_id)
         graph = await self._read_graph(item, candidates)
         issues = await self._reviews.issues_for_import(import_id)
-        current = open_issues(issues, graph)
+        current = open_issues(issues, graph, for_approval=True)
         lines = [_evaluated_issue(issue, graph, preview=True) for issue in current]
         pending = [candidate for candidate in candidates if candidate.review_status not in TERMINAL]
         rule_warnings = [

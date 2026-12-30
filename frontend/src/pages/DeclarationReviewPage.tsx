@@ -19,7 +19,7 @@ import type { DecisionLock } from "../components/declarations/CandidateDecision"
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
-import { candidateView, factText } from "../lib/candidateDisplay";
+import { candidateView, factText, proposalValue } from "../lib/candidateDisplay";
 import { keyName } from "../lib/ruleDisplay";
 import { BreakableText } from "../components/ui/BreakableText";
 
@@ -166,7 +166,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   // An assignment names its unit by the key of the unit's proposal; show the number the proposal carries.
   const unitName = useMemo(() => {
     const numbers = new Map(candidates.filter(candidate => candidate.candidate_type === "UNIT_CREATE")
-      .map(candidate => [candidate.subject_key, factText("number", candidate.proposed_value_json?.number)]));
+      .map(candidate => [candidate.subject_key, factText("number", proposalValue(candidate)?.number)]));
     return (key: string) => numbers.get(key) ?? keyName(key);
   }, [candidates]);
   const candidateHeadings = useMemo(() => new Map(

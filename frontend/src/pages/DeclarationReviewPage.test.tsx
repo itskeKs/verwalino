@@ -97,6 +97,19 @@ afterEach(() => {
 });
 
 describe("Teilungserklärung review", () => {
+  it("shows the saved correction in the unit heading and fields after reload", async () => {
+    const number = { kind: "TEXT", value: "2" };
+    mockReviewData([candidate({
+      candidate_type: "UNIT_CREATE", subject_key: "unit:2", field_key: null, review_status: "CORRECTED",
+      proposed_value_json: { number, location: { alternatives: [{ value: "EG" }, { value: "OG" }] } },
+      corrected_value_json: { number, location: { kind: "TEXT", value: "Obergeschoss links" } },
+    })]);
+    renderReview();
+    const heading = "Einheit 2 · Obergeschoss links";
+    await screen.findByRole("heading", { name: heading });
+    expect(cardOf(heading).getByText("Lage").parentElement).toHaveTextContent("LageObergeschoss links");
+  });
+
   it("preserves additional details when a proposed value is structured", async () => {
     mockReviewData([candidate({ proposed_value_json: { value: "Erdgeschoss", location: "Vorderhaus" } })]);
     renderReview();
