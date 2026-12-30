@@ -850,7 +850,7 @@ def _upgrade_test_database(alembic_cfg):
     command.upgrade(alembic_cfg, '0252')
     upgraded_one_design_tables = rehearse_initial_upgrade('0252')
     command.upgrade(alembic_cfg, '0253')
-    upgraded_reserve_restore_tables = rehearse_initial_upgrade('0253')
+    upgraded_base_rate_tables = rehearse_initial_upgrade('0253')
     command.upgrade(alembic_cfg, "head")
     record_schema_origin(alembic_cfg)
     return {'upgrade_0028_to_0254_tables': upgraded_0028_tables,
@@ -911,7 +911,7 @@ def _upgrade_test_database(alembic_cfg):
             'upgrade_0250_to_0254_tables': upgraded_block_address_tables,
             'upgrade_0251_to_0254_tables': upgraded_take_back_tables,
             'upgrade_0252_to_0254_tables': upgraded_one_design_tables,
-            'upgrade_0253_to_0254_tables': upgraded_reserve_restore_tables}
+            'upgrade_0253_to_0254_tables': upgraded_base_rate_tables}
 
 
 @pytest.fixture(scope="session", autouse=True)

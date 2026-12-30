@@ -2002,10 +2002,10 @@ the saved organization policy. The batch form uses the same responsive grid; its
 „Mindestrückstand (EUR) *“ reads the same notation and, while the text is no non-negative
 amount, shows the same message with its label and keeps „Mahnlauf prüfen“ disabled.
 
-From 60 days before the stored statutory base-rate table ends, the card shows
+From 60 days before the last covered day (`base_rate_covered_until`), the card shows
 every member the notice „Der amtliche Basiszinssatz ist nur bis 31.12.2026
 hinterlegt. Mahnungen mit Verzugszinsen sind danach erst mit dem nächsten Update
-möglich.“ until a release extends the table; it wraps at 360 px.
+möglich.“ until a release extends the table. The date comes from the read-only settings response and the text wraps at 360 px.
 
 The note under the fees of the card says what they are for: „Die Mahngebühren gelten nur für Mieter.
 Mahnungen an Eigentümer berechnen die Gebühr, die die Eigentümer der WEG beschlossen haben und die am

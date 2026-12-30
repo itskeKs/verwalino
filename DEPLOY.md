@@ -2428,6 +2428,7 @@ before that release is declared done.
 | 0251 (accepted source; parent 0250) | Adds the nullable `(addressee_unit_id, addressee_since)` address of a WEG statement block (#1128 E1), with the paired check and organization-bound unit FK. The finalized-line guard covers both columns. Retention and access read co-owners from frozen blocks. No data backfill. Downgrade refuses populated block addresses and restores the 0250 SQL bodies. |
 | 0252 (accepted source; parent 0251) | Caps a raising take-back at the largest of the current countable gross (zero if absent), the highest historical funding capped at each step by withdrawals, negative corrections and payouts then present that still stand, and the funding without any ledger row that any draft still holds or payout such a draft linked, counted only up to the larger of the countable gross and the gross of the item the adjustment names (#1167). `reserve_take_back_ceiling` groups simultaneous movements and leaves existing rows unchanged. Downgrade restores the 0227 guard and drops the reader. |
 | 0253 (accepted source; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0254 (head; parent 0253) | Adds the Bundesbank base rate of 2.02% effective 1 January 2027 (#415). Downgrade removes only that row. New reminders requiring the removed rate are refused. |
 | 0254 (head; parent 0253) | Allows the organization import to restore named reserve movements and payouts under the two existing guards (#1506). No data changes. Downgrade restores both guard definitions and removes the private marker function. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
@@ -2440,7 +2441,9 @@ the 0122→0254, 0139→0254 and accepted-source 0140→0254, 0141→0254 and
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
-The 0251→0254 and 0253→0254 rehearsals check existing rows and table security.
+The 0253→0254 rehearsal checks the new rate and restores all prior rows on downgrade.
+The 0251→0254 rehearsal checks existing rows and table security.
+The 0253→0254 rehearsal also checks the reserve guards across the round trip.
 The 0252→0254 rehearsal stores `warm` first, checks that column and constraint are
 gone and every other `user` column is unchanged, and that the downgrade reads `klar`.
 The 0239→0254 and 0240→0254 rehearsals also check that the settlement and economic
@@ -2726,7 +2729,7 @@ This local validation does not change the production gate or authorize deploymen
 ### Dunning settings and statutory base rates
 
 Administrators manage fees and automatic interest under **Mahnungen → Mahneinstellungen**.
-The runtime reads the global statutory catalog seeded by migration 0174. Each release that
+The runtime reads the global statutory catalog seeded by migration 0174 and extended by later revisions (0254). Each release that
 adds a half-year rate verifies it against the Bundesbank publication. See
 [Default interest on dunning notices](docs/m6-zahlungen-mietkonto.md#default-interest-on-dunning-notices).
 

@@ -372,7 +372,7 @@ before the rule was stored has no `premium_rule` and is rendered exactly as befo
 sentence.
 
 Migration 0174 seeds the global `base_interest_rate` catalog with the January and July rates
-from 2002 through July 2026. Verify future entries against the
+from 2002 through July 2026; revision 0254 adds the rate from January 2027. Verify future entries against the
 [Bundesbank rate history](https://www.bundesbank.de/de/bundesbank/organisation/agb-und-regelungen/basiszinssatz-607820)
 and publish each new half-year through a release migration. The first half-year comes from the
 [Bundesbank's December 2001 announcement](https://www.bundesbank.de/resource/blob/680962/59e9f594e1d5c41d967c8b810a7f3d19/472B63F073F071307366337C94F8C870/2001-12-28-basiszinssatz-46382-download.pdf).

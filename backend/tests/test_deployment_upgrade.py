@@ -632,6 +632,10 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                         assert connection.scalars(reserve_guards).all() == previous_reserve
                         revision.module.upgrade()
                         assert connection.scalars(reserve_guards).all() == restored
+                        assert connection.scalar(text("SELECT count(*) FROM base_interest_rate")) == 51
+                        revision.module.downgrade()
+                        assert old_rows() == before
+                        revision.module.upgrade()
                     if (starting_schema, revision.revision) == ('0252', '0253'):
                         # The stored „Warm“ is discarded without a refusal and every other column stays;
                         # the downgrade brings column and check back, and the account reads the default.
@@ -1031,7 +1035,11 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     assert connection.scalar(nullable) == 'YES'
             assert connection.execute(design_column).one_or_none() is None
             assert connection.scalar(design_check) is None
-            assert old_rows() == before
+            after = old_rows()
+            if 'base_interest_rate' in after:
+                # The only extra row in an existing table, ordered by valid_from.
+                assert after['base_interest_rate'].pop() == '{"valid_from":"2027-01-01","rate_percent":2.02}'
+            assert after == before
             after_security = connection.execute(text("SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY(:tables) ORDER BY c.relname"), {'tables': tables}).all()
             if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253'):  # accepted sources
                 assert after_security == expected_security
