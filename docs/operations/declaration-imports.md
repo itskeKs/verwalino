@@ -1066,52 +1066,50 @@ A row is matched on its number when that number is complete and can name one uni
 number and kind merge on every page unless different named building parts distinguish them.
 In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
 
-Every other row is identified by where it was read. That covers a number with a gap (`[unreadable]`, „?“, „…“), a dash
-or blank, and a name several units can share („Garage“, „TG“, „o. Nr.“). A name stays the number of the unit, and
-several units with one name raise the notice for repeated numbers. Any other has no number and is headed „Einheit
-ohne lesbare Nummer“. For these rows:
+Every other row lacks a complete number: a number with a gap (`[unreadable]`, „?“, „…“), a dash or blank, or a name
+several units can share („Garage“, „TG“, „o. Nr.“). A name stays the number of the unit, and several units with one
+name raise the notice for repeated numbers. Any other has no number and is headed „Einheit ohne lesbare Nummer“. The
+import never infers which unit such a row belongs to. It gives no field to another row and takes none:
 
 - Each core answer and each recheck keeps the pages of its request, in memory only. A row sits on the last of these
   pages that it cites, because a heading stands before its rows.
 - Rows of one answer are never merged, not even identical ones.
-- Rows of two answers can be one row only when both requests held the whole page the row sits on: the page two
-  consecutive requests share, or a page the recheck read again. They must have the same kind and contradict each other
-  in no field. A field that is absent or marked unreadable contradicts nothing. Rows on different pages stay apart.
-- One row belongs to one row. The shorter reading of a page is taken to be part of the longer one. Rows are paired
-  when the other reading says everything they say, or when only one partner is possible. Where a choice between
-  different units remains, only rows that both readings state alike are paired and the others stay units of their own.
-- A paired row adds its fields and sources, so a recheck that reads the number, the share or the location completes
-  the unit instead of adding one.
-- A page can have three answers: two consecutive core requests and a recheck. They are joined in every order. The
-  result stands when the units say the same in each order. Otherwise only the rows that are one unit in every order
-  are joined, and the others stay units of their own.
+- Rows of two answers are one row only when both requests held the whole page the row sits on (the page two consecutive
+  requests share, or a page the recheck read again) and both state the row alike in every field: number text, kind,
+  share, location, building part and areas, each normalized. A field that is absent or marked unreadable must be so in
+  both. The row then has the sources of both. Equal rows count as often as the answer that lists most of them, so two
+  equal garages that both answers list stay two.
+- Every other row is a proposal of its own.
 
-The warning `UNIT_READINGS_DIFFER` on a card names the page and asks to reject a duplicate. It stands on
+The warning `UNIT_READINGS_DIFFER` on a card names the page and asks to reject a duplicate or to correct the values. On
+a page that several requests held whole and for which several answers list units it stands on
 
-- every unit that one order of three answers joins with a row that another order keeps apart, also a unit with a
-  complete number;
-- the units that no answer lists together, when no answer lists every unit found on the page. With three answers this
-  includes a unit with a joined row that can also be a unit its own answer does not list. A unit whose rows on the
-  page all have a complete number carries no warning for this reason. When only such units are left out, the warning
-  stands on the other units of the page;
-- a unit that may be the second proposal for a row that cites no page of its request, a row that runs over two pages,
-  or a row on a page too long for one request.
+- every row without a complete number that not each of these answers states alike;
+- every unit that such a row can be, also one with a complete number. A stated value that differs rules a unit out, and
+  so does an answer that lists both. A gap, a share that code cannot read and a name contradict nothing;
+- a row without a complete number that each answer states alike together with the units it can be, when one of the
+  answers lists such a unit by its number and another does not. The row can be a different unit in each answer.
 
-Without this warning, a page read more than once has no more units than the longest of its answers, unless all rows on
-it have complete numbers.
+It also stands on rows of different answers that can be one row but are never merged: a row that cites no page of its
+request, a row that runs over two pages, or a row on a page too long for one request.
 
-Answers that read a page alike therefore give the same units for every `declaration_provider_batch_pages`. Limits:
+Cards without this warning on a page read more than once are therefore units of their own, as long as each answer lists
+every unit of the page and states nothing false. Several cards with one number carry the notice for repeated numbers.
+Neither the units nor the warnings depend on the order of the answers, and answers that read a page alike give the same
+units for every `declaration_provider_batch_pages`. What follows:
 
-- A unit described on two pages without a complete number appears twice, and the share total shows the excess.
-- Answers that differ can leave several proposals for one unit, each with the warning. The reviewer rejects the
-  duplicates.
-- If two readings of a page each leave out another one of two equal rows, one unit is missing, and the share total
-  shows the gap.
-- If answers leave out different rows and nothing they read contradicts it, a row can complete the wrong unit
-  without a warning. The card lists the cited passages.
+- A recheck that reads a number, share or location the core answer could not read completes no card. Both cards stand
+  in the review, each with the warning. This is intended: the reviewer rejects the duplicate and corrects the other.
+- Accepting every proposal is refused while a card lacks its number, usage type or share (`INCOMPLETE_UNIT`), while two
+  cards have one number, or when the shares exceed the denominator. A duplicate that has a name for its number, and
+  whose share still fits into the total because another unit is missing, is shown by the warning alone.
+- A unit described on two pages without a complete number appears twice, without this warning. The share total shows
+  the excess.
+- If two answers each leave out another one of two equal rows, one unit is missing. The share total shows the gap.
 
 Equivalent spellings retain all citations,
-including a comma between words in a location or building part. Different readings remain alternatives.
+including a comma between words in a location or building part. Different readings of a numbered unit remain
+alternatives, also a text read in part beside the complete one.
 Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
 and adds the proposed usage for repeated numbers when available. This applies to headings,
 assignments, alternatives, scopes, responsibilities and formula targets. Units with the same

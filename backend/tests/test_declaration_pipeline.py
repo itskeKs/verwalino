@@ -2767,7 +2767,8 @@ class _GarageProvider(_DetailedBatchProvider):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("batch_pages", [1, 2, 3, 20])
-async def test_units_without_a_number_reach_the_review_once_for_every_batch_size(seed_data, batch_pages) -> None:
+async def test_units_without_a_number_reach_the_review_for_every_batch_size(seed_data, batch_pages) -> None:
+    """Once from the core requests, however they are cut. What the recheck reads differently stands beside it, with a notice."""
     lease, document_key, store = await _seed_pipeline_import(
         seed_data, make_text_pdf(*(f"Seite {number}" for number in range(1, 6)))
     )
@@ -2783,11 +2784,13 @@ async def test_units_without_a_number_reach_the_review_once_for_every_batch_size
         units = (await session.scalars(select(DeclarationCandidate).where(
             DeclarationCandidate.import_id == lease.import_id, DeclarationCandidate.candidate_type == "UNIT_CREATE",
         ))).all()
-        codes = set((await session.scalars(select(DeclarationCandidateIssue.code).where(
-            DeclarationCandidateIssue.import_id == lease.import_id))).all())
-    numbers = [unit.proposed_value_json.get("number", {}).get("value") for unit in units]
-    assert len(units) == 10 and sorted(filter(None, numbers)) == ["G31", "G32"]
-    assert "UNIT_READINGS_DIFFER" not in codes
+        noticed = (await session.scalars(select(DeclarationCandidateIssue).where(
+            DeclarationCandidateIssue.import_id == lease.import_id,
+            DeclarationCandidateIssue.code == "UNIT_READINGS_DIFFER"))).all()
+    numbers = {unit.id: unit.proposed_value_json.get("number", {}).get("value") for unit in units}
+    assert len(units) == 12 and sorted(filter(None, numbers.values())) == ["G31", "G32"]
+    assert {issue.details_json["pdf_page"] for issue in noticed} == {3}
+    assert sorted(numbers[issue.candidate_id] or "" for issue in noticed) == ["", "", "G31", "G32"]
 
 
 @pytest.mark.asyncio

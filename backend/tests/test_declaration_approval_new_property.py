@@ -2331,7 +2331,7 @@ def test_unreadable_numbers_on_two_floors_survive_through_approval():
 @pytest.mark.no_db
 @pytest.mark.parametrize("management", ["WEG", "SEV"])
 def test_units_without_a_number_lead_from_the_answers_to_the_approval(management):
-    """Rows on far pages and on the page two requests share, some numbered by the second look at that page."""
+    """Rows on far pages and on the page two requests share. The second look at that page reads the numbers of two rows."""
     from dataclasses import asdict
     from app.declarations.approval import ApprovalConflict, build_approval_plan
     from app.declarations.batching import PageBatcher
@@ -2367,12 +2367,14 @@ def test_units_without_a_number_lead_from_the_answers_to_the_approval(management
     again, = PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])
     recheck = answer(lambda units: TargetedRecheckOutput(units=units), again, [unit(20, "G1"), unit(20, "G2")])
     output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
-    assert not notices
     inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
-    drafts, issues = _candidate_drafts(item, inventory, output, validate_reconciliation(output, {"source": 30}, 1000),
+    drafts, issues = _candidate_drafts(item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 30}, 1000)],
                                        {"source": documents[0].id}, None, [])
     creates = [draft for draft in drafts if draft.candidate_type == "UNIT_CREATE"]
-    assert len(creates) == 6 and not issues
+    # The import does not decide which row is G1: page 20 has four proposals for its two parking spaces, all with a notice.
+    reread = {draft.stable_key for draft in creates if any(source.pdf_page == 20 for source in draft.evidence)}
+    assert len(creates) == 8 and len(reread) == 4
+    assert {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"} == reread
     for draft in creates:
         row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
                          subject_key=draft.subject_key, value=draft.proposed_value_json)
@@ -2382,6 +2384,13 @@ def test_units_without_a_number_lead_from_the_answers_to_the_approval(management
         rows.append(row)
 
     unnumbered = [row for row in rows if row.candidate_type == "UNIT_CREATE" and "number" not in row.proposed_value_json]
+    assert len(unnumbered) == 5
+    with pytest.raises(ApprovalConflict):
+        build_approval_plan(item, rows, evidence, [], documents)
+    for row in unnumbered:
+        if row.stable_key in reread:
+            row.review_status = "REJECTED"
+    unnumbered = [row for row in unnumbered if row.review_status != "REJECTED"]
     lines = open_issues([], EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None))
     assert {(line.code, line.severity, line.candidate_id) for line in lines} == {
         ("INCOMPLETE_UNIT", "BLOCKER", row.id) for row in unnumbered
@@ -2399,28 +2408,41 @@ def test_units_without_a_number_lead_from_the_answers_to_the_approval(management
 
 
 @pytest.mark.no_db
-@pytest.mark.parametrize("first,answers,duplicates,expected", [
+@pytest.mark.parametrize("answers,decisions,expected", [
     # Three parking spaces: G1 on the ground floor, G2 and G3 above.
-    (850, [
+    ([
         [("Garage", 50, None), ("G3", 50, "OG"), ("Garage", 50, "OG")],
         [("[unreadable]", 50, None), ("G2", 50, None), ("Garage", 50, "OG")],
         [("G [unreadable]", 50, "OG"), ("G1", 50, "EG"), ("G2", 50, None)],
-    ], {"Garage": 3}, {("G1", "EG"), ("G2", None), ("G3", "OG")}),
+    ], {("Garage", 50, None): None, ("Garage", 50, "OG"): None, (None, 50, None): None, (None, 50, "OG"): None},
+     {("G1", 50, "EG"), ("G2", 50, None), ("G3", 50, "OG")}),
     # Two parking spaces, one of them G2.
-    (900, [
+    ([
         [("[unreadable]", 50, None), ("[unreadable]", 50, "OG")],
         [("[unreadable]", 50, None), ("G2", 50, None)],
         [("Garage", 50, None), ("[unreadable]", 50, "OG")],
-    ], {None: 3}, {("G2", None), ("Garage", None)}),
+    ], {(None, 50, None): None, (None, 50, "OG"): None}, {("G2", 50, None), ("Garage", 50, None)}),
     # The ground floor belongs to G3. The first two answers alone would give it to G1.
-    (800, [
+    ([
         [("[unreadable]", 100, "EG")],
         [("G1", 100, None)],
         [("G3", 100, "EG"), ("G1", 100, None)],
-    ], {None: 1}, {("G1", None), ("G3", "EG")}),
+    ], {(None, 100, "EG"): None}, {("G1", 100, None), ("G3", 100, "EG")}),
+    # Two answers. 11 has 100 shares on the ground floor, 12 has 50 on the first floor.
+    ([
+        [("1 [unreadable]", None, "OG"), ("[unreadable]", None, None)],
+        [("11", 100, None), ("Garage", 50, None)],
+    ], {(None, None, "OG"): None, (None, None, None): None, ("Garage", 50, None): {"number": "12", "location": "OG"}},
+     {("11", 100, None), ("12", 50, "OG")}),
+    # The same with G1 and G2, whose number the second answer reads in part.
+    ([
+        [("G [unreadable]", None, "OG"), ("[unreadable]", None, None)],
+        [("G1", 100, None), ("[unreadable]2", 50, None)],
+    ], {(None, None, "OG"): None, (None, None, None): None, (None, 50, None): {"number": "G2", "location": "OG"}},
+     {("G1", 100, None), ("G2", 50, "OG")}),
 ])
-def test_three_differing_readings_of_a_page_reach_the_approval_only_with_a_notice(first, answers, duplicates, expected):
-    """Page 20 lies in two core requests and is read again. Accepting every proposal must not store a wrong unit."""
+def test_differing_readings_of_a_page_reach_the_approval_only_with_a_notice(answers, decisions, expected):
+    """Page 20 of 39 lies in two core requests, and a third answer is the recheck. Nothing wrong is stored in silence."""
     from dataclasses import asdict
     from app.declarations.approval import ApprovalConflict, build_approval_plan
     from app.declarations.batching import PageBatcher
@@ -2435,8 +2457,8 @@ def test_three_differing_readings_of_a_page_reach_the_approval_only_with_a_notic
     batches = [*PageBatcher(20, 80_000).batch(pages), *PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])]
 
     def unit(page, number, share, location, usage="STELLPLATZ"):
-        return dict(number=number, usage_type=usage, share=f"{share}/1.000", location=location, confidence=1,
-                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
+        return dict(number=number, usage_type=usage, share=f"{share}/1.000" if share else "[unreadable]", location=location,
+                    confidence=1, evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
 
     def accept_all(share):
         """What a user gets who accepts every proposal: the rows, their evidence and the notices by proposal."""
@@ -2449,7 +2471,7 @@ def test_three_differing_readings_of_a_page_reach_the_approval_only_with_a_notic
             subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
             normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit(1, "1", 1, None)["evidence"],
         )]).facts
-        recheck = _with_unit_reading(TargetedRecheckOutput(units=listed[2]), batches[2])
+        recheck = _with_unit_reading(TargetedRecheckOutput(units=listed[2]), batches[2]) if listed[2:] else None
         output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
         inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
         drafts, issues = _candidate_drafts(
@@ -2467,25 +2489,28 @@ def test_three_differing_readings_of_a_page_reach_the_approval_only_with_a_notic
                 rows.append(row)
         return rows, evidence, {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"}
 
-    def field(row, name):
-        return (row.proposed_value_json.get(name) or {}).get("value")
+    def shown(row):
+        value = {field: row.proposed_value_json.get(field) or {} for field in ("number", "mea", "location")}
+        return value["number"].get("value"), value["mea"].get("numerator"), value["location"].get("value")
 
-    # The share of the flat that would hide the duplicate the earlier rule let through.
-    rows, evidence, _ = accept_all(800)
-    with pytest.raises(ApprovalConflict):
-        build_approval_plan(item, rows, evidence, [], documents)
+    correct = 1000 - sum(share for _, share, _ in expected)
+    rows, _, noticed = accept_all(correct)
+    page = [row for row in rows if row.candidate_type == "UNIT_CREATE" and shown(row)[0] != "1"]
+    assert noticed == {row.stable_key for row in page}
+    # Accepting every proposal is refused, also when a wrong share of the flat makes the total fit.
+    for share in (correct, 1000 - sum(shown(row)[1] or 0 for row in page)):
+        rows, evidence, _ = accept_all(share)
+        with pytest.raises(ApprovalConflict):
+            build_approval_plan(item, rows, evidence, [], documents)
 
-    rows, evidence, noticed = accept_all(first)
-    units = [row for row in rows if row.candidate_type == "UNIT_CREATE"]
-    assert noticed == {row.stable_key for row in units if field(row, "number") != "1"}
-    for number, count in duplicates.items():
-        found = [row for row in units if field(row, "number") == number]
-        assert len(found) == count
-        for row in found:
-            row.review_status = "REJECTED"
+    rows, evidence, _ = accept_all(correct)
+    decided = {shown(row): row for row in rows if row.candidate_type == "UNIT_CREATE"}
+    for card, corrected in decisions.items():
+        row = decided[card]
+        row.review_status = "CORRECTED" if corrected else "REJECTED"
+        row.corrected_value_json = corrected and row.proposed_value_json | {key: _text(value) for key, value in corrected.items()}
     plan = build_approval_plan(item, rows, evidence, [], documents)
-    assert {(unit.number, unit.location or None) for unit in plan.units} == {("1", None), *expected}
-    assert sum(unit.mea_numerator for unit in plan.units) == 1000
+    assert {(unit.number, unit.mea_numerator, unit.location or None) for unit in plan.units} == {("1", correct, None), *expected}
 
 
 @pytest.mark.no_db
