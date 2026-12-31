@@ -350,6 +350,10 @@ At 360 px, scroll the table within its card to reach the monetary columns.
 
 T54 introduced this workflow.
 
+Above „Plan aus Vorjahr anlegen“, the preview links matching plans for the target
+period and „Neuer Plan (Vorbereitungskreis)“. You can still create a draft. To change
+a finalized plan, open its link and choose „Korrektur erstellen“.
+
 Under **Wirtschaftspläne → Plan aus Vorjahres-Ist** (economic plans → plan from prior-year actuals), select property, target year, and – for
 classified sources – the prior-year read scope and the new WEG prepare scope
 separately. The non-writing preview uses current confirmed

@@ -81,7 +81,9 @@ async def test_plan_selection_rejects_invalid_successors(client_a_admin,m4_seed,
         plan_values={'planned_costs':[],'reserve_contribution_total':'0.00'}
         await attest_fixture(api,'economic_plan',successor,plan_values)
         result=await api.post('/api/economic-plans/'+successor+'/finalize',json=plan_values);assert result.status_code==200,result.text
-    elif case=='unrelated':successor=await _create_and_finalize_plan(api,m4_seed)
+    elif case=='unrelated':
+        other=await _create_and_finalize_plan(api,m4_seed,plan_year=2026)
+        successor=await plan_successor(api,other)
     elif case=='nonterminal':await plan_successor(api,successor)
     elif case=='cycle':await mutate(text('UPDATE economic_plan SET superseded_by_id=:original WHERE id=:successor'),params)
     response=await api.patch(url+'/economic-plan',json={'expected_plan_id':original,'successor_id':successor,'confirmed':True,'reason':'Invalid fixture selection'})

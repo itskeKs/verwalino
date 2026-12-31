@@ -35,26 +35,36 @@ async def confirmed_cost(api, home, category, total, cost_more=None):
 
 async def flats(api, total, tenants=(1, 1), cost_more=None, name="Direktbetragshaus"):
     """The house: `rows` is one entry per tenant (flat by flat, the first tenant of a flat first) with its unit, lease and
-    statement; `units` the flats; `tenants[i]` is 1 or 2, the number of tenants of flat i in 2025."""
+    statement; `units` the flats; `tenants[i]` is 0, 1 or 2, the number of tenants of flat i in 2025."""
+    schedules = {
+        0: [],
+        1: [{"valid_from": "2020-01-01"}],
+        2: [{"valid_from": "2020-01-01", "valid_to": "2025-06-30"}, {"valid_from": "2025-07-01"}],
+    }
+    periods = [schedules[count] for count in tenants]
+    return await flats_for_periods(api, total, periods, cost_more, name)
+
+
+async def flats_for_periods(api, total, periods, cost_more, name, year=2025):
+    """Build statements for the given year and each flat's list of lease dates."""
     home = await create(api, "/api/properties", {"name": name, "management_type": "MIET"})
     units, rows = [], []
-    for number, count in enumerate(tenants, 1):
+    for number, leases in enumerate(periods, 1):
         unit = await create(api, "/api/units", {"property_id": home["id"], "number": f"{number:02}",
                                                 "usage_type": "WOHNUNG", "area": "50"})
         units.append(unit)
-        for tenant in range(count):
+        for tenant, dates in enumerate(leases):
             person = await create(api, "/api/persons", {"last_name": f"Direkt-Mieter-{number:02}-{tenant + 1}"})
             profile = await create(api, "/api/tenant-profiles", {"person_id": person["id"]})
-            dates = {"valid_from": "2020-01-01" if tenant == 0 else "2025-07-01"}
-            if count == 2 and tenant == 0:
-                dates["valid_to"] = "2025-06-30"
             lease = await create(api, "/api/leases", {"unit_id": unit["id"], "tenant_profile_id": profile["id"],
                 "base_rent": "500.00", "advance_payment": "0.00", "heating_advance_payment": "0.00", **dates})
             rows.append({"unit": unit, "lease": lease, "flat": number - 1})
     category = next(row for row in (await api.get("/api/cost-categories")).json() if row["code"] == "GARTENPFLEGE")
-    cost = await confirmed_cost(api, home, category, total, cost_more)
+    start, end = f"{year}-01-01", f"{year}-12-31"
+    cost = await confirmed_cost(api, home, category, total, {
+        "invoice_date": end, "service_period_from": start, "service_period_to": end, **(cost_more or {})})
     for row in rows:
-        row["run"] = await statement_for(api, home, row["lease"])
+        row["run"] = await statement_for(api, home, row["lease"], start, end)
     return {"home": home, "units": units, "rows": rows, "cost": cost, "category": category}
 
 
