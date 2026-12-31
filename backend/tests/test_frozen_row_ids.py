@@ -123,8 +123,7 @@ def test_cost_still_allows_correction_link_and_draft_edits(probe_db, cost_values
         assert original["status"] == "confirmed"
         assert original["gross_amount"] == 100
         assert original["superseded_by_id"] == str(renamed)
-        # Revision 0256 stamps every update, whatever the statement sets.
-        assert original["updated_at"] == db.scalar(text("SELECT to_jsonb(now())#>>'{}'"))
+        assert original["updated_at"] == "2026-12-01T00:00:00+00:00"
         assert _snapshot(db, "cost_entry", renamed)["gross_amount"] == 125
 
 
@@ -248,7 +247,7 @@ def test_settlement_run_still_allows_draft_edits_and_correction_links(runtime_pr
             WHERE id = :finalized
         """), {"draft": renamed, "finalized": finalized}).rowcount == 1
         assert _snapshot(db, "settlement_run", finalized) == {
-            **before, "superseded_by_id": str(renamed), "updated_at": db.scalar(text("SELECT to_jsonb(now())#>>'{}'")),
+            **before, "superseded_by_id": str(renamed), "updated_at": "2026-12-01T00:00:00+00:00",
         }
         assert _snapshot(db, "settlement_run", renamed)["total_cost"] == 125
 

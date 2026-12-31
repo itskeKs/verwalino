@@ -1035,7 +1035,7 @@ async def import_organization(db, auth, source):
         rules = [('commercial_preallocation', rule['id']) for rule in entities.get('commercial_preallocation', [])]
         reserve_sources = ('reserve_ledger_entry', 'sources', None)
         groups = {**scope_grants, all_rules: rules, reserve_sources: [
-            (table, row['id']) for table in ('settlement_run', 'accounting_scope_binding', 'payment')
+            (table, row['id']) for table in ('settlement_run', 'accounting_scope_binding', 'payment', 'cost_entry')
             for row in entities.get(table, [])]}
 
         def dependencies_of(position):
@@ -1050,7 +1050,7 @@ async def import_organization(db, auth, source):
                 # so the context goes first and the notice waits for it.
                 dependencies.append(('dunning_scope_context', original['id']))
             if name == 'reserve_ledger_entry':
-                # Opening-period and Storno-link guards must never meet half a ledger.
+                # Opening-period, Storno-link and cost-chain guards must never meet half a ledger.
                 dependencies.append(reserve_sources)
             if name == 'settlement_run' and rules:
                 # Snapshot cost references are not foreign keys. Rules

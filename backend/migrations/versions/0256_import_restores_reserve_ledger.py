@@ -4,7 +4,7 @@ Each labelled exception has a corresponding import invariant or proof:
 frozen statement membership, take-back eligibility, first ledger period,
 historical contribution limits, per-item funding and late cash eligibility.
 The marker itself verifies the archived actor and that this transaction
-inserted the statement or cost item the row belongs to.
+inserted the property of the row and of every cost item its funding counts.
 """
 
 from alembic import op
@@ -15,9 +15,15 @@ down_revision = '0255'
 branch_labels = None
 depends_on = None
 
-SIGNATURE = 'public.import_restores_reserve_row(text,uuid,uuid,uuid,uuid)'
+SIGNATURE = 'public.import_restores_reserve_row(text,uuid,uuid,uuid,uuid,uuid)'
+# The waived checks judge a row against the rest of its property: statements,
+# payments, ledger entries and cost items. A property that this transaction
+# inserted holds none that was committed before: the foreign keys need it first,
+# and a finalized, confirmed or booked row or a ledger entry never changes its
+# property. Only a cost chain can lead into another property, so each property
+# of the chain needs the same proof.
 MARKER = """
-CREATE FUNCTION public.import_restores_reserve_row(kind text,row_id uuid,org uuid,named uuid,parent_id uuid)
+CREATE FUNCTION public.import_restores_reserve_row(kind text,row_id uuid,org uuid,named uuid,home uuid,cost uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE restored jsonb;
@@ -26,8 +32,6 @@ BEGIN
   IF kind='entry' THEN
     restored:=NULLIF(current_setting('app.organization_import_reserve_ledger_entry',true),'')::jsonb;
     IF restored IS DISTINCT FROM jsonb_build_object('entry_id',row_id,'created_by',named)
-      OR NOT EXISTS(SELECT FROM public.settlement_run r WHERE r.organization_id=org AND r.id=parent_id
-                    AND r.xmin=pg_current_xact_id()::xid AND r.updated_at IS DISTINCT FROM now())
       OR (named IS DISTINCT FROM NULLIF(current_setting('app.current_user_id',true),'')::uuid
           AND NOT EXISTS(SELECT FROM public."user" u WHERE u.organization_id=org AND u.id=named
                          AND NOT u.is_active AND u.password_hash='!')) THEN
@@ -35,22 +39,33 @@ BEGIN
     END IF;
   ELSIF kind='payout' THEN
     restored:=NULLIF(current_setting('app.organization_import_reserve_payout',true),'')::jsonb;
-    IF restored IS DISTINCT FROM jsonb_build_object('payment_id',row_id,'cost_entry_id',named)
-      OR NOT EXISTS(SELECT FROM public.cost_entry c WHERE c.organization_id=org AND c.id=named
-                    AND c.xmin=pg_current_xact_id()::xid AND c.updated_at IS DISTINCT FROM now()) THEN
+    IF restored IS DISTINCT FROM jsonb_build_object('payment_id',row_id,'cost_entry_id',named) THEN
       RETURN false;
     END IF;
   ELSE
     RETURN false;
   END IF;
+  IF EXISTS(
+    WITH RECURSIVE cost_chain AS (
+      SELECT c.id,c.superseded_by_id,c.property_id FROM public.cost_entry c
+      WHERE c.organization_id=org AND c.id=cost
+      UNION
+      SELECT c.id,c.superseded_by_id,c.property_id FROM public.cost_entry c
+      JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
+      WHERE c.organization_id=org
+    )
+    SELECT FROM (SELECT home AS id UNION SELECT property_id FROM cost_chain) used
+    WHERE NOT EXISTS(SELECT FROM public.property p WHERE p.organization_id=org AND p.id=used.id
+                     AND p.xmin=pg_current_xact_id()::xid AND p.updated_at IS DISTINCT FROM now())
+  ) THEN RETURN false; END IF;
   RETURN COALESCE(public.scope_actor_role(org)='OWNER_ADMIN',false);
 EXCEPTION WHEN data_exception THEN RETURN false;
 END $$;
 """
 
-# xmin alone also fits a committed row that this transaction updated. Every
+# xmin alone also fits a committed property that this transaction updated. Every
 # UPDATE therefore leaves now() in updated_at, whatever the statement sets,
-# while a restored row was inserted with its archived value.
+# while a restored property was inserted with its archived value.
 STAMP = """
 CREATE FUNCTION public.stamp_updated_row() RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pg_temp AS $$
@@ -59,7 +74,29 @@ BEGIN
   RETURN NEW;
 END $$;
 """
-STAMPED = ('settlement_run', 'cost_entry')
+
+# The live rules keep the funding of every cost chain at zero or above. A marked
+# row can take it below, and a link made after it would hand that room to a
+# committed cost item. So nothing joins such a chain, in either direction. The
+# import inserts every cost item with its link before the first ledger row.
+CHAIN = """
+CREATE FUNCTION public.guard_cost_chain_funding() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+BEGIN
+  IF EXISTS(SELECT FROM public.cost_entry c WHERE c.organization_id=NEW.organization_id
+            AND (c.id IN (NEW.id,NEW.superseded_by_id) OR c.superseded_by_id=NEW.id)
+            AND public.reserve_funded_amount(c.organization_id,c.id,NULL)<0) THEN
+    RAISE EXCEPTION 'A cost chain with negative reserve funding cannot be linked or moved'
+      USING ERRCODE='23514',CONSTRAINT='reserve_cost_chain_negative'; END IF;
+  RETURN NEW;
+END $$;
+"""
+# Triggers fire by name; no other one may write updated_at after the stamp.
+TRIGGERS = {
+    'stamp_updated_row': 'zzz_stamp_updated_row BEFORE UPDATE ON public.property',
+    'guard_cost_chain_funding':
+        'guard_cost_chain_funding BEFORE INSERT OR UPDATE OF superseded_by_id,property_id ON public.cost_entry',
+}
 
 # Leave the amount of this row in the comparison. Only the aggregate of its
 # siblings waits until the import has restored the entire cost chain.
@@ -76,7 +113,7 @@ PATCHES = {
     'guard_reserve_ledger()': [
         ('funded numeric; delta numeric; ceiling numeric;', 'funded numeric; delta numeric; ceiling numeric; archived boolean;', 1),
         ("IF parent.status='finalized' THEN", """archived:=public.import_restores_reserve_row(
-        'entry',NEW.id,NEW.organization_id,NEW.created_by,NEW.settlement_run_id);
+        'entry',NEW.id,NEW.organization_id,NEW.created_by,NEW.property_id,NEW.cost_entry_id);
       IF parent.status='finalized' AND NOT archived/*restored:own_statement*/ THEN""", 1),
         ("OR parent.status<>'draft'", "OR parent.status NOT IN ('draft','finalized')", 1),
         ('OR NEW.created_by IS DISTINCT FROM', 'OR NOT archived/*restored:actor*/ AND NEW.created_by IS DISTINCT FROM', 1),
@@ -108,7 +145,7 @@ PATCHES = {
         ('AND NEW.reverses_id IS NULL THEN\n', """AND NEW.reverses_id IS NULL THEN
         IF TG_OP='INSERT' THEN
           archived:=public.import_restores_reserve_row(
-            'payout',NEW.id,NEW.organization_id,NEW.reserve_cost_entry_id,NEW.reserve_cost_entry_id);
+            'payout',NEW.id,NEW.organization_id,NEW.reserve_cost_entry_id,NEW.property_id,NEW.reserve_cost_entry_id);
         END IF;
 """, 1),
         (SUPERSEDED, f'({SUPERSEDED} AND NOT archived/*restored:cost_superseded*/)', 1),
@@ -118,7 +155,7 @@ PATCHES = {
 
 
 def guards(reverse=False):
-    op.execute('LOCK TABLE payment,reserve_ledger_entry,settlement_run,cost_entry IN SHARE ROW EXCLUSIVE MODE NOWAIT')
+    op.execute('LOCK TABLE payment,reserve_ledger_entry,settlement_run,cost_entry,property IN SHARE ROW EXCLUSIVE MODE NOWAIT')
     definitions = []
     for name, changes in PATCHES.items():
         definition = op.get_bind().scalar(text('SELECT pg_get_functiondef(CAST(:name AS regprocedure))'),
@@ -136,14 +173,12 @@ def guards(reverse=False):
 
 def upgrade():
     definitions = guards()
-    op.execute(MARKER)
-    op.execute(f'REVOKE ALL ON FUNCTION {SIGNATURE} FROM PUBLIC,app_rw,app_worker,app_review')
-    op.execute(STAMP)
-    op.execute('REVOKE ALL ON FUNCTION public.stamp_updated_row() FROM PUBLIC,app_rw,app_worker,app_review')
-    for table in STAMPED:
-        # Triggers fire by name; no other one may write updated_at after this.
-        op.execute(f'CREATE TRIGGER zzz_stamp_updated_row BEFORE UPDATE ON public.{table} '
-                   'FOR EACH ROW EXECUTE FUNCTION public.stamp_updated_row()')
+    for body in (MARKER, STAMP, CHAIN):
+        op.execute(body)
+    for signature in (SIGNATURE, *(f'public.{name}()' for name in TRIGGERS)):
+        op.execute(f'REVOKE ALL ON FUNCTION {signature} FROM PUBLIC,app_rw,app_worker,app_review')
+    for function, trigger in TRIGGERS.items():
+        op.execute(f'CREATE TRIGGER {trigger} FOR EACH ROW EXECUTE FUNCTION public.{function}()')
     for definition in definitions:
         op.execute(definition)
 
@@ -152,6 +187,7 @@ def downgrade():
     for definition in guards(reverse=True):
         op.execute(definition)
     op.execute(f'DROP FUNCTION {SIGNATURE}')
-    for table in STAMPED:
-        op.execute(f'DROP TRIGGER zzz_stamp_updated_row ON public.{table}')
-    op.execute('DROP FUNCTION public.stamp_updated_row()')
+    for function, trigger in TRIGGERS.items():
+        name, *_, table = trigger.split()
+        op.execute(f'DROP TRIGGER {name} ON {table}')
+        op.execute(f'DROP FUNCTION public.{function}()')

@@ -777,6 +777,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                                 migrate('0131', downgrade=True)
                         assert _chain_snapshot(connection) == guarded
                         scenario.rollback()
+                # The stamp of 0256 would change updated_at, which the comparison covers.
+                connection.execute(text('ALTER TABLE public.property DISABLE TRIGGER zzz_stamp_updated_row'))
                 connection.execute(text('UPDATE public.property SET construction_year=NULL,total_area=NULL '
                                         'WHERE construction_year IS NOT NULL OR total_area IS NOT NULL'))
                 for table in ('bank_account', 'vendor'):
@@ -784,6 +786,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 connection.execute(text('TRUNCATE public.sepa_mandate,public.sepa_creditor,'
                                         'public.master_import_batch,public.dunning_batch'))
                 connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                connection.execute(text('ALTER TABLE public.property ENABLE TRIGGER zzz_stamp_updated_row'))
                 with_letters = _chain_snapshot(connection)
                 with pytest.raises(DBAPIError, match='Cannot remove populated letter tables'):
                     with connection.begin_nested():

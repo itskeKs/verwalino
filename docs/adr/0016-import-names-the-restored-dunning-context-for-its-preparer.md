@@ -140,20 +140,38 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
 For reserves the signed-in user must be an active administrator of this organization. The entry's
 creator must be that administrator or a same-organization inactive placeholder with password `!`.
 
-The statement for an entry or cost for a payout must belong to this organization and have been inserted
-by the current transaction: its row version carries the current `xmin` and an `updated_at` other than
-`now()`. `xmin` alone also fits a committed row that the transaction updated. So revision 0256 sets
-`updated_at` to `now()` on every UPDATE of `settlement_run` and `cost_entry`, whatever the statement
-sets, while a restored row is inserted with its archived value.
+The property of the row must have been inserted by the current transaction, and so must the property of
+every cost item in the correction chain of the named one, in both directions: its row version carries the
+current `xmin` and an `updated_at` other than `now()`. `xmin` alone also fits a committed property that the
+transaction updated. So revision 0256 sets `updated_at` to `now()` on every UPDATE of `property`, whatever the
+statement sets, while a restored property is inserted with its archived value. A property inserted inside a
+savepoint is not recognised; the import uses none.
 
-Raw SQL as `app_rw` can therefore not use a marker to add a row to a statement that was committed
-before, or to book a payout on a cost item that was committed before. Updating that row first does not
-help. Signed in as an active administrator it can still insert a new statement or cost item with a
-chosen `updated_at` and name rows for it in the same transaction, as the import does. For those rows the
-guards skip the checks that depend on order and on sibling rows: the new statement may lie in a period
-that is already finalized, a withdrawal in it may name a committed cost item, and a new cost item may be
-linked behind a committed one. The funding of that cost item can then exceed its gross amount, although
-each single amount fits it. The import's own checks of the restored state do not run for such SQL.
+The property is the root because everything a waived check looks at hangs on it: its statements, payments and
+unit contributions, the entry a counter-entry names and the payment a funding link names. A new property holds
+no finalized statement, confirmed cost item, booked payment or ledger entry that was committed before: none of
+them ever changes its property, and the foreign keys do not let a used property be replaced. A committed
+draft statement can be moved into it, but its entries keep the property they name. Only a correction chain leads
+into another property, so it is checked item by item.
+
+A marked positive adjustment can take the funding of a cost chain below zero, which the live rules never do. A
+link made after it would hand that room to a committed cost item. So revision 0256 also refuses to insert, link
+or move a cost item when a chain it joins has negative funding (`reserve_cost_chain_negative`).
+
+Raw SQL as `app_rw` can therefore not use a marker for a row in a property that was committed before: no
+counter-entry to a frozen or a draft movement, no funding link to a booked payout, no opening, withdrawal,
+adjustment or payout, also not through a new statement or a new or corrected cost item. Updating the property
+first does not help.
+
+Signed in as an active administrator it can still do the following.
+
+- Insert a new property with a chosen `updated_at` and invent a reserve history in it in the same transaction,
+  as the import does, also in the name of an inactive placeholder. The guards skip the checks that depend on order
+  and on sibling rows there, so its funding can exceed gross amounts or be negative. The import's own checks of
+  the restored state do not run for such SQL.
+- Link a cost item of that property to a committed one afterwards when its chain is funded at zero or above. The
+  movements of both then count in the limits of either, as after any correction, so a take-back on one can make room
+  on the other. The live rules allow the same without a marker.
 
 RLS, scope access, property, period dates, component and counter-entry shape, payment facts,
 confirmed cost, individual gross limits and accepted registered resolution checks remain in force.

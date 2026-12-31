@@ -149,6 +149,7 @@ authorize_dunning_write/dunning_scope_write dunning_notice
 authorize_invoice_source_update/b_authorize_invoice_source_update invoice_document
 authorize_scoped_invoice_write invoice_document
 erase_person_reserve_reasons/z_erase_person_reserve_reasons person
+guard_cost_chain_funding cost_entry
 guard_cost_contact_reference/z_guard_cost_contact cost_entry
 guard_covered_cost_correction cost_entry
 guard_declaration_issue_review/b_guard_issue_review declaration_candidate_issue
@@ -267,8 +268,7 @@ recheck_transaction_computations/recheck_computation:
     organization ownership_history payment person property settlement_line settlement_run unit
 sepa_input_lock/a_sepa_creditor_input_lock sepa_creditor
 sepa_input_lock/a_sepa_mandate_input_lock sepa_mandate
-stamp_updated_row/zzz_stamp_updated_row:
-    cost_entry settlement_run
+stamp_updated_row/zzz_stamp_updated_row property
 t55_active_reference_guard:
     bank_transaction cost_entry payment sepa_creditor sepa_mandate
 t55_bank_details_guard bank_account

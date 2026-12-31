@@ -1,4 +1,5 @@
 """Portable reserve histories, including corrections that only make sense as a whole."""
+import contextlib
 import json
 import random
 import re
@@ -9,6 +10,7 @@ from itertools import count
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -543,6 +545,31 @@ async def test_funding_the_live_rules_reached_round_trips(
     assert (await history(rent_db, rent_world['org'], w['cost']))[2] == funding
     ids = await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target, draft=w['run'])
     assert (await history(rent_db, import_target['org'], ids['cost_entry'][w['cost']]))[2] == funding
+
+
+@pytest.mark.asyncio
+async def test_the_whole_cost_chain_is_restored_before_its_movements(
+        isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    w = await cost_world(api, seed)
+    await add_entry(api, w, w['run'], 'WITHDRAWAL', '1000.00')
+    chain = [w['cost']]
+    for number in range(8):
+        chain.append(await correct_cost(api, chain[-1], document_number=f'K-{number}'))
+    w['cost'] = chain[-1]
+    await add_entry(api, w, w['run'], 'ADJUSTMENT', '600.00')
+    archive = await api.post('/api/organizations/export')
+    assert archive.status_code == 200, archive.text
+    # Oldest first, every item waits one pass longer than the item it was corrected into. The adjustment alone would
+    # leave the newest item with negative funding, and no older one could join it.
+    archive = archive_with_entity_rows(unpack(archive.content), 'cost_entry',
+                                       lambda rows: sorted(rows, key=lambda row: [*chain, row['id']].index(row['id'])))
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as target:
+        restored = await target.post('/api/organizations/import', files={'file': ('reserve.tar.gz', archive)})
+    assert restored.status_code == 200, restored.text
+    ids = restored.json()['id_map']['cost_entry']
+    assert {(await history(rent_db, import_target['org'], ids[cost]))[2] for cost in chain} == {400}
 
 
 async def assert_empty_target(db, target):
@@ -1628,26 +1655,31 @@ async def test_reserve_restore_guard_round_trip(migrator_session):
         return {name: await session.scalar(text('SELECT pg_get_functiondef(CAST(:name AS regprocedure))'),
                                            {'name': f'public.{name}'}) for name in revision.PATCHES}
 
-    async def stamps():
+    async def triggers():
         return (await session.scalars(text("""SELECT pg_get_triggerdef(oid) FROM pg_trigger
-            WHERE tgname='zzz_stamp_updated_row' ORDER BY tgrelid::regclass::text"""))).all()
+            WHERE tgname=ANY(:names) ORDER BY tgrelid::regclass::text"""),
+            {'names': [trigger.split()[0] for trigger in revision.TRIGGERS.values()]})).all()
 
     savepoint = await session.begin_nested()
     try:
-        current, stamped = await guards(), await stamps()
-        assert [re.search(r' ON public\.(\w+) ', row)[1] for row in stamped] == ['cost_entry', 'settlement_run']
-        assert all('BEFORE UPDATE ON' in row and 'FOR EACH ROW' in row and ' WHEN ' not in row for row in stamped)
+        current, installed = await guards(), await triggers()
+        assert installed == [
+            'CREATE TRIGGER guard_cost_chain_funding BEFORE INSERT OR UPDATE OF superseded_by_id, property_id '
+            'ON public.cost_entry FOR EACH ROW EXECUTE FUNCTION guard_cost_chain_funding()',
+            'CREATE TRIGGER zzz_stamp_updated_row BEFORE UPDATE ON public.property FOR EACH ROW EXECUTE FUNCTION stamp_updated_row()']
+        added = (revision.SIGNATURE, *(f'public.{name}()' for name in revision.TRIGGERS))
         for role in ('app_rw', 'app_worker', 'app_review'):
-            assert not await session.scalar(text("SELECT has_function_privilege(:role,:sig,'EXECUTE')"),
-                                            {'role': role, 'sig': revision.SIGNATURE})
+            for signature in added:
+                assert not await session.scalar(text("SELECT has_function_privilege(:role,:sig,'EXECUTE')"),
+                                                {'role': role, 'sig': signature})
         await session.run_sync(lambda sync: run_revision_step(revision.downgrade, sync))
         previous = await guards()
         assert all('import_restores_reserve_row' not in body for body in previous.values())
-        for signature in (revision.SIGNATURE, 'public.stamp_updated_row()'):
+        for signature in added:
             assert await session.scalar(text('SELECT to_regprocedure(:sig)'), {'sig': signature}) is None
-        assert await stamps() == []
+        assert await triggers() == []
         await session.run_sync(lambda sync: run_revision_step(revision.upgrade, sync))
-        assert (await guards(), await stamps()) == (current, stamped)
+        assert (await guards(), await triggers()) == (current, installed)
         await session.run_sync(lambda sync: run_revision_step(revision.downgrade, sync))
         assert await guards() == previous
         for name, changes in revision.PATCHES.items():
@@ -1664,96 +1696,302 @@ async def test_reserve_restore_guard_round_trip(migrator_session):
         await savepoint.rollback()
 
 
+ARCHIVED = '2026-01-01T00:00:00Z'  # A restored row keeps the updated_at of its archive.
+
+
+async def sign_in(session, organization, user):
+    await session.execute(text("""SELECT set_config('app.current_org_id',:org,true),
+        set_config('app.current_user_id',:user,true)"""), {'org': str(organization), 'user': str(user)})
+
+
+async def write_like(session, table, source, **fields):
+    """A row like `source` as the import writes one: new ID, archived updated_at, inserted once."""
+    identity = uuid.uuid4()
+    await session.execute(text(f"""INSERT INTO {table} SELECT (jsonb_populate_record(r,CAST(:fresh AS jsonb))).*
+        FROM {table} r WHERE id=:source"""), {'source': uuid.UUID(str(source)), 'fresh': json.dumps(
+            {'id': identity, 'updated_at': ARCHIVED, **fields}, default=str)})
+    return identity
+
+
+async def write_report(session, w, property_id, **fields):
+    """A draft Vermögensbericht 2025 beside whatever the property already holds."""
+    return await write_like(session, 'settlement_run', w['run'], **{
+        'property_id': property_id, 'run_type': 'VERMOEGENSBERICHT', 'status': 'draft', 'economic_plan_id': None,
+        'finalized_at': None, 'finalized_by': None, 'snapshot_payload': None, 'snapshot_sha256': None, **fields})
+
+
+async def write_property(session, w):
+    """A property of this transaction with its cost item, accepted resolution and draft report."""
+    created = await write_like(session, 'property', w['property'], name='Restored')
+    register = uuid.uuid4()
+    await session.execute(text("""INSERT INTO resolution_register_entry
+        SELECT (jsonb_populate_record(e,jsonb_build_object('id',CAST(:id AS uuid),'property_id',CAST(:property AS uuid)))).*
+          FROM resolution_register_entry e WHERE id=:source"""),
+        {'id': register, 'property': created, 'source': uuid.UUID(w['register'])})
+    return {**w, 'property': created, 'register': register, 'report': await write_report(session, w, created),
+            'cost': await write_like(session, 'cost_entry', w['cost'], property_id=created, superseded_by_id=None)}
+
+
+async def write_marked_entry(session, w, component, amount, *, marker=None, **fields):
+    """The entry of `w['report']` under the marker the import sets for it."""
+    identity = uuid.uuid4()
+    row = {'id': identity, 'organization_id': w['org'], 'property_id': w['property'], 'settlement_run_id': w['report'],
+           'entry_date': '2025-06-01', 'component': component, 'amount': amount, 'reason': 'Restored',
+           'created_by': w['admin'], 'created_at': ARCHIVED, **fields}
+    if component != 'OPENING':
+        row = {'cost_entry_id': w['cost'], 'register_entry_id': w['register'], **row}
+    if marker is None:
+        marker = json.dumps({'entry_id': str(identity), 'created_by': str(row['created_by'])})
+    await session.execute(text("SELECT set_config('app.organization_import_reserve_ledger_entry',:marker,true)"),
+                          {'marker': marker.replace('ENTRY', str(identity))})
+    await session.execute(text("""INSERT INTO reserve_ledger_entry
+        SELECT (json_populate_record(NULL::reserve_ledger_entry,CAST(:row AS json))).*"""), {'row': json.dumps(row, default=str)})
+    return identity
+
+
+async def write_marked_payout(session, w, **fields):
+    """A booked payout like `w['payout']` on the cost item of `w` under the marker the import sets for it."""
+    identity = str(uuid.uuid4())
+    await session.execute(text("SELECT set_config('app.organization_import_reserve_payout',:marker,true)"),
+                          {'marker': json.dumps({'payment_id': identity, 'cost_entry_id': str(w['cost'])})})
+    await session.execute(text("""INSERT INTO payment SELECT (jsonb_populate_record(p,CAST(:fresh AS jsonb))).*
+        FROM payment p WHERE id=:payout"""), {'payout': uuid.UUID(w['payout']), 'fresh': json.dumps(
+            {'id': identity, 'reserve_cost_entry_id': w['cost'], **fields}, default=str)})
+    return identity
+
+
+@contextlib.asynccontextmanager
+async def refused(session, constraint):
+    await session.execute(text('SAVEPOINT attempt'))
+    with pytest.raises(DBAPIError) as error:
+        yield
+    # Without the release, the xmin of every later row would be the subtransaction.
+    await session.execute(text('ROLLBACK TO SAVEPOINT attempt'))
+    await session.execute(text('RELEASE SAVEPOINT attempt'))
+    assert error.value.orig.sqlstate == '23514', error.value
+    assert error.value.orig.__cause__.constraint_name == constraint
+
+
+@pytest_asyncio.fixture
+async def raw_sql(app_rw_session, seed_data):
+    """app_rw signed in as the active administrator, as any SQL of this role can be. Nothing it writes stays."""
+    await sign_in(app_rw_session, seed_data['org_a_id'], seed_data['user_a_admin_id'])
+    yield app_rw_session
+    await app_rw_session.rollback()
+
+
+async def finalized_cost(api, seed):
+    """The Jahresabrechnung 2025 lists a payout and a withdrawal that use up the cost item of 2000.00."""
+    w = await reserve_world(api, seed)
+    w['cost'] = await make_cost(api, w, '2000.00')
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    w['payout'] = await reserve_payout(api, w, '1000.00')
+    w['withdrawal'] = await add_entry(api, w, w['run'], 'WITHDRAWAL', '1000.00')
+    await finalize_declared(api, w, w['run'])
+    return {**w, 'org': seed['org_a_id'], 'admin': seed['user_a_admin_id']}
+
+
 @pytest.mark.asyncio
-async def test_live_reserve_insert_still_requires_an_open_period(client_a_admin, seed_data, app_rw_session):
-    from tests.test_reserve_ledger import finalize
+async def test_the_marker_admits_only_the_named_row_of_a_restored_property(client_a_admin, seed_data, raw_sql):
+    session, seed = raw_sql, seed_data
+    committed = await finalized_cost(client_a_admin, seed)
+    w = await write_property(session, committed)
+    # Beside a finalized statement of the period, only the marker can admit an opening. Each condition matters.
+    await write_report(session, w, w['property'], status='finalized', finalized_at=ARCHIVED,
+                       finalized_by=seed['user_a_admin_id'], snapshot_payload={}, snapshot_sha256='0' * 64)
+    named = {'entry_id': 'ENTRY', 'created_by': str(w['admin'])}
+    markers = {'missing': '', 'wrong id': json.dumps({**named, 'entry_id': str(uuid.uuid4())}), 'malformed': '{',
+               'array': json.dumps([named]), 'extra key': json.dumps({**named, 'other': True})}
+    for marker in markers.values():
+        async with refused(session, 'reserve_period_finalized'):
+            await write_marked_entry(session, w, 'OPENING', 300, marker=marker)
+    clerk = seed['user_a_clerk_id']
+    async with refused(session, None):  # An active colleague is no placeholder.
+        await write_marked_entry(session, w, 'OPENING', 300, created_by=clerk)
+    await sign_in(session, seed['org_a_id'], clerk)
+    async with refused(session, 'reserve_period_finalized'):
+        await write_marked_entry(session, w, 'OPENING', 300, created_by=clerk)
+    await sign_in(session, seed['org_b_id'], seed['user_b_admin_id'])
+    async with refused(session, None):
+        await write_marked_entry(session, w, 'OPENING', 300, organization_id=seed['org_b_id'], created_by=seed['user_b_admin_id'])
+    await sign_in(session, seed['org_a_id'], seed['user_a_admin_id'])
+    assert not await session.scalar(text('SELECT count(*) FROM reserve_ledger_entry WHERE property_id=:id'), {'id': w['property']})
+    entry = await write_marked_entry(session, w, 'OPENING', 300)
+    assert await session.scalar(text('SELECT amount FROM reserve_ledger_entry WHERE id=:id'), {'id': entry}) == 300
 
-    world = await reserve_world(client_a_admin, seed_data)
-    await finalize(client_a_admin, world)
-    session = app_rw_session
-    admin, clerk = seed_data['user_a_admin_id'], seed_data['user_a_clerk_id']
-    org = seed_data['org_a_id']
 
-    async def sign_in(user, organization):
-        await session.execute(text("""SELECT set_config('app.current_org_id',:org,true),
-            set_config('app.current_user_id',:user,true)"""), {'org': str(organization), 'user': str(user)})
-
-    await sign_in(admin, org)
-    # This draft counts as restored here: its xmin and an updated_at of its own. Only the marker could
-    # admit an opening beside the finalized annual statement, so each condition matters.
-    draft = uuid.uuid4()
-    await session.execute(text("""INSERT INTO settlement_run
-        (id,organization_id,property_id,run_type,period_start,period_end,status,engine_version,advance_payments_source,updated_at)
-        VALUES (:id,:org,:property,'VERMOEGENSBERICHT','2025-01-01','2025-12-31','draft','0.1','MANUAL','2026-01-01T00:00:00Z')"""),
-        {'id': draft, 'org': org, 'property': world['property']})
-    for case in ('missing', 'wrong_id', 'malformed', 'array', 'extra_key', 'committed', 'clerk', 'colleague', 'foreign'):
-        identity = uuid.uuid4()
-        foreign = case == 'foreign'
-        actor = seed_data['user_b_admin_id'] if foreign else clerk if case == 'clerk' else admin
-        organization = seed_data['org_b_id'] if foreign else org
-        await sign_in(actor, organization)
-        creator = clerk if case == 'colleague' else actor
-        named = {'entry_id': str(uuid.uuid4() if case == 'wrong_id' else identity), 'created_by': str(creator)}
-        if case == 'extra_key':
-            named['other'] = True
-        if case != 'missing':
-            marker = {'malformed': '{', 'array': json.dumps([named])}.get(case, json.dumps(named))
-            await session.execute(text("SELECT set_config('app.organization_import_reserve_ledger_entry',:marker,true)"),
-                                  {'marker': marker})
-        with pytest.raises(DBAPIError) as error:
-            async with session.begin_nested():
-                await session.execute(text("""INSERT INTO reserve_ledger_entry
-                    (id,organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by)
-                    VALUES (:id,:org,:property,:run,'2025-01-01','OPENING',300,'Opening',:actor)"""),
-                    {'id': identity, 'org': organization, 'property': world['property'],
-                     'run': world['run'] if case == 'committed' else draft, 'actor': creator})
-        assert error.value.orig.sqlstate == '23514', case
-        if case not in ('foreign', 'colleague'):
-            assert error.value.orig.__cause__.constraint_name == 'reserve_period_finalized', case
-        await sign_in(admin, org)
-        assert not await session.scalar(text('SELECT EXISTS(SELECT FROM reserve_ledger_entry WHERE id=:id)'), {'id': identity})
+# Rows that a marker named in a committed, finalized period (None: a payout instead of a ledger entry).
+ATTEMPTS = {
+    'counter-entry to a frozen withdrawal': ('WITHDRAWAL', -1000),
+    'funding link to a booked payout': ('FUNDING', 0),
+    'withdrawal above the cost item': ('WITHDRAWAL', 1000),
+    'withdrawal on a new cost item': ('WITHDRAWAL', 500),
+    'adjustment above the withdrawals': ('ADJUSTMENT', 5000),
+    'opening': ('OPENING', 300),
+    'payout above the cost item': None,
+}
+# What app_rw can do to the committed property first. An UPDATE gives it the xmin of a restored one.
+TOUCHED = {
+    'update': 'UPDATE property SET name=name WHERE id=:id',
+    'chosen timestamp': f"UPDATE property SET updated_at='{ARCHIVED}' WHERE id=:id",
+    'upsert': f"""INSERT INTO property SELECT * FROM property WHERE id=:id
+                  ON CONFLICT (id) DO UPDATE SET updated_at='{ARCHIVED}'""",
+    'merge': f"""MERGE INTO property p USING (SELECT CAST(:id AS uuid) AS id) n ON p.id=n.id
+                 WHEN MATCHED THEN UPDATE SET updated_at='{ARCHIVED}'""",
+}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('changed', ['superseded_by_id=:other', "superseded_by_id=:other,updated_at='2026-01-01T00:00:00Z'"])
-@pytest.mark.parametrize('parent', ['settlement_run', 'cost_entry'])
-async def test_an_update_does_not_make_a_committed_parent_look_restored(parent, changed, client_a_admin, seed_data, app_rw_session):
-    api, session = client_a_admin, app_rw_session
-    org, admin = seed_data['org_a_id'], seed_data['user_a_admin_id']
-    world = await reserve_world(api, seed_data)
-    world['cost'] = await make_cost(api, world)
-    world['register'] = (await reserve_evidence(api, world))['reserve_register_entry_id']
-    payout = await reserve_payout(api, world, '1000.00')
-    await finalize_declared(api, world, world['run'])
-    committed = world['run'] if parent == 'settlement_run' else world['cost']
-    await session.execute(text("""SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:user,true)"""),
-                          {'org': str(org), 'user': str(admin)})
-    identity, other = uuid.uuid4(), uuid.uuid4()
-    # The new row would count as restored, the committed one it follows must not.
-    await session.execute(text(f"""INSERT INTO {parent} SELECT (jsonb_populate_record(p,CAST(:fresh AS jsonb))).*
-        FROM {parent} p WHERE id=:id"""), {'id': uuid.UUID(committed), 'fresh': json.dumps({
-            'id': str(other), 'updated_at': '2026-01-01T00:00:00Z', 'finalized_at': None, 'finalized_by': None,
-            'snapshot_payload': None, 'snapshot_sha256': None,
-            'status': 'draft' if parent == 'settlement_run' else 'needs_review'})})
-    assert (await session.execute(text(f'UPDATE {parent} SET {changed} WHERE id=:id'),
-                                  {'id': uuid.UUID(committed), 'other': other})).rowcount == 1
-    if parent == 'settlement_run':
-        setting, named = 'app.organization_import_reserve_ledger_entry', {'entry_id': str(identity), 'created_by': str(admin)}
-        row, values = """INSERT INTO reserve_ledger_entry
-            (id,organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by)
-            VALUES (:id,:org,:property,:run,'2025-01-01','OPENING',300,'Opening',:admin)""", {
-                'org': org, 'property': world['property'], 'run': uuid.UUID(committed), 'admin': admin}
+@pytest.mark.parametrize('attempt,touched', [
+    *((attempt, None) for attempt in ATTEMPTS), *(('counter-entry to a frozen withdrawal', touched) for touched in TOUCHED)])
+async def test_the_marker_reaches_no_row_of_a_committed_property(attempt, touched, client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    w = await finalized_cost(client_a_admin, seed_data)
+    if touched:
+        await session.execute(text(TOUCHED[touched]), {'id': uuid.UUID(w['property'])})
+    # The statement and the cost item are new. The property and what else it holds are not.
+    w['report'] = await write_report(session, w, w['property'])
+    new_cost = await write_like(session, 'cost_entry', w['cost'])
+    fields = {'counter-entry to a frozen withdrawal': {'reverses_entry_id': w['withdrawal']},
+              'funding link to a booked payout': {'payment_id': w['payout']},
+              'withdrawal on a new cost item': {'cost_entry_id': new_cost}}.get(attempt, {})
+    if ATTEMPTS[attempt]:
+        async with refused(session, 'reserve_period_finalized'):
+            await write_marked_entry(session, w, *ATTEMPTS[attempt], **fields)
     else:
-        setting, named = 'app.organization_import_reserve_payout', {'payment_id': str(identity), 'cost_entry_id': committed}
-        row, values = """INSERT INTO payment SELECT (jsonb_populate_record(p,jsonb_build_object('id',CAST(:id AS uuid)))).*
-            FROM payment p WHERE id=:payout""", {'payout': uuid.UUID(payout)}
-    await session.execute(text('SELECT set_config(:setting,:marker,true)'), {'setting': setting, 'marker': json.dumps(named)})
+        # It names the new cost item, which stands behind the committed one.
+        await session.execute(text('UPDATE cost_entry SET superseded_by_id=:next WHERE id=:id'),
+                              {'id': uuid.UUID(w['cost']), 'next': new_cost})
+        async with refused(session, 'reserve_payout_evidence_required'):
+            await write_marked_payout(session, {**w, 'cost': new_cost})
+
+
+@pytest.mark.asyncio
+async def test_a_restored_property_refers_to_no_row_of_a_committed_one(client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = await write_property(session, committed)
+    # These checks have no waiver: they keep every row that a marked entry names in its own property.
+    for constraint, component, amount, fields in (
+            ('reserve_contribution_reduction_invalid', 'WITHDRAWAL', -1000, {'reverses_entry_id': committed['withdrawal']}),
+            ('reserve_payout_evidence_required', 'WITHDRAWAL', 1000, {'cost_entry_id': committed['cost']}),
+            (None, 'FUNDING', 0, {'payment_id': committed['payout']}),
+            (None, 'OPENING', 300, {'settlement_run_id': committed['run']})):
+        async with refused(session, constraint):
+            await write_marked_entry(session, w, component, amount, **fields)
+
+
+@pytest.mark.asyncio
+async def test_the_marker_waives_no_balance_of_a_committed_draft(client_a_admin, seed_data, raw_sql):
+    api, session = client_a_admin, raw_sql
+    w = await cost_world(api, seed_data)
+    withdrawal = await add_entry(api, w, w['run'], 'WITHDRAWAL', '1000.00')
+    await add_entry(api, w, w['run'], 'ADJUSTMENT', '1000.00')
+    w = {**w, 'org': seed_data['org_a_id'], 'admin': seed_data['user_a_admin_id']}
+    w['report'] = await write_report(session, w, w['property'])
+    async with refused(session, 'reserve_adjustment_exceeds_withdrawals'):
+        await write_marked_entry(session, w, 'WITHDRAWAL', -1000, reverses_entry_id=withdrawal)
+
+
+LINK = text('UPDATE cost_entry SET superseded_by_id=:next WHERE id=:id')
+
+
+@pytest.mark.asyncio
+async def test_the_marker_needs_a_restored_property_for_the_whole_cost_chain(client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = await write_property(session, committed)
+    account = {'property_id': w['property'], 'reserve_register_entry_id': w['register'], 'bank_account_id':
+               await write_like(session, 'bank_account', w['bank_giro'], property_id=w['property'], iban=None)}
+    # Before a cost item of the committed property, committed itself or new, a restored one would lower its funding.
+    for later in (committed['cost'], await write_like(session, 'cost_entry', committed['cost'])):
+        before = {**w, 'cost': await write_like(session, 'cost_entry', w['cost'], superseded_by_id=later)}
+        async with refused(session, 'reserve_payout_evidence_required'):
+            await write_marked_entry(session, before, 'ADJUSTMENT', 1000)
+    # After it, a restored one would pay out what the committed one has used up, or take back more than it drew.
+    link = {'id': uuid.UUID(committed['cost']), 'next': w['cost']}
+    async with refused(session, 'reserve_payout_evidence_required'):
+        await session.execute(LINK, link)
+        await write_marked_payout(session, w, **account)
+    async with refused(session, 'reserve_adjustment_exceeds_withdrawals'):
+        await session.execute(LINK, link)
+        await write_marked_entry(session, w, 'ADJUSTMENT', 5000)
+    # A chain of restored properties is what an import writes, whatever order its rows need.
+    chain = {**w, 'cost': await write_like(session, 'cost_entry', w['cost'], superseded_by_id=w['cost'])}
+    assert await write_marked_entry(session, chain, 'ADJUSTMENT', 1000)
+    assert await write_marked_payout(session, chain, **account)
+
+
+@pytest.mark.asyncio
+async def test_a_link_made_later_carries_no_negative_funding(client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = await write_property(session, committed)
+    cost, new = uuid.UUID(committed['cost']), await write_like(session, 'cost_entry', committed['cost'])
+    draft = await write_like(session, 'cost_entry', w['cost'], status='needs_review', confirmed_at=None, confirmed_by=None)
+    before = await write_like(session, 'cost_entry', w['cost'], superseded_by_id=draft)
+    for restored in (w['cost'], before):
+        await write_marked_entry(session, {**w, 'cost': restored}, 'ADJUSTMENT', 1000)
+    for item, following in ((w['cost'], cost), (w['cost'], new), (cost, w['cost']), (new, w['cost']), (draft, cost)):
+        async with refused(session, 'reserve_cost_chain_negative'):
+            await session.execute(LINK, {'id': item, 'next': following})
+    for following in (w['cost'], before):
+        async with refused(session, 'reserve_cost_chain_negative'):
+            await write_like(session, 'cost_entry', cost, superseded_by_id=following)
+    async with refused(session, 'reserve_cost_chain_negative'):
+        await session.execute(text('UPDATE cost_entry SET property_id=:property WHERE id=:id'),
+                              {'id': draft, 'property': uuid.UUID(committed['property'])})
+    # Without the negative funding both are ordinary updates.
+    for restored in (w['cost'], before):
+        await write_marked_entry(session, {**w, 'cost': restored}, 'WITHDRAWAL', 1000)
+    await session.execute(LINK, {'id': w['cost'], 'next': cost})
+    await session.execute(text('UPDATE cost_entry SET property_id=:property WHERE id=:id'),
+                          {'id': draft, 'property': uuid.UUID(committed['property'])})
+
+
+@pytest.mark.asyncio
+async def test_one_statement_links_no_negative_funding(client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = await write_property(session, committed)
+    # The foreign keys are checked at the end of the statement. Until then the restored item names a successor that
+    # does not exist, so its marked entry sees a chain of its own, and the successor joins it to the committed item.
+    restored, between, entry = (uuid.uuid4() for _ in range(3))
+    items = [{'id': restored, 'property_id': w['property'], 'superseded_by_id': between},
+             {'id': between, 'property_id': committed['property'], 'superseded_by_id': committed['cost']}]
+    await session.execute(text("SELECT set_config('app.organization_import_reserve_ledger_entry',:marker,true)"),
+                          {'marker': json.dumps({'entry_id': str(entry), 'created_by': str(w['admin'])})})
+    async with refused(session, 'reserve_cost_chain_negative'):
+        await session.execute(text("""WITH first AS (
+                INSERT INTO cost_entry SELECT (jsonb_populate_record(c,CAST(:restored AS jsonb))).* FROM cost_entry c
+                WHERE id=:cost RETURNING id),
+              marked AS (INSERT INTO reserve_ledger_entry
+                SELECT (json_populate_record(NULL::reserve_ledger_entry,CAST(:entry AS json))).* FROM first RETURNING id)
+            INSERT INTO cost_entry SELECT (jsonb_populate_record(c,CAST(:between AS jsonb))).* FROM cost_entry c,marked
+            WHERE c.id=:cost"""), {'cost': uuid.UUID(committed['cost']), **{
+                name: json.dumps(row, default=str) for name, row in zip(('restored', 'between', 'entry'), (*items, {
+                    'id': entry, 'organization_id': w['org'], 'property_id': w['property'], 'settlement_run_id': w['report'],
+                    'entry_date': '2025-06-01', 'component': 'ADJUSTMENT', 'amount': 1000, 'reason': 'Restored',
+                    'created_by': w['admin'], 'created_at': ARCHIVED, 'cost_entry_id': restored,
+                    'register_entry_id': w['register']}))}})
+
+
+@pytest.mark.asyncio
+async def test_a_property_of_a_savepoint_or_a_replaced_one_restores_nothing(client_a_admin, seed_data, raw_sql):
+    session = raw_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    # Its xmin is the subtransaction. The import writes its property outside of any savepoint.
+    async with session.begin_nested():
+        w = await write_property(session, committed)
+    async with refused(session, 'reserve_adjustment_exceeds_withdrawals'):
+        await write_marked_entry(session, w, 'ADJUSTMENT', 1000)
     with pytest.raises(DBAPIError) as error:
         async with session.begin_nested():
-            await session.execute(text(row), {'id': identity, **values})
-    assert error.value.orig.sqlstate == '23514'
-    assert error.value.orig.__cause__.constraint_name == (
-        'reserve_period_finalized' if parent == 'settlement_run' else 'reserve_payout_evidence_required')
+            await session.execute(text(f"""WITH gone AS (DELETE FROM property WHERE id=:id RETURNING *)
+                INSERT INTO property SELECT (jsonb_populate_record(NULL::property,
+                    to_jsonb(gone)||jsonb_build_object('updated_at','{ARCHIVED}'))).* FROM gone"""),
+                {'id': uuid.UUID(committed['property'])})
+    assert error.value.orig.sqlstate in ('23001', '23503', '23505')
 
 
 @pytest.mark.asyncio
@@ -1774,12 +2012,12 @@ async def test_revision_0256_keeps_every_row_in_both_directions(client_a_admin, 
     async def rows():
         return {table: (await session.scalars(text(f"SELECT to_jsonb(r) FROM {table} r WHERE organization_id=:org ORDER BY id"),
                                               {'org': seed_data['org_a_id']})).all()
-                for table in ('settlement_run', 'cost_entry', 'payment', LEDGER)}
+                for table in ('property', 'settlement_run', 'cost_entry', 'payment', LEDGER)}
 
     savepoint = await session.begin_nested()
     try:
         before = await rows()
-        assert len(before[LEDGER]) == 3 and any(row['status'] == 'finalized' for row in before['settlement_run'])
+        assert sum(row['property_id'] == w['property'] for row in before[LEDGER]) == 3 and any(row['status'] == 'finalized' for row in before['settlement_run'])
         for step in (revision.downgrade, revision.upgrade, revision.downgrade, revision.upgrade):
             await session.run_sync(lambda sync, step=step: run_revision_step(step, sync))
             assert await rows() == before

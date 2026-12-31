@@ -634,7 +634,8 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                                           'public.guard_reserve_payment_evidence()'::regprocedure)
                             ORDER BY oid''')
                         previous_reserve = connection.scalars(reserve_guards).all()
-                        reserve_stamps = text("SELECT tgrelid::regclass::text FROM pg_trigger WHERE tgname='zzz_stamp_updated_row' ORDER BY 1")
+                        reserve_triggers = text("""SELECT tgrelid::regclass::text FROM pg_trigger
+                            WHERE tgname IN ('zzz_stamp_updated_row','guard_cost_chain_funding') ORDER BY 1""")
                     if (starting_schema, revision.revision) == ('0254', '0255'):
                         def review_contract():
                             return connection.execute(text("""SELECT pg_get_functiondef(oid),oid,proowner,
@@ -678,14 +679,14 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     if (starting_schema, revision.revision) == ('0255', '0256'):
                         restored = connection.scalars(reserve_guards).all()
                         assert len(restored) == 2 and all('import_restores_reserve_row' in body for body in restored)
-                        stamped = connection.scalars(reserve_stamps).all()
-                        assert stamped == ['cost_entry', 'settlement_run']
+                        guarded = connection.scalars(reserve_triggers).all()
+                        assert guarded == ['cost_entry', 'property']
                         revision.module.downgrade()
                         assert connection.scalars(reserve_guards).all() == previous_reserve
-                        assert connection.scalars(reserve_stamps).all() == []
+                        assert connection.scalars(reserve_triggers).all() == []
                         revision.module.upgrade()
                         assert connection.scalars(reserve_guards).all() == restored
-                        assert connection.scalars(reserve_stamps).all() == stamped
+                        assert connection.scalars(reserve_triggers).all() == guarded
                     if (starting_schema, revision.revision) == ('0252', '0253'):
                         # The stored „Warm“ is discarded without a refusal and every other column stays;
                         # the downgrade brings column and check back, and the account reads the default.
