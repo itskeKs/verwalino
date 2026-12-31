@@ -4,6 +4,7 @@ A row with a number that names one unit is matched on that number. Every other r
 read on: `docs/operations/declaration-imports.md`, "Units and shares".
 """
 
+import functools
 import operator
 import re
 from collections import Counter, defaultdict
@@ -11,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
-from itertools import combinations
+from itertools import combinations, permutations
 
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.batching import PageBatch
@@ -105,6 +106,7 @@ class _Row:
 
     def __init__(self, record: UnitRecord, share: MeaFraction | None):
         self.record = record
+        self.number = matching_number(record.number)
         self.said = _said(record, share)
         self.reading = record._reading
         pages = list(self.reading.pages) if self.reading else []
@@ -127,10 +129,18 @@ class _Unit:
     def sits_on(self, page: Page) -> bool:
         return any(row.place == page for row in self.rows)
 
-    def said(self, page: Page) -> Said:
+    def listed_by(self, page: Page) -> frozenset[UnitReading]:
+        """The answers with a row of the unit on this page."""
+        return frozenset(row.reading for row in self.rows if row.place == page)
+
+    def unnumbered(self, page: Page) -> list[_Row]:
+        """The rows on this page that belong to the unit for another reason than their number."""
+        return [row for row in self.rows if row.place == page and row.number is None]
+
+    def said(self, page: Page | None = None) -> Said:
         said: dict[str, frozenset] = defaultdict(frozenset)
         for row in self.rows:
-            if page in row.cited:
+            if page is None or page in row.cited:
                 for field, values in row.said.items():
                     said[field] |= values
         return dict(said)
@@ -237,20 +247,20 @@ def _pairs(
         rest = [rows - set(certain) for rows in rest]
 
 
-def _join_page(units: list[_Unit], page: Page, earlier: set[UnitReading], later: UnitReading) -> None:
-    here = [unit for unit in units if unit.sits_on(page)]
-    said = [unit.said(page) for unit in here]
+def _join_next(units: list[_Unit], page: Page, earlier: set[UnitReading], later: UnitReading) -> None:
+    said = [unit.said(page) for unit in units]
     near: dict[int, set[int]] = defaultdict(set)
     # A numbered unit can also cite this page as a heading in a different request.
     # Only readings that actually placed a row here can supply a partner.
-    placed = [{row.reading for row in unit.rows if row.place == page} for unit in here]
-    previous = [i for i, seen in enumerate(placed) if seen & earlier and later not in here[i].readings(page)]
-    current = {i for i, seen in enumerate(placed) if later in seen}
+    listed = [unit.listed_by(page) for unit in units]
+    previous = [i for i, seen in enumerate(listed) if seen & earlier and later not in units[i].readings(page)]
+    current = {i for i, seen in enumerate(listed) if later in seen}
     for a in previous:
         for b in current:
-            if here[a].apart_from(here[b], page) and _agree(said[a], said[b]):
+            if units[a].apart_from(units[b], page) and _agree(said[a], said[b]):
                 near[a].add(b)
                 near[b].add(a)
+    dropped = set()
     while near:
         group, queue = set(), [next(iter(near))]
         while queue:
@@ -259,28 +269,109 @@ def _join_page(units: list[_Unit], page: Page, earlier: set[UnitReading], later:
                 queue.extend(near[row])
         left = group - current
         for a, b in _pairs(said, left, group - left, near):
-            keep, drop = (here[a], here[b]) if here[a].numbered else (here[b], here[a])
-            keep.rows.extend(drop.rows)
-            units.remove(drop)
+            keep, drop = (a, b) if units[a].numbered else (b, a)
+            units[keep].rows.extend(units[drop].rows)
+            dropped.add(drop)
         near = {row: others for row, others in near.items() if row not in group}
+    units[:] = [unit for i, unit in enumerate(units) if i not in dropped]
 
 
-def _join_readings(units: list[_Unit], readings: Sequence[UnitReading]) -> None:
-    """Join the rows of different answers that are one row of a page.
+def _in_order(here: list[_Unit], page: Page, readings: Sequence[UnitReading]) -> list[tuple[int, ...]]:
+    """Join the answers one after the other. A result is the units that became one, the one they are added to first."""
+    index = {row: i for i, unit in enumerate(here) for row in unit.rows}
+    joined = [_Unit([*unit.rows], unit.numbered) for unit in here]
+    for position, later in enumerate(readings):
+        _join_next(joined, page, set(readings[:position]), later)
+    return [tuple(dict.fromkeys(index[row] for row in unit.rows)) for unit in joined]
+
+
+def _in_every_order(here: list[_Unit], results: list[list[tuple[int, ...]]]) -> tuple[list[list[int]], set[int]]:
+    """The rows that are one unit in every result, and the members of the units that some result joins further."""
+    members = sorted(i for block in results[0] for i in block)
+    # Equal rows of one answer can stand for each other. A unit that every result contains gets the same ones each time.
+    first: dict[object, int] = {}
+    kind: dict[int, int] = {}
+    for i in members:
+        row = here[i].rows[0]
+        same = i if here[i].numbered else (row.reading, row.cited, frozenset(row.said.items()))
+        kind[i] = first.setdefault(same, i)
+    named = [Counter(tuple(sorted(kind[i] for i in block)) for block in result) for result in results]
+    shared = functools.reduce(operator.and_, named)
+    orders = []
+    for names in named:
+        free = defaultdict(list)
+        for i in reversed(members):
+            free[kind[i]].append(i)
+        order = [*sorted(shared.elements()), *sorted((names - shared).elements())]
+        blocks = [{free[key].pop() for key in name} for name in order]
+        orders.append({i: block for block in blocks for i in block})
+    common = {i: set.intersection(*(blocks[i] for blocks in orders)) for i in members}
+    return (
+        [sorted(block, key=lambda i: (not here[i].numbered, i)) for i, block in common.items() if i == min(block)],
+        {i for i, block in common.items() if any(blocks[i] != block for blocks in orders)},
+    )
+
+
+def _join_page(units: list[_Unit], page: Page, readings: Sequence[UnitReading]) -> set[_Unit]:
+    """Join the rows of the answers that held the whole page, and return the units these answers do not settle.
+
+    The result stands when the units say the same in every order of the answers. Otherwise only the rows that are one
+    unit in every order are joined. A page lies in at most two core requests and one recheck, so there are six orders.
+    """
+    here = [unit for unit in units if unit.sits_on(page)]
+    if all(unit.numbered for unit in here):
+        return set()
+    orders = [{i: block for block in _in_order(here, page, order) for i in block} for order in permutations(readings)]
+
+    def states(block: tuple[int, ...]) -> frozenset:
+        said = _Unit([row for i in block for row in here[i].rows]).said()
+        return frozenset(
+            (field, value) for field, values in said.items() for value in values
+            if not any(value != other and _within(field, value, other) for other in values)
+        )
+
+    unsettled: set[_Unit] = set()
+    dropped: set[_Unit] = set()
+    rest = set(range(len(here)))
+    while rest:
+        # Everything that some order joins, directly or through another row.
+        group, queue = set(), [min(rest)]
+        while queue:
+            if (i := queue.pop()) not in group:
+                group.add(i)
+                queue.extend(other for blocks in orders for other in blocks[i])
+        rest -= group
+        results = [list(dict.fromkeys(blocks[i] for i in sorted(group))) for blocks in orders]
+        found: Iterable[Sequence[int]] = results[0]
+        if any(Counter(map(states, result)) != Counter(map(states, results[0])) for result in results[1:]):
+            found, differ = _in_every_order(here, results)
+            unsettled |= {here[i] for i in differ}
+        for keep, *others in found:
+            for other in others:
+                here[keep].rows.extend(here[other].rows)
+                dropped.add(here[other])
+    units[:] = [unit for unit in units if unit not in dropped]
+    return unsettled - dropped
+
+
+def _join_readings(units: list[_Unit], readings: Sequence[UnitReading]) -> dict[_Unit, Page]:
+    """Join the rows of different answers that are one row of a page, and name the page of what they do not settle.
 
     Rows of one answer are never joined. Rows of two answers are one row only when both answers were given the whole
     page the row sits on and only one result is possible there.
     """
-    for index, later in enumerate(readings):
-        for page, whole in later.pages.items():
-            earlier = {reading for reading in readings[:index] if reading.pages.get(page)}
-            if whole and earlier:
-                _join_page(units, page, earlier, later)
+    unsettled: dict[_Unit, Page] = {}
+    for page in sorted({page for reading in readings for page in reading.pages}):
+        given = [reading for reading in readings if reading.pages.get(page)]
+        if len(given) > 1:
+            for unit in _join_page(units, page, given):
+                unsettled.setdefault(unit, page)
+    return unsettled
 
 
-def _doubtful(units: list[_Unit]) -> dict[_Unit, Page]:
-    """The units without a matching number that may be a second proposal for a row of a page read more than once."""
-    doubtful: dict[_Unit, Page] = {}
+def _doubtful(units: list[_Unit], unsettled: Mapping[_Unit, Page]) -> dict[_Unit, Page]:
+    """The units that may be a second proposal for a row of a page read more than once."""
+    doubtful = dict(unsettled)
     readings = {row.reading for unit in units for row in unit.rows if row.reading}
     given = Counter(page for reading in readings for page in reading.pages)
     for page in sorted(page for page, count in given.items() if count > 1):
@@ -292,40 +383,78 @@ def _doubtful(units: list[_Unit]) -> dict[_Unit, Page]:
                 break
             if not first.readings(page).isdisjoint(second.readings(page)):
                 continue  # One answer lists both, so they are two units.
-            both = first.sits_on(page) and second.sits_on(page)
-            if both or (first.sits_on(page) or second.sits_on(page)) and _agree(said[first], said[second]):
+            if first.sits_on(page) and second.sits_on(page):
                 # When they are two units, a third one that could be either is the one too many.
-                third = {
-                    unit for unit in clear if both and _agree(said[unit], said[first]) and _agree(said[unit], said[second])
-                }
-                found = clear & {first, second, *third}
-                doubtful |= dict.fromkeys(found, page)
-                clear -= found
+                found = {unit for unit in clear if _agree(said[unit], said[first]) and _agree(said[unit], said[second])}
+            elif (first.sits_on(page) or second.sits_on(page)) and _agree(said[first], said[second]):
+                found = clear & {first, second}
+            else:
+                continue
+            doubtful |= dict.fromkeys(found, page)
+            clear -= found
+
+        # When one answer lists every unit of the page, none is too many. Otherwise the units that no answer lists
+        # together are in doubt: two of them, or three when every answer lists only two of these.
+        listed = {unit: unit.listed_by(page) for unit in here if unit.sits_on(page)}
+        together: set[frozenset] = set()
+        for seen in listed.values():
+            together |= {seen, *(seen & other for other in together)}
+        apart = {unit for unit, seen in listed.items() if any(other and seen.isdisjoint(other) for other in together)}
+        if apart and given[page] > 2:
+            # Some answer missed a row, so a joined row can also be a unit that its own answer does not list.
+            apart |= {unit for unit in listed for row in unit.unnumbered(page) if any(
+                row.reading not in seen and _agree(row.said, said[other])
+                for other, seen in listed.items() if other is not unit
+            )}
+        # A unit that is matched on its number alone is no second proposal. When only such units are in doubt, the
+        # others of the page carry the notice.
+        matched = {unit for unit in listed if unit.unnumbered(page)}
+        if apart and not apart & matched and page not in {doubtful.get(unit) for unit in here}:
+            apart = matched
+        for unit in apart & matched:
+            doubtful.setdefault(unit, page)
     return doubtful
 
 
-def _groups(records: list[UnitRecord], shares: Mapping[str, MeaFraction | None]) -> dict[str, list[_Unit]]:
+def _in_fixed_order(records: list[UnitRecord]) -> tuple[list[UnitRecord], list[UnitReading]]:
+    """The records and their answers by content, so that nothing depends on the order the answers came in."""
+    rows = sorted(
+        (record.model_dump_json(exclude={"evidence"}), record.model_dump_json(), i) for i, record in enumerate(records)
+    )
+    answers = defaultdict(list)
+    for _, content, i in rows:
+        if reading := records[i]._reading:
+            answers[reading].append(content)
+    readings = sorted(answers, key=lambda reading: (-len(reading.pages), list(reading.pages), answers[reading]))
+    rank = {reading: i for i, reading in enumerate(readings)}
+    rows.sort(key=lambda row: (*row[:2], rank.get(records[row[2]]._reading, -1)))
+    return [records[i] for *_, i in rows], readings
+
+
+def _groups(
+    records: list[UnitRecord], shares: Mapping[str, MeaFraction | None]
+) -> tuple[dict[str, list[_Unit]], dict[_Unit, Page]]:
     by_kind = defaultdict(list)
     units = []
-    for record in sorted(records, key=lambda row: (row.model_dump_json(exclude={"evidence"}), row.model_dump_json())):
+    records, readings = _in_fixed_order(records)
+    for record in records:
         row = _Row(record, shares[record.share])
-        number = matching_number(record.number)
-        if number is None:
+        if row.number is None:
             units.append(_Unit([row]))
         else:
-            by_kind[number, record.usage_type].append(row)
+            by_kind[row.number, record.usage_type].append(row)
 
     numbered = defaultdict(list)
-    for (number, _), readings in sorted(by_kind.items()):
+    for (number, _), rows in sorted(by_kind.items()):
         parts = defaultdict(list)
-        for row in readings:
+        for row in rows:
             part = text_identity("building_part", row.record.building_part or "")
             parts["" if part == UNREADABLE_MARKER else part].append(row)
         # A missing part can only be assigned when there is at most one named part.
-        groups = [parts[key] for key in sorted(parts)] if len(parts.keys() - {""}) > 1 else [readings]
-        numbered[number].extend(_Unit(rows, numbered=True) for rows in groups)
+        groups = [parts[key] for key in sorted(parts)] if len(parts.keys() - {""}) > 1 else [rows]
+        numbered[number].extend(_Unit(group, numbered=True) for group in groups)
     units.extend(unit for group in numbered.values() for unit in group)
-    _join_readings(units, list(dict.fromkeys(record._reading for record in records if record._reading)))
+    unsettled = _join_readings(units, readings)
     others = defaultdict(list)
     for unit in units:
         if not unit.numbered:
@@ -334,7 +463,7 @@ def _groups(records: list[UnitRecord], shares: Mapping[str, MeaFraction | None])
     for group in others.values():
         # By place, so that the order does not depend on the batches.
         group.sort(key=lambda unit: min((row.place or ("", 0), row.record.model_dump_json()) for row in unit.rows))
-    return {**numbered, **others}
+    return {**numbered, **others}, unsettled
 
 
 _DOUBLE_READING = (
@@ -422,8 +551,8 @@ def merge_units(
                 share.numerator *= denominator // share.denominator
                 share.denominator = denominator
 
-    groups = _groups(records, shares)
-    doubtful = _doubtful([unit for units in groups.values() for unit in units])
+    groups, unsettled = _groups(records, shares)
+    doubtful = _doubtful([unit for units in groups.values() for unit in units], unsettled)
     facts = []
     notices: list[ValidationIssue] = []
     for number, units in sorted(groups.items()):

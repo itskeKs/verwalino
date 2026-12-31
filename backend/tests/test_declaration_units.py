@@ -374,8 +374,8 @@ def _answers(rows, pages, *, max_pages=20, max_chars=80_000, overlap=True):
     return answers
 
 
-def _read(answers, reread=()):
-    """The units, each as (number, share, location), and the notices by subject."""
+def _merged(answers, reread=()):
+    """The fields of every unit by its subject, the notices and the unit facts."""
     from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _merge_rechecks
     from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
 
@@ -392,10 +392,16 @@ def _read(answers, reread=()):
     for fact in facts:
         value = fact.normalized_value
         units.setdefault(fact.subject_key, {})[fact.field] = getattr(value, "value", getattr(value, "numerator", None))
+    return units, notices, sorted(fact.model_dump_json() for fact in facts)
+
+
+def _read(answers, reread=()):
+    """The units, each as (number, share, location), the notices and the unit facts."""
+    units, notices, facts = _merged(answers, reread)
     shown = sorted(
         (unit.get("number", ""), unit.get("mea", 0), unit.get("location", "")) for unit in units.values()
     )
-    return shown, notices, sorted(fact.model_dump_json() for fact in facts)
+    return shown, notices, facts
 
 
 LAYOUTS = {
@@ -487,7 +493,8 @@ def test_a_later_reading_must_agree_with_every_field_already_joined():
     third = _answers([_garage(2, number="G1", location="Hof rechts")], pages)
     units, notices, _ = _read(first + second, third)
     assert len(units) == 2
-    assert [notice.code for notice in notices] == ["UNIT_READINGS_DIFFER"]
+    # The incomplete location fits both, so both are in doubt.
+    assert [notice.code for notice in notices] == ["UNIT_READINGS_DIFFER"] * 2
 
 
 def test_a_recheck_of_several_rows_pairs_them_without_guessing():
@@ -570,6 +577,91 @@ def test_incomplete_readings_lose_no_unit_and_double_none_without_a_notice():
         assert len(units) > len(true) or not marked
         doubled += len(units) > len(true)
     assert doubled  # The set contains readings that cannot be matched.
+
+
+def _read_three_times(first, second, again):
+    """Page 3 lies in two core requests and in the recheck. Each argument is what one of the three answers lists."""
+    pages = _pages(5)
+    rows = [[_garage(3, **row) for row in answer] for answer in (first, second, again)]
+    return [
+        _answers(rows[0], pages, max_pages=3)[0], _answers(rows[1], pages, max_pages=3)[1],
+        *_answers(rows[2], pages[2:3], overlap=False),
+    ]
+
+
+@pytest.mark.parametrize("answers,noticed", [
+    # One answer lists any two of the units, but none lists all three.
+    ([["EG", "OG"], ["OG", "DG"], ["EG", "DG"]], 3),
+    ([["EG", "OG"], ["OG", "DG"], ["EG", "OG", "DG"]], 0),
+])
+def test_a_page_with_more_units_than_any_answer_lists_has_a_notice(answers, noticed):
+    *core, again = _read_three_times(*[[{"location": floor} for floor in answer] for answer in answers])
+    units, notices, _ = _read(core, [again])
+    assert [location for _, _, location in units] == ["DG", "EG", "OG"]
+    assert [notice.code for notice in notices] == ["UNIT_READINGS_DIFFER"] * noticed
+
+
+def test_complete_numbers_are_units_of_their_own_but_what_they_leave_over_is_in_doubt():
+    numbered = [[{"number": number} for number in answer] for answer in (("G1", "G2"), ("G2", "G3"), ("G1", "G3"))]
+    *core, again = _read_three_times(*numbered)
+    units, notices, _ = _read(core, [again])
+    assert [number for number, _, _ in units] == ["G1", "G2", "G3"] and not notices
+    # The fourth unit is on every list, but no list has all four.
+    *core, again = _read_three_times(*[[*answer, {"share": "60/1.000"}] for answer in numbered])
+    units, notices, _ = _merged(core, [again])
+    assert len(units) == 4
+    assert [notice.subject_key for notice in notices] == ["unit:[unreadable]"]
+
+
+def test_a_joined_row_that_can_be_another_unit_has_a_notice():
+    """The second answer reads one garage in the yard. It is G0 or the G1 that this answer does not list."""
+    *core, again = _read_three_times(
+        [{"number": "G1", "share": UNREADABLE}, {"number": "G0"}],
+        [{"number": "Garage", "location": "Hof"}, {"number": "G2", "share": UNREADABLE}],
+        [{"number": "G0", "share": UNREADABLE}, {"number": "G [unreadable]", "share": "100/1.000", "location": "Hof"}],
+    )
+    units, notices, _ = _merged(core, [again])
+    assert units["unit:G0"]["location"] == "Hof"
+    assert "unit:G0" in {notice.subject_key for notice in notices if notice.code == "UNIT_READINGS_DIFFER"}
+
+
+def test_three_readings_of_a_page_lose_no_unit_and_state_nothing_wrong_without_a_notice():
+    from random import Random
+
+    def fits(row, unit):
+        return all(row[field] == value for field, value in unit.items() if (field, value) != ("number", "Garage"))
+
+    def each_has_its_own(rows, units, matches):
+        return not rows or any(
+            matches(rows[0], unit) and each_has_its_own(rows[1:], units[:i] + units[i + 1:], matches)
+            for i, unit in enumerate(units)
+        )
+
+    random = Random(1594)
+    differing = 0
+    for index in range(1500):
+        true = [{"number": f"G{i}", "usage_type": "STELLPLATZ", "mea": random.choice((50, 50, 100)),
+                 "location": random.choice(("EG", "OG"))} for i in range(random.randint(1, 4))]
+
+        def reading():
+            return [{
+                "number": row["number"] if random.random() < 0.5 else random.choice((UNREADABLE, "Garage", "G [unreadable]")),
+                "share": f"{row['mea']}/1.000" if random.random() < 0.5 else UNREADABLE,
+                "location": row["location"] if random.random() < 0.5 else None,
+            } for row in random.sample(true, len(true))]
+
+        answers = _read_three_times(reading(), reading(), reading())
+        units, notices, facts = _merged(answers[:2], answers[2:])
+        marked = {notice.subject_key for notice in notices if notice.code == "UNIT_READINGS_DIFFER"}
+        assert each_has_its_own(true, list(units.values()), fits)
+        clear = [unit for subject, unit in units.items() if subject not in marked]
+        assert each_has_its_own(clear, true, lambda unit, row: fits(row, unit)), (true, units, marked)
+        assert len(units) == len(true) or marked
+        differing += len(units) > len(true)
+        if index % 10 == 0:
+            for order in permutations(answers):
+                assert _merged(order) == (units, notices, facts)
+    assert differing  # The set contains readings that do not determine one result.
 
 
 def test_every_core_request_keeps_which_pages_it_was_given():

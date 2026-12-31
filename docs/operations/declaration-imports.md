@@ -1082,13 +1082,33 @@ ohne lesbare Nummer“. For these rows:
   different units remains, only rows that both readings state alike are paired and the others stay units of their own.
 - A paired row adds its fields and sources, so a recheck that reads the number, the share or the location completes
   the unit instead of adding one.
-- When a page was read more than once and a unit on it may be the second proposal for one row, the warning
-  `UNIT_READINGS_DIFFER` on its card names the page and asks to reject a duplicate. This also covers a row that cites
-  no page of its request, a row that runs over two pages, and a page too long for one request.
+- A page can have three answers: two consecutive core requests and a recheck. They are joined in every order. The
+  result stands when the units say the same in each order. Otherwise only the rows that are one unit in every order
+  are joined, and the others stay units of their own.
 
-The number of units therefore does not depend on `declaration_provider_batch_pages`. A unit described on two pages
-without a complete number appears twice, and the share total shows the excess. If two readings of a page each leave
-out another one of two equal rows, one unit is missing, and the share total shows the gap.
+The warning `UNIT_READINGS_DIFFER` on a card names the page and asks to reject a duplicate. It stands on
+
+- every unit that one order of three answers joins with a row that another order keeps apart, also a unit with a
+  complete number;
+- the units that no answer lists together, when no answer lists every unit found on the page. With three answers this
+  includes a unit with a joined row that can also be a unit its own answer does not list. A unit whose rows on the
+  page all have a complete number carries no warning for this reason. When only such units are left out, the warning
+  stands on the other units of the page;
+- a unit that may be the second proposal for a row that cites no page of its request, a row that runs over two pages,
+  or a row on a page too long for one request.
+
+Without this warning, a page read more than once has no more units than the longest of its answers, unless all rows on
+it have complete numbers.
+
+Answers that read a page alike therefore give the same units for every `declaration_provider_batch_pages`. Limits:
+
+- A unit described on two pages without a complete number appears twice, and the share total shows the excess.
+- Answers that differ can leave several proposals for one unit, each with the warning. The reviewer rejects the
+  duplicates.
+- If two readings of a page each leave out another one of two equal rows, one unit is missing, and the share total
+  shows the gap.
+- If answers leave out different rows and nothing they read contradicts it, a row can complete the wrong unit
+  without a warning. The card lists the cited passages.
 
 Equivalent spellings retain all citations,
 including a comma between words in a location or building part. Different readings remain alternatives.

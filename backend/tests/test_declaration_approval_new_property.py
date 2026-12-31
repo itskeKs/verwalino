@@ -2399,6 +2399,96 @@ def test_units_without_a_number_lead_from_the_answers_to_the_approval(management
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize("first,answers,duplicates,expected", [
+    # Three parking spaces: G1 on the ground floor, G2 and G3 above.
+    (850, [
+        [("Garage", 50, None), ("G3", 50, "OG"), ("Garage", 50, "OG")],
+        [("[unreadable]", 50, None), ("G2", 50, None), ("Garage", 50, "OG")],
+        [("G [unreadable]", 50, "OG"), ("G1", 50, "EG"), ("G2", 50, None)],
+    ], {"Garage": 3}, {("G1", "EG"), ("G2", None), ("G3", "OG")}),
+    # Two parking spaces, one of them G2.
+    (900, [
+        [("[unreadable]", 50, None), ("[unreadable]", 50, "OG")],
+        [("[unreadable]", 50, None), ("G2", 50, None)],
+        [("Garage", 50, None), ("[unreadable]", 50, "OG")],
+    ], {None: 3}, {("G2", None), ("Garage", None)}),
+    # The ground floor belongs to G3. The first two answers alone would give it to G1.
+    (800, [
+        [("[unreadable]", 100, "EG")],
+        [("G1", 100, None)],
+        [("G3", 100, "EG"), ("G1", 100, None)],
+    ], {None: 1}, {("G1", None), ("G3", "EG")}),
+])
+def test_three_differing_readings_of_a_page_reach_the_approval_only_with_a_notice(first, answers, duplicates, expected):
+    """Page 20 lies in two core requests and is read again. Accepting every proposal must not store a wrong unit."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.validation import validate_reconciliation
+
+    item, graph, graph_evidence, documents = _same_page_field_path_graph()
+    documents[0].page_count = 39
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 40)]
+    batches = [*PageBatcher(20, 80_000).batch(pages), *PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])]
+
+    def unit(page, number, share, location, usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=f"{share}/1.000", location=location, confidence=1,
+                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
+
+    def accept_all(share):
+        """What a user gets who accepts every proposal: the rows, their evidence and the notices by proposal."""
+        listed = [[unit(20, *row) for row in answer] for answer in answers]
+        listed[0].append(unit(2, "1", share, None, "WOHNUNG"))
+        core = _merge_core([
+            _with_unit_reading(CoreExtractionOutput(units=rows, facts=[]), batch) for rows, batch in zip(listed[:2], batches)
+        ])
+        core.facts = CoreExtractionOutput(units=[], facts=[dict(
+            subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+            normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit(1, "1", 1, None)["evidence"],
+        )]).facts
+        recheck = _with_unit_reading(TargetedRecheckOutput(units=listed[2]), batches[2])
+        output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+        inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+        drafts, issues = _candidate_drafts(
+            item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 39}, 1000)],
+            {"source": documents[0].id}, None, [],
+        )
+        rows, evidence = [row for row in graph if row.candidate_type == "PROPERTY_FIELD"], dict(graph_evidence)
+        for draft in drafts:
+            if draft.candidate_type == "UNIT_CREATE":
+                row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                                 subject_key=draft.subject_key, value=draft.proposed_value_json)
+                row.id = uuid.uuid4()
+                evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(source))
+                                    for source in draft.evidence]
+                rows.append(row)
+        return rows, evidence, {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"}
+
+    def field(row, name):
+        return (row.proposed_value_json.get(name) or {}).get("value")
+
+    # The share of the flat that would hide the duplicate the earlier rule let through.
+    rows, evidence, _ = accept_all(800)
+    with pytest.raises(ApprovalConflict):
+        build_approval_plan(item, rows, evidence, [], documents)
+
+    rows, evidence, noticed = accept_all(first)
+    units = [row for row in rows if row.candidate_type == "UNIT_CREATE"]
+    assert noticed == {row.stable_key for row in units if field(row, "number") != "1"}
+    for number, count in duplicates.items():
+        found = [row for row in units if field(row, "number") == number]
+        assert len(found) == count
+        for row in found:
+            row.review_status = "REJECTED"
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert {(unit.number, unit.location or None) for unit in plan.units} == {("1", None), *expected}
+    assert sum(unit.mea_numerator for unit in plan.units) == 1000
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize("missing,sentence", [
     (["number"], "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
     (["number", "mea"], "Es fehlen die Nummer und der Miteigentumsanteil. "
