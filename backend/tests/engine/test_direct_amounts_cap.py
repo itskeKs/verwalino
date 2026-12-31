@@ -184,7 +184,11 @@ class TestTenantManualAmounts:
 
     def test_thirds_that_add_up_to_the_cost_pass_and_thirds_rounded_up_do_not(self):
         flats = _flats(3)
-        exact = _manual("100.00", "33.333", "33.333", "33.334")
+        legacy = _manual("100.00", "33.333", "33.333", "33.334")
+        charges = [_charged(legacy, flats, _id(2000, i)) for i in range(3)]
+        assert charges == [D("33.33")] * 3
+        assert sum(charges) == D("99.99")
+        exact = _manual("100.00", "33.33", "33.33", "33.34")
         assert sum((_charged(exact, flats, _id(2000, i)) for i in range(3)), D("0.00")) == D("100.00")
         error = _refused(_manual("100.00", "33.34", "33.34", "33.34"), flats)
         assert isinstance(error, DirectAmountsExceedCostError)

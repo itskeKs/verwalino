@@ -45,13 +45,24 @@ the gap before the regular 1 April 2026–31 March 2027 plan. The transition can
 finalized and used for a WEG settlement. Reversed periods, periods longer than
 twelve months and dates outside these boundaries return 422.
 
-Creating or finalizing a plan returns 409 when its period overlaps a visible
-finalized, non-superseded plan for the same property, unless both bounds are
-identical (repeat/correction plans). For finalized bounds `[a, b]` and new bounds
-`[s, e]`, the conflict predicate is
-`a <= e AND b >= s AND (a != s OR b != e)`. Contained and containing periods,
-shared starts or ends and overlap on a boundary day all conflict, subject to the
-plan-date boundaries above. Drafts never block creation. WEG annual runs use the
+For the same property and accounting scope, creating or finalizing a plan returns 409
+if it shares even one day with an active finalized plan and the bounds differ.
+Adjacent periods pass. Drafts never block. A plan under correction does not block
+different bounds, so a wrong period can be replaced. A replaced plan never blocks.
+
+For identical bounds, both creation forms link matching drafts and finalized plans
+from the loaded list and still allow creation. Finalization refuses a second plan
+while a finalized plan is in force, even if the new draft is a correction. While
+a correction is open, its original blocks independent drafts only. This lets the
+first correction succeed when older duplicates are both under correction.
+The refusal is HTTP 409 `plan_period_conflict` with „Für diesen Zeitraum ist bereits der
+Wirtschaftsplan 2026 dieses Objekts finalisiert. Änderungen sind nur über eine Korrektur
+dieses Plans möglich.“ (the year is that of the plan in force). Its `detail` carries that plan
+as `existing_plan_id` and `existing_plan_name`, and the plan page shows the name in the
+sentence as a link to it. Dates alone determine the period, regardless of plan year, amounts
+or payments (#1168).
+
+WEG annual runs use the
 same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at
 finalization, compares with the standing statements of the whole reserve, identical bounds included
 ([one standing statement per period](#which-statement-stands-for-a-period-of-a-reserve-1067)). Superseded documents do not block creation. Checks use normal
@@ -404,7 +415,7 @@ This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
-  matches the unit's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  matches the unit's counting amount for that levy is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
   due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
   lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
   cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
@@ -1448,10 +1459,13 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   (`item_key`, [escalation levels](m6-zahlungen-mietkonto.md#escalation-levels-m7)), plus the notices made per owner before: for each debtor of the item the number of his issued legacy
   notices of the property that named the item, and of these numbers the **highest**, never their sum. Bernd and Carla were each
   reminded once for January: the first unit notice for January is level 2, „1. Mahnung“, with the level-2 fee, not level 3.
-  The level is capped at 3.
+  The level is capped at 3. Each levy counts separately even on the same due date. Older rows without
+  a levy id count for every levy due that day, or that month if the due date is absent.
 - **Issue.** The unit's account is read again, and a draft whose paid amounts moved is refused with 409
   `dunning_principal_changed` (#1065): a payment by **any** owner of the group refuses the issue of a draft that it settles.
-  `dunning_hausgeld_moved` and `dunning_levy_moved` compare the unit's Soll. A draft made per owner before this change (it has
+  `dunning_hausgeld_moved` compares the unit's Hausgeld Soll. `dunning_levy_moved` compares its whole
+  Soll for each named levy. An older row without an id compares the day's total first. If that still
+  matches but several levies share the day, issue fails with `dunning_item_missing`. A draft made per owner before this change (it has
   no unit) is refused at issue with 409 `dunning_owner_draft_per_owner` („Dieser Entwurf mahnt einen Eigentümer statt der
   Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.“) and can be discarded as before. Issued
   notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.

@@ -103,7 +103,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-ENGINE_VERSION = "m3.10.0"
+ENGINE_VERSION = "m3.11.0"
 # Bound the number of calculations and standing-set reads under one financial lock.
 MAX_CORRECTION_GROUP_MEMBERS = 10
 

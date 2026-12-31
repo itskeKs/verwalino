@@ -95,12 +95,13 @@ def saved_details_browser(browser_world, world, weg_balance):
         await b.visit('/wirtschaftsplaene')
         await b.page.get_by_role('button', name='+ Neuer Wirtschaftsplan', exact=True).click()
         await b.select('WEG-Objekt *', w['property'])
-        await b.page.get_by_label('Wirtschaftsjahr *', exact=True).fill('2026')
+        # The following year: the fixture's finalized plan already holds 2026.
+        await b.page.get_by_label('Wirtschaftsjahr *', exact=True).fill('2027')
         await b.select('Abrechnungskreis', w['scope'])
-        await fill_date(b.page.get_by_label('Zeitraum von *', exact=True), '2026-01-01')
-        await fill_date(b.page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
+        await fill_date(b.page.get_by_label('Zeitraum von *', exact=True), '2027-01-01')
+        await fill_date(b.page.get_by_label('Zeitraum bis *', exact=True), '2027-12-31')
         plan = await save_and_read('/api/economic-plans')
-        await expect(b.page.get_by_role('heading', name='Wirtschaftsplan 2026 Entwurf')).to_be_visible()
+        await expect(b.page.get_by_role('heading', name='Wirtschaftsplan 2027 Entwurf')).to_be_visible()
         return plan
 
     plan = b.run(payments_and_plan())

@@ -29,6 +29,7 @@ from app.engine.dunning import (
     COMMERCIAL_PREMIUM,
     DUE_DATE_KEYED_TYPES,
     PREMIUM_RULE_UNIT_USAGE,
+    SPECIAL_LEVY_KEY,
     STANDARD_PREMIUM,
     MissingBaseInterestRate,
     OverdueItem,
@@ -38,9 +39,9 @@ from app.engine.dunning import (
     due_day,
     find_overdue_items,
     frozen_soll_charges,
+    index_position,
     is_dated_yearless,
     item_identity,
-    open_item_identity,
     item_key,
     next_dunning_level,
     open_principal_by_item,
@@ -792,8 +793,10 @@ class DunningService:
         409 with the codes and sentences of the creation. The owners' postal addresses never refuse: the issue freezes one copy
         of the letter per address (#1134).
         """
-        debtors_of = {open_item_identity(position): entry.debtors for entry in account.items
-                      for position in dated_positions(entry.item)}
+        debtors_of = {}
+        for entry in account.items:
+            for position in dated_positions(entry.item):
+                index_position(debtors_of, position, entry.debtors)
         entries = []
         for row in self._item_rows(notice):
             item = self._frozen_item(row)
@@ -866,6 +869,7 @@ class DunningService:
         return OverdueItem(
             period_year=row["period_year"], period_month=row["period_month"], payment_type=row["payment_type"],
             soll=Decimal(row["soll"]), ist=Decimal(row["ist"]), open_amount=Decimal(row["open_amount"]),
+            special_levy_id=uuid.UUID(row[SPECIAL_LEVY_KEY]) if row.get(SPECIAL_LEVY_KEY) else None,
             due_date=date.fromisoformat(row["due_date"]) if row.get("due_date") else None)
 
     @staticmethod
@@ -918,25 +922,26 @@ class DunningService:
     async def _require_levies_count_for_unit(self, notice: DunningNotice, scope_context, unit) -> None:
         """Refuse a draft whose special levy items no longer match what is allocated to its unit (#681, #1127).
 
-        A correction recorded after the draft moved the levy: each levy item of the notice (due date and Soll) is
-        compared with the unit's allocation of the levies due that day, and any difference refuses the issue. Levies the
-        notice does not contain are not looked at. Issuing would freeze a demand the unit no longer owes; issued notices
-        are documents and stay.
+        Compare the whole unit share per levy. Only an older draft without a reference compares the day's
+        sum. Its principal check then requires a single matching position. Yearless refunds have no levy.
         """
-        demanded = {date.fromisoformat(item["due_date"]): Decimal(item["soll"]) for item in notice.included_items
-                    if item.get("payment_type") == "SONDERZAHLUNG" and item.get("due_date")}
+        demanded = [self._frozen_item(row) for row in self._item_rows(notice)
+                    if row["payment_type"] == "SONDERZAHLUNG" and row.get("period_year") and row.get("due_date")]
         if not demanded:
             return
         counting = defaultdict(Decimal)
         for allocation, due in await SpecialLevyService(self._session, self._org_id, self._user_id).property_allocations(
                 unit.property_id, scope_context.period_start, scope_context.period_end, scope_context.scope_id):
             if allocation.unit_id == unit.id:
-                counting[due] += allocation.amount
-        for due, soll in sorted(demanded.items()):
-            if counting[due] != soll:
+                counting[due, allocation.special_levy_id] += allocation.amount
+                counting[due, None] += allocation.amount
+        for item in sorted(demanded, key=lambda item: item.due_date):
+            due, soll = item.due_date, item.soll
+            current = counting[due, item.special_levy_id]
+            if current != soll:
                 raise HTTPException(409, {"code": "dunning_levy_moved", "message":
                     f"Die Mahnung fordert für die Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} {_euro(soll)} €, "
-                    f"der Einheit {unit.number} sind nach einer Korrektur aber nur noch {_euro(counting[due])} € zugeordnet. "
+                    f"der Einheit {unit.number} sind nach einer Korrektur aber nur noch {_euro(current)} € zugeordnet. "
                     f"{ASK_FOR_A_NEW_DRAFT}"})
 
     async def _require_hausgeld_for_unit(self, notice: DunningNotice, scope_context, unit) -> None:

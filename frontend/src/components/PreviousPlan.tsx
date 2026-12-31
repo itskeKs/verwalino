@@ -1,3 +1,5 @@
+import type { EconomicPlan } from "../api/types";
+import { ExistingPlanNotice } from "./ExistingPlanNotice";
 import { Notice } from "./ui/notice";
 import { DataTable } from "./ui/table";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
@@ -35,7 +37,16 @@ function checkProposal(data: PreviousPlanPreview, year: number) {
   if (new Set(data.planned_costs.map(row => row.category_id)).size !== data.planned_costs.length) throw new Error("Doppelte Kategorien im Vorjahresvorschlag.");
 }
 
-export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
+function targetPeriod(sourceStart: string) {
+  const date = new Date(sourceStart);
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  const start = date.toISOString().slice(0, 10);
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return { start, end: date.toISOString().slice(0, 10) };
+}
+
+export function PreviousPlan({ properties, plans }: { properties: PropertyChoice[]; plans: EconomicPlan[] }) {
   const auth = useContext(AuthCtx);
   const session = auth?.session;
   const canWrite = !!auth && !auth.loading && (session?.role === "OWNER_ADMIN" || session?.role === "CLERK");
@@ -179,6 +190,8 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
           </div>
           {read.refusal && <Notice tone="error">{read.refusal.message}</Notice>}
           {moneyValid && costTotal !== null && total !== null && <><p>Kosten ohne Rücklage: {formatMoney(centsFromDecimal(costTotal))}</p><p>Kosten und Rücklage: {formatMoney(centsFromDecimal(total))}</p></>}
+          <ExistingPlanNotice plans={plans} propertyId={propertyId} scopeId={targetScope}
+            {...targetPeriod(current.data.period_start)} />
           <div className="actions"><button type="button" className="btn btn--primary" disabled={!inputValid || !moneyValid || busy || uncertain} onClick={() => setConfirming(true)}>Plan aus Vorjahr anlegen</button></div>
         </fieldset>
       </section>}

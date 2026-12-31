@@ -2539,13 +2539,106 @@ async def _levy_notice(api, ids, owner, reference_date, expected, *, issue=True)
     return notice
 
 
-async def _pay_levy_share(api, ids, owner, amount, value_date):
+async def _pay_levy_share(api, ids, owner, amount, value_date, **extra):
     payment = await api.post("/api/payments", json={
         "bank_account_id": str(ids["bank"]), "direction": "IN", "amount": amount, "value_date": value_date,
         "payment_type": "SONDERZAHLUNG", "owner_profile_id": str(ids["owners"][owner]),
-        "period_year": 2026, "period_month": 6})
+        "period_year": 2026, "period_month": 6, **extra})
     assert payment.status_code == 201, payment.text
     assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
+    return payment.json()["id"]
+
+
+async def _demand_first_levy_twice(api, ids):
+    from tests.test_special_levy import create
+
+    await _hold_fees(api, ids["property"], "2.50", "2.50")
+    await create(api, ids, due_date="2026-06-05")
+    await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+    return await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payer", [0, 1, 2])
+async def test_a_new_levy_due_on_the_paid_levys_day_starts_at_level_one(levy_db, levy_fixture, payer):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    if payer:
+        await _make_unit_one_co_owned(levy_db, ids)
+    async with client(ids, "actor") as api:
+        second = await _demand_first_levy_twice(api, ids)
+        frozen = await _issued_letter(api, second)
+        assert "_dunning_special_levy_id" not in str(frozen[0])
+        await _pay_levy_share(api, ids, payer, "3000.00", "2026-06-20", unit_id=str(ids["units"][0]))
+        await create(api, ids, due_date="2026-06-05")
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "3000.00"))
+        assert [row["open_amount"] for row in notice["included_items"]] == ["3000.00"]
+        assert await _issued_letter(api, second) == frozen
+
+
+@pytest.mark.asyncio
+async def test_the_first_levy_keeps_its_level_and_a_combined_notice_counts_once_for_the_second(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _demand_first_levy_twice(api, ids)
+        await _levy_notice(api, ids, 0, "2026-06-13", (3, "2.50", "3002.50"), issue=False)
+        await create(api, ids, due_date="2026-06-05")
+        combined = await _levy_notice(api, ids, 0, "2026-06-14", (3, "2.50", "6002.50"))
+        assert [row["open_amount"] for row in combined["included_items"]] == ["3000.00", "3000.00"]
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
+        await _levy_notice(api, ids, 0, "2026-06-28", (2, "2.50", "3002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-29", (3, "2.50", "3002.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_a_partial_payment_reduces_the_first_of_two_levies_demanded_together(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _hold_fees(api, ids["property"], "2.50", "2.50")
+        for _ in range(2):
+            await create(api, ids, due_date="2026-06-05")
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "6000.00"))
+        await _pay_levy_share(api, ids, 0, "1000.00", "2026-06-20")
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", (2, "2.50", "5002.50"), issue=False)
+        assert [row["open_amount"] for row in notice["included_items"]] == ["2000.00", "3000.00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paid, change, expected, amounts", [
+    ("4000.00", None, (1, "0.00", "2000.00"), ["2000.00"]),
+    ("4000.00", "unassigned", (1, "0.00", "2000.00"), ["2000.00"]),
+    ("3000.00", "floating_refund", (1, "0.00", "3500.00"), ["500.00", "3000.00"]),
+    ("3000.00", "refund", (3, "2.50", "3502.50"), ["500.00", "3000.00"]),
+    ("3000.00", "reverse", (3, "2.50", "6002.50"), ["3000.00", "3000.00"]),
+])
+async def test_a_payment_spills_into_the_second_levy_and_a_refund_reopens_the_first(
+        levy_db, levy_fixture, paid, change, expected, amounts):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _demand_first_levy_twice(api, ids)
+        await create(api, ids, due_date="2026-06-05")
+        no_period = {"period_year": None, "period_month": None}
+        payment = await _pay_levy_share(api, ids, 0, paid, "2026-06-20",
+                                        **(no_period if change == "unassigned" else {}))
+        if change in {"refund", "floating_refund"}:
+            await _pay_levy_share(api, ids, 0, "500.00", "2026-06-24", direction="OUT",
+                                  **(no_period if change == "floating_refund" else {}))
+        if change == "reverse":
+            reversal = await api.post(f"/api/payments/{payment}/reverse", json={"note": "returned debit"})
+            assert reversal.status_code == 201, reversal.text
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", expected, issue=False)
+        assert [row["open_amount"] for row in notice["included_items"]] == amounts
 
 
 @pytest.mark.asyncio
@@ -2653,13 +2746,7 @@ async def test_two_units_of_one_owner_are_two_notices_with_a_level_each(levy_db,
         await _levy_notice(api, ids, 1, "2026-06-12", (1, "0.00", "3000.00"))
 
 
-@pytest.mark.asyncio
-async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_fixture):
-    """Nobody owes a share (#1051): the unit owes the 3000.00 of its levy once, whoever of the two co-owners pays it, and its
-    notice and its level are the unit's."""
-    from tests.test_special_levy import client, create
-    ids = levy_fixture
-    await _grant_levy_actor(levy_db, ids)
+async def _make_unit_one_co_owned(levy_db, ids):
     # From 1 February owners 2 and 3 co-own unit 1 (300 MEA) in the ratio 1 : 3 and write to one address.
     await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-02-01' WHERE id=:history"),
                           {"history": ids["histories"][0]})
@@ -2672,6 +2759,16 @@ async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_f
                                "(SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"),
                           {"owners": [ids["owners"][1], ids["owners"][2]]})
     await levy_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_fixture):
+    """Nobody owes a share (#1051): the unit owes the 3000.00 of its levy once, whoever of the two co-owners pays it, and its
+    notice and its level are the unit's."""
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    await _make_unit_one_co_owned(levy_db, ids)
     async with client(ids, "actor") as api:
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
@@ -2759,12 +2856,12 @@ def _stored(payment_type, month, due=None, *, year=2026, **extra):
     return row
 
 
-def _key(payment_type, month, due=None, *, year=2026):
+def _key(payment_type, month, due=None, *, year=2026, **extra):
     """The key the engine builds for an overdue item of this type, period and due date."""
     from app.engine.dunning import OverdueItem, item_key
 
     return item_key(OverdueItem(year, month, payment_type, Decimal("1.00"), Decimal("0.00"), Decimal("1.00"),
-                                due_date=date.fromisoformat(due) if due is not None else None))
+                                due_date=date.fromisoformat(due) if due is not None else None, **extra))
 
 
 @pytest.mark.asyncio
@@ -2777,6 +2874,10 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
     async with api_client(w) as api:
         lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
     await _set_org(rent_db, w["org"])
+    first, second = uuid.uuid4(), uuid.uuid4()
+    due = "2026-08-05"
+    a = _stored("SONDERZAHLUNG", 8, due, _dunning_special_levy_id=str(first))
+    b = _stored("SONDERZAHLUNG", 8, due, _dunning_special_levy_id=str(second))
     # Levy A (due 5 June) demanded in two notices, levy B (due 25 June) with a Hausgeld instalment in a
     # third, and a July item stored before items carried a due date.
     for items in (
@@ -2784,6 +2885,11 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         [_stored("SONDERZAHLUNG", 6, "2026-06-05")],
         [_stored("SONDERZAHLUNG", 6, "2026-06-25"), _stored("HAUSGELD_VORSCHUSS", 6, "2026-06-03")],
         [_stored("SONDERZAHLUNG", 7)],
+        [_stored("SONDERZAHLUNG", 8, due)],
+        [_stored("SONDERZAHLUNG", 8)],
+        [_stored("SONDERZAHLUNG", 8, "2026-08-25")],
+        [a],
+        [a, b],
         [_stored("SONDERZAHLUNG", None, "2026-01-01", year=0)],
         [_stored("SONDERZAHLUNG", None, "2026-03-10", year=None)],
         [_stored("KALTMIETE", 1, "2026-01-06")],
@@ -2808,6 +2914,15 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         # An old item without a due date counts for each due date of its month.
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-20")) == 1
+        # Both levies inherit the two unreferenced notices. The combined notice counts once for each.
+        key_a = _key("SONDERZAHLUNG", 8, due, special_levy_id=first)
+        key_b = _key("SONDERZAHLUNG", 8, due, special_levy_id=second)
+        assert key_a["_dunning_special_levy_id"] == str(first)
+        assert await count(key_a) == 4
+        assert await count(key_b) == 3
+        assert await count(key_a, key_b) == 4
+        assert await count(_key("SONDERZAHLUNG", 8, due, special_levy_id=uuid.uuid4())) == 2
+        assert await count(_key("SONDERZAHLUNG", 8, due)) == 4
         # An item without a year or month and without a due date is matched on its null month, whatever date it stored.
         assert await count(_key("SONDERZAHLUNG", None, year=0)) == 1
         assert await count(_key("SONDERZAHLUNG", None, year=0), _key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
