@@ -473,7 +473,10 @@ def job_condition(job):
         return ""
     first = re.sub(r"^\s*[>|][+-]?\s*$", "", found[1])
     # YAML ends a plain line at " #": a clause that only stands in a comment is not part of the condition.
-    lines = [re.sub(r"^((?:[^'#]|'[^']*')*?)(?:^|\s)#.*$", r"\1", line) for line in f"{first}\n{found[2]}".split("\n")]
+    # A block scalar keeps "#" as text, so nothing is dropped there.
+    lines = f"{first}\n{found[2]}".split("\n")
+    if first == found[1]:
+        lines = [re.sub(r"^((?:[^'#]|'[^']*')*?)(?:^|\s)#.*$", r"\1", line) for line in lines]
     return re.sub(r"^\$\{\{ *(.*?) *\}\}$", r"\1", " ".join(" ".join(lines).split()))
 
 
@@ -538,6 +541,7 @@ class DeployBindingTests(unittest.TestCase):
             "owner as an alternative": f"{environment}    if: {OWNER_CONDITION} || github.ref == 'a'\n",
             "|| beside the owner": f"{environment}    if: github.ref == 'a' || github.ref == 'b' && {OWNER_CONDITION}\n",
             "owner only in a comment": f"{environment}    if: github.ref == 'a' # && {OWNER_CONDITION}\n",
+            "|| behind a # in a block": f"{environment}    if: >-\n      {OWNER_CONDITION} && github.ref != 'x\n      # ' || true\n",
             "owner only quoted": f"{environment}    if: github.ref == '&& {OWNER_CONDITION} &&'\n",
             "|| after a blank line": f"{environment}{block}\n      || github.ref == 'c'\n",
             "|| on a shallow continuation": f"{environment}    if: {OWNER_CONDITION} &&\n     github.ref || true\n",
