@@ -10,7 +10,7 @@ from playwright.async_api import Error as PlaywrightError, expect
 import pytest
 from pytest_bdd import given, parsers, scenarios, then
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, sign_in_context
+from tests.bdd.steps.browser_common import PageRequests, browser_step, button, choose, sign_in_context
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_setup import create
 
@@ -646,11 +646,13 @@ async def refusals_in_view(browser_world):
             await opened("/berechtigungen/bestand", button(page, name))
             await lost(name, button(page, name), text)
 
+        requests = PageRequests(page)
         await opened("/berechtigungen/bestand", button(page, "Neuen Prüfstand erfassen"))
         await lost("Neuen Prüfstand erfassen", button(page, "Neuen Prüfstand erfassen"), "Prüfstand nicht bestätigt.")
         await button(page, "Neuen Prüfstand erfassen").click()
         await expect(button(page, "Entscheidungsgrundlage erneut laden")).to_be_enabled(timeout=30000)
-        await page.wait_for_load_state("networkidle")
+        # The status is answered before the entries, which stand above the button and push away a refusal that is already there.
+        await requests.settled()
         await lost("Entscheidungsgrundlage erneut laden", button(page, "Entscheidungsgrundlage erneut laden"),
                    "Entscheidungsgrundlage nicht verfügbar.")
         await page.get_by_role("checkbox", name=re.compile("^Ich habe diesen Stand")).check()
