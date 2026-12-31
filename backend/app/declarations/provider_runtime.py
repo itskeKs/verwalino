@@ -376,7 +376,8 @@ class CompatibleDeclarationProvider(OpenAiDeclarationProvider):
                        schema=self._sdk_text_format(output_type)["schema"], max_output_tokens=max_output_tokens,
                        effort=self._reasoning_effort(model))
         bodies = [ProviderClient.envelope(self._provider_name, **options)]
-        if self._provider_name == "anthropic" and self._client._text_schema_passes is not None:
+        # A provider without a client cannot send; its estimate must still hold so the refusal is booked.
+        if self._provider_name == "anthropic" and getattr(self._client, "_text_schema_passes", None) is not None:
             bodies.append(ProviderClient.envelope(self._provider_name, **options, text_schema=True))
         # UTF-8 bytes conservatively cover tokenizers; an image is reserved from its pixel dimensions by the
         # provider's formula (never from the length of its base64 payload).
