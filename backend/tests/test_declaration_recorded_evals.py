@@ -110,7 +110,7 @@ async def recorded_run(client_a_admin, configured_ai, seed_data, recorded_store,
     from tests.declaration_fixtures import lindenallee_reading_blocks
     outputs = {'PageReadingOutput': PageReadingOutput(blocks=lindenallee_reading_blocks()),
                'DocumentInventoryOutput': fake._inventory_output, 'CoreExtractionOutput': fake._core_output,
-               'RuleExtractionOutput': fake._rules_output, 'ReconciliationOutput': fake._reconciliation_output,
+               'RuleExtractionOutput': fake._rules_output, 'ReconciliationAnswer': fake._reconciliation_output,
                'TargetedRecheckOutput': fake._recheck_output}
     requests = []
 

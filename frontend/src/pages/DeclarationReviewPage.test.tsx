@@ -172,6 +172,72 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByRole("checkbox", { name: /Für mich Lesen/ })).not.toBeInTheDocument();
   });
 
+  it("identifies same-number unit fields by their proposed number and usage", async () => {
+    mockReviewData(["WOHNUNG", "STELLPLATZ"].flatMap((usage, index) =>
+      Object.entries({ usage_type: usage, number: "1" }).map(([field, value]) => candidate({
+        id: usage + field, candidate_type: "UNIT_FIELD", subject_key: `unit:1#${index + 1}`, field_key: field,
+        proposed_value_json: { kind: "TEXT", value },
+      }))),
+    );
+    renderReview();
+    await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading").map(heading => heading.textContent).join(" ")).not.toMatch(/unit:|\d#\d/);
+  });
+
+  it("names new units consistently in headings, assignments and rule scopes", async () => {
+    const text = (value: string) => ({ kind: "TEXT", value });
+    mockReviewData([
+      ...["WOHNUNG", "STELLPLATZ"].map((usage, index) => candidate({
+        id: usage, candidate_type: "UNIT_CREATE", subject_key: `unit:1#${index + 1}`, field_key: null,
+        proposed_value_json: { number: text("1"), usage_type: text(usage) },
+      })),
+      candidate({ id: "assignment", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        unit_subject_key: text("unit:1#2"),
+      } }),
+      candidate({ id: "other", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        designation: text("Keller"), unit_subject_key: { alternatives: [text("unit:1#1"), text("unit:1#2")] },
+      } }),
+      candidate({ id: "rule", candidate_type: "RULE", proposed_value_json: {
+        scope: { unit_subject_keys: ["unit:1#2"] },
+      } }),
+    ]);
+    renderReview();
+    await screen.findByText("Geltungsbereich");
+    const assignment = cardOf("Zuordnung");
+    expect(assignment.getByLabelText("Korrigierter JSON-Wert")).toHaveValue(
+      JSON.stringify({ unit_subject_key: text("unit:1#2") }, null, 2),
+    );
+    expect(document.querySelector(".declaration-value-grid")?.textContent).not.toMatch(/unit:|\d#\d/);
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Wohnung)" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz)" })).toBeVisible();
+    expect(screen.getByText("1 (Wohnung) oder 1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("Einheiten 1 (Stellplatz)")).toBeVisible();
+  });
+
+  it("preserves raw keys in a corrected scope without rewriting the summary", async () => {
+    const keys = ["unit:1#2", "unit:1#3"];
+    const rule = candidate({ candidate_type: "RULE", proposed_value_json: {
+      title: "Zufahrt", scope: { unit_subject_keys: keys },
+    } });
+    mockReviewData([rule]);
+    const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockResolvedValue({
+      draft_revision: 4, candidate: null, candidates: [rule],
+    });
+    renderReview();
+    const editor = await screen.findByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
+    const value = JSON.parse(editor.value);
+    expect(value.scope.unit_subject_keys).toEqual(keys);
+    expect(screen.getByText("Einheiten 1, 1")).toBeVisible();
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...value, summary: "1" }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith("import-1", "candidate-1", {
+      draft_revision: 3, decision: "CORRECTED",
+      corrected_value: { title: "Zufahrt", scope: { unit_subject_keys: keys }, summary: "1" },
+    }, expect.any(String)));
+  });
+
   it("groups candidates and renders source-first review metadata", async () => {
     mockReviewData([
       candidate(),
@@ -254,7 +320,11 @@ describe("Teilungserklärung review", () => {
     expect(values.join(" ")).not.toMatch(/[{}"]|_|WOHNUNG|STELLPLATZ|GRUNDBUCH|heating|75\.50/);
   });
 
-  it("shows the hints that belong to no proposal above the proposals, and nothing else there", async () => {
+  it("shows the hints that belong to no proposal above the budget and proposals, and nothing else there", async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      mode: "PREPARATION", changed_at: null,
+      runs: [{ id: "run", model: "model", stages: [], usage_status: "UNKNOWN" }],
+    });
     const hint = {
       id: "hint", code: "DOCUMENT_RELATION_TARGET_UNMATCHED", severity: "INFO", resolution_status: "OPEN", candidate_id: null,
       message: "Das Dokument „Teilungserklärung Watelerstraße“ verweist auf „Aufteilungsplan“ (Seite 5). Der Verweis konnte keinem hochgeladenen Dokument zugeordnet werden; die Beziehung wurde nicht übernommen.",
@@ -268,7 +338,8 @@ describe("Teilungserklärung review", () => {
     expect(block).toHaveTextContent(`Hinweis: ${hint.message}`);
     expect(block).not.toHaveTextContent("Eigener Hinweis");
     expect(block).not.toHaveTextContent("Erledigt");
-    // The block comes first; the proposal's own issue stays at its proposal.
+    const budget = await screen.findByRole("region", { name: "Verbrauch je Importlauf" });
+    expect(block.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(block.compareDocumentPosition(screen.getByRole("heading", { name: "Klärungsbedarf" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByText("Prüfen: Eigener Hinweis")).toHaveLength(1);
   });
@@ -278,7 +349,7 @@ describe("Teilungserklärung review", () => {
     renderReview();
 
     await screen.findByRole("heading", { name: "Stammdaten" });
-    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
   });
 
   it("opens the authorized source at its one-based page with the document title", async () => {
@@ -570,6 +641,66 @@ describe("Teilungserklärung review", () => {
     expect(hints(approval)).toEqual([blocker.message, "Regel: Heizkosten: " + ownRuleRow.message]);
   });
 
+  const importHintsSection = async () => (await screen.findByRole("heading", { name: "Hinweise zum Import" })).closest("section")!;
+  const unit = (id: string, number: string, overrides: Partial<DeclarationCandidate> = {}) => candidate({
+    id, candidate_type: "UNIT_CREATE", subject_key: `unit:${number}`, field_key: null,
+    proposed_value_json: { number: { kind: "TEXT", value: number } }, ...overrides,
+  });
+  const shareLine = { code: "MEA_TOTAL_STATUS_UNKNOWN", severity: "WARNING", resolution_status: "OPEN" };
+
+  // Read as 450 / 450 / 100 of 1.000 for an SEV property, garage rejected: the import stored no notice.
+  it("shows a warning the server only derives under the import hints", async () => {
+    const line = { ...shareLine, id: "preview-approval:MEA_TOTAL_STATUS_UNKNOWN", candidate_id: null,
+      message: "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 900 von 1.000 Miteigentumsanteilen, 100 fehlen." };
+    mockReviewData([unit("unit-g1", "G1", { review_status: "REJECTED" })], { ...approveablePreview, issues: [line] });
+    renderReview();
+
+    expect(await importHintsSection()).toHaveTextContent(`Prüfen: ${line.message}`);
+    expect(screen.getAllByText(`Prüfen: ${line.message}`)).toHaveLength(1);
+  });
+
+  it("shows a line that names a proposal under the import hints when its card does not show it", async () => {
+    const line = { ...shareLine, id: "9f0c0d2e-0000-4000-8000-000000000002", candidate_id: "unit-1",
+      message: "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil feststeht. Betroffen: Einheit 1." };
+    const other = { id: "other", code: "EVIDENCE_QUOTE_NOT_FOUND", severity: "WARNING", resolution_status: "OPEN",
+      candidate_id: "unit-1", message: "Das Zitat fehlt auf der Seite." };
+    mockReviewData([unit("unit-1", "1", { issues: [other] })], { ...approveablePreview, issues: [other, line] });
+    renderReview();
+
+    const block = await importHintsSection();
+    expect(within(block).getAllByRole("listitem").map(item => item.textContent)).toEqual([`Prüfen: ${line.message}`]);
+    expect(screen.getAllByText(`Prüfen: ${line.message}`)).toHaveLength(1);
+  });
+
+  it("does not repeat a line that its card already shows", async () => {
+    const line = { id: "preview-rule-needs-clarification:unit-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
+      resolution_status: "OPEN", candidate_id: "unit-1", message: "Der Text der Vorschau." };
+    const stored = { ...line, id: "9f0c0d2e-0000-4000-8000-000000000003", message: "Der gespeicherte Text." };
+    mockReviewData([unit("unit-1", "1", { issues: [stored] })], { ...approveablePreview, issues: [line] });
+    renderReview();
+
+    expect(await screen.findByText(`Prüfen: ${stored.message}`)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(screen.queryByText(`Prüfen: ${line.message}`)).toBeNull();
+  });
+
+  it("shows a blocker once: at its card, or else under the import hints", async () => {
+    const onCard = { id: "9f0c0d2e-0000-4000-8000-000000000004", code: "INVALID_MEA", severity: "BLOCKER",
+      resolution_status: "OPEN", candidate_id: "unit-1", message: "Der Anteil fehlt. Bitte korrigieren Sie ihn." };
+    const offCard = { ...onCard, id: "preview-approval:MEA_TOTAL_INVALID", code: "MEA_TOTAL_INVALID", candidate_id: null,
+      message: "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner." };
+    mockReviewData([unit("unit-1", "1", { review_status: "ACCEPTED", issues: [onCard] })], {
+      ...approveablePreview, can_approve: false, issues: [{ ...onCard, message: "Der Anteil fehlt." }, offCard],
+    });
+    renderReview();
+
+    const block = await importHintsSection();
+    expect(within(block).getAllByRole("listitem").map(item => item.textContent)).toEqual([`Freigabe gesperrt: ${offCard.message}`]);
+    expect(screen.getAllByText(`Freigabe gesperrt: ${onCard.message}`)).toHaveLength(1);
+    // „Übernahme“ names what keeps the approval closed, whichever place shows the notice.
+    expect(hints(await approvalSection())).toEqual(["Einheit 1: Der Anteil fehlt.", offCard.message]);
+  });
+
   it.each(["click", "Enter", "Space"])("jumps to the cited card by %s even with identical headings", async (action) => {
     const user = userEvent.setup();
     const notice = {
@@ -608,7 +739,26 @@ describe("Teilungserklärung review", () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
-  it("shows a plan refusal only in the approval, with a button only when it names a proposal", async () => {
+  it("shows on the card of a unit without a number what is missing and offers the empty field", async () => {
+    const line = {
+      id: "preview-approval:INCOMPLETE_UNIT:candidate-1", code: "INCOMPLETE_UNIT", severity: "BLOCKER", resolution_status: "OPEN",
+      candidate_id: "candidate-1", message: "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab.",
+    };
+    const mea = { kind: "MEA", numerator: 50, denominator: 1000 };
+    mockReviewData([candidate({
+      candidate_type: "UNIT_CREATE", field_key: null, subject_key: "unit:[unreadable]#1", proposed_value_json: { mea }, issues: [line],
+    })], { ...approveablePreview, can_approve: false, issues: [line] });
+    renderReview();
+    const heading = "Einheit ohne lesbare Nummer";
+    const approval = await approvalSection();
+    expect(hints(approval)).toEqual([`${heading}: ${line.message}`]);
+    expect(cardOf(heading).getByText(line.message, { exact: false })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(JSON.parse(cardOf(heading).getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert").value))
+      .toEqual({ number: { kind: "TEXT", value: "" }, mea });
+  });
+
+  it("shows a plan refusal in the approval, with a button only when it names a proposal", async () => {
     const attached = {
       id: "preview-approval:INCOMPLETE_UNIT", code: "INCOMPLETE_UNIT", severity: "BLOCKER",
       resolution_status: "OPEN", candidate_id: "candidate-1", message: "Einer Einheit fehlt die Nummer.",
@@ -622,7 +772,8 @@ describe("Teilungserklärung review", () => {
     const approval = await approvalSection();
     expect(hints(approval)).toEqual(["Straße: " + attached.message, unattached.message]);
     expect(within(approval).getAllByRole("listitem")[1].querySelector("button")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    // No card holds these notices, so the import hints show both.
+    expect(within(await importHintsSection()).getAllByRole("listitem")).toHaveLength(2);
     expect(approval).not.toHaveTextContent(/0 (offene )?Vorschläge/);
   });
 

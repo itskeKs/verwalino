@@ -87,20 +87,21 @@ for the reading model.
 | precheck deadline | 600 seconds |
 | provider pages / characters per batch | 20 / 80,000 |
 | input / output tokens per import | 2,500,000 / 500,000 |
-| output tokens per provider call | 24,000 |
+| output tokens per provider call | 24,000 by default, 48,000 for Anthropic extraction |
 | recheck pages / recheck calls | 12 / 2 |
 | candidates / estimated import cost | 5,000 / 3.00 USD |
 
 The per-call allowance (`HV_DECLARATION_PROVIDER_MAX_OUTPUT_TOKENS_PER_CALL`) applies to
-every model request of an import: reading a page, the three extraction passes, reconciliation
-and a recheck. A request gets the smaller of the allowance and what the import has left of its
+page reading and to OpenAI and compatible extraction. Anthropic extraction uses the fixed
+limit below for inventory, core, rules, reconciliation and recheck. A request gets the smaller
+of the allowance and what the import has left of its
 output tokens, so the last request can get less. Before each request the worker reserves its
 worst-case cost, with the output at that allowance and the model's price, and does not send a
 request whose reservation would exceed the import's cost limit.
 
 The request timeout is a separate bound, and a long answer needs a long timeout. A model
 writes about 90 output tokens per second (measured on staging), so an answer of 24,000
-tokens takes about 270 seconds. Unless the organization saves its own **Zeitlimit pro
+tokens takes about 270 seconds and 48,000 takes about 530 seconds. Unless the organization saves its own **Zeitlimit pro
 Anfrage** in its AI settings, the default is 600 seconds per request
 (`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`) with OpenAI or Anthropic and 180 seconds with an
 OpenAI-compatible API. For a compatible API, an answer of this length needs an explicit
@@ -442,11 +443,13 @@ the recorded decision.
 | `VISION_RENDER_UNAVAILABLE` in a stored import | Decide all proposals. |
 | `CONFLICTING_ALTERNATIVES`, `CONFLICTING_FACT_ALTERNATIVES` | Correct the proposal to a single value or reject it. |
 | `MEA_VALUE_TYPE_INVALID` | Supply an exact fraction or reject the invalid share. |
+| `INCOMPLETE_UNIT` (derived, not stored) | Correct the new unit so that number, usage type and share are there, or reject it. |
 | `ALLOCATION_TOTAL_INVALID` | Correct the complete allocation to 100 percent or an equivalent whole fraction, or reject the rule. |
 | `ALLOCATION_SHARE_TYPE_INVALID` | Correct the allocation to consistent fractions or percentages, or reject the rule. |
 | `DUPLICATE_UNIT_NUMBER` | Correct or reject proposals until the active unit numbers are unique. |
-| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until the active denominators agree with the declared denominator. |
-| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares satisfy the recorded coverage, or restore a rejected unit that completes the total. |
+| `MIXED_MEA_DENOMINATOR` | Correct or reject shares until all agree with the final denominator. If stored shares stay on the old scale, reject all changes to shares and the scale or take back the rejected shares. |
+| `INVALID_MEA` | Accept or correct the rejected share of the named unit. If the import holds no share for it, enter the share at the property (only while the scale stays unchanged) or reject all changes to shares and the scale. |
+| `MEA_TOTAL_INVALID` | Correct or reject proposals until the shares add up, or restore rejected units. For an SEV property a total above the denominator or a new property without any unit blocks. |
 | `MEA_DECLARED_DENOMINATOR_INVALID` | Keep one valid denominator, correcting it if needed, and reject competing proposals. Rejecting the only proposal leaves a new property without the required denominator. An existing property's confirmed denominator counts when no denominator proposal remains active. |
 | `DUPLICATE_RULE_SUBJECT` | Decide every variant and accept or correct at most one. |
 
@@ -467,21 +470,40 @@ to the denominator or scale triggers the share checks. A `KEEP` proposal or a
 correction back to the stored value leaves the share unchanged. If no such
 change remains, the checks clear even when the property has no denominator.
 
-When an import first confirms the scale, each active unit needs a valid share
-on that scale. An accepted or corrected share replaces even a missing or
-out-of-range stored value. If rejecting a proposal leaves a unit without a
-share, the preview names the unit and asks the reviewer to accept or correct
-its „Miteigentumsanteil“ proposal.
+The sentence about the share total comes from one function, `share_total` in
+`app/declarations/share_total.py`. Its input is the state after approval: every
+unit with its final share, the final denominator and management type, and whether
+approval changes a share or the scale. Pending proposals count as accepted. It
+never reads the stored text of a notice. The first matching row applies:
 
-Preview, hints and approval count every stored share, replacing only the shares
-that change and adding the shares of new units. For `COMPLETE` the final total
-must equal the accepted or corrected denominator, or the property's confirmed
-denominator if the import leaves it unchanged. For `PARTIAL` or `UNKNOWN` the
-total may be lower. The preview counts pending shares and uses the proposed
-„MEA-Nenner“ or „Neue MEA-Skala“ while the decision is pending. Approval
-still requires a decision on every proposal. For a new property with a
-`COMPLETE` reading, reviewers can correct missing shares on the unit cards
-even when none of the units has a share yet.
+| Final state | Result |
+|---|---|
+| New property, no unit read | Blocker, also for SEV. The way on is to create the property and its units under „Objekte“. |
+| No single valid denominator and no change to shares or scale | No notice |
+| No single valid denominator, and a share or the scale changes | Blocker `MEA_DECLARED_DENOMINATOR_INVALID` |
+| A known share is on another scale | Blocker `MIXED_MEA_DENOMINATOR`, naming the units and both denominators, without a sum |
+| A share or the scale changes, and a stored unit keeps no valid share | Blocker `INVALID_MEA`, naming the unit |
+| The known shares exceed the denominator and shares and scale are unchanged | No notice |
+| The known shares exceed the denominator and a share or the scale changes | Blocker `MEA_TOTAL_INVALID`, also for SEV. The sum appears only when every share is known. |
+| Every share is known and the sum equals the denominator, or the import read no unit, share or denominator | No notice |
+| No unit left | Blocker for every new property, including SEV. For an existing property the same rule applies as in the next two rows. |
+| A unit has no single known share | A sentence without figures that names the units |
+| The sum is below the denominator | The number of units, the sum and the missing shares |
+
+The last two rows block a new property unless it is SEV. For an existing property
+the last three rows block only if an old notice explicitly records `COMPLETE`,
+approval changes a share or the scale, and the final management type is not SEV.
+Otherwise these findings are warnings (`MEA_TOTAL_STATUS_UNKNOWN`) without a step.
+
+A stored share counts on the property's scale. A proposal that fits two stored
+units leaves both open. A share for a unit the property does not have counts
+nothing, and approval refuses it by its own rule. Management type and denominator
+are the ones the property will have: open, accepted and corrected proposals count
+before the stored value. The review page shows the sentence under „Hinweise zum
+Import“, whether the import stored it or not; when one proposal alone is behind a
+blocking sentence, its line under „Übernahme“ links to that card. Approval
+requires a decision on every proposal and refuses with the sentence the preview
+shows.
 `UNKNOWN_EVIDENCE_DOCUMENT` stops the import before review.
 
 A proposal with competing values must be corrected to one value or rejected.
@@ -836,7 +858,7 @@ prices are enforced; unknown-price models remain selectable and the page explain
 that they are not limited. Known requests explicitly use the standard service tier
 and no implicit SDK retry. Monetary unknowns are recorded as unpriced zero estimates,
 not as a claim that OpenAI is free. Token/time limits remain bounded. The extraction
-harness version is `7` (compatible endpoints `9`, Anthropic fingerprint `v6`), with wire schema version `3`. The adapter converts only
+harness version is `9` (compatible endpoints `10`, Anthropic fingerprint `v8`), with wire schema version `4`. The adapter converts only
 the two known, disjoint `kind` unions to `anyOf` after the SDK's strict-schema
 transformation. Parsing, reservations and schema fingerprints use that same
 wire model, except for the inventory pass, whose request narrows an entry's
@@ -866,11 +888,39 @@ was answered; a failure of the second request is classified as any other, and a 
 does not send the parameter again. The rule is the same for every model, so `gpt-5.6-luna` and `gpt-5.4-mini` are retried
 without the effort only when their own request is rejected by those structured fields. The pass ledger row states the
 effort of the answered request: `low` (or the model's known effort), and `default` for a request that was sent without
-one, as after the fallback. The compatible and Anthropic transports never send a reasoning parameter. The version `6`
+one, as after the fallback. The compatible transport sends no reasoning parameter. The version `6`
 changes the harness fingerprint and the explicit prompt-cache key of `gpt-5.6-luna` requests in the same way as the
 version `5` did; the cache key does not name the effort, so the fallback request keeps the key of the rejected one.
 
-**Inventory keys (harness `7`, schema `3`, prompt `declaration-v5`; issue #876).** Every request of the inventory pass
+**Declaration requests by provider (issue #1595).** Page reading and visual rechecks reserve
+image tokens from the PNG dimensions using the same provider formula. OpenAI reserves 3,001
+tokens per high-detail image for `gpt-5.4-mini` and `gpt-5.6-luna`. For other OpenAI models
+it takes the larger of the tile and patch estimates. A model without a price still runs and
+shows „kein Preis bekannt“.
+
+OpenAI sends its structured schema and the effort described above. Compatible endpoints
+receive both the structured schema and the schema in the system instruction, without effort.
+Neither transport retries a rejected schema as text.
+
+Before the first extraction reservation, Anthropic reads `GET /v1/models/{model}` once per
+import. The worker sends `output_config.effort` as `low` only when
+`capabilities.effort.low.supported` is true. It reserves and sends up to 48,000 output
+tokens, including thinking, limited by the model's `max_tokens` and the remaining import
+budget. If the description is unavailable, the worker omits effort and uses the 48,000-token
+ceiling. The pass ledger records `low` or `default` for the request that was sent.
+
+Anthropic starts with `output_config.format`. Only HTTP 400 with error type
+`invalid_request_error` triggers one retry with the schema in the system instruction and
+no format field. The reservation covers either form. The rejected request consumes no tokens.
+A second rejection ends the import. Subsequent requests of that pass in the same import
+use the accepted form. Both forms use the same local validation and bounded schema repair.
+
+For offline acceptance, pass `--fail-with PROVIDER_INCOMPLETE` or
+`--fail-with PROVIDER_RESERVATION_ESTIMATE_INVALID` to `python -m tests.offline_declaration_import`
+with the instance's organization and documents directory. Each option ends the import at
+inventory without a further attempt.
+
+**Inventory keys (harness `8`, schema `4`, prompt `declaration-v6`; issue #876).** Every request of the inventory pass
 names the keys it may be answered with. The request of each batch carries the instruction (`INVENTORY_PROMPT`) and a
 schema in which an entry's `document_key` allows exactly the `document_key` labels of the pages of that request, so a
 batch that holds only some pages of a file still answers with that file's key; `target_document_key` stays free text.
@@ -886,7 +936,7 @@ retried after the deploy opens a new run under the current ones and asks for its
 stored); the earlier run and its ledger rows are not changed. The first request of each pass after an upgrade writes a
 new cache prefix.
 
-Prompt version `declaration-v4` (kept by `declaration-v5`) also tells the extraction passes that a page may be a
+Prompt version `declaration-v4` (kept by `declaration-v6`) also tells the extraction passes that a page may be a
 transcript with `[table]` blocks and `[unreadable]` markers (the reading stage's own prompt
 is `reading-v1`). It supplies the exact fixed-core subject-prefix and
 field pairs to core extraction, reconciliation and recheck. The instructions
@@ -895,9 +945,14 @@ and review recognize both bare keys such as `property` and qualified keys such
 as `property:main`. They preserve the exact subject keys for grouping and
 references. The same field, value-type and evidence requirements apply to both
 forms.
-Usage-type instructions require TEXT and the existing canonical values WOHNUNG,
-GEWERBE, STELLPLATZ or SONSTIGE, preserving original source wording in raw values
-and evidence. Approval validation remains exact; no aliases are coerced.
+The model supplies WOHNUNG, GEWERBE, STELLPLATZ or SONSTIGE in the unit record.
+Code projects it to a TEXT fact for review. Approval still requires the exact canonical spelling.
+Garages and parking spaces use STELLPLATZ. The printed share includes the denominator from the row
+or heading. An unreadable number or share uses `[unreadable]`. A number that cannot be read completely has
+no number fact. How such records are matched is described under
+[Units and shares](#units-and-shares-1594).
+Cost allocations accept a percentage or fraction in text and decimal values with unit „%“.
+A bare number or a mixture of percentages and fractions still needs review.
 Descriptive inventory is not duplicated as a normative rule or additional fact.
 A genuine source-supported clause may refer to core facts; unclear explicit clauses
 retain clarification flags. Source silence does not create a missing-rule issue.
@@ -908,9 +963,8 @@ instructions; it does not establish live extraction quality or acceptance.
 SDK parse failures emit `event=DECLARATION_SCHEMA_VALIDATION` in the declaration
 worker/container logs. Retrieve this event from those logs; support bundles
 deliberately omit its details. It contains only allowlisted exception/error codes,
-pass/stage enums and schema-defined location prefixes. The four fixed-core
-after-validator codes distinguish unsupported fields, MEA types, denominator
-types and area types. Retention is bounded to eight errors, twelve location
+pass/stage enums and schema-defined location prefixes. The fixed-core diagnostics distinguish unsupported fields, MEA types, denominator
+types and area types. A loose unit fact in a model answer raises `fact_core_field_unsupported`. Retention is bounded to eight errors, twelve location
 segments, array indices from 0 through 9999 and 2048 UTF-8 bytes per event.
 Unknown path suffixes and codes are discarded or replaced by fixed fallbacks.
 Messages, inputs, contexts, bodies, source text and credentials are excluded.
@@ -1029,10 +1083,99 @@ never automatic promotion or a “geprüft” model badge. Existing four-way liv
 evaluation gates and runners are unchanged.
 
 
+### Units and shares (#1594)
+
+Core extraction requires a list of units. Each has a printed number, usage type, printed share, confidence and
+evidence. Location, building part and both areas may be absent. Only property, legal reference and assignment
+facts travel through reconciliation. Its request omits units and its answer cannot supply them. Code retains
+the core denominator and combines the original records with any targeted recheck before rebuilding proposals.
+
+A row is matched on its number when that number is complete and can name one unit: it contains a digit („1“, „1a“,
+„G1“), or it ends in a single letter or a Roman numeral („A“, „WE A“, „Haus II“). Records with the same normalized
+number and kind merge on every page unless different named building parts distinguish them.
+In that case unnamed records form another group. Ambiguous numbers get numbered suffixes on every key.
+
+Every other row lacks a complete number: a number with a gap (`[unreadable]`, „?“, „…“), a dash or blank, or a name
+several units can share („Garage“, „TG“, „o. Nr.“). A name stays the number of the unit, and several units with one
+name raise the notice for repeated numbers. Any other has no number and is headed „Einheit ohne lesbare Nummer“. The
+import never infers which unit such a row belongs to. It gives no field to another row and takes none:
+
+- Each core answer and each recheck keeps the pages of its request, in memory only. A row sits on the last of these
+  pages that it cites, because a heading stands before its rows.
+- Rows of one answer are never merged, not even identical ones.
+- Rows of two answers are one row only when both requests held the whole page the row sits on (the page two consecutive
+  requests share, or a page the recheck read again) and both state the row alike in every field: number text, kind,
+  share, location, building part and areas, each normalized. A field that is absent or marked unreadable must be so in
+  both. The row then has the sources of both. Equal rows count as often as the answer that lists most of them, so two
+  equal garages that both answers list stay two.
+- Every other row is a proposal of its own.
+
+The warning `UNIT_READINGS_DIFFER` on a card names the page and asks to reject a duplicate or to correct the values. On
+a page that several requests held whole and for which several answers list units it stands on
+
+- every row without a complete number that not each of these answers states alike;
+- every unit that such a row can be, also one with a complete number. A stated value that differs rules a unit out, and
+  so does an answer that lists both, a complete number only with its row on this page (citing the page as a heading does
+  not count). A gap, a share that code cannot read and a name contradict nothing;
+- a row without a complete number that each answer states alike together with the units it can be, when one of the
+  answers lists such a unit by its number and another does not. The row can be a different unit in each answer.
+
+It also stands on rows of different answers that can be one row but are never merged: a row that cites no page of its
+request, a row that runs over two pages, or a row on a page too long for one request.
+
+Cards without this warning on a page read more than once are therefore units of their own, as long as each answer lists
+every unit of the page and states nothing false. Several cards with one number carry the notice for repeated numbers.
+Neither the units nor the warnings depend on the order of the answers, and answers that read a page alike give the same
+units for every `declaration_provider_batch_pages`. What follows:
+
+- A recheck that reads a number, share or location the core answer could not read completes no card. Both cards stand
+  in the review, each with the warning. This is intended: the reviewer rejects the duplicate and corrects the other.
+- Accepting every proposal is refused while a card lacks its number, usage type or share (`INCOMPLETE_UNIT`), while two
+  cards have one number, or when the shares exceed the denominator. A duplicate that has a name for its number, and
+  whose share still fits into the total because another unit is missing, is shown by the warning alone.
+- A unit described on two pages without a complete number appears twice, without this warning. The share total shows
+  the excess.
+- If two answers each leave out another one of two equal rows, one unit is missing. The share total shows the gap.
+
+Equivalent spellings retain all citations,
+including a comma between words in a location or building part. Different readings of a numbered unit remain
+alternatives, also a text read in part beside the complete one.
+Rules and assignments resolve unambiguous unit numbers. The review shows unique numbers alone
+and adds the proposed usage for repeated numbers when available. This applies to headings,
+assignments, alternatives, scopes, responsibilities and formula targets. Units with the same
+number and usage share a label. Unresolved references, approved rule cards and assignment
+references in knowledge search show the number without the internal prefix or suffix.
+The correction editor displays and submits the JSON with its exact unit keys.
+When an assignment refers to a number shared by several units, the hint asks reviewers to give
+the units distinct numbers or reject the assignment. Changing a number does not rewrite a reference.
+
+The share reader accepts a single final full stop on any recognized form.
+
+Code converts fractions and percentages exactly. Bare numerators require one declared denominator. Code
+multiplies that denominator by the smallest necessary power of ten up to 10¹² and never rounds. Unusable
+shares block a new unit until correction or rejection. A matched unit keeps its existing share with a warning.
+The review states the share total from the final state of the decisions, whether or not the import stored a
+notice ([decision table](#review-and-domain-limits)).
+A proposed unit without a number, usage type or share cannot be created. Its card and „Übernahme“ show
+`INCOMPLETE_UNIT` with the missing parts („Es fehlt die Nummer. …“) until it is corrected or rejected, and a refused
+approval names the card. The line is derived on every read and not stored. An unread share keeps its stored notice and
+is not named twice. The correction of a unit without a number starts with an empty number field.
+The import notice retains `mea_set_status` for review and has no page to recheck.
+
+The call count stays at four for one batch: inventory, core, rules and reconciliation, plus one reading per
+page without text and up to two targeted rechecks when due. The first three passes run per batch. Shorter
+reconciliation input can require fewer splits at `declaration_provider_batch_chars`. Stored proposals retain
+their shape and review and approval continue. Each run keeps its versions. No model answer is stored, so a
+retry asks again in a new run with current versions. Recorded evaluations remain readable and comparison
+reports changed versions under `contract_changes`.
+
 For new and existing properties, approval records one source per approved
 subject, field, value, document and PDF page within the import. Multiple
-passages on that page can support a field or competing alternatives. The
-proposal retains all original citations. Rule details remain in their separate
+passages on that page can support a field or competing alternatives. A citation
+for the field takes precedence, then a passage that contains the approved text,
+otherwise the first validated citation. Its original index determines the source
+ID. The proposal retains all original citations. Different proposals writing the
+same value still face the collision guard. Rule details remain in their separate
 field-specific sources.
 
 Review compares each proposed update with the current property or unit, even

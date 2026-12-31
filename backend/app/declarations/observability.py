@@ -77,6 +77,8 @@ _PIPELINE_DIAGNOSTIC_MODULES = frozenset(
         "app.declarations.routing",
         "app.declarations.schemas",
         "app.declarations.validation",
+        "app.declarations.units",
+        "app.declarations.shares",
         "app.repositories.declaration_candidate_repo",
         "app.repositories.declaration_import_repo",
     }

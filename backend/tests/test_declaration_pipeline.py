@@ -46,6 +46,7 @@ from app.declarations.schemas import (
     FactPayload,
     IntegerValue,
     MeaFraction,
+    ReconciliationAnswer,
     ReconciliationOutput,
     ReadingBlock,
     RuleExtractionOutput,
@@ -444,7 +445,7 @@ def _failed_call_site(site: str, failure: ProviderFailure):
     runs = {
         "call": lambda: pipeline._call("inventory", (), ledger, DocumentInventoryOutput),
         "reconcile": lambda: pipeline._call_reconcile(
-            _DOCUMENT_INVENTORY, CoreExtractionOutput(facts=[]), RuleExtractionOutput(rules=[]), ledger),
+            _DOCUMENT_INVENTORY, CoreExtractionOutput(units=[], facts=[]), RuleExtractionOutput(rules=[]), ledger),
         "recheck": lambda: pipeline._call_recheck_batch((), ("LOW_PAGE_QUALITY",), ("rule:heating",), ledger),
         "reading": lambda: pipeline._read_one(
             ledger, SimpleNamespace(exclude_wait=lambda _seconds: None), _PAGE, uuid.uuid4()),
@@ -992,7 +993,7 @@ def test_duplicate_unit_number_validation_includes_bare_unit_subjects() -> None:
 
     issues = validate_reconciliation(output, {"d": 1}, declared_mea_denominator=1)
 
-    assert [issue.code for issue in issues] == ["DUPLICATE_UNIT_NUMBER"]
+    assert [issue.code for issue in issues] == ["DUPLICATE_UNIT_NUMBER", "MEA_TOTAL_STATUS_UNKNOWN"]
 
 
 def test_additional_management_fact_becomes_a_valid_narrow_rule_candidate() -> None:
@@ -1310,29 +1311,13 @@ class _RecordingProvider:
             confidence=0.99,
             evidence=evidence,
         )
-        number = FactPayload(
-            subject_key="unit:one",
-            field="number",
-            raw_value="1",
-            normalized_value=TextValue(kind="TEXT", value="1"),
-            confidence=0.99,
-            evidence=evidence,
-        )
-        mea = FactPayload(
-            subject_key="unit:one",
-            field="mea",
-            raw_value="1/1",
-            normalized_value=MeaFraction(kind="MEA", numerator=1, denominator=1),
-            confidence=0.99,
-            evidence=evidence,
-        )
         self.inventory_output = DocumentInventoryOutput(
             documents=[{"document_key": document_key, "document_type": "DECLARATION", "title": "Teilung"}]
         )
-        self.core_output = CoreExtractionOutput(facts=[street, denominator, number, mea])
+        self.core_output = CoreExtractionOutput(units=[dict(number="1", usage_type="WOHNUNG", share="1/1", confidence=.99, evidence=evidence)], facts=[street, denominator])
         self.rules_output = RuleExtractionOutput(rules=[])
-        self.reconciliation_output = ReconciliationOutput(
-            facts=[street, denominator, number, mea], rules=[], mea_set_status="COMPLETE"
+        self.reconciliation_output = ReconciliationAnswer(
+            facts=[street, denominator], rules=[]
         )
 
     def _result(self, pass_id: str, output):
@@ -1407,7 +1392,7 @@ class _WrongTypedResultProvider(_RecordingProvider):
     async def inventory(self, documents, *, max_output_tokens):
         self.calls.append("inventory")
         return ProviderCallResult(
-            CoreExtractionOutput(facts=[]),
+            CoreExtractionOutput(units=[], facts=[]),
             self._usage,
         )
 
@@ -1520,7 +1505,7 @@ class _ReconcileRecordingProvider:
         usage = ProviderUsage(1, 1, Decimal("0"), 1)
         metadata = _safe_attempt_metadata(pass_id="reconcile", usage=usage)
         return ProviderCallResult(
-            ReconciliationOutput(
+            ReconciliationAnswer(
                 facts=[item.model_copy(deep=True) for item in core.facts],
                 rules=[item.model_copy(deep=True) for item in rules.rules],
                 additional_facts=[
@@ -1600,7 +1585,7 @@ async def test_reconcile_exact_serialized_cap_accepts_and_one_character_over_spl
     )
     first = _reconcile_fact("first")
     exact_second = _reconcile_fact("second", issues=["x"])
-    exact_core = CoreExtractionOutput(facts=[first, exact_second])
+    exact_core = CoreExtractionOutput(units=[], facts=[first, exact_second])
     rules = RuleExtractionOutput(rules=[])
     exact_cap = len(_serialize_provider_request("reconcile", inventory=inventory, core=exact_core, rules=rules))
     configured = settings.model_copy(update={"declaration_provider_batch_chars": exact_cap})
@@ -1612,7 +1597,7 @@ async def test_reconcile_exact_serialized_cap_accepts_and_one_character_over_spl
     assert [fact.raw_value for fact in exact.facts] == ["first", "second"]
 
     over_second = _reconcile_fact("second", issues=["xx"])
-    over_core = CoreExtractionOutput(facts=[first, over_second])
+    over_core = CoreExtractionOutput(units=[], facts=[first, over_second])
     assert len(_serialize_provider_request("reconcile", inventory=inventory, core=over_core, rules=rules)) == exact_cap + 1
     split_provider = _ReconcileRecordingProvider()
     split = await _bounded_reconcile_pipeline(split_provider, configured)._reconcile_bounded(
@@ -1627,7 +1612,7 @@ async def test_reconcile_unsplittable_atomic_item_fails_before_provider_io() -> 
     inventory = DocumentInventoryOutput(
         documents=[{"document_key": "d", "document_type": "DECLARATION", "title": "Teilung"}]
     )
-    core = CoreExtractionOutput(facts=[_reconcile_fact("too-large")])
+    core = CoreExtractionOutput(units=[], facts=[_reconcile_fact("too-large")])
     rules = RuleExtractionOutput(rules=[])
     cap = len(_serialize_provider_request("reconcile", inventory=inventory, core=core, rules=rules)) - 1
     configured = settings.model_copy(update={"declaration_provider_batch_chars": cap})
@@ -1969,7 +1954,7 @@ async def test_shared_pipeline_serializes_two_org_runs_without_cross_publication
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "property_subject, unit_subject",
-    [("property:main", "unit:one"), ("property", "unit")],
+    [("property:main", "unit:1"), ("property", "unit:1")],
     ids=["suffixed-subjects", "bare-subjects"],
 )
 async def test_pipeline_publishes_real_tenant_graph_without_canonical_writes(
@@ -1980,7 +1965,7 @@ async def test_pipeline_publishes_real_tenant_graph_without_canonical_writes(
     pdf = make_text_pdf("Teilungserklärung\nHauptstraße 1\nEinheit 1", "Fortsetzung")
     lease, document_key, store = await _seed_pipeline_import(seed_data, pdf)
     provider = _RecordingProvider(document_key)
-    subjects = {"property:main": property_subject, "unit:one": unit_subject}
+    subjects = {"property:main": property_subject}
     for output in (provider.core_output, provider.reconciliation_output):
         output.facts = [
             FactPayload.model_validate(fact.model_dump() | {"subject_key": subjects[fact.subject_key]})
@@ -2755,6 +2740,57 @@ async def test_multi_batch_fixed_pass_order_covers_every_page_without_canonical_
     assert item is not None and item.status == "NEEDS_REVIEW"
     assert document is not None and document.page_count == 5
     assert (after_properties, after_units) == (before_properties, before_units)
+
+
+class _GarageProvider(_DetailedBatchProvider):
+    """Reads two equal parking spaces without a number on every page it is given, and their numbers in a recheck."""
+
+    def _units(self, documents, number):
+        return [
+            dict(number=number(page.pdf_page, index), usage_type="STELLPLATZ", share="1/10", confidence=0.99,
+                 evidence=[dict(document_key=document.document_key, pdf_page=page.pdf_page, quote="Seite")])
+            for document in documents for page in document.pages for index in (1, 2)
+        ]
+
+    async def extract_core(self, documents, *, max_output_tokens):
+        self.core_output = CoreExtractionOutput(
+            units=self._units(documents, lambda page, index: "[unreadable]"), facts=self.core_output.facts,
+        )
+        return await super().extract_core(documents, max_output_tokens=max_output_tokens)
+
+    async def recheck(self, documents, issue_codes, subject_keys, *, max_output_tokens):
+        self._record("recheck", documents)
+        return self._result("recheck", TargetedRecheckOutput(
+            units=self._units(documents, lambda page, index: f"G{page}{index}"),
+        ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_pages", [1, 2, 3, 20])
+async def test_units_without_a_number_reach_the_review_for_every_batch_size(seed_data, batch_pages) -> None:
+    """Once from the core requests, however they are cut. What the recheck reads differently stands beside it, with a notice."""
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf(*(f"Seite {number}" for number in range(1, 6)))
+    )
+    provider = _GarageProvider(document_key, evidence_quote="Seite")
+    # A passage that is not on page 3 sends this page to the recheck.
+    provider.reconciliation_output.facts[0].evidence[0].pdf_page = 3
+    provider.reconciliation_output.facts[0].evidence[0].quote = "nicht vorhandene Formulierung"
+    configured = settings.model_copy(update={"declaration_provider_batch_pages": batch_pages})
+    await DeclarationPipeline(provider, store=store, configured=configured).run(lease)
+
+    assert [pages for method, pages in provider.call_pages if method == "recheck"] == [(3,)]
+    async with get_tenant_session(lease.organization_id) as session:
+        units = (await session.scalars(select(DeclarationCandidate).where(
+            DeclarationCandidate.import_id == lease.import_id, DeclarationCandidate.candidate_type == "UNIT_CREATE",
+        ))).all()
+        noticed = (await session.scalars(select(DeclarationCandidateIssue).where(
+            DeclarationCandidateIssue.import_id == lease.import_id,
+            DeclarationCandidateIssue.code == "UNIT_READINGS_DIFFER"))).all()
+    numbers = {unit.id: unit.proposed_value_json.get("number", {}).get("value") for unit in units}
+    assert len(units) == 12 and sorted(filter(None, numbers.values())) == ["G31", "G32"]
+    assert {issue.details_json["pdf_page"] for issue in noticed} == {3}
+    assert sorted(numbers[issue.candidate_id] or "" for issue in noticed) == ["", "", "G31", "G32"]
 
 
 @pytest.mark.asyncio
@@ -3923,6 +3959,12 @@ async def test_duplicate_unit_review_preserves_stored_units(seed_data, client_a_
     ("restore", [], [450, 450, 100], 900),
     ("rental", [None, None], [45, 450, 100], None),
     ("sev", [100], [100, 400, 400, 90], None),
+    ("sev_part", [450], [450, 450, 100], 900),
+    ("sev_full", [450], [450, 450, 100], 1000),
+    ("sev_excess", [450], [450, 450, 101], 1001),
+    ("weg_part", [450], [450, 450, 100], 900),
+    ("weg_full", [450], [450, 450, 100], 1000),
+    ("weg_excess", [450], [450, 450, 101], 1001),
     ("reject", [450, 450], [45, 450, 100], None),
     ("equal", [450, 450], [45, 450, 100], None),
     ("partial", [], [450, 400, 100], 950),
@@ -3943,7 +3985,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
     org = seed_data["org_a_id"]
     actor = seed_data["user_a_admin_id"]
     confirmed = case not in {"confirm", "rental", "missing", "missing_rejected"}
-    management = {"rental": "MIET", "sev": "SEV"}.get(case, "WEG")
+    management = "MIET" if case == "rental" else "SEV" if case.startswith("sev") else "WEG"
     async with get_tenant_session(org) as session:
         prop = Property(
             organization_id=org, name="Haus", street="Alt 1", zip_code="40213", city="Düsseldorf",
@@ -4015,7 +4057,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
         new = row.candidate_type == "UNIT_CREATE"
         share = row.field_key == "mea" or new
         if ((case in {"rental", "reject"} and share) or (case in {"rental", "missing_rejected"} and row.field_key == "mea_denominator")
-                or (new and case in {"sev", "equal"}) or (case == "restore" and row.subject_key == "unit:G1")):
+                or (new and case in {"sev", "equal"}) or (case in {"restore", "sev_part", "weg_part"} and row.subject_key == "unit:G1")):
             decision = {"decision": "REJECTED", "comment": "Nicht übernehmen"}
         elif case in {"mixed", "rescaled"} and new:
             numerator, scale = (10, 1000) if case == "mixed" else (201, 2000)
@@ -4036,7 +4078,7 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
                 unit.mea = 900
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
     assert not preview["pending_candidate_ids"], preview
-    expected = not case.startswith("missing") and (total in {None, 1000} or case == "partial")
+    expected = not case.startswith("missing") and (total in {None, 1000} or case in {"partial", "sev_part"})
     async with web_session(org) as session:
         await session.execute(text("SELECT set_config('app.current_user_id', :actor, true)"), {"actor": str(actor)})
         repo = DeclarationReviewRepository(session, org)
@@ -4063,9 +4105,12 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
             final_scale = 2000 if case == "rescaled" else 1000
             assert f"{total:,} von {final_scale:,}".replace(",", ".") in message
         if case == "mixed":
-            assert "mehrere Nenner" not in message and "Summe" in message
-        if case == "restore":
+            assert "mehrere Nenner" not in message
+            assert "Erfasst sind 3 Einheiten mit 910 von 1.000 Miteigentumsanteilen, 90 fehlen." in message
+        if case in {"restore", "weg_part"}:
             assert "wieder auf" in message
+        if case.endswith("_excess"):
+            assert "größer als der erklärte Nenner" in message and "lehnen" in message
         return
     response = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": revision, "idempotency_key": "existing-share-review-0001",
@@ -4074,7 +4119,8 @@ async def test_existing_share_review_matches_both_plans(seed_data, client_a_cler
     async with get_tenant_session(org) as session:
         current = await session.get(Property, prop.id)
         shares = list(await session.scalars(select(Unit.mea).where(Unit.property_id == prop.id).order_by(Unit.number)))
-        assert shares == (stored if total is None else reading + stored[len(reading):])
+        taken = reading[:2] if case == "sev_part" else reading
+        assert shares == (stored if total is None else taken + stored[len(taken):])
         if case == "rental":
             assert current.street == "Neu 1" and current.mea_denominator is None
             assert response.json()["summary"]["rules_created"] == 1

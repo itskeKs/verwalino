@@ -4,7 +4,7 @@ import re
 import uuid
 from pathlib import Path
 from playwright.async_api import expect
-from pytest_bdd import given, when, then
+from pytest_bdd import given, parsers, when, then
 
 from tests.bdd.steps.browser_common import native
 from tests.bdd.steps.browser_setup import create
@@ -22,6 +22,11 @@ DESKTOP, PHONE = {'width': 1440, 'height': 1000}, {'width': 360, 'height': 800}
 
 async def _fits_the_width(page):
     assert not await page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), 'horizontal scrolling'
+
+
+def _proposed(card, label):
+    """The value of one row of a card's proposal. The passages among the card's sources can quote the same words."""
+    return card.locator(f"dl.declaration-rule-details dt:text-is('{label}') + dd")
 
 
 @given("the organization enables declaration import with its synthetic AI key")
@@ -115,6 +120,7 @@ def extract_without_passage(world, browser_storage):
 
 
 @when("the offline worker finishes processing the slow scan on its first attempt")
+@when(parsers.parse('the offline worker processes the scan with core answer "{core_answer}"'))
 def extract_declaration(world, browser_storage, core_answer=None):
     from sqlalchemy import select
     from app.core.db import get_worker_tenant_session
@@ -175,6 +181,66 @@ def declaration_cost_view(browser_world):
             await expect(view.get_by_role('group', name='Gesamt', exact=True)).to_contain_text('Laufzeit')
             await _fits_the_width(b.page)
         await b.page.set_viewport_size(DESKTOP)
+    b.run(run())
+
+
+@then(parsers.parse('the review shows "{notice}" in full above the budget at 1280 and 360 pixels'))
+def missing_shares(browser_world, notice):
+    b = browser_world
+
+    async def run():
+        hints = b.page.get_by_role("region", name="Hinweise zum Import", exact=True)
+        line = hints.get_by_role("listitem").filter(has_text=notice)
+        budget = b.page.get_by_role("region", name="Verbrauch je Importlauf", exact=True)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({"width": width, "height": 800})
+            await expect(line).to_be_in_viewport(ratio=1, timeout=30_000)
+            await expect(budget).to_be_visible()
+            assert (await line.bounding_box())["y"] < (await budget.bounding_box())["y"]
+            assert await line.evaluate("""el => {
+                const main = el.closest('main');
+                return el.scrollWidth <= el.clientWidth && main.scrollWidth <= main.clientWidth + 1;
+            }""")
+            await _fits_the_width(b.page)
+
+    b.run(run())
+
+
+@then("the review shows the three units with their locations, kinds and shares and no missing-units notice")
+def complete_units(browser_world):
+    b = browser_world
+
+    async def run():
+        for title, kind, share in [
+            ("Einheit 1 · Erdgeschoss", "Wohnung", "450 / 1.000"),
+            ("Einheit 2 · Obergeschoss", "Wohnung", "450 / 1.000"),
+            ("Einheit G1 · Garage / Hof", "Stellplatz", "100 / 1.000"),
+        ]:
+            heading = b.page.get_by_role("heading", name=title, exact=True)
+            card = b.page.locator("article.declaration-candidate", has=heading)
+            await expect(card).to_have_count(1, timeout=30_000)
+            for label, value in (("Nutzungsart", kind), ("Miteigentumsanteil", share)):
+                await expect(_proposed(card, label)).to_have_text(value)
+                await expect(_proposed(card, label)).to_be_visible()
+        await expect(b.page.get_by_text(re.compile("Es fehlen Einheiten|Es wurden keine Einheiten erkannt"))).to_have_count(0)
+
+    b.run(run())
+
+
+@then("apartment 2 has one location with both passages and no conflict")
+def equivalent_locations(browser_world):
+    b = browser_world
+
+    async def run():
+        heading = b.page.get_by_role("heading", name="Einheit 2 · Obergeschoss", exact=True)
+        card = b.page.locator("article.declaration-candidate", has=heading)
+        await expect(_proposed(card, "Lage")).to_have_text("Obergeschoss")
+        sources = card.get_by_role("region", name="Belege")
+        # The stand-in answer cites one passage of the page for each spelling; each stands once among the sources.
+        for quote in ("Obergeschoss", "2 Wohnung / Obergeschoß"):
+            await expect(sources.get_by_text(quote, exact=True)).to_be_visible()
+        await expect(card.locator(".declaration-issues")).to_have_count(0)
+
     b.run(run())
 
 
@@ -312,6 +378,9 @@ def declaration_result(browser_world, tmp_path):
     response=b.world.act('GET',f"/api/units?property_id={b.world.data['declaration_property']}")
     assert response.status_code==200, b.world.describe_response()
     units=response.json()
+    assert {u['number']: (u['location'], u['usage_type']) for u in units} == {
+        '1': ('Erdgeschoss', 'WOHNUNG'), '2': ('Obergeschoss', 'WOHNUNG'), 'G1': ('Garage / Hof', 'STELLPLATZ'),
+    }
     assert {u['number']:int(__import__('decimal').Decimal(u['mea'])) for u in units} == {'1':450,'2':450,'G1':100}
     assert sum(__import__('decimal').Decimal(u['mea']) for u in units)==1000
     async def run():

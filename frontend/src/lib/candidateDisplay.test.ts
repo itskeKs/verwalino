@@ -97,6 +97,8 @@ describe("a key without a label stays visible", () => {
     expect(masterImportLabel("some_new_key")).toBe("Weitere Angabe „some new key“");
     expect(candidateView(candidate({ candidate_type: "UNIT_FIELD", subject_key: "unit:3", field_key: "type", previous_value_json: text("Wohnung"), proposed_value_json: text("Atelier") }), titles).heading)
       .toBe("Einheit 3: Typ");
+    expect(candidateView(candidate({ candidate_type: "UNIT_FIELD", subject_key: "unit:1#2", field_key: "area" }), titles).heading)
+      .toBe("Einheit 1: Fläche");
   });
 
   it("reads a value object with an unknown shape instead of printing [object Object]", () => {
@@ -133,4 +135,10 @@ describe("a MEA figure", () => {
     expect([view.heading, view.previous, view.proposed]).toEqual(["Neue MEA-Skala", "1.000", "10.000"]);
     expect(factText("construction_year", { kind: "INTEGER", value: 1998 })).toBe("1998");
   });
+});
+
+it("labels an unreadable unit number in German", () => {
+  const view = candidateView(candidate({ candidate_type: "UNIT_CREATE", subject_key: "unit:[unreadable]#2",
+    proposed_value_json: { location: text("EG") } }), titles);
+  expect(view.heading).toBe("Einheit ohne lesbare Nummer · EG");
 });

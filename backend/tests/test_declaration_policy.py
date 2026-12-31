@@ -277,6 +277,15 @@ def test_unknown_mea_lower_total_warns_and_partial_total_may_not_exceed_denomina
     assert "MEA_TOTAL_INVALID" in _codes(excessive)
 
 
+@pytest.mark.parametrize("status", ["PARTIAL", "UNKNOWN"])
+def test_definite_shares_can_exceed_the_total_despite_alternatives(status):
+    facts = [
+        _fact(f"unit:{key}", "mea", {"kind": "MEA", "numerator": amount, "denominator": 1000})
+        for key, amount in [(1, 600), (2, 401), (3, 10), (3, 20)]
+    ]
+    assert "MEA_TOTAL_INVALID" in _codes(_output(facts=facts, mea_set_status=status))
+
+
 def test_unknown_empty_mea_set_warns_or_blocks_for_missing_denominator() -> None:
     unknown = _output()
 
