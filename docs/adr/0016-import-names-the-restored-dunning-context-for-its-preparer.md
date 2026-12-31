@@ -148,20 +148,28 @@ statement sets, while a restored property is inserted with its archived value. A
 savepoint is not recognised; the import uses none.
 
 The property is the root because everything a waived check looks at hangs on it: its statements, payments and
-unit contributions, the entry a counter-entry names and the payment a funding link names. A new property holds
-no finalized statement, confirmed cost item, booked payment or ledger entry that was committed before: none of
-them ever changes its property, and the foreign keys do not let a used property be replaced. A committed
-draft statement can be moved into it, but its entries keep the property they name. Only a correction chain leads
-into another property, so it is checked item by item.
+unit contributions, the entry a counter-entry names and the payment a funding link names. A confirmed cost item,
+a booked payment and a finalized statement are never deleted, never change their property and hold it by
+`ON DELETE RESTRICT`. So a property that has one cannot be replaced, and none of them can be moved into a new
+property. A committed draft statement can be moved into one, but its entries keep the property they name. Only a
+correction chain leads into another property, so it is checked item by item.
+
+Reserve ledger entries do not hold their property that way, because their foreign key is checked at the end of
+the statement. A committed property that only movable rows, such as draft statements, and reserve entries refer
+to can therefore be deleted and inserted again in one statement, its drafts moved away and back, and then passes
+as a new one. Asking its entries for the current `xmin` would not close this: the erasure of a contact's name
+rewrites every reason that holds the name and so gives those entries that `xmin`.
 
 A marked positive adjustment can take the funding of a cost chain below zero, which the live rules never do. A
-link made after it would hand that room to a committed cost item. So revision 0256 also refuses to insert, link
-or move a cost item when a chain it joins has negative funding (`reserve_cost_chain_negative`).
+link made after it would hand that room to a committed cost item. So revision 0256 also refuses every insert and
+update of a cost item while the item, the successor it names or an item that names it stands in a chain funded
+below zero (`reserve_cost_chain_negative`). Every write counts, not only one of the link: an unconfirmed item can
+give its ID to another item within one statement, which then takes over the links that name it.
 
-Raw SQL as `app_rw` can therefore not use a marker for a row in a property that was committed before: no
-counter-entry to a frozen or a draft movement, no funding link to a booked payout, no opening, withdrawal,
-adjustment or payout, also not through a new statement or a new or corrected cost item. Updating the property
-first does not help.
+Raw SQL as `app_rw` can therefore not use a marker for a row in a committed property that it has not replaced as
+above: no counter-entry to a frozen or a draft movement, no funding link to a booked payout, no opening,
+withdrawal, adjustment or payout, also not through a new statement or a new or corrected cost item. Updating the
+property first does not help.
 
 Signed in as an active administrator it can still do the following.
 
@@ -169,9 +177,17 @@ Signed in as an active administrator it can still do the following.
   as the import does, also in the name of an inactive placeholder. The guards skip the checks that depend on order
   and on sibling rows there, so its funding can exceed gross amounts or be negative. The import's own checks of
   the restored state do not run for such SQL.
-- Link a cost item of that property to a committed one afterwards when its chain is funded at zero or above. The
-  movements of both then count in the limits of either, as after any correction, so a take-back on one can make room
-  on the other. The live rules allow the same without a marker.
+- Do the same in a committed property that it replaces as above. No confirmed cost item, booked payment or
+  finalized statement of it was committed before, but reserve entries may have been, such as an opening, and the
+  new rows then add to that ledger.
+- Link a cost item of a new or replaced property to a committed one afterwards when its chain is funded at zero or
+  above. The movements of both then count in the limits of either, as after any correction.
+- Make a second payout on a committed cost item. The trigger judges whole chains as they stand before a write and
+  does not bound one item inside a chain. A take-back on an item after its link, or a split at an unconfirmed item,
+  can therefore leave the committed item with less funding than its own movements. No marker is needed for this,
+  and revision 0255 accepts it too: let an item whose withdrawal an adjustment cancels name the committed one as
+  its successor, then take the withdrawal back. The funding of the committed item falls by that amount, and a new
+  payout fits.
 
 RLS, scope access, property, period dates, component and counter-entry shape, payment facts,
 confirmed cost, individual gross limits and accepted registered resolution checks remain in force.

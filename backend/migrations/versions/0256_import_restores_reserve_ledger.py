@@ -17,11 +17,13 @@ depends_on = None
 
 SIGNATURE = 'public.import_restores_reserve_row(text,uuid,uuid,uuid,uuid,uuid)'
 # The waived checks judge a row against the rest of its property: statements,
-# payments, ledger entries and cost items. A property that this transaction
-# inserted holds none that was committed before: the foreign keys need it first,
-# and a finalized, confirmed or booked row or a ledger entry never changes its
-# property. Only a cost chain can lead into another property, so each property
-# of the chain needs the same proof.
+# payments, ledger entries and cost items. A confirmed cost item, a booked
+# payment and a finalized statement are never deleted, never change their
+# property and hold it ON DELETE RESTRICT, so a property that this transaction
+# inserted holds none that was committed before. Ledger entries do not hold it
+# that way: with its movable rows moved away, a property with entries can be
+# deleted and inserted again, and passes here (ADR 0016). Only a cost chain can
+# lead into another property, so each property of the chain needs the same proof.
 MARKER = """
 CREATE FUNCTION public.import_restores_reserve_row(kind text,row_id uuid,org uuid,named uuid,home uuid,cost uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -77,8 +79,12 @@ END $$;
 
 # The live rules keep the funding of every cost chain at zero or above. A marked
 # row can take it below, and a link made after it would hand that room to a
-# committed cost item. So nothing joins such a chain, in either direction. The
-# import inserts every cost item with its link before the first ledger row.
+# committed cost item. So no cost item is written while it, the successor it
+# names or an item that names it stands in such a chain. Every write counts, not
+# only one of the link: with a new ID an unconfirmed item takes over the links
+# that name it. The guard judges whole chains as they stand before the write, so
+# it bounds neither a split nor one item inside a chain (ADR 0016). The import
+# inserts every cost item with its link before the first ledger row.
 CHAIN = """
 CREATE FUNCTION public.guard_cost_chain_funding() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -86,7 +92,7 @@ BEGIN
   IF EXISTS(SELECT FROM public.cost_entry c WHERE c.organization_id=NEW.organization_id
             AND (c.id IN (NEW.id,NEW.superseded_by_id) OR c.superseded_by_id=NEW.id)
             AND public.reserve_funded_amount(c.organization_id,c.id,NULL)<0) THEN
-    RAISE EXCEPTION 'A cost chain with negative reserve funding cannot be linked or moved'
+    RAISE EXCEPTION 'A cost chain with negative reserve funding cannot be changed'
       USING ERRCODE='23514',CONSTRAINT='reserve_cost_chain_negative'; END IF;
   RETURN NEW;
 END $$;
@@ -95,7 +101,7 @@ END $$;
 TRIGGERS = {
     'stamp_updated_row': 'zzz_stamp_updated_row BEFORE UPDATE ON public.property',
     'guard_cost_chain_funding':
-        'guard_cost_chain_funding BEFORE INSERT OR UPDATE OF superseded_by_id,property_id ON public.cost_entry',
+        'guard_cost_chain_funding BEFORE INSERT OR UPDATE ON public.cost_entry',
 }
 
 # Leave the amount of this row in the comparison. Only the aggregate of its

@@ -9,16 +9,19 @@ from decimal import Decimal
 from itertools import count
 from types import SimpleNamespace
 
+import psycopg2
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.canonical import canonical_sha256
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.services import organization_import_service
 from app.services.organization_export_service import inventory
 from app.services.organization_import_service import remap
+from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context
 from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_m4_weg import _create_and_finalize_plan, _seed_weg
@@ -1664,8 +1667,8 @@ async def test_reserve_restore_guard_round_trip(migrator_session):
     try:
         current, installed = await guards(), await triggers()
         assert installed == [
-            'CREATE TRIGGER guard_cost_chain_funding BEFORE INSERT OR UPDATE OF superseded_by_id, property_id '
-            'ON public.cost_entry FOR EACH ROW EXECUTE FUNCTION guard_cost_chain_funding()',
+            'CREATE TRIGGER guard_cost_chain_funding BEFORE INSERT OR UPDATE ON public.cost_entry '
+            'FOR EACH ROW EXECUTE FUNCTION guard_cost_chain_funding()',
             'CREATE TRIGGER zzz_stamp_updated_row BEFORE UPDATE ON public.property FOR EACH ROW EXECUTE FUNCTION stamp_updated_row()']
         added = (revision.SIGNATURE, *(f'public.{name}()' for name in revision.TRIGGERS))
         for role in ('app_rw', 'app_worker', 'app_review'):
@@ -1778,6 +1781,25 @@ async def raw_sql(app_rw_session, seed_data):
     await sign_in(app_rw_session, seed_data['org_a_id'], seed_data['user_a_admin_id'])
     yield app_rw_session
     await app_rw_session.rollback()
+
+
+@pytest_asyncio.fixture
+async def committing_sql(app_rw_session, seed_data):
+    """Like `raw_sql`, for SQL of two transactions. The teardown removes what it commits: a later whole-chain
+    downgrade rehearsal refuses a register entry that lies in another property than its meeting."""
+    try:
+        async with AsyncSession(app_rw_session.bind) as session:
+            await sign_in(session, seed_data['org_a_id'], seed_data['user_a_admin_id'])
+            yield session
+    finally:
+        with contextlib.closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+            with connection, connection.cursor() as cursor:
+                clear_disposable_source_context(cursor)
+
+
+async def next_transaction(session, seed):
+    await session.commit()
+    await sign_in(session, seed['org_a_id'], seed['user_a_admin_id'])
 
 
 async def finalized_cost(api, seed):
@@ -1977,6 +1999,63 @@ async def test_one_statement_links_no_negative_funding(client_a_admin, seed_data
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('transactions', [1, 2])
+async def test_a_renamed_cost_item_joins_no_negative_funding(transactions, client_a_admin, seed_data, committing_sql):
+    session = committing_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = await write_property(session, committed)
+    unconfirmed = {'status': 'needs_review', 'confirmed_at': None, 'confirmed_by': None}
+    draft = await write_like(session, 'cost_entry', w['cost'], **unconfirmed)
+    await session.execute(LINK, {'id': w['cost'], 'next': draft})
+    await write_marked_entry(session, w, 'ADJUSTMENT', 1000)
+    if transactions == 2:
+        await next_transaction(session, seed_data)
+    other = await write_like(session, 'cost_entry', committed['cost'],
+                             superseded_by_id=committed['cost'], **unconfirmed)
+    # One statement: the draft leaves its ID and the item before the committed one takes it, so the link of the
+    # restored item, which the foreign key only checks at the end, then leads into the committed chain.
+    async with refused(session, 'reserve_cost_chain_negative'):
+        await session.execute(text("""WITH gone AS (UPDATE cost_entry SET id=gen_random_uuid() WHERE id=:draft RETURNING id)
+            UPDATE cost_entry SET id=:draft FROM gone WHERE cost_entry.id=:other"""), {'draft': draft, 'other': other})
+
+
+# The foreign keys of a ledger entry are checked at the end of the statement, so this deletes and inserts a property
+# that only movable rows and reserve entries refer to.
+REPLACE = text(f"""WITH gone AS (DELETE FROM property WHERE id=:id RETURNING *)
+    INSERT INTO property SELECT (jsonb_populate_record(NULL::property,
+        to_jsonb(gone)||jsonb_build_object('updated_at','{ARCHIVED}'))).* FROM gone""")
+
+
+@pytest.mark.asyncio
+async def test_a_replaced_property_reaches_no_frozen_row(client_a_admin, seed_data, committing_sql):
+    session = committing_sql
+    committed = await finalized_cost(client_a_admin, seed_data)
+    w = {**committed, 'property': await write_like(session, 'property', committed['property'], name='Restored')}
+    w['report'] = await write_report(session, committed, w['property'])
+    opening = await write_marked_entry(session, w, 'OPENING', 300)
+    await next_transaction(session, seed_data)
+    aside = await write_like(session, 'property', committed['property'], name='Aside')
+    move = text('UPDATE settlement_run SET property_id=:property WHERE id=:id')
+    await session.execute(move, {'id': w['report'], 'property': aside})
+    await session.execute(REPLACE, {'id': w['property']})
+    await session.execute(move, {'id': w['report'], 'property': w['property']})
+    await write_report(session, committed, w['property'], status='finalized', finalized_at=ARCHIVED,
+                       finalized_by=seed_data['user_a_admin_id'], snapshot_payload={}, snapshot_sha256='0' * 64)
+    # The limit of ADR 0016: with only drafts and reserve entries, the replaced property passes as a new one.
+    assert await write_marked_entry(session, w, 'OPENING', 5000)
+    assert await session.scalar(text('SELECT amount FROM reserve_ledger_entry WHERE id=:id'), {'id': opening}) == 300
+    # What keeps every frozen row out of its reach: such a row never changes its property, and it holds it.
+    for table, row in (('cost_entry', committed['cost']), ('payment', committed['payout']),
+                       ('settlement_run', committed['run'])):
+        with pytest.raises(DBAPIError):
+            async with session.begin_nested():
+                await session.execute(text(f'UPDATE {table} SET property_id=:property WHERE id=:id'),
+                                      {'id': uuid.UUID(row), 'property': aside})
+        assert await session.scalar(text("""SELECT confdeltype='r' FROM pg_constraint WHERE contype='f'
+            AND confrelid='public.property'::regclass AND conrelid=CAST(:name AS regclass)"""), {'name': table}), table
+
+
+@pytest.mark.asyncio
 async def test_a_property_of_a_savepoint_or_a_replaced_one_restores_nothing(client_a_admin, seed_data, raw_sql):
     session = raw_sql
     committed = await finalized_cost(client_a_admin, seed_data)
@@ -1987,10 +2066,7 @@ async def test_a_property_of_a_savepoint_or_a_replaced_one_restores_nothing(clie
         await write_marked_entry(session, w, 'ADJUSTMENT', 1000)
     with pytest.raises(DBAPIError) as error:
         async with session.begin_nested():
-            await session.execute(text(f"""WITH gone AS (DELETE FROM property WHERE id=:id RETURNING *)
-                INSERT INTO property SELECT (jsonb_populate_record(NULL::property,
-                    to_jsonb(gone)||jsonb_build_object('updated_at','{ARCHIVED}'))).* FROM gone"""),
-                {'id': uuid.UUID(committed['property'])})
+            await session.execute(REPLACE, {'id': uuid.UUID(committed['property'])})
     assert error.value.orig.sqlstate in ('23001', '23503', '23505')
 
 
