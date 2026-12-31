@@ -117,15 +117,15 @@ application-owned key and no automatic fallback to another provider.
   model, reconciliation, local validation and one bounded vision recheck
   pass. It proposes units, co-ownership shares and rules. It is not an
   autonomous agent: the model has no tools and cannot change data.
-  **It is not reliable yet, above all for large declarations:** with some selectable models
-  an import cannot finish, and none has finished with any of the three Anthropic models tried
-  ([#1595](https://github.com/itskeKs/verwalino/issues/1595)); units can be missing at the review without the page
-  saying so ([#1594](https://github.com/itskeKs/verwalino/issues/1594)); a blocker can remain that no decision
-  removes, so the import cannot be applied
-  ([#1593](https://github.com/itskeKs/verwalino/issues/1593)); and a slow model or a long declaration can run into the
-  time limit per request, after which each retry repeats the extraction requests already paid
-  for ([#1596](https://github.com/itskeKs/verwalino/issues/1596)). Compare the proposed units and shares with the
-  document.
+  **It is not reliable yet, above all for large declarations:** many correct
+  proposals are blocked because their quote is not found word for word in the
+  page text, rules on whole pages can be missing at the review without the page
+  saying so, and the same rule can be proposed twice
+  ([#1594](https://github.com/itskeKs/verwalino/issues/1594)); and a slow model
+  or a long declaration can run into the time limit per request, after which
+  each retry repeats the extraction requests already paid for
+  ([#1596](https://github.com/itskeKs/verwalino/issues/1596)). Compare the
+  proposed units and shares with the document.
 - **Invoice reading:** an invoice PDF without structured data (a scan or an
   ordinary PDF) is read by the organization's two models: the reading model for pages
   without a text layer, then the extraction model for the invoice fields and a
