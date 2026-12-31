@@ -2514,6 +2514,67 @@ def test_differing_readings_of_a_page_reach_the_approval_only_with_a_notice(answ
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize("heading", [[3], []])
+@pytest.mark.parametrize("number", ["Garage", "-"])
+def test_a_page_cited_only_as_a_heading_rules_no_row_out(number, heading):
+    """Page 3 lists the units, page 4 gives their shares. No answer says whether the row without a number is 11 or 12."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text("SEV")
+    documents[0].page_count = 6
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 7)]
+
+    def unit(number, *cited, share="50", usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=f"{share}/1.000", confidence=1,
+                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile") for page in cited])
+
+    table = [unit("11", *heading, 4), unit("12", *heading, 4)]
+    batch, = PageBatcher(20, 80_000).batch(pages)
+    again, = PageBatcher(20, 80_000, overlap=False).batch(pages[2:4])
+    core = _merge_core([_with_unit_reading(CoreExtractionOutput(units=[
+        unit("1", 2, share="700", usage="WOHNUNG"), unit("11", 3), unit(number, 3), *table,
+    ], facts=[]), batch)])
+    core.facts = CoreExtractionOutput(units=[], facts=[dict(
+        subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+        normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit("1", 2)["evidence"],
+    )]).facts
+    recheck = _with_unit_reading(TargetedRecheckOutput(units=[unit(number, 3), unit("12", 3), *table]), again)
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 6}, 1000)],
+                                       {"source": documents[0].id}, None, [])
+    for draft in drafts:
+        if draft.candidate_type == "UNIT_CREATE":
+            row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                             subject_key=draft.subject_key, value=draft.proposed_value_json)
+            row.id = uuid.uuid4()
+            evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(source))
+                                for source in draft.evidence]
+            rows.append(row)
+
+    cards = {row.stable_key: (row.proposed_value_json.get("number") or {}).get("value")
+             for row in rows if row.candidate_type == "UNIT_CREATE"}
+    noticed = {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"}
+    assert len(cards) == 4
+    assert noticed == {key for key, shown in cards.items() if shown != "1"}
+    # A named row still fits into the total of an SEV property, so only the notice on its card tells of the duplicate.
+    if number == "Garage":
+        plan = build_approval_plan(item, rows, evidence, [], documents)
+        assert sum(unit.mea_numerator for unit in plan.units) == 850
+    else:
+        with pytest.raises(ApprovalConflict, match="INCOMPLETE_UNIT"):
+            build_approval_plan(item, rows, evidence, [], documents)
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize("missing,sentence", [
     (["number"], "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
     (["number", "mea"], "Es fehlen die Nummer und der Miteigentumsanteil. "

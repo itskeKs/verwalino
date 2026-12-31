@@ -1086,7 +1086,8 @@ a page that several requests held whole and for which several answers list units
 
 - every row without a complete number that not each of these answers states alike;
 - every unit that such a row can be, also one with a complete number. A stated value that differs rules a unit out, and
-  so does an answer that lists both. A gap, a share that code cannot read and a name contradict nothing;
+  so does an answer that lists both, a complete number only with its row on this page (citing the page as a heading does
+  not count). A gap, a share that code cannot read and a name contradict nothing;
 - a row without a complete number that each answer states alike together with the units it can be, when one of the
   answers lists such a unit by its number and another does not. The row can be a different unit in each answer.
 

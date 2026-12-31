@@ -204,9 +204,9 @@ def _doubtful(units: list[_Unit]) -> dict[_Unit, Page]:
                 continue
             found = [unit] if listed[unit] and listed[unit] < whole else []
             for other in here:
-                # An answer that lists the complete number does not mean that unit by another row. Two rows without
-                # a number are certainly two units only when they come from one and the same answer.
-                apart = cited[unit] <= cited[other] if other.numbered else len(cited[unit] | cited[other]) == 1
+                # An answer that lists the complete number on this page does not mean that unit by another row. Two rows
+                # without a number are certainly two units only when they come from one and the same answer.
+                apart = cited[unit] <= listed[other] if other.numbered else len(cited[unit] | cited[other]) == 1
                 if other is not unit and partial & {unit, other} and not apart and _can_be_one(said[unit], said[other]):
                     found += [unit, other]
             doubtful = dict.fromkeys(found, page) | doubtful
