@@ -119,7 +119,8 @@ login remains required; robots controls discourage indexing, not access.
 5. Run staging through the existing forced-command key, or select **Actions → Build
    main image** for the exact merged main commit you intend to deploy and rerun it;
    success triggers **Deploy staging** for that run's original SHA. Rerunning an
-   older build deploys that older SHA, even if main has advanced.
+   older build deploys that older SHA, even if main has advanced. Rerun it as the
+   repository owner ([who can deploy](../../DEPLOY.md#who-can-deploy)).
    After success, create a staging admin:
 
    ```bash

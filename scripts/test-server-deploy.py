@@ -2169,8 +2169,9 @@ class WebsiteWorkflowTests(unittest.TestCase):
         jobs = self.doc["jobs"]
         self.assertEqual(jobs["build-push"]["needs"], "build")
         self.assertEqual(jobs["deploy"]["needs"], "build-push")
-        for name in ("build-push", "deploy"):
-            self.assertEqual(jobs[name]["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        main_push = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        self.assertEqual(jobs["build-push"]["if"], main_push)
+        self.assertEqual(jobs["deploy"]["if"], f"github.triggering_actor == github.repository_owner && {main_push}")
         self.assertEqual([s["run"] for s in jobs["build"]["steps"] if "run" in s],
                          ["npm ci", "npm run check:i18n", "npm run lint", "npm run build", "npm run check:links"])
 
@@ -2192,7 +2193,7 @@ class WebsiteWorkflowTests(unittest.TestCase):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
         self.assertEqual(job["concurrency"], {"group": "deploy-hosted-site", "cancel-in-progress": False})
         self.assertEqual(self.doc["concurrency"]["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
-        self.assertNotIn("environment", job)
+        self.assertEqual(job["environment"], "deploy")
         self.assertNotIn("permissions", job)
         step, cleanup = job["steps"]
         self.assertEqual(set(step["env"]), {"SHA", "DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS"})

@@ -96,8 +96,11 @@ jobs:
   deploy:
     name: Deploy site to the hosted server
     needs: build-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.triggering_actor == github.repository_owner &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: deploy
     timeout-minutes: 10
     # Own group: GitHub keeps one pending entry per group, so sharing the app
     # release group would let a site push cancel a queued release (or vice

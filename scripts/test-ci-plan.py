@@ -455,5 +455,86 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("run: make test-ci-plan\n", workflow_jobs()["docs"])
 
 
+# The server credentials, and the ways to get them without naming one (index, filter, whole context, inherit).
+DEPLOY_SECRET = re.compile(
+    r"(?i)\bsecrets\s*(?:\.\s*(?:DEPLOY_|\*)|\[)|\btoJSON\(\s*secrets\s*\)|\bsecrets:\s*inherit\b")
+OWNER_CONDITION = "github.triggering_actor == github.repository_owner"
+
+
+def job_condition(job):
+    """The job's `if` on one line, block scalar or not; empty without one."""
+    found = re.search(r"(?m)^    if:(.*)\n((?:(?: {5,}.*| *)\n)*)", job)
+    if not found:
+        return ""
+    first = re.sub(r"^\s*[>|][+-]?\s*$", "", found[1])
+    return re.sub(r"^\$\{\{ *(.*?) *\}\}$", r"\1", " ".join(f"{first} {found[2]}".split()))
+
+
+def owner_only(condition):
+    """Whether the owner clause is an operand of a top-level &&, so that no other operand starts the job without it."""
+    flat, replaced = re.sub(r"'[^']*'", "''", condition), 1
+    while replaced:
+        flat, replaced = re.subn(r"\([^()]*\)", "_", flat)
+    return "||" not in flat and OWNER_CONDITION in [part.strip() for part in flat.split("&&")]
+
+
+def deploy_secret_readers(workflow):
+    """Every part of a workflow that reads a server credential, and whether it has the environment and owner condition.
+
+    Text outside the jobs, such as a workflow-wide `env:`, has neither."""
+    head, _, body = workflow.partition("\njobs:\n")
+    parts = [head, *re.split(r"(?m)^(?=(?:  )?[^ #\n])", body)]
+    return [(part.split(":", 1)[0].strip(),
+             job_key(part, "environment") == "deploy" and owner_only(job_condition(part)))
+            for part in parts if DEPLOY_SECRET.search(part)]
+
+
+class DeployBindingTests(unittest.TestCase):
+    # The jobs that reach the server today, so that the sweep cannot pass by finding nothing.
+    DEPLOY_JOBS = {("deploy.yaml", "deploy"), ("deploy-staging.yaml", "deploy"), ("website.yml", "deploy")}
+    BOUND = f"    environment: deploy\n    if: {OWNER_CONDITION}\n"
+
+    def test_every_job_that_reads_a_deploy_secret_has_the_environment_and_the_owner_condition(self):
+        readers = [(path.name, job, bound) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+                   for job, bound in deploy_secret_readers(path.read_text())]
+        self.assertLessEqual(self.DEPLOY_JOBS, {(name, job) for name, job, _ in readers})
+        self.assertEqual([(name, job) for name, job, bound in readers if not bound], [])
+
+    def readers(self, job=BOUND, head="on: push\n", read="KEY: ${{ secrets.DEPLOY_SSH_KEY }}", tail=""):
+        ship = f"  ship:\n{job}    runs-on: ubuntu-latest\n    env:\n      {read}\n"
+        return deploy_secret_readers(f"{head}\njobs:\n{ship}{tail}")
+
+    def test_only_a_job_with_both_bindings_passes(self):
+        environment, condition = self.BOUND.splitlines(keepends=True)
+        block = f"    if: >-\n      {OWNER_CONDITION} &&\n      (github.ref == 'a' ||\n      github.ref == 'b')\n"
+        for name, job in {"one line": self.BOUND, "block with a grouped ||": environment + block}.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(job), [("ship", True)])
+        unbound = {
+            "no environment": condition,
+            "another environment": "    environment: staging\n" + condition,
+            "no condition": environment,
+            "owner as an alternative": f"{environment}    if: {OWNER_CONDITION} || github.ref == 'a'\n",
+            "|| beside the owner": f"{environment}    if: github.ref == 'a' || github.ref == 'b' && {OWNER_CONDITION}\n",
+            "owner only quoted": f"{environment}    if: github.ref == '&& {OWNER_CONDITION} &&'\n",
+            "|| after a blank line": f"{environment}{block}\n      || github.ref == 'c'\n",
+            "|| on a shallow continuation": f"{environment}    if: {OWNER_CONDITION} &&\n     github.ref || true\n",
+        }
+        for name, job in unbound.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(job), [("ship", False)])
+
+    def test_a_reader_beside_a_bound_job_is_reported(self):
+        for read in ("KEY: ${{ secrets['DEPLOY_HOST'] }}", "ALL: ${{ toJSON(secrets) }}", "secrets: inherit"):
+            with self.subTest(read):
+                self.assertEqual(self.readers(job="", read=read), [("ship", False)])
+        key = "${{ secrets.DEPLOY_SSH_KEY }}"
+        with self.subTest("a later job"):
+            found = self.readers(tail=f"  other: # new\n    env:\n      KEY: {key}\n")
+            self.assertEqual(found, [("ship", True), ("other", False)])
+        with self.subTest("the whole workflow"):
+            self.assertIn(("env", False), self.readers(head=f"env:\n  KEY: {key}\n", read="KEY: x"))
+
+
 if __name__ == "__main__":
     unittest.main()
