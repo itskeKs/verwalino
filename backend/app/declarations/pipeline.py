@@ -115,6 +115,7 @@ class _Ledger:
     configured: Settings
     model: str | None = None
     price_provider: str = "openai"
+    extraction_output_limit: int | None = None
     initial_input_tokens: int = 0
     initial_output_tokens: int = 0
     initial_cost_usd: Decimal = Decimal("0")
@@ -124,7 +125,8 @@ class _Ledger:
 
     def output_allowance(self) -> int:
         remaining_output = self.max_output_tokens - self.output_tokens
-        return min(self.configured.declaration_provider_max_output_tokens_per_call, remaining_output)
+        limit = self.extraction_output_limit or self.configured.declaration_provider_max_output_tokens_per_call
+        return min(limit, remaining_output)
 
     def reserve(
         self,
@@ -366,6 +368,7 @@ class DeclarationPipeline:
 
             # Preflight and recheck rendering share a local deadline. Pause it for the model stages between them.
             extraction_started = time.monotonic()
+            await self._prepare_extraction(ledger)
             inventories: list[DocumentInventoryOutput] = []
             cores: list[CoreExtractionOutput] = []
             rulesets: list[RuleExtractionOutput] = []
@@ -727,6 +730,12 @@ class DeclarationPipeline:
             pdf_page=page.pdf_page,
         )
 
+    async def _prepare_extraction(self, ledger: _Ledger) -> None:
+        """Resolve the extraction model's limit after reading and before the first reservation."""
+        prepare = getattr(self._provider, "prepare_extraction", None)
+        if prepare is not None:
+            ledger.extraction_output_limit = await prepare()
+
     def _page_batches(self, pages: Sequence[PageInput]):
         """Batch pages against the exact logical envelopes of all fixed passes."""
         cap = self._settings.declaration_provider_batch_chars
@@ -996,6 +1005,9 @@ class DeclarationPipeline:
             ledger.max_output_tokens,
             ledger.max_cost_usd,
             ledger.configured,
+            model=ledger.model,
+            price_provider=ledger.price_provider,
+            extraction_output_limit=ledger.extraction_output_limit,
         )
         for batch in batches:
             documents = batch.as_documents()

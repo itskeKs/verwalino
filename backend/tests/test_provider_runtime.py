@@ -1,10 +1,266 @@
 """Offline wire contracts for tenant-selected AI providers."""
 from decimal import Decimal
+import json
 import httpx
 import pytest
 from pydantic import BaseModel, SecretStr
 from app.declarations.provider_runtime import ProviderClient, create_extraction_provider, validate_base_url
 from app.services.ai_settings_service import EffectiveAiSettings
+
+
+async def _stub_provider(name, respond):
+    from app.declarations.provider_runtime import _ByteEncoder
+    effective = EffectiveAiSettings(
+        provider=name, api_key=SecretStr("synthetic-key"), model="unknown-model-1595",
+        base_url="http://localhost:11434/v1" if name == "openai_compatible" else None,
+    )
+    provider = create_extraction_provider(effective)
+    await provider._client.close()
+    transport = httpx.MockTransport(respond)
+    if name == "openai":
+        from openai import AsyncOpenAI
+        provider._client = AsyncOpenAI(api_key="synthetic-key", max_retries=0,
+                                       http_client=httpx.AsyncClient(transport=transport))
+        provider._token_encoder = _ByteEncoder()
+    else:
+        provider._client = ProviderClient(provider=name, api_key="synthetic-key", base_url=effective.base_url,
+                                          transport=transport)
+    return provider
+
+
+def _anthropic_answer(answer):
+    return httpx.Response(200, json={
+        "id": "msg_test", "model": "unknown-model-1595", "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": json.dumps(answer)}],
+        "usage": {"input_tokens": 100, "output_tokens": 5},
+    })
+
+
+def _model_membership_checks(source):
+    """Catch new model allowlists even if the stub model happens to be admitted."""
+    import ast
+
+    return sorted(
+        ast.unparse(node) for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Compare)
+        and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)
+        and "model" in ast.unparse(node.left)
+    )
+
+
+def test_declaration_transports_have_no_new_model_allowlists():
+    import inspect
+    from app.declarations import openai_provider, pipeline, provider_runtime
+
+    # These lookups choose an image formula, rates or usage defaults. None gates image support.
+    assert _model_membership_checks(inspect.getsource(openai_provider)) == [
+        "model in MODEL_PRICES",
+        "model in _KNOWN_PATCH_BUDGET_MODELS",
+        "model not in MODEL_PRICES",
+        "model not in self._rates",
+    ]
+    for module in (pipeline, provider_runtime):
+        assert not _model_membership_checks(inspect.getsource(module))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["openai", "anthropic", "openai_compatible"])
+async def test_every_declaration_pass_reserves_and_sends_for_an_unknown_model(name):
+    import inspect
+    from app.declarations.provider import (
+        DeclarationExtractionProvider, DocumentInput, DocumentReadingProvider, PageImage, PageInput,
+    )
+    from app.declarations.schemas import CoreExtractionOutput, DocumentInventoryOutput, RuleExtractionOutput
+    from tests.test_declaration_openai_provider import _PNG_DATA_URL, _png_buffer, _sdk_response
+
+    documents = [DocumentInput("doc", [PageInput("doc", 1, "Synthetic", 1.0)])]
+    pages = [DocumentInput("doc", [PageInput("doc", 1, "Synthetic", 0.1, _PNG_DATA_URL)])]
+    inventory = DocumentInventoryOutput(documents=[{"document_key": "doc", "document_type": "DECLARATION",
+                                                     "title": "Synthetic"}])
+    core, rules = CoreExtractionOutput(units=[], facts=[]), RuleExtractionOutput(rules=[])
+    passes = {
+        "inventory": (dict(documents=documents), inventory.model_dump(mode="json")),
+        "extract_core": (dict(documents=documents), core.model_dump(mode="json")),
+        "extract_rules": (dict(documents=documents), rules.model_dump(mode="json")),
+        "reconcile": (dict(inventory=inventory, core=core, rules=rules), {"rules": [], "facts": []}),
+        "recheck": (dict(documents=pages, issue_codes=["LOW_PAGE_QUALITY"], subject_keys=[]), {}),
+        "read_page": (dict(page=PageImage("doc", 1, "image/png", _png_buffer.getvalue())), {"blocks": []}),
+    }
+    assert passes.keys() == {
+        method for protocol in (DeclarationExtractionProvider, DocumentReadingProvider)
+        for method, _ in inspect.getmembers(protocol, inspect.iscoroutinefunction)
+    }
+    sent = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        sent.append(json.loads(request.content))
+        if name == "openai":
+            return httpx.Response(200, json=_sdk_response(answer, "unknown-model-1595"))
+        if name == "anthropic":
+            return _anthropic_answer(answer)
+        return httpx.Response(200, json={
+            "id": "chat_test", "model": "unknown-model-1595",
+            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 5},
+        })
+
+    provider = await _stub_provider(name, respond)
+    try:
+        if name == "anthropic":
+            await provider.prepare_extraction()
+        for method, (arguments, answer) in passes.items():
+            estimate = provider.estimate_reservation(method, **arguments, max_output_tokens=100)
+            assert estimate.input_tokens > 0
+            if method == "read_page":
+                arguments["model"] = "unknown-model-1595"
+            before = len(sent)
+            result = await getattr(provider, method)(**arguments, max_output_tokens=100)
+            assert len(sent) == before + 1 and sent[-1]["model"] == "unknown-model-1595"
+            assert result.usage.cost_usd == 0
+            if method in {"read_page", "recheck"}:
+                assert _PNG_DATA_URL.split(",")[1] in json.dumps(sent[-1])
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supported, maximum, remaining, expected", [
+    (True, 64000, 100000, 48000), (False, 32000, 100000, 32000),
+    (True, 64000, 12000, 12000), (None, None, 100000, 48000),
+])
+async def test_anthropic_model_description_caps_the_ledger_and_sets_effort(supported, maximum, remaining, expected):
+    from app.declarations.pipeline import DeclarationPipeline, _Ledger
+    from app.core.config import settings
+    from app.declarations.schemas import RuleExtractionOutput
+    from app.declarations.provider import DocumentInput, PageInput
+
+    sent = []
+
+    def respond(request):
+        if request.method == "GET":
+            assert request.url.path == "/v1/models/unknown-model-1595"
+            sent.append("GET")
+            if supported is None:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"max_tokens": maximum,
+                "capabilities": {"effort": {"low": {"supported": supported}}}})
+        sent.append(json.loads(request.content))
+        return _anthropic_answer({"rules": []})
+
+    provider = await _stub_provider("anthropic", respond)
+    pipeline = DeclarationPipeline(provider)
+    ledger = _Ledger(0, 0, Decimal("0"), 0, 2500000, remaining, Decimal("3"), settings)
+    documents = [DocumentInput("doc", [PageInput("doc", 1, "Synthetic", 1.0)])]
+    try:
+        await pipeline._prepare_extraction(ledger)
+        for limit in (expected, min(expected, remaining - 5)):
+            reservation = pipeline._reservation_for_request("", ledger, method="extract_rules", documents=documents)
+            assert reservation.output_tokens == limit
+            await pipeline._call("extract_rules", documents, ledger, RuleExtractionOutput)
+            assert sent[-1]["max_tokens"] == limit
+            assert sent[-1]["output_config"].get("effort") == ("low" if supported else None)
+            assert ledger.pass_entries[-1].reasoning_effort == ("low" if supported else "default")
+        assert sent.count("GET") == 1
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_types", [
+    ["invalid_request_error"], ["invalid_request_error", "invalid_request_error"], ["other_error"],
+])
+async def test_anthropic_schema_fallback_is_bounded_and_only_for_the_refused_pass(error_types):
+    from app.declarations.pipeline import DeclarationPipeline, _Ledger
+    from app.core.config import settings
+    from app.declarations.schemas import RuleExtractionOutput
+    from app.declarations.provider import DocumentInput, PageInput, ProviderFailure
+
+    sent = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        sent.append(json.loads(request.content))
+        if len(sent) <= len(error_types):
+            return httpx.Response(400, json={"error": {"type": error_types[len(sent) - 1], "message": "synthetic"}})
+        return _anthropic_answer({"units": [], "facts": []} if len(sent) == 4 else {"rules": []})
+
+    provider = await _stub_provider("anthropic", respond)
+    pipeline = DeclarationPipeline(provider)
+    ledger = _Ledger(0, 0, Decimal("0"), 0, 2500000, 500000, Decimal("3"), settings)
+    documents = [DocumentInput("doc", [PageInput("doc", 1, "Synthetic", 1.0)])]
+    try:
+        await pipeline._prepare_extraction(ledger)
+        if len(error_types) == 1 and error_types[0] == "invalid_request_error":
+            for _ in range(2):
+                result = await pipeline._call("extract_rules", documents, ledger, RuleExtractionOutput)
+                assert result.rules == []
+            assert len(sent) == 3
+            assert (ledger.input_tokens, ledger.output_tokens, ledger.attempts) == (200, 10, 2)
+            assert all("format" not in body.get("output_config", {}) for body in sent[1:])
+            assert "JSON Schema" in sent[1]["system"][-1]["text"]
+            await provider.extract_core(documents, max_output_tokens=100)
+            assert "format" in sent[-1]["output_config"]
+        else:
+            with pytest.raises(ProviderFailure) as failure:
+                await pipeline._call("extract_rules", documents, ledger, RuleExtractionOutput)
+            assert failure.value.code == "OPENAI_REQUEST_FAILED" and not failure.value.retryable
+            assert len(sent) == len(error_types)
+            assert (ledger.input_tokens, ledger.output_tokens, ledger.cost_usd) == (0, 0, 0)
+        assert "format" in sent[0]["output_config"]
+    finally:
+        await provider._client.close()
+
+@pytest.mark.asyncio
+async def test_anthropic_fallback_still_validates_locally_and_meters_only_answers():
+    from app.declarations.provider import DocumentInput, PageInput, ProviderFailure
+
+    sent = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            return httpx.Response(400, json={"error": {"type": "invalid_request_error"}})
+        return _anthropic_answer({"wrong": "schema"})
+
+    provider = await _stub_provider("anthropic", respond)
+    try:
+        await provider.prepare_extraction()
+        documents = [DocumentInput("doc", [PageInput("doc", 1, "Synthetic", 1.0)])]
+        estimate = provider.estimate_reservation("extract_rules", documents=documents, max_output_tokens=100)
+        with pytest.raises(ProviderFailure) as failure:
+            await provider.extract_rules(documents, max_output_tokens=100)
+        assert failure.value.code == "PROVIDER_SCHEMA_FAILURE"
+        assert failure.value.usage.output_tokens == 10
+        assert len(sent) == 3 and all("format" not in body.get("output_config", {}) for body in sent[1:])
+        assert all(tokens >= len(json.dumps(body, ensure_ascii=False).encode())
+                   for tokens, body in zip(estimate.attempt_input_tokens, sent[1:], strict=True))
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_without_declaration_extraction_does_not_retry_a_schema_rejection():
+    from openai import APIStatusError
+
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(400, json={"error": {"type": "invalid_request_error"}})
+
+    client = ProviderClient(provider="anthropic", api_key="synthetic-key", transport=httpx.MockTransport(respond))
+    try:
+        with pytest.raises(APIStatusError):
+            await client.parse(model="synthetic", input=[], text_format=Output, max_output_tokens=10, timeout=5)
+        assert len(sent) == 1
+    finally:
+        await client.close()
+
 
 class Output(BaseModel):
     answer: str
@@ -155,7 +411,7 @@ async def test_compatible_inventory_reservation_schema_and_metadata_match_actual
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["openai_compatible", "anthropic"])
+@pytest.mark.parametrize("name", ["openai_compatible"])
 async def test_a_model_the_native_provider_does_not_know_gets_no_reasoning_effort_and_no_second_request_on_the_other_transports(name):
     """The low effort for unknown models and its one fallback belong to the native OpenAI transport only."""
     import json

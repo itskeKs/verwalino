@@ -491,6 +491,8 @@ describe("Teilungserklärung upload wizard", () => {
     ["OPENAI_REQUEST_FAILED", /Die Anfrage an den Anbieter ist fehlgeschlagen\..*Die Administration kann in den Einstellungen die gewählten Modelle unter „Dokumente einlesen“ und „Informationen extrahieren“ prüfen\./],
     ["PROVIDER_REFUSAL", /Das Modell hat sich geweigert.*anderes Modell/],
     ["PROVIDER_SCHEMA_FAILURE", /Das Modell hat keine auswertbare Antwort geliefert.*anderes Modell/],
+    ["PROVIDER_INCOMPLETE", /Die Antwort des Modells war länger als erlaubt und wurde abgeschnitten\..*Bitte wenden Sie sich an Ihre Administration: In den Einstellungen kann unter „Dokumente einlesen“ und „Informationen extrahieren“ ein anderes Modell ausgewählt werden\./],
+    ["PROVIDER_RESERVATION_ESTIMATE_INVALID", /Der Umfang einer Anfrage an das Modell konnte nicht berechnet werden\..*Bitte wenden Sie sich an Ihre Administration: In den Einstellungen kann unter „Dokumente einlesen“ und „Informationen extrahieren“ ein anderes Modell ausgewählt werden\./],
     ["IMPORT_TOKEN_BUDGET_EXCEEDED", /Das Tokenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
     ["IMPORT_COST_BUDGET_EXCEEDED", /Das Kostenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
     ["ORGANIZATION_AI_BUDGET_EXCEEDED", /Das monatliche KI-Budget ist ausgeschöpft\. Bitte wenden Sie sich an den Betreiber\./],
@@ -511,7 +513,12 @@ describe("Teilungserklärung upload wizard", () => {
     expect(alert).toHaveTextContent(explanation);
     expect(alert).toHaveTextContent(KEPT);
     expect(alert).not.toHaveTextContent(code);
-    expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
+    const retry = screen.queryByRole("button", { name: "Erneut versuchen" });
+    if (code === "PROVIDER_INCOMPLETE") {
+      expect(retry).toBeVisible();
+    } else {
+      expect(retry).toBeNull();
+    }
   });
 
   it("never shows a raw code for a failure it has no text for", async () => {

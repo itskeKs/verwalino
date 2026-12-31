@@ -54,7 +54,7 @@ from app.core.db import get_worker_tenant_session
 from app.core.storage import DocumentStore
 from app.declarations.fake_provider import FakeDocumentReadingProvider, ReadingRecord
 from app.declarations.pipeline import DeclarationPipeline
-from app.declarations.provider import ProviderUsage
+from app.declarations.provider import ProviderFailure, ProviderUsage
 from app.models.declaration_import import DeclarationImport, DeclarationImportDocument
 from app.repositories.declaration_import_repo import DeclarationImportRepository, WorkerLease
 from app.services import ai_settings_service
@@ -62,6 +62,7 @@ from app.workers.declaration_import import DeclarationImportWorker, WorkerResult
 from tests.declaration_fixtures import ModelRecording, SlowReadingProvider, lindenallee_reading_blocks
 
 MAX_IMPORTS = 25
+FAILURE_CODES = ("PROVIDER_INCOMPLETE", "PROVIDER_RESERVATION_ESTIMATE_INVALID")
 # The inventory answers besides the plain one, and the state every import is expected to end in for each.
 INVENTORY_ANSWERS = {
     "relation-to-unmatched-document": ("NEEDS_REVIEW", None),
@@ -191,11 +192,13 @@ class _OfflineWorker(DeclarationImportWorker):
     """The real worker; only the pipeline's providers are the offline ones, built per claimed import."""
 
     def __init__(
-        self, store: DocumentStore, gate, inventory_answer: str | None = None, core_answer: str | None = None, **options,
+        self, store: DocumentStore, gate, inventory_answer: str | None = None, core_answer: str | None = None,
+        fail_with: str | None = None, **options,
     ) -> None:
         super().__init__(**options)
         self._store, self._gate, self._inventory_answer = store, gate, inventory_answer
         self._core_answer = core_answer
+        self._fail_with = fail_with
         self.records: list[ImportRecords] = []
 
     async def _run_claimed(self, lease: WorkerLease) -> WorkerResult:
@@ -212,6 +215,11 @@ class _OfflineWorker(DeclarationImportWorker):
         key = str(document_id)
         provider = fictional_provider(key, _usage(extraction_model), self._inventory_answer, self._core_answer)
         extraction = ModelRecording(provider, extraction_model)
+        if self._fail_with:
+            async def fail_inventory(*args, **kwargs):
+                raise ProviderFailure(self._fail_with, False, "Synthetic import failure.")
+
+            provider.inventory = fail_inventory
         reader = FakeDocumentReadingProvider(transcripts={(key, 1): lindenallee_reading_blocks()}, usage=_usage(reading_model))
         records = ImportRecords(lease.import_id, reading_model, extraction_model, reader.reads, extraction.calls)
         self.records.append(records)
@@ -232,7 +240,7 @@ def _saved_settings_without_the_key():
 
 async def process_queued_imports(
     organization_id: uuid.UUID, *, store: DocumentStore, gate=None, inventory_answer: str | None = None,
-    core_answer: str | None = None,
+    core_answer: str | None = None, fail_with: str | None = None,
 ) -> OfflineRun:
     """Process every queued declaration import of the organization once and return what the providers were asked.
 
@@ -242,7 +250,7 @@ async def process_queued_imports(
     results: list[WorkerResult] = []
     with _saved_settings_without_the_key():
         worker = _OfflineWorker(
-            store, gate, inventory_answer, core_answer, **({"sleep": gate.release_after_renewal} if gate is not None else {}))
+            store, gate, inventory_answer, core_answer, fail_with, **({"sleep": gate.release_after_renewal} if gate is not None else {}))
         for _ in range(MAX_IMPORTS):
             results.append(await worker.run_once(organization_id=organization_id))
             if results[-1].code in {"IDLE", "DECLARATION_IMPORT_DISABLED", "SCHEMA_NOT_READY"}:
@@ -288,10 +296,11 @@ async def offline_worker_engine():
 
 async def _main(
     organization_id: uuid.UUID, store: DocumentStore, inventory_answer: str | None, core_answer: str | None = None,
+    fail_with: str | None = None,
 ) -> OfflineRun:
     async with offline_worker_engine():
         return await process_queued_imports(
-            organization_id, store=store, inventory_answer=inventory_answer, core_answer=core_answer,
+            organization_id, store=store, inventory_answer=inventory_answer, core_answer=core_answer, fail_with=fail_with,
         )
 
 
@@ -304,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
                              "that is not in the import (the import then fails before any extraction call)")
     parser.add_argument("--core-answer", choices=sorted(CORE_ANSWERS),
                         help="omit units or vary the citation or location of apartment 2 in extraction")
+    parser.add_argument("--fail-with", choices=FAILURE_CODES, help="end the import at inventory without retrying")
     arguments = parser.parse_args(argv)
     from app.core.config import settings
     from app.core.declaration_test_database import require_disposable_database_settings
@@ -311,9 +321,11 @@ def main(argv: list[str] | None = None) -> int:
 
     require_disposable_database_settings(settings)
     run = asyncio.run(_main(_organization_id(arguments.organization), LocalFsDocumentStore(arguments.documents),
-                            arguments.inventory_answer, arguments.core_answer))
+                            arguments.inventory_answer, arguments.core_answer, arguments.fail_with))
     print("\n".join(run.lines()))
     expected = INVENTORY_ANSWERS.get(arguments.inventory_answer, CORE_ANSWERS.get(arguments.core_answer, ("NEEDS_REVIEW", None)))
+    if arguments.fail_with:
+        expected = ("FAILED", arguments.fail_with)
     return 0 if run.imports and all((item.status, item.error_code) == expected for item in run.imports) else 1
 
 

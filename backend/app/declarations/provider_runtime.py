@@ -13,7 +13,7 @@ import socket
 from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
@@ -29,6 +29,8 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_ERROR_BYTES = 64 * 1024
 _ERROR_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,128}$")
 MAX_MODEL_PAGES = 20
+# Allow about twice the usual 24,000-token answer for Claude, including thinking.
+ANTHROPIC_EXTRACTION_OUTPUT_TOKENS = 48_000
 MODEL_ID = re.compile(r"^[A-Za-z0-9._:/-]{1,255}$")
 
 
@@ -140,6 +142,8 @@ class ProviderClient:
         self._injected_transport = transport is not None
         self._http = httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False)
         self.responses = self
+        # A fresh client serves each import. Inventory types retain their name across batches.
+        self._text_schema_passes: set[str] | None = None
 
     async def close(self):
         await self._http.aclose()
@@ -188,7 +192,7 @@ class ProviderClient:
             raise APIConnectionError(message="Provider connection failed", request=httpx.Request(method, original)) from None
 
     @staticmethod
-    def envelope(provider, *, model, input, schema, max_output_tokens):
+    def envelope(provider, *, model, input, schema, max_output_tokens, effort=None, text_schema=False):
         messages = []
         system = []
         for message in input:
@@ -208,8 +212,17 @@ class ProviderClient:
             else:
                 messages.append({"role":"system" if role == "developer" else role, "content":blocks})
         if provider == "anthropic":
-            schema = _anthropic_schema(schema)
-            return {"model":model,"system":system,"messages":messages,"max_tokens":max_output_tokens,"output_config":{"format":{"type":"json_schema","schema":schema}}}
+            body = {"model": model, "system": system, "messages": messages, "max_tokens": max_output_tokens}
+            config = {}
+            if effort:
+                config["effort"] = effort
+            if text_schema:
+                system.append({"type": "text", "text": _schema_instruction(schema)})
+            else:
+                config["format"] = {"type": "json_schema", "schema": _anthropic_schema(schema)}
+            if config:
+                body["output_config"] = config
+            return body
         # Some compatible servers accept response_format without enforcing it.
         # The schema of the request (for the inventory pass: narrowed to the request's document keys) is therefore
         # also visible to the model.
@@ -222,8 +235,12 @@ class ProviderClient:
 
     async def parse(self, *, model, input, text_format, max_output_tokens, timeout, **unused):
         schema = _wire_schema(text_format)
-        body = self.envelope(self.provider, model=model, input=input, schema=schema, max_output_tokens=max_output_tokens)
-        raw = await self._request("POST", "/messages" if self.provider == "anthropic" else "/chat/completions", body=body, timeout=timeout)
+        if self.provider == "anthropic":
+            raw = await self._anthropic_message(model, input, schema, text_format.__name__, max_output_tokens,
+                                               (unused.get("reasoning") or {}).get("effort"), timeout)
+        else:
+            body = self.envelope(self.provider, model=model, input=input, schema=schema, max_output_tokens=max_output_tokens)
+            raw = await self._request("POST", "/chat/completions", body=body, timeout=timeout)
         usage_raw = raw.get("usage")
         usage = None
         if isinstance(usage_raw, dict):
@@ -256,6 +273,21 @@ class ProviderClient:
         except (ValueError, TypeError):
             parsed = None
         return SimpleNamespace(_schema_diagnostic=diagnostic, output_parsed=parsed, usage=usage, status="completed" if complete or refused else "incomplete", refusal="refused" if refused else None, model=raw.get("model"), _request_id=raw.get("id"))
+
+    async def _anthropic_message(self, model, input, schema, pass_name, max_output_tokens, effort, timeout):
+        options = dict(model=model, input=input, schema=schema, max_output_tokens=max_output_tokens, effort=effort)
+        text_schema = self._text_schema_passes is not None and pass_name in self._text_schema_passes
+        body = self.envelope("anthropic", **options, text_schema=text_schema)
+        try:
+            return await self._request("POST", "/messages", body=body, timeout=timeout)
+        except APIStatusError as error:
+            if (self._text_schema_passes is None or text_schema or error.status_code != 400 or
+                    (error.body or {}).get("type") != "invalid_request_error"):
+                raise
+        body = self.envelope("anthropic", **options, text_schema=True)
+        raw = await self._request("POST", "/messages", body=body, timeout=timeout)
+        self._text_schema_passes.add(pass_name)
+        return raw
 
     async def list_models(self, *, timeout=15):
         found = set()
@@ -335,19 +367,49 @@ class CompatibleDeclarationProvider(OpenAiDeclarationProvider):
             developer_prompt += "\n\n" + _schema_instruction(schema)
             harness = "declaration-openai_compatible-v10|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
         else:
-            harness = f"declaration-{self._provider_name}-v7|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum"
+            harness = "declaration-anthropic-v8|structured-output|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum|model-effort-and-output-limit|schema-in-system-fallback"
         return fingerprint_static_contract(developer_prompt=developer_prompt, schema=schema, harness=harness)
 
     def _estimate_input_tokens(self, pass_id, model, developer_prompt, input_payload, output_type, max_output_tokens):
         images = [block for message in input_payload for block in message.get("content", []) if block.get("type") == "input_image"]
-        body = ProviderClient.envelope(self._provider_name, model=model, input=self._input_for_text_estimation(input_payload) if images else input_payload, schema=self._sdk_text_format(output_type)["schema"], max_output_tokens=max_output_tokens)
+        options = dict(model=model, input=self._input_for_text_estimation(input_payload) if images else input_payload,
+                       schema=self._sdk_text_format(output_type)["schema"], max_output_tokens=max_output_tokens,
+                       effort=self._reasoning_effort(model))
+        bodies = [ProviderClient.envelope(self._provider_name, **options)]
+        # A provider without a client cannot send; its estimate must still hold so the refusal is booked.
+        if self._provider_name == "anthropic" and getattr(self._client, "_text_schema_passes", None) is not None:
+            bodies.append(ProviderClient.envelope(self._provider_name, **options, text_schema=True))
         # UTF-8 bytes conservatively cover tokenizers; an image is reserved from its pixel dimensions by the
         # provider's formula (never from the length of its base64 payload).
-        return len(json.dumps(body, ensure_ascii=False).encode("utf-8")) + sum(
+        return max(len(json.dumps(body, ensure_ascii=False).encode("utf-8")) for body in bodies) + sum(
             reserved_image_tokens(self._provider_name, model, *png_dimensions(block["image_url"])) for block in images)
 
 class AnthropicDeclarationProvider(CompatibleDeclarationProvider):
     """Distinct provenance for Anthropic's official API and scoped prices."""
+
+    async def prepare_extraction(self) -> int:
+        """One lookup per import. The reading model has its own client and allowance."""
+        self._client._text_schema_passes = set()
+        self._effort = None
+        limit = ANTHROPIC_EXTRACTION_OUTPUT_TOKENS
+        try:
+            description = await self._client._request("GET", "/models/" + quote(self._primary_model, safe=""))
+        except (APIConnectionError, APIStatusError):
+            description = None
+        if isinstance(description, dict):
+            maximum = description.get("max_tokens")
+            if type(maximum) is int and maximum > 0:
+                limit = min(limit, maximum)
+            capabilities = description.get("capabilities")
+            effort = capabilities.get("effort") if isinstance(capabilities, dict) else None
+            low = effort.get("low") if isinstance(effort, dict) else None
+            if isinstance(low, dict) and low.get("supported") is True:
+                self._effort = "low"
+        self._max_output_tokens_per_call = limit
+        return limit
+
+    def _reasoning_effort(self, model):
+        return getattr(self, "_effort", None)
 
 
 

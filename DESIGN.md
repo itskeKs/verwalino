@@ -4846,6 +4846,16 @@ original is kept and nothing was applied (“Das hochgeladene Dokument bleibt er
 nichts übernommen.”), and what to do (choose another model in Einstellungen, import less, contact
 the operator). The map lives in `pages/DeclarationImportPage.tsx` (`FAILURE_MESSAGES`); a code
 without a text shows only “Der Import kann nicht fortgesetzt werden.”, never the code or English.
+For `PROVIDER_INCOMPLETE` the reason reads „Die Antwort des Modells war länger als erlaubt und wurde
+abgeschnitten.“ For `PROVIDER_RESERVATION_ESTIMATE_INVALID` it reads „Der Umfang einer Anfrage an
+das Modell konnte nicht berechnet werden.“ Both retain the original-document sentence and direct the
+user to the administrator to choose another model. The existing retry action remains available for
+incomplete answers.
+
+| Synthetic import on the test database | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Model answer cut short | [view](docs/assets/design/declaration-cost/incomplete-1280.png) | [view](docs/assets/design/declaration-cost/incomplete-360.png) |
+| Request size could not be calculated | [view](docs/assets/design/declaration-cost/estimate-1280.png) | [view](docs/assets/design/declaration-cost/estimate-360.png) |
 
 An inventory answer that does not fit the import's documents is explained the same way:
 `UNKNOWN_INVENTORY_DOCUMENT` („Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört …“) and

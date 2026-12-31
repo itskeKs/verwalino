@@ -142,6 +142,18 @@ async def test_the_inventory_answer_option_makes_the_import_fail_before_any_extr
     assert (state.json()["status"], state.json()["error_code"]) == ("FAILED", "UNKNOWN_INVENTORY_DOCUMENT")
 
 
+@pytest.mark.parametrize("code", ["PROVIDER_INCOMPLETE", "PROVIDER_RESERVATION_ESTIMATE_INVALID"])
+async def test_fail_with_ends_the_import_without_a_retry(seed_data, client_a_admin, tmp_path, monkeypatch, code):
+    organization = seed_data["org_a_id"]
+    configure_ai(organization, model="saved-extraction-model", document_model="saved-reading-model", import_enabled=True)
+    import_id, _document = await _queue_scan(client_a_admin, tmp_path, monkeypatch)
+    done = _run_entry(str(organization), tmp_path, "--fail-with", code)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"import {import_id}: FAILED ({code})" in done.stdout
+    state = (await client_a_admin.get(f"/api/declaration-imports/{import_id}")).json()
+    assert (state["status"], state["error_code"]) == ("FAILED", code)
+
+
 @pytest.mark.parametrize("answer, numbers, notice", [
     (None, {"1", "2", "G1"}, None),
     ("passage-not-on-page", {"1", "2", "G1"}, None),
