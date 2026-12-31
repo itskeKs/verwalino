@@ -2054,7 +2054,7 @@ secret.
 Three jobs reach the server: [Deploy hosted server](.github/workflows/deploy.yaml),
 [Deploy staging](.github/workflows/deploy-staging.yaml) and the `deploy` job of
 [Website](.github/workflows/website.yml). Each names the GitHub environment `deploy` and runs only when
-`github.triggering_actor` is the repository owner. The first two also start on their own after an image run
+`github.triggering_actor` is the repository owner. The production deploy also requires the owner as `github.actor`, so a manual run that someone else dispatched stays skipped when the owner re-runs it. The first two also start on their own after an image run
 (`Release image`, `Build main image`); such a start further requires that the owner started that image run and,
 if it was re-run, re-ran it (`workflow_run.actor` and `workflow_run.triggering_actor`). So the job is skipped
 when someone else re-runs a deploy run, and also when someone else re-runs an image run. After an image run,

@@ -1839,6 +1839,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(tag["type"], "string")
         self.assertEqual(" ".join(self.job["if"].split()), (
             "github.triggering_actor == github.repository_owner && "
+            "github.actor == github.repository_owner && "
             "(github.event_name == 'workflow_dispatch' || "
             "(github.event.workflow_run.triggering_actor.login == github.repository_owner && "
             "github.event.workflow_run.actor.login == github.repository_owner && "
