@@ -43,6 +43,46 @@ def export_organization(world, rent_world, export_client):
     world.data["export_document_id"] = answer.json()["id"]
 
 
+@given("a separate organization has a finalized 2025 Jahresabrechnung with a reserve withdrawal on a corrected Kostenbeleg and a booked reserve payout")
+def export_organization_with_reserve_history(world, rent_world, export_client, seed_data):
+    from tests.test_reserve_ledger import add_entry, correct_cost, finalize_declared, ledger_of, reserve_payout
+    from tests.test_reserve_ledger_restore import cost_world
+
+    world.actor = export_client
+    world.data["export_source"] = rent_world
+    seed = {**seed_data, "org_a_id": rent_world["org"], "user_a_admin_id": rent_world["admin"]}
+    w = world.run(cost_world(export_client, seed))
+    withdrawal = world.run(add_entry(export_client, w, w["run"], "WITHDRAWAL", "100.00"))
+    payout = world.run(reserve_payout(export_client, w, "300.00"))
+    world.run(finalize_declared(export_client, w, w["run"]))
+    world.run(correct_cost(export_client, w["cost"], gross_amount="500.00"))
+    ledger = world.run(ledger_of(export_client, w["run"]))
+    assert ledger["frozen"] and ledger["closing_balance"] == "-400.00"
+    assert any(row.get("id") == withdrawal for row in ledger["entries"])
+    assert any(row.get("payment_id") == payout for row in ledger["entries"])
+    world.data["reserve_run"] = w["run"]
+    world.data["reserve_ledger"] = ledger
+
+
+@then("the imported reserve ledger shows the same movements and Endbestand")
+def imported_reserve_ledger(world):
+    from app.services.organization_import_service import remap
+    from tests.test_reserve_ledger import ledger_of
+
+    ids = world.data["import_result"]["id_map"]
+    run = ids["settlement_run"][world.data["reserve_run"]]
+
+    async def read_ledger():
+        async with api_client(world.data["import_target"]) as target:
+            return await ledger_of(target, run)
+
+    before = world.data["reserve_ledger"]
+    after = world.run(read_ledger())
+    identities = {old: new for mapping in ids.values() for old, new in mapping.items()}
+    assert after["frozen"] and after["closing_balance"] == before["closing_balance"]
+    assert after["entries"] == remap(before["entries"], identities)
+
+
 @given("a separate organization has a booked payment and its Storno for export")
 def export_organization_with_storno(world, rent_world, export_client):
     world.actor = export_client

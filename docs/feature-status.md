@@ -1,6 +1,6 @@
 # Feature status
 
-Current feature catalog of Verwalino by area. Status as of 2026-12-29, migration head `0255`.
+Current feature catalog of Verwalino by area. Status as of 2026-12-29, migration head `0256`.
 Status: ✅ implemented and reachable in the running app, 🟡 partial (reason given), ❌ not implemented.
 Short paths: `api/ services/ engine/ models/ workers/ core/` are under
 `backend/app/`, `pages/ components/ lib/` under `frontend/src/`; other paths are relative to the
@@ -195,5 +195,8 @@ deactivated placeholder gives no access until an administrator reactivates the a
 #851, [details](operations/organization-export.md)). Property creation receipts and CSV master-data
 import batches of every member are exported and restored with their archived actor, so a restored
 property, unit or contact they name keeps the deletion refusal of the source (#750,
-[details](operations/organization-export.md)). A real fresh-install import is maintainer
+[details](operations/organization-export.md)). Reserve movements and payouts retain their history across
+finalization, corrections and reversals. The import checks the restored end state before committing:
+every movement a finalized statement lists is there, a statement lists the movements that
+belong to it, and the money limits hold (#1506). A real fresh-install import is maintainer
 acceptance; local validation uses two synthetic organizations in the test DB.

@@ -611,10 +611,13 @@ async def test_t55_migration_preserves_old_rows_security_and_issued_pdf(sepa_wor
                         with connection.begin_nested():
                             migration.downgrade()
                     assert snapshot() == before
+                    # The stamp of 0256 would change updated_at, which the comparison covers.
+                    connection.execute(text('ALTER TABLE property DISABLE TRIGGER zzz_stamp_updated_row'))
                     connection.execute(text('UPDATE property SET construction_year=NULL,total_area=NULL WHERE construction_year IS NOT NULL OR total_area IS NOT NULL'))
                     connection.execute(text('UPDATE bank_account SET is_active=true WHERE NOT is_active'))
                     connection.execute(text('UPDATE vendor SET is_active=true WHERE NOT is_active'))
                     connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                    connection.execute(text('ALTER TABLE property ENABLE TRIGGER zzz_stamp_updated_row'))
                     migration.downgrade()
                     assert not connection.scalar(text("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='property' AND column_name='construction_year')"))
                     assert snapshot() == before

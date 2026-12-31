@@ -63,7 +63,7 @@ MENTIONS = {
     ('services/weg_owner_balance.py', 'owners'): 1,  # _frozen_results, see LEGACY
     ('services/wirtschaftsplan_pdf.py', 'owners'): 1,  # plan result, see PLANS
     ('services/reserve_ledger_service.py', 'owners'): 1,  # plan result, see PLANS
-    ('repositories/reserve_ledger_repo.py', 'owners'): 6,  # plan result and bind parameters, see PLANS
+    ('repositories/reserve_ledger_repo.py', 'owners'): 9,  # plan result (restored_contribution_limits in SQL: 3) and bind parameters, see PLANS
     ('services/meeting_service.py', 'owners'): 1,  # error payload, no snapshot
     ('services/dunning_scope_service.py', 'owners'): 2,  # bind parameter
     ('repositories/payment_repo.py', 'owners'): 2,  # bind parameter

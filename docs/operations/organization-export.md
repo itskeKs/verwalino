@@ -553,6 +553,76 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
+**Reserve ledger (#1506).** The import checks the restored ledger against the limits on live writes.
+It retains amounts, components, dates, reasons, creation times, mapped
+actors, links and individual counter-entries. A failed check rolls back the import with
+`IMPORT_RESERVE_LEDGER_STATE` and the affected archive IDs.
+
+A finalized Jahresabrechnung or Vermögensbericht names its own movements in its frozen ledger.
+A standing statement must also list movements in the same period and Abrechnungskreis. A deleted
+correction draft can explain a later movement, including one omitted from a Vermögensbericht that
+copied the Jahresabrechnung. The check accounts for runs that belonged to separate scopes at the
+time. Any finalized statement of the property can document a payment assignment or funding link.
+Late cash for an earlier year must have been booked after finalization and before correction began.
+Even a replaced statement that lists an original must list all its counter-entries.
+An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
+
+Export with access to **all Abrechnungskreise of the property**. For each property and settlement
+period, the import checks each original unit contribution against the most the period's
+hand-assigned Hausgeld movements could leave for unit contributions. For each finalized statement
+the net contributions listed in its frozen ledger must also fit that limit together.
+
+The import counts each payment, refund and Storno separately, with its sign. For each finalized
+plan covering the value date, including superseded plans, it takes the largest rounded share
+given by any unit's reserve-to-annual-advance ratio and subtracts the signed assignment, with a
+minimum of zero. Plan cells one cent apart can reflect a tie decided by IDs. The import allows
+that cent to move in either direction and includes reserves of units without an advance in the
+other units' maximum shares. Splitting the share and
+assignment separately can move one further cent for every two units with positive possible reserves
+after the first (none for one or two units). The largest result across covering plans counts.
+A movement without a covering plan adds nothing.
+
+The import does not reconstruct ownership. For example, with three units at the same ratio,
+€2,600 of Hausgeld, a €1,200 reserve share and €100 already assigned, the limit is €1,100.01.
+A later sale or a corrected ownership start can change the split across units.
+A draft can retain earlier corrections and add new ones under the revised split. The import
+preserves these entries even when their total exceeds €1,100.01. Finalization checks each unit
+against its current share of booked Hausgeld and refuses unsupported contributions.
+A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
+
+A withdrawal or adjustment stands or is cancelled in full. The archive does not prove what the funding
+of a cost item was at the moment of each movement, so the import checks what holds in every order. A
+draw is a withdrawal, a payout or a negative adjustment. For each cost item, together with the items
+corrected into it:
+
+- Every single draw, also one taken back or reversed, fits the gross amount of its item (zero for an
+  unconfirmed item), on top of the standing draws on the items corrected into it less every positive
+  adjustment ever recorded.
+- If a draw on the item stands, all standing draws less every positive adjustment ever recorded fit the
+  gross amount.
+- Positive adjustments never exceed the draws recorded, and the final funding is not negative.
+
+Without a cancelled positive adjustment, funding stays within the largest gross amount of the chain (for
+merged items: their combined limits). A cancelled positive adjustment widens this by its amount, because
+the live ledger can have used its room for a later draw. No reserve history that the live funding rules
+of this release or of v0.6.0 accept is refused by this check. A hand-edited archive can use the same
+width: invented adjustments with their counter-entries raise the funding the import accepts for a cost
+item, while each single draw still has to fit its gross amount.
+
+**Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
+require a different split to reach the same standing withdrawals, payouts and net funding.
+The checks of statement membership compare recorded times. If a request stalls between its start and its
+lock while an opposing request runs to its end, such an export can be refused; no amount is involved.
+
+Every frozen ledger line carrying a ledger entry ID must have that entry in the archive, including
+payment assignments on ordinary cash lines and negative late cash after a Storno. The import checks
+this reference by ID within the property. In the other direction, the import matches a correction by ID,
+component and amount, an assigned payment by ID, payment ID and amount, an assigned Storno by ID
+and payment ID, and a funding link by payment ID alone. The ledger shows a Storno with the negated
+reserve cash of its payment, whatever was assigned to the Storno by hand.
+It does not compare reasons, dates, cost references, payment status or payment amounts against
+snapshots, and a hand-edited archive can harm only the importing organization.
+
 **The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
 `entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit
 and before the payment (the composite key of the payment, so the unit must belong to the payment's property),

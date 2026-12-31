@@ -105,6 +105,13 @@ def countable(alias: str = "cost_entry") -> TextClause:
     return text(countable_sql(alias))
 
 
+def items_statement() -> TextClause:
+    """Return every visible item for :org, including corrected and rejected items and their pointers.
+    Readers that need only the item that counts use :func:`countable`.
+    """
+    return text("SELECT id, superseded_by_id, status, gross_amount FROM cost_entry WHERE organization_id = :org")
+
+
 def counted_statement() -> TextClause:
     """``:org`` and ``:ids`` (uuid list) in, one ``(id, counted_id)`` row per visible item out."""
     return text(_COUNTED)
