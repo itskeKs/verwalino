@@ -78,7 +78,8 @@ def test_invalid_or_inexact_shares_keep_the_unit_and_printed_text(printed):
     facts, denominator, notices = merge_units([_unit(share=printed)], 1000)
     assert denominator == 1000
     assert {f.field for f in facts} == {"number", "usage_type"}
-    assert printed in notices[facts[0].subject_key]
+    notice, = notices
+    assert notice.subject_key == facts[0].subject_key and printed in notice.message
 
 
 @pytest.mark.parametrize(("printed", "expected"), [
@@ -113,7 +114,7 @@ def test_overlapping_batches_and_doubled_pages_preserve_the_same_units_and_sourc
         assert merge_units([record for batch in batches for record in batch + batch], 1000) == expected
 
 
-@pytest.mark.parametrize("other", ["Obergeschoss links", "Erdgeschoss rechts", "Erdgeschoss links mit Galerie"])
+@pytest.mark.parametrize("other", ["Obergeschoss links", "Erdgeschoss rechts", "Erdgeschoss links mit Galerie", "Erdgeschoss [unreadable]"])
 def test_different_locations_remain_alternatives(other):
     facts, _, _ = merge_units([_unit(location="Erdgeschoss links"), _unit(location=other)], 1000)
     assert {f.raw_value for f in facts if f.field == "location"} == {"Erdgeschoss links", other}
@@ -145,7 +146,7 @@ def test_a_readable_share_wins_and_equal_areas_and_building_parts_collect_source
         assert [[source.pdf_page for source in f.evidence] for f in facts if f.field == field] == [[1, 2]]
 
 
-def test_unreadable_numbers_need_a_shared_passage_and_equal_share():
+def test_unreadable_numbers_keep_every_row_in_one_answer():
     records = [
         _unit("[unreadable]"),
         _unit("[unreadable]", "45/100"),
@@ -153,7 +154,7 @@ def test_unreadable_numbers_need_a_shared_passage_and_equal_share():
         _unit("[unreadable]", page=2),
     ]
     facts, _, _ = merge_units(records, 1000)
-    assert len({f.subject_key for f in facts}) == 3
+    assert len({f.subject_key for f in facts}) == 4
     assert all(f.field != "number" for f in facts)
 
 
@@ -327,10 +328,402 @@ def test_unreadable_share_cannot_hide_an_excess_or_make_alternatives_additive(mo
 
 @pytest.mark.parametrize("status", ["COMPLETE", "UNKNOWN"])
 def test_one_missing_share_and_excess_totals(status):
-    from app.declarations.validation import validate_mea_totals
+    from app.declarations.share_total import ShareState, UnitShare, share_total
 
-    short, = validate_mea_totals([("unit:1", 999, 1000)], 1000, status)
+    def total(*shares):
+        return share_total(ShareState(
+            new=status == "COMPLETE", units=tuple(UnitShare(str(i), (n, 1000)) for i, n in enumerate(shares)),
+            denominator=1000, sev=False, complete=False, changed=True, units_read=True, read=True,
+        ))
+
+    short = total(999)
     assert short.message == "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 999 von 1.000 Miteigentumsanteilen, 1 fehlt."
-    excess, = validate_mea_totals([("unit:1", 999, 1000), ("unit:2", 2, 1000)], 1000, status)
+    excess = total(999, 2)
     assert (excess.code, excess.severity) == ("MEA_TOTAL_INVALID", "BLOCKER")
     assert excess.message == "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner."
+
+
+UNREADABLE = "[unreadable]"
+
+
+def _garage(page, share="50/1.000", number=UNREADABLE, **fields):
+    return _unit(number, share, page, usage_type="STELLPLATZ", **fields)
+
+
+def _pages(count, document="deed", text="Text"):
+    from app.declarations.provider import PageInput
+
+    return [PageInput(document_key=document, pdf_page=page, text=text, quality=1.0) for page in range(1, count + 1)]
+
+
+def _answers(rows, pages, *, max_pages=20, max_chars=80_000, overlap=True):
+    """Every request gets the rows of its pages, each with the sources that lie on these pages."""
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _with_unit_reading
+    from app.declarations.schemas import CoreExtractionOutput
+
+    answers = []
+    for batch in PageBatcher(max_pages, max_chars, overlap=overlap).batch(pages):
+        given = {(page.document_key, page.pdf_page) for page in batch.pages}
+        units = []
+        for row in rows:
+            sources = [source for source in row.evidence if (source.document_key, source.pdf_page) in given]
+            if sources and sources[-1] == row.evidence[-1]:
+                units.append(row.model_copy(update={"evidence": sources}))
+        answers.append(_with_unit_reading(CoreExtractionOutput(units=units, facts=[]), batch))
+    return answers
+
+
+def _merged(answers, reread=()):
+    """The fields of every unit by its subject, the notices and the unit facts."""
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _merge_rechecks
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+
+    declared = dict(subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+                    normalized_value={"kind": "INTEGER", "value": 1000},
+                    evidence=[EvidencePayload(document_key="deed", pdf_page=1, quote="1.000")])
+    core = _merge_core([*answers, CoreExtractionOutput(units=[], facts=[declared])])
+    check = _merge_rechecks([
+        TargetedRecheckOutput(units=answer.units) for answer in reread
+    ]) if reread else None
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), "NEW_PROPERTY", check)
+    facts = [fact for fact in output.facts if fact.subject_key.startswith("unit:")]
+    units = {}
+    for fact in facts:
+        value = fact.normalized_value
+        units.setdefault(fact.subject_key, {})[fact.field] = getattr(value, "value", getattr(value, "numerator", None))
+    return units, notices, sorted(fact.model_dump_json() for fact in facts)
+
+
+def _read(answers, reread=()):
+    """The units, each as (number, share, location), the notices and the unit facts."""
+    units, notices, facts = _merged(answers, reread)
+    shown = sorted(
+        (unit.get("number", ""), unit.get("mea", 0), unit.get("location", "")) for unit in units.values()
+    )
+    return shown, notices, facts
+
+
+LAYOUTS = {
+    "pages far apart": [_unit("1", "850/1.000", 2), *(_garage(page) for page in (3, 24, 25))],
+    "twenty on one page and thirty on the last": [
+        _unit("1", "850/1.000", 2), *[_garage(5, "1/1.000")] * 20, *[_garage(30, "1/1.000")] * 30,
+    ],
+    "equal rows on the overlap page": [*[_garage(20)] * 3, _garage(19), _garage(21)],
+    "mixed rows on the overlap page": [
+        _garage(20), _garage(20, location="EG"), _garage(20, "100/1.000"), _garage(20, number="G1"),
+        _garage(20, number="Garage"), _garage(20, number="Garage"), _garage(20, number="G [unreadable]"), _garage(20, number="-"),
+    ],
+    "a heading on an earlier page": [
+        _garage(page, evidence=[EvidencePayload(document_key="deed", pdf_page=source, quote="Stellplatz")
+                                for source in (page - 1, page)]) for page in (3, 10, 10, 20, 21, 30)
+    ],
+}
+
+
+@pytest.mark.parametrize("max_pages", [3, 10, 20])
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_units_without_a_number_do_not_depend_on_the_batch_size(layout, max_pages):
+    rows, pages = LAYOUTS[layout], _pages(30)
+    expected, _, whole = _read(_answers(rows, pages, max_pages=30))
+    units, notices, facts = _read(_answers(rows, pages, max_pages=max_pages))
+    assert len(units) == len(rows)
+    assert units == expected and not notices
+    if layout != "a heading on an earlier page":  # The answer that starts on the row's page cannot cite the heading.
+        assert facts == whole
+
+
+def test_every_small_layout_survives_every_batch_size():
+    from itertools import combinations_with_replacement
+
+    pages = _pages(30)
+    kinds = [{}, {"location": "EG"}, {"share": "100/1.000"}, {"number": "Garage"}]
+    cells = [_garage(page, **kind) for page in (1, 3, 5, 10, 19, 20, 21, 30) for kind in kinds]
+    for rows in combinations_with_replacement(cells, 2):
+        expected = _read(_answers(rows, pages, max_pages=30))
+        assert len(expected[0]) == 2
+        for max_pages in (3, 10, 20):
+            assert _read(_answers(rows, pages, max_pages=max_pages)) == expected
+
+
+@pytest.mark.parametrize("number", [UNREADABLE, "G [unreadable]", "G?", "G…", "CIVIC", "-", "–", " ", "Garage", "TG", "o. Nr.", "k. A."])
+def test_rows_of_one_answer_are_never_merged_without_a_complete_number(number):
+    for shares in (["10/1.000"] * 3, ["10/1.000", "12/1.000"]):
+        units, notices, _ = _read(_answers([_garage(2, share, number) for share in shares], _pages(3)))
+        assert [share for _, share, _ in units] == [int(share.split("/")[0]) for share in shares]
+        assert not notices
+        named = any(character.isalpha() for character in number) and number not in {UNREADABLE, "G [unreadable]", "G?", "G…"}
+        assert {printed for printed, _, _ in units} == {number if named else ""}
+
+
+@pytest.mark.parametrize("number", ["1", "1a", "G1", "1/2", "A", "(B)", "IV", "WE A", "Haus II", "TG-A", "Haus MD", "CM"])
+def test_a_complete_number_is_matched_on_every_page(number):
+    units, notices, _ = _read(_answers([_garage(2, number=number), _garage(28, number=number)], _pages(30)))
+    assert units == [(number, 50, "")] and not notices
+
+
+def _doubted(notices):
+    """The units with the notice that names the page and asks for the duplicate."""
+    found = [notice for notice in notices if notice.code == "UNIT_READINGS_DIFFER"]
+    for notice in found:
+        assert notice.severity == "WARNING" and f"Seite {notice.pdf_page} " in notice.message
+        assert "Lehnen Sie einen doppelten Vorschlag ab oder korrigieren Sie die Angaben." in notice.message
+    return sorted(notice.subject_key for notice in found)
+
+
+@pytest.mark.parametrize("core,check,units", [
+    ({}, {"number": "G1"}, [("", 50, ""), ("G1", 50, "")]),
+    ({"share": UNREADABLE}, {}, [("", 0, ""), ("", 50, "")]),
+    ({}, {"location": "Hof"}, [("", 50, ""), ("", 50, "Hof")]),
+    ({"location": "Hof"}, {"number": "G1"}, [("", 50, "Hof"), ("G1", 50, "")]),
+    ({"location": "Hof [unreadable]"}, {"number": "G1", "location": "Hof, links"}, [("", 50, "Hof [unreadable]"), ("G1", 50, "Hof, links")]),
+    ({"location": "Hof, [unreadable]"}, {"number": "G1", "location": "Hof, links"}, [("", 50, "Hof, [unreadable]"), ("G1", 50, "Hof, links")]),
+    ({"number": "G [unreadable]"}, {"number": "G1"}, [("", 50, ""), ("G1", 50, "")]),
+    ({"number": "[unreadable]1"}, {"number": "G1"}, [("", 50, ""), ("G1", 50, "")]),
+    ({"number": "[unreadable]1"}, {"number": "G [unreadable]"}, [("", 50, ""), ("", 50, "")]),
+    ({"number": "Garage"}, {"number": "G1"}, [("G1", 50, ""), ("Garage", 50, "")]),
+    ({"number": "G1"}, {}, [("", 50, ""), ("G1", 50, "")]),
+    ({"number": "G1", "share": "fünfzig"}, {}, [("", 50, ""), ("G1", 0, "")]),
+])
+def test_a_recheck_that_reads_more_or_less_shows_both_rows_with_a_notice(core, check, units):
+    """Nothing says which unit an incomplete reading belongs to, so no card gets a field from another one."""
+    pages = _pages(3)
+    found, notices, facts = _read(_answers([_garage(2, **core)], pages), _answers([_garage(2, **check)], pages[1:2], overlap=False))
+    assert found == units
+    assert len(_doubted(notices)) == 2
+
+
+def test_rows_stated_alike_by_two_answers_are_one_unit_with_both_sources():
+    """Two spellings of one value are the same statement, and equal rows of one answer stay two units."""
+    pages = _pages(3)
+    first = _garage(2, "50/1.000", "G [unreadable]", location="Hof, links")
+    again = _garage(2, "5/100", "g [unreadable]", location="Hof links")
+    units, notices, facts = _read(_answers([first] * 2, pages), _answers([again] * 2, pages[1:2], overlap=False))
+    assert units == [("", 50, "Hof links")] * 2 and not notices
+    assert all("Einheit G [unreadable]" in fact and "Einheit g [unreadable]" in fact for fact in facts)
+
+
+def test_a_row_that_differs_from_three_readings_of_it_stays_apart_from_each():
+    pages = _pages(2)
+    first = _answers([_garage(2, location="Hof [unreadable]")], pages)
+    second = _answers([_garage(2, location="Hof links")], pages)
+    third = _answers([_garage(2, number="G1", location="Hof rechts")], pages)
+    units, notices, _ = _read(first + second, third)
+    assert len(units) == 3
+    # The incomplete location fits both others, so G1 is in doubt as well.
+    assert len(_doubted(notices)) == 3
+
+
+def test_a_recheck_of_several_rows_joins_none_of_them_by_guessing():
+    pages, again = _pages(3), _pages(3)[1:2]
+    core = _answers([_garage(2)] * 3 + [_garage(3)], pages)
+    # Which number belongs to which of the three equal rows is not known. The row on page 3 is read once.
+    units, notices, _ = _read(core, _answers([_garage(2, number=f"G{i}") for i in (1, 2, 3)], again))
+    assert [number for number, _, _ in units] == ["", "", "", "", "G1", "G2", "G3"]
+    assert _doubted(notices) == ["unit:G1", "unit:G2", "unit:G3", *(f"unit:[unreadable]#{i}" for i in (1, 2, 3))]
+    # Equal rows count as often as the answer that lists most of them.
+    for count in (1, 2, 3, 4):
+        units, notices, _ = _read(core, _answers([_garage(2)] * count, again))
+        assert len(units) == max(count, 3) + 1
+        assert len(_doubted(notices)) == (max(count, 3) if count != 3 else 0)
+
+
+@pytest.mark.parametrize("core,check,doubted", [
+    # What the answers state tells the units apart, so only the row without a number can be the duplicate.
+    ([{}], [{"number": "G1", "share": "60/1.000"}], ["[unreadable]"]),
+    ([{"number": "G [unreadable]"}], [{"number": "S1"}], ["[unreadable]"]),
+    ([{"number": "1 [unreadable]"}], [{"number": "21"}], ["[unreadable]"]),
+    ([{"location": "EG"}], [{"location": "OG"}], ["[unreadable]#1", "[unreadable]#2"]),
+    # Nothing says which floor belongs to which number.
+    ([{"location": "EG"}, {"location": "OG"}], [{"number": "G1"}, {"number": "G2"}],
+     ["G1", "G2", "[unreadable]#1", "[unreadable]#2"]),
+    # The answer with the row without a number lists G1 as well, so this row is not G1.
+    ([{"number": "G1"}, {}], [{"number": "G1"}, {"number": "G2"}], ["G2", "[unreadable]"]),
+])
+def test_readings_that_differ_are_both_shown_with_a_notice(core, check, doubted):
+    pages = _pages(3)
+    units, notices, _ = _merged(_answers([_garage(2, **row) for row in core], pages),
+                                _answers([_garage(2, **row) for row in check], pages[1:2], overlap=False))
+    assert len(units) == len(core) + len(check) - ({"number": "G1"} in core)
+    assert _doubted(notices) == [f"unit:{unit}" for unit in doubted] and set(_doubted(notices)) <= set(units)
+    assert {(notice.document_key, notice.pdf_page) for notice in notices} == {("deed", 2)}
+
+
+def test_the_heading_page_of_a_numbered_row_counts_for_the_notice():
+    pages = _pages(3)
+    parts = _answers([_garage(2, number="G1")], _pages(2, text="x" * 900)[1:], max_chars=500)
+    heading = _garage(3, number="G1", evidence=[
+        EvidencePayload(document_key="deed", pdf_page=page, quote="Stellplatz") for page in (2, 3)
+    ])
+    units, notices, _ = _read(parts + _answers([heading], pages), _answers([_garage(2)], pages))
+    assert len(units) == 2
+    assert _doubted(notices) == ["unit:G1", "unit:[unreadable]"]
+
+
+def test_a_heading_shared_by_two_requests_puts_nothing_in_doubt():
+    """Page 3 ends one request and starts the next one, whose rows on page 4 cite the heading on page 3."""
+    rows = [_garage(3), _garage(3, number="G1"), *(
+        _garage(4, number=number, evidence=[
+            EvidencePayload(document_key="deed", pdf_page=page, quote="Stellplatz") for page in (3, 4)
+        ]) for number in (UNREADABLE, "G2")
+    )]
+    units, notices, _ = _read(_answers(rows, _pages(5), max_pages=3))
+    assert len(units) == 4 and not notices
+
+
+def test_a_row_without_a_place_or_on_a_page_read_in_parts_is_never_joined():
+    pages, again = _pages(3), _pages(3)[1:2]
+    elsewhere = _answers([_garage(2)], again)
+    elsewhere[0].units[0].evidence[0].pdf_page = 9
+    units, notices, _ = _read(_answers([_garage(2)], pages), elsewhere)
+    assert len(units) == 2 and len(_doubted(notices)) == 2
+    first = _answers([_garage(2)], pages)
+    first[0].units[0].evidence[0].pdf_page = 8
+    units, notices, _ = _read(first, elsewhere)
+    assert len(units) == 2 and len(_doubted(notices)) == 2
+
+    parts = _answers([_garage(2)], [pages[0], *_pages(2, text="x" * 900)[1:], pages[2]], max_pages=2, max_chars=500)
+    assert len([answer for answer in parts if answer.units]) > 1
+    units, notices, _ = _read(parts)
+    assert len(units) > 1 and len(_doubted(notices)) == len(units)
+
+
+def _read_three_times(first, second, again):
+    """Page 3 lies in two core requests and in the recheck. Each argument is what one of the three answers lists."""
+    pages = _pages(5)
+    rows = [[_garage(3, **row) for row in answer] for answer in (first, second, again)]
+    return [
+        _answers(rows[0], pages, max_pages=3)[0], _answers(rows[1], pages, max_pages=3)[1],
+        *_answers(rows[2], pages[2:3], overlap=False),
+    ]
+
+
+@pytest.mark.parametrize("answers,noticed", [
+    # One answer lists any two of the units, but none lists all three.
+    ([["EG", "OG"], ["OG", "DG"], ["EG", "DG"]], 3),
+    # Every answer lists the first floor.
+    ([["EG", "OG"], ["OG", "DG"], ["EG", "OG", "DG"]], 2),
+    ([["EG", "OG"], ["OG", "EG"], ["EG", "OG"]], 0),
+])
+def test_a_row_that_an_answer_for_its_page_does_not_list_has_a_notice(answers, noticed):
+    *core, again = _read_three_times(*[[{"location": floor} for floor in answer] for answer in answers])
+    units, notices, _ = _read(core, [again])
+    assert [location for _, _, location in units] == sorted({floor for answer in answers for floor in answer})
+    assert len(_doubted(notices)) == noticed
+
+
+def test_a_row_that_every_answer_states_alike_can_still_be_the_numbered_unit_of_another_answer():
+    pages, again = _pages(3), _pages(3)[1:2]
+    # The first answer reads G1 and not G2, the second one G2 and not G1. Each has one row without number and share.
+    lost = {"share": UNREADABLE}
+    units, notices, _ = _merged(
+        _answers([_garage(2, "100/1.000", "G1"), _garage(2, **lost)], pages), _answers([_garage(2, **lost), _garage(2, number="G2")], again),
+    )
+    assert {key: unit.get("mea") for key, unit in units.items()} == {"unit:G1": 100, "unit:G2": 50, "unit:[unreadable]": None}
+    assert _doubted(notices) == sorted(units)
+
+
+@pytest.mark.parametrize("share,noticed", [(None, 0), ("60/1.000", 0), ("50/1.000", 4)])
+def test_complete_numbers_are_units_of_their_own_unless_a_row_without_a_number_can_be_one_of_them(share, noticed):
+    """Every answer leaves out one of three numbers. A fourth row is on every list."""
+    numbered = [[{"number": number} for number in answer] for answer in (("G1", "G2"), ("G2", "G3"), ("G1", "G3"))]
+    *core, again = _read_three_times(*[[*answer, *([{"share": share}] if share else [])] for answer in numbered])
+    units, notices, _ = _read(core, [again])
+    assert [number for number, _, _ in units] == [*([""] if share else []), "G1", "G2", "G3"]
+    assert len(_doubted(notices)) == noticed
+
+
+def test_a_numbered_unit_gets_no_field_from_a_row_without_a_number():
+    """The second answer reads one garage in the yard. It is G0 or the G1 that this answer does not list."""
+    *core, again = _read_three_times(
+        [{"number": "G1", "share": UNREADABLE}, {"number": "G0"}],
+        [{"number": "Garage", "location": "Hof"}, {"number": "G2", "share": UNREADABLE}],
+        [{"number": "G0", "share": UNREADABLE}, {"number": "G [unreadable]", "share": "100/1.000", "location": "Hof"}],
+    )
+    units, notices, _ = _merged(core, [again])
+    assert {key for key, unit in units.items() if "location" in unit} == {"unit:Garage", "unit:[unreadable]"}
+    assert _doubted(notices) == ["unit:G0", "unit:G1", "unit:G2", "unit:Garage", "unit:[unreadable]"]
+
+
+def _noisy(random, unit):
+    """One reading of a unit. Each field is complete, read in part or not at all, and nothing it states is false."""
+    number, share, location = unit["number"], unit["mea"], unit["location"]
+    clear = random.choice((0.4, 0.8))
+    if random.random() > clear:
+        number = random.choice((
+            UNREADABLE, "-", f"{number[0]} {UNREADABLE}", f"{number[0]}?", f"{UNREADABLE}{number[-1]}",
+            *(() if number.isdigit() else ("Garage",)),
+        ))
+    printed = f"{share}/1.000"
+    if random.random() > clear:
+        printed = random.choice((UNREADABLE, f"{str(share)[0]}{UNREADABLE}/1.000", f"{share // 10}/100"))
+    if random.random() > clear:
+        location = random.choice((None, UNREADABLE, f"{location[0]}{UNREADABLE}", f"{UNREADABLE} {location.split()[-1]}"))
+    return dict(number=number, share=printed, location=location)
+
+
+def test_noisy_readings_of_a_page_lose_no_unit_and_state_nothing_wrong_without_a_notice():
+    import re
+    from random import Random
+
+    def fits(card, unit):
+        """Whether every value of the card is true of the unit."""
+        for field, value in card.items():
+            true = unit[field]
+            if field == "location":
+                true, value = (text.replace(",", "").casefold() for text in (true, value))
+                part = ".*".join(re.escape(piece.strip()) for piece in value.split(UNREADABLE))
+                if not re.fullmatch(part, true):
+                    return False
+            elif value != true and not (field == "number" and value == "Garage" and not true.isdigit()):
+                return False
+        return True
+
+    def each_has_its_own(rows, units, matches):
+        return not rows or any(
+            matches(rows[0], unit) and each_has_its_own(rows[1:], units[:i] + units[i + 1:], matches)
+            for i, unit in enumerate(units)
+        )
+
+    random = Random(1594)
+    differing = 0
+    for index in range(3000):
+        prefix = random.choice(("1", "S", "G"))
+        true = [{"number": f"{prefix}{i}", "usage_type": "STELLPLATZ", "mea": random.choice((50, 50, 100)),
+                 "location": random.choice(("EG", "OG", "Hof links", "Hof, rechts"))} for i in range(1, random.randint(2, 5))]
+        # Two core requests share the page, a recheck reads it again, or both.
+        read = _read_three_times(*[[_noisy(random, unit) for unit in random.sample(true, len(true))] for _ in range(3)])
+        answers = [read[i] for i in ((0, 1), (0, 2), (0, 1, 2))[index % 3]]
+        units, notices, facts = _merged(answers[:-1], answers[-1:])
+        marked = set(_doubted(notices))
+        assert all(any(fits(card, unit) for unit in true) for card in units.values()), (true, units)
+        assert each_has_its_own(true, list(units.values()), lambda unit, card: fits(card, unit)), (true, units)
+        clear = [unit for subject, unit in units.items() if subject not in marked]
+        assert each_has_its_own(clear, true, fits), (true, units, marked)
+        assert (len(units) > len(true)) == bool(marked)
+        differing += bool(marked)
+        if index % 10 == 0:
+            for order in permutations(answers):
+                assert _merged(order) == (units, notices, facts)
+    assert 0 < differing < 3000  # Both kinds are in the set.
+
+
+def test_every_core_request_keeps_which_pages_it_was_given():
+    import ast
+    from pathlib import Path
+
+    def calls(tree, name):
+        return [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                and name in {getattr(node.func, "id", None), getattr(node.func, "attr", None)}]
+
+    def core_requests(tree):
+        return [node.lineno for node in calls(tree, "_call")
+                if isinstance(node.args[0], ast.Constant) and node.args[0].value == "extract_core"]
+
+    found = 0
+    for path in (Path(__file__).resolve().parents[1] / "app").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        kept = [line for call in calls(tree, "_with_unit_reading") for line in core_requests(call)]
+        assert sorted(core_requests(tree)) == sorted(kept), path
+        found += len(kept)
+    assert found == 2  # The import and the live evaluation.

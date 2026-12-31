@@ -7,7 +7,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import cached_property
 
@@ -15,7 +15,8 @@ from pydantic import ValidationError
 
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.schemas import EvidencePayload, FactPayload, RulePayload, core_subject_prefix
-from app.declarations.validation import ValidationIssue, validate_allocation_formulas, validate_mea_totals
+from app.declarations.share_total import ShareFinding, ShareState, UnitShare, share_total
+from app.declarations.validation import ValidationIssue, validate_allocation_formulas
 from app.models.declaration_candidate import DeclarationCandidate, DeclarationCandidateIssue
 
 TERMINAL = frozenset({"ACCEPTED", "CORRECTED", "REJECTED"})
@@ -30,38 +31,14 @@ class PropertyScale:
     management_type: str | None = None
 
     @classmethod
-    def from_property(cls, prop, units, *, confirmable=True):
+    def from_property(cls, prop, units):
+        confirmable = prop.mea_scale_status == "LEGACY_UNCONFIRMED"
+        if confirmable and prop.management_type == "MIET":
+            confirmable = any(unit.mea is not None for unit in units)
         return cls(
             prop.mea_scale_status == "CONFIRMED", prop.mea_denominator, confirmable,
-            tuple((normalize_unit_number(unit.number), unit.mea) for unit in units),
-            prop.management_type,
+            tuple((unit.number, unit.mea) for unit in units), prop.management_type,
         )
-
-
-@dataclass(frozen=True)
-class ShareProjection:
-    writes: tuple[Candidate, ...]
-    untouched: int
-    total: int
-    denominator: int | None
-    shares: tuple[tuple[str, int, int], ...]
-    missing_share: tuple[uuid.UUID, str] | None
-
-    def error(self, *, complete: bool) -> ValidationIssue | None:
-        if not self.writes:
-            return None
-        issues = validate_mea_totals(
-            [*self.shares, ("untouched", self.untouched, self.denominator or 0)],
-            self.denominator, "COMPLETE" if complete else "PARTIAL",
-        )
-        error = next(iter(issues), None)
-        if error and error.code == "MEA_TOTAL_INVALID" and self.total < self.denominator:
-            # The untouched entry stands for any number of units, so the unit count of the message would be wrong.
-            return ValidationIssue(
-                error.code, error.severity,
-                "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
-            )
-        return error
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +113,7 @@ class EffectiveGraph:
     mode: str
     scale: PropertyScale | None
     entries: dict[uuid.UUID, _Entry]
+    _findings: dict[bool, ShareFinding | None] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @classmethod
     def from_candidates(
@@ -162,7 +140,7 @@ class EffectiveGraph:
             ))
         scale = self.scale
         if step.confirm and scale:
-            denominators = {denominator for _, denominator in EffectiveGraph(self.mode, scale, entries)._mea_values()}
+            denominators = {denominator for _, (_, denominator) in _shares(EffectiveGraph(self.mode, scale, entries))}
             common = next(iter(denominators)) if len(denominators) == 1 else None
             scale = replace(scale, confirmed=True, denominator=scale.denominator or common or 1000)
         return EffectiveGraph(self.mode, scale, entries)
@@ -183,19 +161,30 @@ class EffectiveGraph:
         return all(candidate.review_status in TERMINAL for candidate in self.candidates_by_id.values())
 
     @cached_property
-    def share_projection(self) -> ShareProjection:
-        """Overlay proposed writes on the live units, retaining rejected and untouched shares."""
-        units = self.scale.units if self.scale else None
-        stored = {number: share for number, share in units or ()}
-        numbers = {
-            row.subject_key: number
-            for row in self.candidates_by_id.values()
+    def _shown_numbers(self) -> dict[str, str]:
+        """The number each matched unit has at the property, by subject."""
+        return {
+            row.subject_key: number for row in self.candidates_by_id.values()
             if row.candidate_type == "UNIT_FIELD" and row.field_key == "number"
             and (number := _text_value(row.previous_value_json or row.proposed_value_json))
         }
+
+    @property
+    def _live_units(self) -> tuple[tuple[str, Decimal | None], ...] | None:
+        return self.scale.units if self.mode == "EXISTING_PROPERTY" and self.scale else None
+
+    @cached_property
+    def _stored_shares(self) -> dict[str, list[Decimal | None]]:
+        shares: dict[str, list[Decimal | None]] = {}
+        for number, share in self._live_units or ():
+            shares.setdefault(normalize_unit_number(number), []).append(share)
+        return shares
+
+    @cached_property
+    def _share_writes(self) -> tuple[Candidate, ...]:
+        """Active proposals that change a share, add a unit with a share or change the scale."""
+        stored = self._stored_shares
         writes = []
-        replaced = set()
-        shares = []
         for row in self.candidates_by_id.values():
             if row.operation == "KEEP" or row.review_status == "REJECTED":
                 continue
@@ -206,54 +195,94 @@ class EffectiveGraph:
                     or _integer_value(value) != self.scale.denominator
                 ):
                     writes.append(row)
-                continue
-            if row.candidate_type == "UNIT_CREATE" and isinstance(value, dict) and (
-                self.mode == "NEW_PROPERTY" or "mea" in value
-            ):
-                share = _mea_value(value.get("mea"))
+            elif row.candidate_type == "UNIT_CREATE":
+                if self.mode == "NEW_PROPERTY" or isinstance(value, dict) and "mea" in value:
+                    writes.append(row)
             elif row.candidate_type == "UNIT_FIELD" and row.field_key == "mea":
                 share = _mea_value(value)
-                number = normalize_unit_number(numbers.get(row.subject_key, ""))
+                number = normalize_unit_number(self._shown_numbers.get(row.subject_key, ""))
                 if number in stored:
-                    if share and self.scale.confirmed and share == (stored[number], self.scale.denominator):
+                    if (
+                        len(stored[number]) == 1 and share and self.scale.confirmed
+                        and share == (stored[number][0], self.scale.denominator)
+                    ):
                         continue
-                    replaced.add(number)
                 elif share and share == _mea_value(row.previous_value_json):
                     continue
-            else:
-                continue
-            writes.append(row)
-            if share:
-                shares.append((row.subject_key, *share))
-        missing_share = None
-        if units is None:
-            untouched = sum(numerator for row, (numerator, _) in _shares(self) if row.operation == "KEEP")
-        else:
-            untouched = sum(int(share) for number, share in units if number not in replaced and share is not None)
-            if writes:
-                for row in self.candidates_by_id.values():
-                    if (row.candidate_type != "UNIT_FIELD" or row.field_key != "mea"
-                            or row.operation == "KEEP" or row.review_status != "REJECTED"):
-                        continue
-                    number = numbers.get(row.subject_key)
-                    if number is None:
-                        continue
-                    key = normalize_unit_number(number)
-                    if key in stored and stored[key] is None and key not in replaced:
-                        missing_share = (
-                            row.id,
-                            f"Einheit {number}: Bitte akzeptieren oder korrigieren Sie den Vorschlag „Miteigentumsanteil“.",
-                        )
-                        break
-        denominator = self._declared_denominator()
-        total = untouched + sum(numerator for _, numerator, _ in shares)
-        return ShareProjection(tuple(writes), untouched, total, denominator, tuple(shares), missing_share)
+                writes.append(row)
+        return tuple(writes)
 
     def mea_proposals(self) -> Iterator[Candidate]:
-        return iter(self.share_projection.writes)
+        return iter(self._share_writes)
 
     def touches_mea(self) -> bool:
-        return bool(self.share_projection.writes)
+        return bool(self._share_writes)
+
+    @cached_property
+    def _final_units(self) -> tuple[UnitShare, ...]:
+        """Every unit after approval: stored units with their final share, then the new ones."""
+        rows = list(self.candidates_by_id.values())
+        proposals: dict[str, list[Candidate]] = {}
+        for row in rows:
+            if row.candidate_type == "UNIT_FIELD" and row.field_key == "mea":
+                proposals.setdefault(row.subject_key, []).append(row)
+        writes = {row.id for row in self._share_writes}
+        units = []
+        if self._live_units is not None:
+            scale = self.scale.denominator if self.scale.confirmed else self._declared_denominator()
+            matches: dict[str, list[Candidate]] = {}
+            for subject in list(proposals):
+                number = normalize_unit_number(self._shown_numbers.get(subject, ""))
+                if number in self._stored_shares:
+                    matches.setdefault(number, []).extend(proposals.pop(subject))
+            for number, share in self._live_units:
+                key = normalize_unit_number(number)
+                active = [row for row in matches.get(key, ()) if row.id in writes]
+                if active:
+                    # A proposal that fits two stored units leaves the share of both open.
+                    final = None
+                    if len(self._stored_shares[key]) == 1:
+                        final = _single_share(_mea_value(effective_value(row)) for row in active)
+                    units.append(UnitShare(number, final, proposal_id=active[0].id))
+                    continue
+                valid = scale is not None and share is not None and 0 <= share <= scale and share == int(share)
+                rejected = next((row.id for row in matches.get(key, ()) if row.review_status == "REJECTED"), None)
+                units.append(UnitShare(
+                    number, (int(share), scale) if valid and scale else None, stored=True, proposal_id=rejected,
+                ))
+        for row in rows:
+            if row.candidate_type == "UNIT_CREATE" and row.review_status != "REJECTED":
+                value = effective_value(row)
+                value = value if isinstance(value, dict) else {}
+                units.append(UnitShare(_text_value(value.get("number")), _mea_value(value.get("mea")), proposal_id=row.id))
+        # Approval refuses a share for a unit the property does not have, so it is no unit here.
+        for subject, group in proposals.items() if self._live_units is None else ():
+            active = [row for row in group if row.operation != "KEEP" and row.review_status != "REJECTED"]
+            if active:
+                final = _single_share(_mea_value(effective_value(row)) for row in active)
+            elif self.mode == "EXISTING_PROPERTY":
+                # Without the property the rows are all that is known: a kept or rejected one leaves its share.
+                final = _single_share(_mea_value(
+                    row.proposed_value_json if row.operation == "KEEP" else row.previous_value_json
+                ) for row in group)
+            else:
+                continue
+            units.append(UnitShare(
+                self._shown_numbers.get(subject), final, stored=not active, proposal_id=(active or group)[0].id,
+            ))
+        return tuple(units)
+
+    def share_total(self, *, complete: bool = False) -> ShareFinding | None:
+        new = self.mode == "NEW_PROPERTY"
+        if complete in self._findings:
+            return self._findings[complete]
+        self._findings[complete] = share_total(ShareState(
+            new=new, units=self._final_units, denominator=self._declared_denominator(),
+            sev=self._management_type() == "SEV", complete=complete, changed=new or self.touches_mea(),
+            units_read=self._units_read,
+            read=self._units_read or any(map(_is_denominator, self.candidates_by_id.values())),
+        ))
+        return self._findings[complete]
 
     def denominator_proposals(self) -> Iterable[Candidate]:
         return (
@@ -298,10 +327,13 @@ class EffectiveGraph:
         if not values and self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.confirmed:
             return self.scale.denominator if self.scale.denominator and self.scale.denominator > 0 else None
         if not values and self.mode == "EXISTING_PROPERTY" and self.scale is None:
-            # Review writes have no property access. A KEEP records the unchanged scale.
+            # Without the live property, retain the scale that survives the decision.
             values = [
-                _integer_value(row.proposed_value_json) for row in self.candidates_by_id.values()
-                if _is_denominator(row) and row.operation == "KEEP"
+                _integer_value(row.proposed_value_json if row.operation == "KEEP" else row.previous_value_json)
+                for row in self.candidates_by_id.values()
+                if _is_denominator(row) and (
+                    row.operation == "KEEP" or row.operation == "UPDATE" and row.review_status == "REJECTED"
+                )
             ]
         if not values or any(value is None or value <= 0 for value in values):
             return None
@@ -324,55 +356,23 @@ class EffectiveGraph:
             values = {_text_value(row.proposed_value_json) for row in rows if row.operation == "KEEP"}
         return next(iter(values)) if len(values) == 1 else None
 
-    def required_coverage(self, recorded: str) -> str:
-        """Decide whether the final shares must reach the denominator, for preview, hints and approval.
+    @cached_property
+    def _units_read(self) -> bool:
+        return any(
+            row.candidate_type == "UNIT_CREATE" or row.candidate_type == "UNIT_FIELD" and row.field_key == "mea"
+            for row in self.candidates_by_id.values()
+        )
 
-        An SEV property may hold only some units of a house, so only an excess is an error there.
-        """
-        return "PARTIAL" if self._management_type() == "SEV" else recorded
-
-    def share_error(self, *, complete: bool) -> ValidationIssue | None:
-        coverage = self.required_coverage("COMPLETE" if complete else "PARTIAL")
-        return self.share_projection.error(complete=coverage == "COMPLETE")
-
-    def _mea_values(self) -> list[tuple[int, int]]:
-        values: list[tuple[int, int]] = []
-        seen: set[tuple[str, tuple[int, int]]] = set()
-        for row, parsed in _shares(self):
-            key = (row.subject_key, parsed)
-            if key in seen:
-                continue
-            seen.add(key)
-            values.append(parsed)
-        return values
+    def no_units_read(self) -> bool:
+        return self.mode == "NEW_PROPERTY" and not self._units_read
 
     def _has_denominator(self, issue: DeclarationCandidateIssue) -> bool:
         return (self.mode == "EXISTING_PROPERTY" and not self.touches_mea()) or self._declared_denominator() is not None
 
-    def _mea_validator_has_no_blocker(self, issue: DeclarationCandidateIssue) -> bool:
-        if self.mode == "EXISTING_PROPERTY" and not self.touches_mea():
-            return True
-        details = issue.details_json
-        if not isinstance(details, dict):
-            return False
-        mea_set_status = details.get("mea_set_status")
-        if mea_set_status not in {"COMPLETE", "PARTIAL", "UNKNOWN"}:
-            return False
-        denominator = self._declared_denominator()
-        if denominator is None:
-            return False
-        if self.mode == "EXISTING_PROPERTY" and self.scale and self.scale.units is not None:
-            error = self.share_error(complete=complete_mea_set(issue))
-            return error is None or error.code != issue.code
-        results = validate_mea_totals(
-            [
-                (f"effective:{index}", numerator, denominator)
-                for index, (numerator, denominator) in enumerate(self._mea_values())
-            ],
-            denominator,
-            self.required_coverage(mea_set_status),
-        )
-        return not any(result.code == issue.code for result in results)
+    def _share_total_is_settled(self, issue: DeclarationCandidateIssue) -> bool:
+        finding = self.share_total(complete=complete_mea_set(issue))
+        # Without a denominator nothing is known about the sum, so no recorded sentence is settled.
+        return finding is None or finding.code not in {issue.code, "MEA_DECLARED_DENOMINATOR_INVALID"}
 
     def _number_rows(self) -> Iterator[tuple[Candidate, str]]:
         active = {row.subject_key for row in self.candidates_by_id.values() if row.review_status != "REJECTED"}
@@ -459,11 +459,20 @@ def _mea_value(value: object) -> tuple[int, int] | None:
     return None
 
 
+def _single_share(shares: Iterable[tuple[int, int] | None]) -> tuple[int, int] | None:
+    distinct = set(shares)
+    return distinct.pop() if len(distinct) == 1 else None
+
+
 def _text_value(value: object) -> str | None:
     if not isinstance(value, dict) or value.get("kind") != "TEXT":
         return None
     raw = value.get("value")
     return raw if isinstance(raw, str) and raw.strip() else None
+
+
+def _is_blank(value: object) -> bool:
+    return value is None or isinstance(value, dict) and value.get("kind") == "TEXT" and _text_value(value) is None
 
 
 def _rule_from_effective_value(
@@ -633,25 +642,9 @@ def _number(value: int | Decimal) -> str:
     return whole.replace(",", ".") + ("," + fraction if fraction else "")
 
 
-def _total_values(graph, issue):
-    denominator = graph._declared_denominator()
-    if not denominator:
-        return ""
-    total = graph.share_projection.total if graph.mode == "EXISTING_PROPERTY" else sum(
-        numerator for numerator, _ in graph._mea_values()
-    )
-    return total_values(total, denominator)
-
-
-def total_values(total: int, denominator: int) -> str:
-    return f"Die Anteile ergeben {_number(total)} von {_number(denominator)}."
-
-
-def _denominator_values(graph, issue):
-    denominators = {denominator for _, denominator in graph._mea_values()}
-    if declared := graph._declared_denominator():
-        denominators.add(declared)
-    return denominator_values(denominators)
+def _share_values(graph, issue):
+    finding = graph.share_total(complete=issue is not None and complete_mea_set(issue))
+    return finding.values if finding else ""
 
 
 def denominator_values(denominators: Iterable[int]) -> str:
@@ -722,7 +715,7 @@ def _changes(graph: EffectiveGraph, step: Step) -> Step | None:
 
 
 def settlement_hint(graph: EffectiveGraph, issue: DeclarationCandidateIssue) -> str:
-    settlement = SETTLEMENTS[issue.code]
+    settlement = LIVE_SETTLEMENTS[issue.code]
     if settlement.prerequisite and not settlement.prerequisite(graph, issue):
         settlement = SETTLEMENTS["MEA_DECLARED_DENOMINATOR_INVALID"]
     surviving = set()
@@ -1024,8 +1017,22 @@ def _shares(graph):
                 yield row, share
 
 
+def _rejected_shares(graph, *kinds):
+    return [
+        row for row in graph.candidates_by_id.values()
+        if row.operation != "KEEP" and row.review_status == "REJECTED" and row.candidate_type in kinds
+        and (row.candidate_type == "UNIT_CREATE" or row.field_key == "mea")
+    ]
+
+
 def _mixed_steps(graph, issue):
     declared = graph._declared_denominator()
+    if any(unit.stored and unit.share and unit.share[1] != declared for unit in graph._final_units):
+        # Stored units stay on the old scale: only their own proposals or the old scale settle this.
+        steps = {"reject_all": [_reject(graph.mea_proposals())]}
+        if rejected := _rejected_shares(graph, "UNIT_FIELD"):
+            steps["restore"] = [Step({row.id: _take(row) for row in rejected})]
+        return steps
     shares = list(_shares(graph))
     deviating = [
         (row, numerator) for row, (numerator, denominator) in shares
@@ -1047,37 +1054,50 @@ def _mixed_steps(graph, issue):
     return steps
 
 
+def _missing_share_steps(graph, issue):
+    return {"reject_all": [_reject(graph.mea_proposals())]}
+
+
 def _total_steps(graph, issue):
-    steps = {}
     denominator = graph._declared_denominator()
-    rows = [row for row in graph.mea_proposals() if not _is_denominator(row)]
-    if graph.scale and graph.scale.units is not None:
+    if denominator is None:
+        return {}
+    units = graph._final_units
+    total = sum(unit.share[0] for unit in units if unit.share)
+    available = denominator - sum(unit.share[0] for unit in units if unit.share and unit.stored)
+    writes = {row.id for row in graph.mea_proposals()}
+    rows = [
+        row for row in graph.candidates_by_id.values()
+        if row.candidate_type == "UNIT_CREATE" and row.review_status != "REJECTED"
+        or row.id in writes and not _is_denominator(row)
+    ]
+
+    def shared_out(rows):
+        return Step({
+            row.id: ("CORRECTED", _field_value(row, "mea", _share(max(available, 0) if index == 0 else 0, denominator)))
+            for index, row in enumerate(rows)
+        })
+
+    steps = {"correct": [shared_out(rows)]}
+    if graph._live_units is not None:
         steps["reject_all"] = [_reject(graph.mea_proposals())]
-    available = denominator - graph.share_projection.untouched
-    steps["correct"] = [Step({
-        row.id: ("CORRECTED", _field_value(row, "mea", _share(available if index == 0 else 0, denominator)))
-        for index, row in enumerate(rows)
-    })]
-    total = graph.share_projection.total if graph.mode == "EXISTING_PROPERTY" else sum(
-        numerator for numerator, _ in graph._mea_values()
-    )
-    if total > denominator:
-        # Removing less than the excess cannot clear even a partial total.
-        steps["reject"] = [
-            _reject([row]) for row, (numerator, _) in _shares(graph)
-            if row.operation != "KEEP" and numerator >= total - denominator
-        ]
-    elif total < denominator:
-        rejected = [
-            row for row in graph.candidates_by_id.values()
-            if row.operation != "KEEP" and row.review_status == "REJECTED" and (
-                row.candidate_type == "UNIT_CREATE" or row.candidate_type == "UNIT_FIELD" and row.field_key == "mea"
-            )
-        ]
+    # Removing less than the excess cannot clear even a partial total.
+    steps["reject"] = [
+        _reject([row]) for row in rows
+        if not (share := _mea_value(_share_of(row))) or 0 < total - denominator <= share[0]
+    ]
+    if total < denominator and (rejected := _rejected_shares(graph, "UNIT_CREATE", "UNIT_FIELD")):
         steps["restore"] = [Step({row.id: _take(row)}) for row in rejected]
         if len(rejected) > 1:
             steps["restore_all"] = [Step({row.id: _take(row) for row in rejected})]
+        if not rows:
+            steps["restore_correct"] = [shared_out(rejected)]
     return steps
+
+
+def _share_of(row):
+    value = effective_value(row)
+    return value.get("mea") if row.candidate_type == "UNIT_CREATE" and isinstance(value, dict) else value
 
 
 def _quote_say(graph, issue, kinds):
@@ -1188,10 +1208,16 @@ def _denominator_say(graph, issue, kinds):
     return prefix + message + "."
 
 
+_REJECT_SHARES = "lehnen Sie alle Änderungen an Anteilen und Skala ab"
+
+
 def _mixed_say(graph, issue, kinds):
+    if "reject_all" in kinds:
+        restore = "nehmen Sie die abgelehnten Anteile wieder auf oder " if "restore" in kinds else ""
+        return f"Bitte {restore}{_REJECT_SHARES}."
     declared = _number(graph._declared_denominator())
     if "denominator" in kinds:
-        common = _number(next(iter(graph._mea_values()))[1])
+        common = _number(next(denominator for _, (_, denominator) in _shares(graph)))
         suffix = f" oder die Anteile auf den Nenner {declared}" if "correct" in kinds else ""
         titles = {_denominator_title(row) for row in graph.denominator_proposals()}
         proposals = f"den Vorschlag „{titles.pop()}“" if len(titles) == 1 else (
@@ -1202,6 +1228,21 @@ def _mixed_say(graph, issue, kinds):
         return "Bitte lehnen Sie die abweichenden Vorschläge ab."
     suffix = " oder lehnen Sie diese Vorschläge ab" if "reject" in kinds else ""
     return f"Bitte korrigieren Sie die abweichenden Anteile auf den Nenner {declared}{suffix}."
+
+
+def _missing_share_say(graph, issue, kinds):
+    if issue.candidate_id is not None:
+        return ""  # The sentence already names the proposal to take back.
+    # The property only takes a share on a confirmed scale, and a changed scale needs every share anew.
+    if graph.scale.confirmed and graph._declared_denominator() == graph.scale.denominator:
+        return f"Bitte ergänzen Sie die Anteile beim Objekt oder {_REJECT_SHARES}."
+    return f"Bitte {_REJECT_SHARES}."
+
+
+def _total_otherwise(graph, issue):
+    if graph.no_units_read():
+        return "Bitte legen Sie unter „Objekte“ das Objekt und anschließend die Einheiten manuell an."
+    return _OPEN
 
 
 def _total_say(graph, issue, kinds):
@@ -1217,10 +1258,12 @@ def _total_say(graph, issue, kinds):
     if "reject" in kinds:
         actions.append("lehnen Sie einen überzähligen Vorschlag ab")
     elif "reject_all" in kinds:
-        actions.append("lehnen Sie alle Änderungen an Anteilen und Skala ab")
+        actions.append(_REJECT_SHARES)
     if "restore" in kinds or "restore_all" in kinds:
         units = "eine abgelehnte Einheit" if "restore" in kinds else "die abgelehnten Einheiten"
         actions.append(f"nehmen Sie {units} wieder auf")
+    elif "restore_correct" in kinds:
+        actions.append("nehmen Sie abgelehnte Einheiten mit korrigierten Anteilen wieder auf")
     return "Bitte " + " oder ".join(actions) + "."
 
 
@@ -1279,12 +1322,12 @@ SETTLEMENTS: dict[str, Settlement] = {
         values=_duplicate_values,
     ),
     "MIXED_MEA_DENOMINATOR": Settlement(
-        EffectiveGraph._mea_validator_has_no_blocker, _mixed_steps, _mixed_say, values=_denominator_values,
+        EffectiveGraph._share_total_is_settled, _mixed_steps, _mixed_say, values=_share_values,
         prerequisite=lambda graph, issue: graph._declared_denominator() is not None,
     ),
     "MEA_TOTAL_INVALID": Settlement(
-        EffectiveGraph._mea_validator_has_no_blocker, _total_steps, _total_say,
-        values=_total_values, prerequisite=lambda graph, issue: graph._declared_denominator() is not None,
+        EffectiveGraph._share_total_is_settled, _total_steps, _total_say, _total_otherwise, _share_values,
+        prerequisite=lambda graph, issue: graph._declared_denominator() is not None or graph.no_units_read(),
     ),
     "MEA_DECLARED_DENOMINATOR_INVALID": Settlement(
         EffectiveGraph._has_denominator, _denominator_steps, _denominator_say, otherwise=_denominator_otherwise,
@@ -1295,50 +1338,92 @@ SETTLEMENTS: dict[str, Settlement] = {
 }
 
 
+# The database review commands manage exactly SETTLEMENTS. A share missing at the property is never stored as an issue.
+LIVE_SETTLEMENTS: dict[str, Settlement] = {
+    **SETTLEMENTS,
+    "INVALID_MEA": Settlement(EffectiveGraph._share_total_is_settled, _missing_share_steps, _missing_share_say),
+}
+
+SHARE_TOTAL_CODES = frozenset({
+    "MEA_DECLARED_DENOMINATOR_INVALID", "MIXED_MEA_DENOMINATOR", "INVALID_MEA", "MEA_TOTAL_INVALID",
+    "MEA_TOTAL_STATUS_UNKNOWN",
+})
+
+
 def complete_mea_set(issue: DeclarationCandidateIssue) -> bool:
-    return (
-        issue.code in {"MEA_TOTAL_INVALID", "MIXED_MEA_DENOMINATOR", "MEA_DECLARED_DENOMINATOR_INVALID"}
-        and isinstance(issue.details_json, dict) and issue.details_json.get("mea_set_status") == "COMPLETE"
-    )
+    """Only an old import of an existing property still records a complete reading."""
+    status = issue.details_json.get("mea_set_status") if isinstance(issue.details_json, dict) else None
+    return status == "COMPLETE"
+
+
+_UNIT_PARTS = {"number": "die Nummer", "usage_type": "die Nutzungsart", "mea": "der Miteigentumsanteil"}
+
+
+def _incomplete_units(
+    graph: EffectiveGraph, unread_shares: frozenset[uuid.UUID | None],
+) -> Iterator[DeclarationCandidateIssue]:
+    """One line per proposed unit that approval cannot create yet, naming what it lacks. Derived, never stored."""
+    for entry in graph.entries.values():
+        candidate = entry.candidate
+        if (candidate.candidate_type, candidate.operation) != ("UNIT_CREATE", "CREATE") or candidate.review_status == "REJECTED":
+            continue
+        values = {fact.field: fact.value for fact in entry.facts}
+        missing = [
+            name for field, name in _UNIT_PARTS.items()
+            if _is_blank(values.get(field)) and not (field == "mea" and candidate.id in unread_shares)  # Its own notice names the share.
+        ]
+        if missing:
+            one = len(missing) == 1
+            yield DeclarationCandidateIssue(
+                id=f"preview-approval:INCOMPLETE_UNIT:{candidate.id}", code="INCOMPLETE_UNIT", severity="BLOCKER",
+                message=f"Es {'fehlt' if one else 'fehlen'} {' und '.join(filter(None, (', '.join(missing[:-1]), missing[-1])))}. "
+                        f"Bitte ergänzen Sie die {'Angabe' if one else 'Angaben'} als Korrektur oder lehnen Sie den Vorschlag ab.",
+                candidate_id=candidate.id, resolution_status="OPEN",
+            )
+
+
+def unit_heading(candidate: Candidate) -> str:
+    """The heading of the proposal for a new unit, as the review page shows it."""
+    value = effective_value(candidate)
+    values = value if isinstance(value, dict) else {}
+    location = _text_value(values.get("location"))
+    return f"Einheit {_text_value(values.get('number')) or 'ohne lesbare Nummer'}" + (f" · {location}" if location else "")
 
 
 def open_issues(
-    issues: Iterable[DeclarationCandidateIssue], graph: EffectiveGraph, *, for_approval: bool = False,
+    issues: Iterable[DeclarationCandidateIssue], graph: EffectiveGraph,
 ) -> list[DeclarationCandidateIssue]:
-    """Evaluate the current graph without changing the audit record."""
+    """Evaluate the current graph without changing the audit record. Preview and approval read this list."""
     result = []
+    recorded = []
     for issue in issues:
-        # A correction can change the reason a complete set fails.
-        if graph.mode == "EXISTING_PROPERTY" and complete_mea_set(issue) and graph.scale and graph.scale.units is not None:
-            error = graph.share_error(complete=True)
-            if error is None or (
-                error.code == "MEA_TOTAL_INVALID" and (for_approval or graph.share_projection.missing_share)
-            ):
-                continue
-            if error.code != issue.code or graph.required_coverage("COMPLETE") != "COMPLETE":
-                issue = DeclarationCandidateIssue(
-                    id=issue.id, code=error.code, severity=issue.severity, message=error.message,
-                    resolution_status=issue.resolution_status, details_json=issue.details_json,
-                )
+        if issue.code in SHARE_TOTAL_CODES:
+            recorded.append(issue)  # The stored sentence is a record of the import, never an input.
+            continue
         settlement = SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
         if settlement is not None:
             if not settlement.settled(graph, issue):
                 result.append(issue)
         elif issue.resolution_status == "OPEN":
             result.append(issue)
-    # Missing or excessive shares can surface only after overlaying the live units.
-    if not for_approval and graph.mode == "EXISTING_PROPERTY" and graph.scale and graph.scale.units is not None:
-        if graph.share_projection.missing_share:
-            candidate_id, hint = graph.share_projection.missing_share
-            result.append(DeclarationCandidateIssue(
-                id="preview-approval:INVALID_MEA", code="INVALID_MEA", severity="BLOCKER",
-                candidate_id=candidate_id, message=hint, resolution_status="OPEN",
-            ))
-            return result
-        error = graph.share_error(complete=False)
-        if error and error.code == "MEA_TOTAL_INVALID" and not any(issue.code == error.code for issue in result):
-            result.append(DeclarationCandidateIssue(
-                id="preview-approval:MEA_TOTAL_INVALID", code=error.code, severity=error.severity,
-                message=error.message, resolution_status="OPEN", details_json={"mea_set_status": "PARTIAL"},
-            ))
-    return result
+    unread_shares = frozenset(issue.candidate_id for issue in result if issue.code == "MEA_VALUE_TYPE_INVALID")
+    complete = any(map(complete_mea_set, recorded))
+    finding = graph.share_total(complete=complete)
+    if finding is not None:
+        result.append(DeclarationCandidateIssue(
+            id=recorded[0].id if recorded else f"preview-approval:{finding.code}",
+            code=finding.code, severity=finding.severity, message=finding.message, candidate_id=finding.candidate_id,
+            resolution_status="OPEN", details_json={"mea_set_status": "COMPLETE" if complete else "UNKNOWN"},
+        ))
+    return [*result, *_incomplete_units(graph, unread_shares)]
+
+
+def blocker_message(issue: DeclarationCandidateIssue, graph: EffectiveGraph) -> str:
+    """The sentence, its figures and the step that leads on."""
+    settlement = LIVE_SETTLEMENTS.get(issue.code)
+    if settlement is None or issue.candidate_id is not None and issue.code not in {
+        *SHARE_TOTAL_CODES, "MEA_CANONICAL_SCALE_UNCONFIRMED",
+    }:
+        return issue.message
+    values = settlement.values(graph, issue) if settlement.values else None
+    return " ".join(filter(None, (issue.message, values, settlement_hint(graph, issue))))

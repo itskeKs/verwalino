@@ -1,8 +1,9 @@
+import { ExistingPlanNotice } from "../components/ExistingPlanNotice";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
-import { managementLabel } from "../lib/domainLabels";
+import { managementLabel, economicPlanStatusLabels as STATUS_LABELS } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -22,7 +23,6 @@ import { PreviousPlan } from "../components/PreviousPlan";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { useAuth } from "../auth/useAuth";
 
-const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 const DRAFT_KEY = "economic-plan-form-draft";
 
@@ -136,7 +136,7 @@ export function EconomicPlansPage() {
         </button>
       </div>
 
-      <PreviousPlan properties={wegProps} />
+      <PreviousPlan properties={wegProps} plans={plans} />
 
       {error && <Notice tone="error">{error}</Notice>}
 
@@ -181,6 +181,8 @@ export function EconomicPlansPage() {
                 onChange={(e) => setForm({ ...form, monthly_due_day: e.target.value ? Number(e.target.value) : null })} />
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
+            <ExistingPlanNotice plans={plans} propertyId={form.property_id} scopeId={form.accounting_scope_id}
+              start={form.period_start} end={form.period_end} />
             <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>

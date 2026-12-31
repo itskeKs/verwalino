@@ -2198,6 +2198,24 @@ fourth scenario of the P5 feature carries a probe for each of these; the scenari
 calculated correction of the statement (a finalized one keeps the unit numbers of the day it was frozen), so its unit buttons
 are measured at 900, 960, 1024 and 360 px.
 
+On „Wirtschaftspläne“, a full-width live warning (`Notice tone="warning" live`) sits directly above
+„Anlegen“ or „Plan aus Vorjahr anlegen“. Both forms match property and exact target dates in the loaded
+list, narrowing to the preparation scope once selected. The buttons stay enabled. The warning reads
+„Für den Zeitraum 01.01.2026 bis 31.12.2026 gibt es bereits einen Wirtschaftsplan:“ or
+„Für den Zeitraum 01.01.2026 bis 31.12.2026 gibt es bereits 2 Wirtschaftspläne:“.
+Each plan has a `link underline` link such as „Wirtschaftsplan 2026 (Entwurf)“ or
+„Wirtschaftsplan 2026 (Finalisiert)“. If any match is finalized, the last line reads
+„Einen finalisierten Wirtschaftsplan ändern Sie nur über „Korrektur erstellen“.“
+The manual form at 1280 px ([before](docs/assets/design/german-amount-forms/existing-plan-before-1280.png),
+[after](docs/assets/design/german-amount-forms/existing-plan-after-1280.png)) and 360 px
+([before](docs/assets/design/german-amount-forms/existing-plan-before-360.png),
+[after](docs/assets/design/german-amount-forms/existing-plan-after-360.png)) shows the same period.
+
+A refused „Finalisieren“ of a second plan of the period shows in the error notice of the plan page
+„Fehler: Für diesen Zeitraum ist bereits der Wirtschaftsplan 2026 dieses Objekts finalisiert. Änderungen sind nur
+über eine Korrektur dieses Plans möglich.“, with „Wirtschaftsplan 2026“ as a `link underline` link to the plan in
+force (`PlanPeriodRefusal`). Opening another plan drops the refusal.
+
 A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
 bestätigen“, the confirmations of „Korrektur“, the confirmation of the CSV import and the page-level choices „Archivierte anzeigen“,
 „Archivierte Unterlagen anzeigen“ and „Datenbereich anlegen …“) carries `choice-hang`: its 8 px of padding hang into the
@@ -4843,10 +4861,19 @@ An inventory answer that does not fit the import's documents is explained the sa
 `UNKNOWN_INVENTORY_DOCUMENT` („Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört …“) and
 `MISSING_INVENTORY_DOCUMENT` („Die Antwort des Modells enthält nicht alle Dokumente dieses Imports …“) each end with
 what to do: „Bitte starten Sie einen neuen Import. Besteht das Problem weiter, wenden Sie sich an den Betreiber.“ A relation
-whose target matches none of the uploaded documents does not fail the import. The review screen („Teilungserklärung prüfen“) shows the
-open issues that belong to no proposal in a card „Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card`
-of a group with an `h2` and the `.declaration-issues` list, one line per issue as „Hinweis: …“ / „Prüfen: …“; the card is
-absent when there are none). A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ With no units it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
+whose target matches none of the uploaded documents does not fail the import. The review screen („Teilungserklärung prüfen“) shows every
+open line of the approval preview once as a notice: on the card of its proposal when that card shows it, otherwise in a card
+„Hinweise zum Import“ directly below the heading, before „Verbrauch je Importlauf“ (the `card` of a group with an `h2` and the
+`.declaration-issues` list, one line per notice as „Hinweis: …“ / „Prüfen: …“ / „Freigabe gesperrt: …“; the card is absent when there
+are none). A line the server only derives for the preview counts like a stored one. „Übernahme“ names the blockers and unclear rules
+again as what closes the approval. A creation proposal without a readable number uses „Einheit ohne lesbare Nummer · EG“ when its location is „EG“.
+Its card says what is missing („Freigabe gesperrt: Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen
+Sie den Vorschlag ab.“), and its correction field starts with an empty number.
+The state after approval determines the count and share figures. A shortfall warns for SEV, an excess blocks when shares or the scale change,
+and an exact total clears the notice. While a unit has no single known share the notice shows no figures and names up to
+five units: „Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil
+feststeht. Betroffen: Einheit G1.“ With no units read for a new property, the blocker directs the reviewer
+to create the property and its units manually under „Objekte“. A short total reads „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ When all units are rejected it reads „Es ist keine Einheit zur Übernahme vorgesehen.“ When none were read for a new property it reads „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both wrap at 360 px. An unmatched relation hint names the document, the relation in plain words (ändert, ergänzt, verweist
 auf), the other document as the answer names it, the page, and that the reference could not be matched to an uploaded
 document. Nothing scrolls horizontally at 360 px.
 
@@ -4900,7 +4927,7 @@ If a correction requires both „MEA-Nenner“ and „Neue MEA-Skala“, the hin
 Unchanged values (`KEEP`) still count in MEA checks. For an unchanged share of 300 and a new share
 of 800 against a denominator of 1,000, the hint points to the new unit alone.
 Without a specific step, the hint reads „Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.“
-A line without a proposal shows the message alone with the relevant values. Preview-only lines appear exclusively under „Übernahme“. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
+A line without a proposal shows the message alone with the relevant values. „Gesperrte Hinweise“ is named only when a blocker is listed, or when the
 preview names no cause („Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“). After a decision the focus moves to
 the caption „Entscheidung“ of the card, with a ring for the keyboard only.
 The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.

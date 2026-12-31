@@ -264,7 +264,7 @@ GENERAL_CONFLICT = ("Der Import kann in diesem Stand nicht übernommen werden. "
      "Bitte korrigieren Sie die abweichenden Anteile oder lehnen Sie die betroffenen Vorschläge ab."),
     ("MIXED_MEA_DENOMINATOR", "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts."),
     ("MEA_TOTAL_INVALID", "Die Summe der Miteigentumsanteile stimmt nicht mit dem MEA-Nenner überein."),
-    ("INCOMPLETE_UNIT", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
+    ("INCOMPLETE_UNIT", "Einer Einheit fehlt eine Pflichtangabe."),
     ("INCOMPLETE_PROPERTY", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
     ("DANGLING_UNIT_REFERENCE", "Der Vorschlag bezieht sich auf eine Einheit, die nicht übernommen wird. Bitte korrigieren Sie ihn oder lehnen Sie ihn ab."),
     ("DANGLING_RULE_REFERENCE", "Die Regel bezieht sich auf eine Regel, die nicht übernommen wird. Bitte korrigieren Sie sie oder lehnen Sie sie ab."),

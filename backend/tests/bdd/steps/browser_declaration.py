@@ -24,6 +24,11 @@ async def _fits_the_width(page):
     assert not await page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), 'horizontal scrolling'
 
 
+def _proposed(card, label):
+    """The value of one row of a card's proposal. The passages among the card's sources can quote the same words."""
+    return card.locator(f"dl.declaration-rule-details dt:text-is('{label}') + dd")
+
+
 @given("the organization enables declaration import with its synthetic AI key")
 def declaration_settings(world):
     # By the API: the scenarios that only need an enabled import do not exercise the settings screen.
@@ -214,8 +219,9 @@ def complete_units(browser_world):
             heading = b.page.get_by_role("heading", name=title, exact=True)
             card = b.page.locator("article.declaration-candidate", has=heading)
             await expect(card).to_have_count(1, timeout=30_000)
-            await expect(card.get_by_text(kind, exact=True)).to_be_visible()
-            await expect(card.get_by_text(share, exact=True)).to_be_visible()
+            for label, value in (("Nutzungsart", kind), ("Miteigentumsanteil", share)):
+                await expect(_proposed(card, label)).to_have_text(value)
+                await expect(_proposed(card, label)).to_be_visible()
         await expect(b.page.get_by_text(re.compile("Es fehlen Einheiten|Es wurden keine Einheiten erkannt"))).to_have_count(0)
 
     b.run(run())
@@ -228,11 +234,11 @@ def equivalent_locations(browser_world):
     async def run():
         heading = b.page.get_by_role("heading", name="Einheit 2 · Obergeschoss", exact=True)
         card = b.page.locator("article.declaration-candidate", has=heading)
-        await expect(card.get_by_text("Lage", exact=True)).to_have_count(1)
-        await expect(card.get_by_text("Obergeschoss", exact=True)).to_have_count(1)
+        await expect(_proposed(card, "Lage")).to_have_text("Obergeschoss")
         sources = card.get_by_role("region", name="Belege")
-        for quote in ("2 Wohnung / Obergeschoss 450 / 1.000", "2 Wohnung / Obergeschoß"):
-            await expect(sources.get_by_text(quote, exact=True).first).to_be_visible()
+        # The stand-in answer cites one passage of the page for each spelling; each stands once among the sources.
+        for quote in ("Obergeschoss", "2 Wohnung / Obergeschoß"):
+            await expect(sources.get_by_text(quote, exact=True)).to_be_visible()
         await expect(card.locator(".declaration-issues")).to_have_count(0)
 
     b.run(run())

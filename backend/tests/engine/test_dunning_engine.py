@@ -10,9 +10,11 @@ hand-computed expected values. Covers:
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from random import Random
 from uuid import UUID
 
 import pytest
@@ -22,12 +24,14 @@ from app.engine.dunning import (
     MissingBaseInterestRate,
     OverdueItem,
     assemble_dunning,
+    dunning_account,
     dunning_fee,
     find_overdue_items,
     is_dated_yearless,
     item_identity,
     item_key,
     next_dunning_level,
+    open_item_identity,
 )
 from app.engine.mietkonto import (
     ExpectedCharge,
@@ -538,3 +542,79 @@ def test_a_reversed_joint_receipt_reopens_the_heating_advance_as_its_own_item():
     assert [item_key(it) for it in split] == [
         {"payment_type": "HK_VORAUSZAHLUNG", "period_year": 2026, "period_month": 4},
         {"payment_type": "NK_VORAUSZAHLUNG", "period_year": 2026, "period_month": 4}]
+
+
+def _same_day_charges(second="3000.00"):
+    # The first recorded levy has the larger UUID.
+    return [ExpectedCharge(2026, 6, "SONDERZAHLUNG", Decimal(amount), due_date=LEVY_A_DUE,
+                           special_levy_id=UUID(int=i)) for i, amount in [(2, "3000.00"), (1, second)]]
+
+
+@pytest.mark.parametrize("paid,second,expected", [
+    (0, "3000.00", [3000, 3000]), (1000, "3000.00", [2000, 3000]),
+    (3000, "3000.00", [0, 3000]), (4000, "3000.00", [0, 2000]),
+    (6000, "3000.00", [0, 0]), (7000, "3000.00", [0, -1000]),
+    (3000, "3000.01", [0, Decimal("3000.01")]), (7000, "3000.00", [0, 0, 2000]),
+])
+def test_same_day_levies_split_in_recording_order_and_store_the_counting_key(paid, second, expected):
+    charges = _same_day_charges(second)
+    if len(expected) == 3:
+        charges.insert(0, replace(charges[0], due_date=LEVY_B_DUE, special_levy_id=UUID(int=3)))
+    payments = [PaymentInput(UUID(int=4), "SONDERZAHLUNG", "IN", Decimal(paid), 2026, 6)] if paid else []
+    positions = account_statement(charges, payments).open_items
+    assert [row.open_amount for row in positions] == expected
+    assert [row.special_levy_id.int for row in positions] == [2, 1, 3][:len(expected)]
+    day = date(2026, 6, 28)
+    overdue = find_overdue_items(positions, day)
+    assert len(overdue) == sum(value > 0 for value in expected)
+    if overdue:
+        rows = assemble_dunning(overdue, 0, day).items_snapshot()
+        for item, row, pos in zip(overdue, rows, (p for p in positions if p.is_arrears), strict=True):
+            key = item_key(item)
+            assert key["_dunning_special_levy_id"] == str(pos.special_levy_id)
+            assert {k: row[k] for k in key} == key
+
+
+@pytest.mark.parametrize("paid,first,interest,total", [
+    (0, [(23, "3000.00")], "11.85", "23.70"),
+    (1000, [(14, "3000.00"), (9, "2000.00")], "10.31", "22.16"),
+])
+def test_same_day_levies_round_interest_once_per_levy(paid, first, interest, total):
+    day = date(2026, 6, 28)
+    payments = [PaymentInput(UUID(int=4), "SONDERZAHLUNG", "IN", Decimal(paid), 2026, 6,
+                             value_date=date(2026, 6, 20))] if paid else []
+    statement = dunning_account(_same_day_charges(), payments, as_of=day, include_payment_dates=True)
+    notice = assemble_dunning(find_overdue_items(statement.open_items, day), 0, day,
+                              rate_periods=((date(2026, 1, 1), Decimal("1.27")),))
+    assert notice.interest_amount == Decimal(total)
+    rows = notice.interest_snapshot["items"]
+    assert [r["interest"] for r in rows] == [interest, "11.85"]
+    assert [[(s["days"], s["principal"]) for s in r["segments"]] for r in rows] == [first, [(23, "3000.00")]]
+
+
+def test_same_day_levy_ledgers_keep_unique_positions_and_conserve_each_days_totals():
+    rng = Random(670)
+
+    def totals(account):
+        amounts = defaultdict(Decimal)
+        for row in account.open_items:
+            for field in ("soll", "ist", "open_amount"):
+                amounts[row.period_year, row.due_date, field] += getattr(row, field)
+        return amounts
+
+    for _ in range(80):
+        charges = [ExpectedCharge(2026, month, "SONDERZAHLUNG", Decimal(rng.randrange(1, 500001)) / 100,
+                                  due_date=date(2026, month, due), special_levy_id=UUID(int=i))
+                   for i, (month, due) in enumerate([(5, 5), (5, 5), (6, 5), (6, 5), (6, 25)], 1)]
+        payments = [PaymentInput(UUID(int=i), "SONDERZAHLUNG", direction, Decimal(rng.randrange(1, 600001)) / 100,
+                                 2026 if month else None, month, value_date=date(2026, 6, rng.randint(15, 20)))
+                    for i, (direction, month) in enumerate([(d, m) for d in ("IN", "OUT") for m in (5, 6, None, None)])]
+        day = date(2026, 6, 30)
+        split = dunning_account(charges, payments, as_of=day)
+        merged = dunning_account([replace(c, special_levy_id=None) for c in charges], payments, as_of=day)
+        assert sum(p.period_year is not None for p in merged.open_items) == 3
+        assert sum(p.period_year is not None for p in split.open_items) == len(charges)
+        assert len({open_item_identity(p) for p in split.open_items}) == len(split.open_items)
+        assert sum(p.open_amount for p in split.open_items) == split.soll_total - split.ist_total
+        assert (split.soll_total, split.ist_total, split.balance) == (merged.soll_total, merged.ist_total, merged.balance)
+        assert totals(split) == totals(merged)

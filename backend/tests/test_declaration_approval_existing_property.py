@@ -120,7 +120,7 @@ def test_talstrasse_amendment_plans_exact_rule_supersession_and_rejects_stale_st
     )
     property_row.mea_denominator = None
     property_row.mea_scale_status = "LEGACY_UNCONFIRMED"
-    with pytest.raises(ApprovalConflict, match="MEA_CANONICAL_SCALE_UNCONFIRMED"):
+    with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER"):
         build_existing_approval_plan(item, candidates, evidence, [], [document], property_row, units, [old_rule])
     confirmation_evidence = {
         legacy_confirmation.id: [DeclarationCandidateEvidence(
@@ -139,15 +139,15 @@ def test_talstrasse_amendment_plans_exact_rule_supersession_and_rejects_stale_st
 @pytest.mark.parametrize(
     ("case", "expected"),
     [
-        ("renamed_unit", "UNIT_MATCH_NOT_FOUND"),
+        ("renamed_unit", "OPEN_BLOCKER"),
         ("ambiguous_unit", "AMBIGUOUS_UNIT_MATCH"),
-        ("mixed_new_unit", "MIXED_MEA_SCALE"),
-        ("rejected_rescale", "MIXED_MEA_SCALE"),
-        ("legacy_without_confirmation", "MEA_CANONICAL_SCALE_UNCONFIRMED"),
-        ("partial_mapping", "MIXED_MEA_SCALE"),
-        ("mixed_denominators", "MIXED_MEA_SCALE"),
+        ("mixed_new_unit", "OPEN_BLOCKER"),
+        ("rejected_rescale", "OPEN_BLOCKER"),
+        ("legacy_without_confirmation", "OPEN_BLOCKER"),
+        ("partial_mapping", "OPEN_BLOCKER"),
+        ("mixed_denominators", "OPEN_BLOCKER"),
         ("non_proportional", "MIXED_MEA_SCALE"),
-        ("over_limit", "INVALID_MEA_DENOMINATOR"),
+        ("over_limit", "OPEN_BLOCKER"),
         ("duplicate_final_number", "DUPLICATE_UNIT_NUMBER"),
         ("delete", "DELETE_NOT_ALLOWED"),
     ],
@@ -222,23 +222,21 @@ def test_existing_property_prewrite_matrix_rejects_unsafe_graphs(case: str, expe
 
     sentence = _conflict(expected).detail["message"]
     assert sentence.endswith(".") and expected not in sentence
-    if case in {"renamed_unit", "ambiguous_unit"}:
+    if case == "renamed_unit":
+        assert "Betroffen: Einheit 1a." in exc.value.values
+    if case == "ambiguous_unit":
         assert exc.value.candidate_id == mea_updates[0].id
     if case == "mixed_new_unit":
         assert exc.value.candidate_id == candidates[0].id
     if case == "rejected_rescale":
-        assert exc.value.candidate_id == mea_updates[0].id
-        assert all(value in exc.value.values for value in ("Einheit 1", "1.000", "2.000"))
+        assert all(value in exc.value.values for value in ("Einheit 1 und Einheit 2", "1.000", "2.000"))
     if case == "partial_mapping":
-        assert exc.value.candidate_id == rescale.id
         assert all(value in exc.value.values for value in ("Einheit 2", "1.000.000", "2.000.000"))
     if case in {"mixed_denominators", "non_proportional"}:
         assert exc.value.candidate_id == mea_updates[1].id
     if case == "duplicate_final_number":
         assert exc.value.candidate_id == candidates[0].id
         assert exc.value.values == "Mehrfach vorhanden: 2."
-    if case == "over_limit":
-        assert exc.value.candidate_id == rescale.id
 
 
 def test_existing_rescale_rejects_non_exact_fraction_conversion() -> None:
@@ -368,8 +366,12 @@ def test_existing_rescale_rejects_non_integral_canonical_mea_before_conversion()
     rescale = _reviewed_candidate(item, stable_key="property:rescale", candidate_type="MEA_RESCALE", subject_key="property:tal", field_key="mea_denominator", previous=_fact("INTEGER", 6), operation="UPDATE", value=_fact("INTEGER", 7))
     evidence = {rescale.id: [DeclarationCandidateEvidence(organization_id=org_id, candidate_id=rescale.id, document_id=document.id, pdf_page=1, quote="§ 3")]}
 
-    with pytest.raises(ApprovalConflict, match="INVALID_MEA"):
+    with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
         build_existing_approval_plan(item, [rescale], evidence, [], [document], property_row, [unit], [])
+    assert exc.value.values == (
+        "Beim Objekt ist nicht für jede Einheit ein gültiger Miteigentumsanteil gespeichert. Betroffen: Einheit 1. "
+        "Bitte lehnen Sie alle Änderungen an Anteilen und Skala ab."
+    )
 
 
 def _fact(kind: str, value: object, **extra: object) -> dict[str, object]:
@@ -589,7 +591,53 @@ async def test_complete_share_total_matches_in_preview_and_approval(
         assert "Die Anteile ergeben 950.000 von 1.000.000." in line["message"]
         assert "korrigieren" in line["message"] and "lehnen" in line["message"]
         assert approval.status_code == 409
-        assert approval.json()["detail"]["code"] == "MEA_TOTAL_INVALID"
+        assert approval.json()["detail"]["code"] == "OPEN_BLOCKER"
+        assert approval.json()["detail"]["message"].endswith(line["message"])
+
+
+@pytest.mark.asyncio
+async def test_share_total_never_adds_stored_shares_of_the_old_scale(
+    client_a_clerk, reviewed_existing_property_import, migrator_session,
+):
+    """Unit 5 keeps 809.072 of 1.000.000. On the new scale that is no gap, it is not comparable."""
+    item = reviewed_existing_property_import.item
+    rows = list(await migrator_session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    ))
+    share = {"kind": "MEA", "numerator": 477_320, "denominator": 10_000_000}
+    for row in rows:
+        if row.candidate_type == "UNIT_CREATE":
+            row.proposed_value_json = {**row.proposed_value_json, "mea": share}
+        elif row.field_key == "mea":
+            row.proposed_value_json = share
+    rescale = _reviewed_candidate(
+        item, stable_key="property:rescale", candidate_type="MEA_RESCALE", subject_key="property:tal",
+        field_key="mea_denominator", previous=_fact("INTEGER", 1_000_000), value=_fact("INTEGER", 10_000_000),
+    )
+    migrator_session.add_all([rescale, Unit(
+        organization_id=item.organization_id, property_id=item.target_property_id, number="5",
+        location="", building_part="", usage_type="WOHNUNG", mea=809_072,
+    )])
+    await migrator_session.flush()
+    migrator_session.add(DeclarationCandidateEvidence(
+        organization_id=item.organization_id, candidate_id=rescale.id,
+        document_id=reviewed_existing_property_import.amendment.id, pdf_page=1, quote="Nachtrag § 1",
+        field_path="mea_denominator",
+    ))
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    line, = preview["issues"]
+    sentence = (
+        "Mindestens ein Miteigentumsanteil bezieht sich nicht auf den MEA-Nenner des Objekts. Betroffen: Einheit 5. "
+        "Nenner: 1.000.000 und 10.000.000. Bitte lehnen Sie alle Änderungen an Anteilen und Skala ab."
+    )
+    assert (line["severity"], line["message"]) == ("BLOCKER", sentence) and not preview["can_approve"]
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "share-total-old-scale-0001",
+    })
+    assert approved.status_code == 409 and approved.json()["detail"]["code"] == "OPEN_BLOCKER"
+    assert approved.json()["detail"]["message"].endswith(sentence)
 
 
 @pytest.mark.asyncio
@@ -1003,7 +1051,7 @@ def test_existing_duplicate_numbers_only_block_new_collisions(denominator, decis
             build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
         assert exc.value.values == "Mehrfach vorhanden:  １ , 1."
     else:
-        with pytest.raises(ApprovalConflict, match="MEA_CANONICAL_SCALE_UNCONFIRMED"):
+        with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER"):
             build_existing_approval_plan(item, [candidate], evidence, [], [document], prop, units, [])
 
 
@@ -1011,8 +1059,8 @@ def test_existing_duplicate_numbers_only_block_new_collisions(denominator, decis
 @pytest.mark.parametrize(("case", "code", "stable_key"), [
     ("renamed", "UNIT_MATCH_NOT_FOUND", "unit:1:mea"),
     ("ambiguous", "AMBIGUOUS_UNIT_MATCH", "unit:1:mea"),
-    ("mixed", "MIXED_MEA_SCALE", "unit:3"),
-    ("corrected", "MIXED_MEA_SCALE", "unit:1:mea"),
+    ("mixed", "MIXED_MEA_DENOMINATOR", "unit:3"),
+    ("corrected", "MIXED_MEA_DENOMINATOR", "unit:1:mea"),
 ])
 async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_approval(
     client_a_clerk, reviewed_existing_property_import, migrator_session, case, code, stable_key,
@@ -1038,7 +1086,8 @@ async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_ap
     await migrator_session.commit()
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
     assert not preview["can_approve"]
-    line, = preview["issues"]
+    # The shares that still match leave a gap at the property. That is only a warning.
+    line, = [line for line in preview["issues"] if line["severity"] == "BLOCKER"]
     assert line["code"] == code and line["candidate_id"] == str(candidate.id)
     if case in {"mixed", "corrected"}:
         assert "korrigieren" in line["message"] and "lehnen Sie" in line["message"]
@@ -1049,8 +1098,9 @@ async def test_live_unit_conflicts_point_to_the_proposal_in_preview_and_block_ap
     approved = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": item.draft_revision, "idempotency_key": "preview-existing-property-0001",
     })
-    assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
-    assert approved.json()["detail"]["message"] == line["message"]
+    refusal = "OPEN_BLOCKER" if code == "MIXED_MEA_DENOMINATOR" else code
+    assert approved.status_code == 409 and approved.json()["detail"]["code"] == refusal
+    assert approved.json()["detail"]["message"].endswith(line["message"])
 
 
 @pytest.mark.asyncio
@@ -1103,7 +1153,7 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
     base = f"/api/declaration-imports/{item.id}"
     before = (await client_a_clerk.get(f"{base}/approval-preview")).json()
     assert not before["can_approve"]
-    line, = before["issues"]
+    line = next(line for line in before["issues"] if line["candidate_id"])
     assert line["candidate_id"] == candidate_id
     if case == "changed":
         assert line["code"] == "TARGET_CHANGED" and "aktuellen Stand des Objekts" in line["message"]
@@ -1125,7 +1175,8 @@ async def test_existing_property_preview_rechecks_live_property_and_approval(
         card = next(row for row in cards if row["id"] == candidate_id)
         assert card["issues"][0]["resolution_status"] == "RESOLVED"
         after = (await client_a_clerk.get(f"{base}/approval-preview")).json()
-        assert after["can_approve"] and not after["issues"] and after["draft_revision"] == item.draft_revision
+        assert after["can_approve"] and after["draft_revision"] == item.draft_revision
+        assert [line["code"] for line in after["issues"]] == ["MEA_TOTAL_STATUS_UNKNOWN"]
         async with get_tenant_session(item.organization_id) as session:
             assert await session.scalar(select(DeclarationCandidateIssue.resolution_status).where(
                 DeclarationCandidateIssue.organization_id == item.organization_id,
@@ -1212,7 +1263,7 @@ def test_existing_share_coverage_applies_to_the_final_plan(stored, proposed, cov
         return build_existing_approval_plan(item, rows, evidence, [blocker], [document], prop, units, [])
 
     if coverage == "COMPLETE" and total != 1000 and proposed[-1] is not None:
-        with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as error:
+        with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as error:
             plan()
         assert f"Die Anteile ergeben {total} von 1.000." in error.value.values
         assert "korrigieren" in error.value.values and "lehnen" in error.value.values
@@ -1388,8 +1439,8 @@ async def test_review_empty_targets_and_live_changes(
         assert not preview["can_approve"]
         assert response.status_code == 409, response.text
         detail = response.json()["detail"]
-        assert detail["code"] == "INVALID_MEA"
-        issue, = [line for line in preview["issues"] if line["code"] == detail["code"]]
+        issue, = [line for line in preview["issues"] if line["code"] == "INVALID_MEA"]
+        assert detail["code"] == "OPEN_BLOCKER" and detail["message"].endswith(issue["message"])
         rejected, = [card for card in cards if card["subject_key"] == "unit:2" and card["field_key"] == "mea"]
         assert issue["candidate_id"] == rejected["id"]
         hint = issue["message"]

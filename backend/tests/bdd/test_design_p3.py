@@ -57,9 +57,7 @@ USAGE = {
 
 # The end of a file name (the last three characters of its stem and its extension) is on one line: the box of the name is measured
 # from the first of these characters to the last. Returns the number of lines it occupies, or 0 when the name is not in the box.
-END_LINES = r"""([selector, end]) => {
-  const root = document.querySelector(selector);
-  if (!root) return 0;
+END_LINES = r"""(root, end) => {
   const nodes = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let text = '';
   while (walker.nextNode()) { nodes.push([walker.currentNode, text.length]); text += walker.currentNode.textContent; }
@@ -358,14 +356,16 @@ async def file_name_end(browser_world):
     end = LONG_NAME[-7:]
     for path, selector in (("/belege", 'td[data-label="Dateiname"]'), (f"/belege/{receipt}", "h1")):
         await browser_world.visit(path)
-        await expect(page.locator(".app-main " + selector).first).to_be_visible()
+        # The list is ordered oldest first and keeps what earlier scenarios left: the measured box is one with this file name.
+        box = page.locator(".app-main " + selector, has_text=LONG_NAME).first
+        await expect(box).to_be_visible()
         await page.wait_for_load_state("networkidle")
         # A heading hyphenates (`hyphens: auto`), but a hyphen the browser adds to a file name is no part of the name („Hausverwaltun-g_2026“).
         modes = await page.locator(".app-main " + selector + " .file-name").evaluate_all("nodes => nodes.map(node => getComputedStyle(node).hyphens)")
         assert modes and set(modes) == {"manual"}, (path, modes)
         for width in (*range(320, 481, 8), *range(1024, 1151, 18)):
             await page.set_viewport_size({"width": width, "height": 900})
-            lines = await page.evaluate(END_LINES, [".app-main " + selector, end])
+            lines = await box.evaluate(END_LINES, end)
             assert lines == 1, (path, width, lines)
 
 

@@ -139,6 +139,7 @@ export function unitNameLookup(candidates: DeclarationCandidate[]) {
   for (const number of numbers.values()) counts.set(number, (counts.get(number) ?? 0) + 1);
   return (key: string) => {
     const number = numbers.get(key);
+    if (!number && unitDisplayName(key) === "[unreadable]") return "ohne lesbare Nummer";
     const repeated = number && (counts.get(number) ?? 0) > 1;
     return unitDisplayName(key, number, repeated ? usages.get(key) : undefined);
   };

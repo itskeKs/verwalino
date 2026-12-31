@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.models.declaration_candidate import DeclarationCandidate, DeclarationCandidateIssue
-from app.declarations.settlement import EffectiveGraph, PropertyScale, SETTLEMENTS, Step, open_issues, settlement_hint
+from app.declarations.settlement import EffectiveGraph, PropertyScale, LIVE_SETTLEMENTS, SETTLEMENTS, Step, open_issues, settlement_hint
 
 pytestmark = pytest.mark.no_db
 
@@ -33,7 +33,7 @@ def text(value):
 
 def unit(number="1", numerator=1000, denominator=1000):
     return proposal("UNIT_CREATE", f"unit:{uuid.uuid4()}", {
-        "number": text(number),
+        "number": text(number), "usage_type": text("WOHNUNG"),
         "mea": {"kind": "MEA", "numerator": numerator, "denominator": denominator},
     })
 
@@ -163,12 +163,15 @@ def test_conflicting_denominators_require_correction_or_rejection(mode, alternat
 
 
 @pytest.mark.parametrize("code", ["MEA_TOTAL_INVALID", "MIXED_MEA_DENOMINATOR"])
-def test_share_checks_require_a_known_coverage_status(code):
+def test_unreadable_coverage_relaxes_only_an_existing_shortfall(code):
     blocker = issue(code)
-    blocker.details_json = None
-    assert not settled(blocker, unit(), scale())
-    blocker.details_json = {"mea_set_status": "INVALID"}
-    assert not settled(blocker, unit(), scale())
+    short = unit("1", 900) if code == "MEA_TOTAL_INVALID" else unit("1", 900, 10000)
+    for details in (None, {"mea_set_status": "INVALID"}):
+        blocker.details_json = details
+        existing = settled(blocker, short, mode="EXISTING_PROPERTY", scale=PropertyScale(True, 1000, units=()))
+        assert existing is (code == "MEA_TOTAL_INVALID")
+        assert not settled(blocker, short, scale())
+        assert settled(blocker, unit(), scale())
 
 
 def test_unconfirmed_scale_requires_an_accepted_denominator_for_active_shares():
@@ -339,7 +342,10 @@ def test_only_the_final_sev_management_type_allows_a_short_total(stored, proposa
         kept.operation = "KEEP"
         rows.append(kept)
     graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=current)
-    assert [line.code for line in open_issues([blocker], graph)] == (["MEA_TOTAL_INVALID"] if blocked else [])
+    line, = open_issues([blocker], graph)
+    assert (line.code, line.severity) == (
+        ("MEA_TOTAL_INVALID", "BLOCKER") if blocked else ("MEA_TOTAL_STATUS_UNKNOWN", "WARNING")
+    )
 
 
 def test_sev_excess_names_the_excess_instead_of_a_missing_unit():
@@ -489,7 +495,7 @@ def test_incomplete_total_distinguishes_rejected_and_absent_units():
     correct = "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile"
     assert hint([*active, rejected]) == correct + " oder nehmen Sie eine abgelehnte Einheit wieder auf."
     assert hint(active) == correct + "."
-    assert hint([]) == "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren."
+    assert hint([]) == "Bitte legen Sie unter „Objekte“ das Objekt und anschließend die Einheiten manuell an."
 
 
 def test_trying_a_decision_preserves_the_original_candidates():
@@ -611,14 +617,14 @@ def _blocker_codes(source):
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
                 continue
             name = node.func.id
-            if name not in {"ValidationIssue", "DraftIssue", "_issue"}:
+            if name not in {"ValidationIssue", "DraftIssue", "ShareFinding", "_issue"}:
                 continue
             keywords = {arg.arg: arg.value for arg in node.keywords}
             code = keywords.get("code", node.args[0] if node.args else None)
             if name != "_issue":
                 severity = keywords.get("severity", node.args[1] if len(node.args) > 1 else None)
-                if isinstance(severity, ast.Attribute) and ast.unparse(severity) == "issue.severity":
-                    assert ast.unparse(code) == "issue.code"
+                if isinstance(severity, ast.Attribute) and ast.unparse(severity) in {"issue.severity", "finding.severity"}:
+                    assert ast.unparse(code) == ast.unparse(severity).replace("severity", "code")
                     continue
                 assert isinstance(severity, ast.Constant), f"Unknown severity on line {node.lineno}"
                 if severity.value != "BLOCKER":
@@ -641,11 +647,11 @@ def _blocker_codes(source):
 def test_every_import_blocker_has_a_settlement():
     declarations = Path(__file__).parents[1] / "app" / "declarations"
     codes = set()
-    for module in ("validation", "evidence", "pipeline"):
+    for module in ("validation", "evidence", "pipeline", "share_total"):
         codes.update(_blocker_codes((declarations / f"{module}.py").read_text()))
     # An unknown document stops the import before review. Older imports may have a render blocker.
-    assert not (codes - {"UNKNOWN_EVIDENCE_DOCUMENT"} - SETTLEMENTS.keys())
-    assert not (SETTLEMENTS.keys() - codes - {"VISION_RENDER_UNAVAILABLE"})
+    assert not (codes - {"UNKNOWN_EVIDENCE_DOCUMENT"} - LIVE_SETTLEMENTS.keys())
+    assert not (LIVE_SETTLEMENTS.keys() - codes - {"VISION_RENDER_UNAVAILABLE"})
 
 
 def test_blocker_guard_picks_up_new_codes_and_refuses_unresolved_calls():
@@ -759,3 +765,28 @@ def test_ambiguous_assignment_hint_names_the_repeated_number():
         "Die Zuordnung nennt die Einheit „1“, die es in diesem Import mehrfach gibt. "
         "Bitte geben Sie den Einheiten unterschiedliche Nummern oder lehnen Sie die Zuordnung ab."
     )
+
+
+@pytest.mark.parametrize("management_type", ["WEG", "SEV"])
+@pytest.mark.parametrize("share,expected", [(450, "100 fehlen."), (500, "50 fehlen."), (550, ""), (600, "1.050 von 1.000.")])
+def test_existing_warning_tracks_live_total_and_corrections(management_type, share, expected):
+    from app.services.declaration_review_service import _evaluated_issue
+
+    warning = issue("MEA_TOTAL_STATUS_UNKNOWN")
+    warning.severity = "WARNING"
+    warning.details_json = {"mea_set_status": "UNKNOWN"}
+    warning.message = "Es fehlen Einheiten: 100 fehlen."
+    current = PropertyScale(True, 1000, units=(("1", Decimal(450)),), management_type=management_type)
+    row = unit("2", 450)
+    row.review_status = "CORRECTED"
+    row.corrected_value_json = unit("2", share).proposed_value_json
+    graph = EffectiveGraph.from_candidates([row], mode="EXISTING_PROPERTY", scale=current)
+    lines = open_issues([warning], graph)
+    if not expected:
+        assert not lines
+        return
+    line, = lines
+    message = _evaluated_issue(line, graph, preview=True).message
+    assert expected in message
+    assert line.severity == ("BLOCKER" if share == 600 else "WARNING")
+    assert ("Es fehlen Einheiten" in message) == (share < 550)

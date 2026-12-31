@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.declarations.settlement import (
-    SETTLEMENTS, EffectiveGraph, PropertyScale, accept_refusal, has_conflict, open_issues, settlement_hint,
+    LIVE_SETTLEMENTS, EffectiveGraph, PropertyScale, accept_refusal, has_conflict, open_issues, settlement_hint,
 )
 from app.services.declaration_review_service import _evaluated_issue
 from tests.test_declaration_settlement import competing_denominator, issue, proposal, rule, scale, text, unit
@@ -48,6 +48,12 @@ ACTIONS = {
     "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie die abgelehnten Einheiten wieder auf.": "total restore_all",
     "Bitte nehmen Sie eine abgelehnte Einheit wieder auf.": "restore",
     "Bitte nehmen Sie die abgelehnten Einheiten wieder auf.": "restore_all",
+    "Bitte nehmen Sie abgelehnte Einheiten mit korrigierten Anteilen wieder auf.": "restore_correct",
+    "Bitte legen Sie unter „Objekte“ das Objekt und anschließend die Einheiten manuell an.": "",
+    "Bitte lehnen Sie alle Änderungen an Anteilen und Skala ab.": "drop_all",
+    "Bitte nehmen Sie die abgelehnten Anteile wieder auf oder lehnen Sie alle Änderungen an Anteilen und Skala ab.": "restore_all drop_all",
+    "Bitte ergänzen Sie die Anteile beim Objekt oder lehnen Sie alle Änderungen an Anteilen und Skala ab.": "drop_all",
+    "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder lehnen Sie alle Änderungen an Anteilen und Skala ab.": "total drop_all",
     "Der Hinweis bleibt offen. Sie können Vorschläge erneut entscheiden oder korrigieren.": "",
     "Bitte akzeptieren oder korrigieren Sie höchstens eine dieser Regeln und lehnen Sie die anderen ab.": "keep_accept keep_correct drop_rules",
     "Bitte korrigieren Sie höchstens eine dieser Regeln auf eine gültige Fassung und lehnen Sie die anderen ab.": "keep_correct drop_rules",
@@ -156,6 +162,37 @@ def states():
         conflict, rule("rule:other"), rule("rule:other"),
     ], None
     yield from scale_states()
+    yield from live_states()
+    rejected = [unit("1", 300), unit("2", 300)]
+    for row in rejected:
+        row.review_status = "REJECTED"
+    yield issue("MEA_TOTAL_INVALID"), [scale(), *rejected], None
+
+
+def live_states():
+    """Units the property already has: they keep their share and their scale until a proposal replaces it."""
+    def matched(number, numerator, denominator=1000, status="ACCEPTED"):
+        subject = f"unit:{number}"
+        kept = proposal("UNIT_FIELD", subject, text(number), field="number")
+        kept.operation = "KEEP"
+        share = proposal("UNIT_FIELD", subject, unit(numerator=numerator, denominator=denominator).proposed_value_json["mea"], field="mea", status=status)
+        share.operation = "UPDATE"
+        return [kept, share]
+
+    def rescale():
+        row = scale()
+        row.candidate_type, row.operation = "MEA_RESCALE", "UPDATE"
+        row.proposed_value_json = {"kind": "INTEGER", "value": 10000}
+        return row
+
+    full = PropertyScale(True, 1000, units=(("1", Decimal(500)), ("2", Decimal(500))))
+    gap = PropertyScale(True, 1000, units=(("1", Decimal(500)), ("2", None)))
+    yield issue("MIXED_MEA_DENOMINATOR"), [rescale(), *matched("1", 5000, 10000)], full
+    yield issue("MIXED_MEA_DENOMINATOR"), [rescale(), *matched("1", 5000, 10000), *matched("2", 5000, 10000, "REJECTED")], full
+    yield issue("INVALID_MEA"), matched("1", 400), gap
+    yield issue("INVALID_MEA"), [rescale(), *matched("1", 5000, 10000)], gap
+    yield issue("MEA_TOTAL_INVALID"), matched("1", 400), full
+    yield issue("MEA_TOTAL_INVALID"), [rescale()], PropertyScale(True, 1000, units=())
 
 
 def scale_states():
@@ -222,6 +259,7 @@ def actions(name, graph, blocker):
     own = graph.candidates_by_id.get(blocker.candidate_id)
     active = [r for r in rows if r.review_status != "REJECTED"]
     units = [r for r in active if r.candidate_type.startswith("UNIT")]
+    shares = [r for r in units if r.candidate_type == "UNIT_CREATE" or r.field_key == "mea" and r.operation != "KEEP"]
     den = [r for r in rows if r.field_key == "mea_denominator"]
     denominator = next((r for r in den if r in active), den[0] if den else None)
     if name == "accept":
@@ -276,17 +314,23 @@ def actions(name, graph, blocker):
         return [CONFIRM]
     if name == "joint":
         return [reject(denominator), CONFIRM]
+    if name == "restore_correct":
+        return [correct(r, unit(str(i), 1000 if i == 0 else 0).proposed_value_json)
+                for i, r in enumerate(r for r in rows if r.review_status == "REJECTED")]
+    if name == "drop_all":
+        return [reject(r) for r in active if r.operation != "KEEP" and (r.candidate_type == "UNIT_CREATE" or r.field_key in {"mea", "mea_denominator"})]
     if name == "drop_shares":
         return [reject(r) for r in units]
     if name == "align":
         return [correct(r, {"kind": "INTEGER", "value": 2000}) for r in den if r in active]
     if name in {"mixed", "drop_mixed"}:
-        return [reject(r) if name == "drop_mixed" else correct(r, {
-            **r.proposed_value_json, "mea": unit(numerator=100).proposed_value_json["mea"],
-        }) for r in units if current(r)["mea"]["denominator"] != 1000]
+        return [reject(r) if name == "drop_mixed" else correct(r, with_share(r, 100))
+                for r in shares if share_of(r)["denominator"] != 1000]
     if name == "total":
-        return [correct(r, {**current(r), "mea": unit(numerator=1000 if i == 0 else 0).proposed_value_json["mea"]})
-                for i, r in enumerate(units) if current(r)["mea"]["numerator"] != (1000 if i == 0 else 0)]
+        stored = {n for n, _ in (graph.scale.units if graph.scale and graph.scale.units else ())}
+        kept = sum(int(share) for n, share in (graph.scale.units if stored else ()) if share and f"unit:{n}" not in {r.subject_key for r in shares})
+        wanted = [1000 - kept if i == 0 else 0 for i in range(len(shares))]
+        return [correct(r, with_share(r, n)) for r, n in zip(shares, wanted, strict=True) if share_of(r)["numerator"] != n]
     if name == "extra":
         return [reject(units[-1])]
     if name in {"restore", "restore_all"}:
@@ -304,6 +348,16 @@ def actions(name, graph, blocker):
         keep = accept(active[0]) if name == "keep_accept" else correct(active[0], rule().proposed_value_json)
         return [keep, *(reject(r) for r in active[1:])]
     raise AssertionError(name)
+
+
+def share_of(row):
+    value = current(row)
+    return value.get("mea") if row.candidate_type == "UNIT_CREATE" else value
+
+
+def with_share(row, numerator):
+    share = unit(numerator=numerator).proposed_value_json["mea"]
+    return {**current(row), "mea": share} if row.candidate_type == "UNIT_CREATE" else share
 
 
 def current(row):
@@ -333,7 +387,7 @@ def apply(graph, decision):
 
 
 def check(graph, blocker, seen, *, prefixes):
-    settled = SETTLEMENTS[blocker.code].settled
+    settled = LIVE_SETTLEMENTS[blocker.code].settled
     message = re.sub(r"\d+(?:\.\d+)*", "#", settlement_hint(graph, blocker))
     seen.add(message)
     names = ACTIONS[message].split()
@@ -369,10 +423,10 @@ def test_every_sentence_names_available_decisions_that_settle_the_blocker():
         graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY" if prop else "NEW_PROPERTY", scale=prop)
         for coverage in ("COMPLETE", "PARTIAL", "UNKNOWN"):
             blocker.details_json = {"mea_set_status": coverage}
-            if not SETTLEMENTS[blocker.code].settled(graph, blocker):
+            if not LIVE_SETTLEMENTS[blocker.code].settled(graph, blocker):
                 exercised.add(blocker.code)
                 check(graph, blocker, seen, prefixes=True)
-    assert exercised == SETTLEMENTS.keys()
+    assert exercised == LIVE_SETTLEMENTS.keys()
     assert seen == ACTIONS.keys(), ACTIONS.keys() - seen
 
 
@@ -414,7 +468,7 @@ def test_short_amendment_total_never_counts_untouched_shares_as_a_unit():
     graph = EffectiveGraph.from_candidates([unit("3", 100)], mode="EXISTING_PROPERTY", scale=prop)
     line, = open_issues([issue("MIXED_MEA_DENOMINATOR")], graph)
     assert line.code == "MEA_TOTAL_INVALID"
-    assert line.message == "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein."
+    assert line.message == "Es fehlen Einheiten: Erfasst sind 3 Einheiten mit 700 von 1.000 Miteigentumsanteilen, 300 fehlen."
 
 
 def test_new_property_preview_offers_missing_shares_on_unit_cards():
@@ -428,7 +482,7 @@ def test_new_property_preview_offers_missing_shares_on_unit_cards():
     graph = EffectiveGraph.from_candidates([declared, *cards], mode="NEW_PROPERTY", scale=None)
     blocker = issue("MEA_TOTAL_INVALID")
     assert settlement_hint(graph, blocker) == "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
-    step, = SETTLEMENTS[blocker.code].steps(graph, blocker)["correct"]
+    step, = LIVE_SETTLEMENTS[blocker.code].steps(graph, blocker)["correct"]
     assert set(step.decisions) == {card.id for card in cards}
     assert not open_issues([blocker], graph.after(step))
 
@@ -453,7 +507,7 @@ def test_keep_cannot_settle_a_share_blocker(status, code):
     graph = EffectiveGraph.from_candidates([kept, *units], mode="EXISTING_PROPERTY", scale=SCALES[1])
     blocker = issue(code)
     blocker.details_json = {"mea_set_status": "PARTIAL"}
-    settlement = SETTLEMENTS[code]
+    settlement = LIVE_SETTLEMENTS[code]
     assert not settlement.settled(graph, blocker)
     assert settlement_hint(graph, blocker) == expected
     for steps in settlement.steps(graph, blocker).values():
@@ -478,7 +532,7 @@ def test_matched_card_cannot_settle_a_duplicate_number_blocker(status, operation
     rows[1].previous_value_json = text("1")
     graph = EffectiveGraph.from_candidates(rows, mode="EXISTING_PROPERTY", scale=SCALES[1])
     blocker = issue("DUPLICATE_UNIT_NUMBER")
-    settlement = SETTLEMENTS[blocker.code]
+    settlement = LIVE_SETTLEMENTS[blocker.code]
     assert not settlement.settled(graph, blocker)
     assert settlement_hint(graph, blocker) == "Bitte lehnen Sie alle Vorschläge der überzähligen Einheit ab."
     steps = settlement.steps(graph, blocker)
@@ -495,7 +549,7 @@ def test_duplicate_number_correction_targets_the_writable_card_even_when_first(o
     matched.operation = operation
     graph = EffectiveGraph.from_candidates([writable, matched], mode="EXISTING_PROPERTY", scale=SCALES[1])
     blocker = issue("DUPLICATE_UNIT_NUMBER")
-    settlement = SETTLEMENTS[blocker.code]
+    settlement = LIVE_SETTLEMENTS[blocker.code]
     step, = settlement.steps(graph, blocker)["correct"]
     assert set(step.decisions) == {writable.id}
     assert settlement.settled(graph.after(step), blocker)

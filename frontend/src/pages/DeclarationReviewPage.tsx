@@ -149,10 +149,15 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   }, [importId]);
 
   const documentTitles = useMemo(() => new Map(documents.map((document) => [document.id, document.title])), [documents]);
-  // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
+  // Every open line of the preview, warning or blocker, is a notice once: on the card of its proposal when that card shows it,
+  // otherwise under „Hinweise zum Import“, whatever its id looks like and whether the import stored it. A card shows the open
+  // notices stored for its proposal, so a line the server only derives (the share total, a refusal of the approval) can name a
+  // proposal and still be on no card. „Übernahme“ below is no place for notices: it names again what keeps the approval closed.
   const importHints = useMemo(
-    () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN" && !issue.id.startsWith("preview-")),
-    [preview],
+    () => (preview?.issues ?? []).filter((line) => line.resolution_status === "OPEN"
+      && !candidates.some((candidate) => candidate.id === line.candidate_id && candidate.issues.some(
+        (issue) => issue.resolution_status === "OPEN" && issue.code === line.code && issue.severity === line.severity))),
+    [candidates, preview],
   );
   // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the rules
   // that need clarification, each by its message. The preview names such a rule with a row of its own while the rule is not rejected

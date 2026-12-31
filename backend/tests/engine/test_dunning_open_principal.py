@@ -6,8 +6,10 @@ an item (`item_key`, the identity the level counts by) finds that position in th
 principal of the position's own Soll and Ist, so a Soll that moved shows like a payment. Expected values are written
 by hand from the rule: open = Soll - Ist, rounded half up, a surplus is negative.
 """
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 
@@ -175,3 +177,13 @@ def test_the_open_principal_of_a_frozen_item_follows_the_events_after_its_draft(
     # The issue refuses on any difference of the two figures and only on a difference.
     assert (dunning.open_principal_by_item(now.open_items)[dunning.item_identity(item)] == item.open_amount) == (
         D(expected) == D(drafted))
+
+
+def test_old_levy_key_finds_only_a_unique_position_of_its_day():
+    old = OpenItem(2026, 6, "SONDERZAHLUNG", D(3000), D(1000), D(2000), date(2026, 6, 5))
+    a = replace(old, special_levy_id=UUID(int=1))
+    b = replace(old, special_levy_id=UUID(int=2), ist=D(0), open_amount=D(3000))
+    key = dunning.open_item_identity
+    assert dunning.open_principal_by_item([a])[key(old)] == 2000
+    owed = dunning.open_principal_by_item([a, b])
+    assert (owed[key(old)], owed[key(a)], owed[key(b)]) == (None, 2000, 3000)

@@ -1649,7 +1649,7 @@ def _evidence_by_candidate(rows: list[DeclarationCandidateEvidence]) -> dict[uui
         ("property_subject", "AMBIGUOUS_PROPERTY_SUBJECT"),
         ("duplicate_unit_subject", "DUPLICATE_UNIT_SUBJECT"),
         ("duplicate_unit_number", "DUPLICATE_UNIT_NUMBER"),
-        ("mea_mismatch", "MIXED_MEA_DENOMINATOR"),
+        ("mea_mismatch", "OPEN_BLOCKER"),
         ("missing_evidence", "EVIDENCE_REQUIRED"),
         ("dangling_unit", "DANGLING_UNIT_REFERENCE"),
         ("dangling_document", "DANGLING_DOCUMENT_REFERENCE"),
@@ -1683,7 +1683,9 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
     if case == "property_subject":
         by_key["property:city"].subject_key = "property:other"
     elif case == "duplicate_unit_subject":
-        duplicate = _candidate(item, stable_key="unit-create:duplicate", candidate_type="UNIT_CREATE", subject_key="unit:1", value=by_key["unit-create:unit:1"].proposed_value_json or {})
+        # A share of 0 keeps the total exact, so only the repeated subject is wrong.
+        value = {**by_key["unit-create:unit:1"].proposed_value_json, "mea": {"kind": "MEA", "numerator": 0, "denominator": 1_000_000}}
+        duplicate = _candidate(item, stable_key="unit-create:duplicate", candidate_type="UNIT_CREATE", subject_key="unit:1", value=value)
         duplicate.id = uuid.uuid4()
         candidates.append(duplicate)
         evidence[duplicate.id] = list(evidence[by_key["unit-create:unit:1"].id])
@@ -1790,7 +1792,7 @@ async def test_new_property_plan_blocks_invalid_graphs_before_writes(
         assert exc.value.values == "Mehrfach vorhanden: 1."
     if case == "mea_mismatch":
         assert exc.value.candidate_id == by_key["unit-create:unit:2"].id
-        assert exc.value.values == "Nenner: 999.999 und 1.000.000."
+        assert "Betroffen: Einheit 2. Nenner: 999.999 und 1.000.000. Bitte " in exc.value.values
 
 
 @pytest.mark.asyncio
@@ -2018,9 +2020,13 @@ def test_new_property_plan_uses_current_settlement_and_reports_remaining_shares(
     assert len(plan.units) == 3
     assert notice.resolution_status == "OPEN"
     unit.review_status = "REJECTED"
-    with pytest.raises(ApprovalConflict, match="MEA_TOTAL_INVALID") as exc:
+    with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
         build_approval_plan(item, candidates, evidence, [notice], documents)
-    assert exc.value.values == "Die Anteile ergeben 550 von 1.000."
+    assert exc.value.values == (
+        "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen. "
+        "Die Anteile ergeben 550 von 1.000. "
+        "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie eine abgelehnte Einheit wieder auf."
+    )
 
 
 @pytest.mark.no_db
@@ -2048,9 +2054,9 @@ def test_new_property_needs_the_full_share_total_unless_it_is_sev(management, ca
     )
     for issues in ([], [notice]):
         if total:
-            with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER" if issues else "MEA_TOTAL_INVALID") as exc:
+            with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
                 build_approval_plan(item, candidates, evidence, issues, documents)
-            assert exc.value.values == f"Die Anteile ergeben {total} von 1.000."
+            assert f"Die Anteile ergeben {total} von 1.000. Bitte " in exc.value.values
         else:
             plan = build_approval_plan(item, candidates, evidence, issues, documents)
             assert [row.mea_numerator for row in plan.units] == ([450, 100] if case == "part" else [450, 450, 100])
@@ -2077,7 +2083,9 @@ async def test_new_sev_property_takes_over_a_part_of_the_house(
     await migrator_session.commit()
     base = f"/api/declaration-imports/{item.id}"
     preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
-    assert preview["can_approve"] and not preview["issues"], preview
+    assert preview["can_approve"], preview
+    warning, = preview["issues"]
+    assert warning["severity"] == "WARNING" and "500.000 fehlen." in warning["message"]
     approved = await client_a_clerk.post(f"{base}/approve", json={
         "draft_revision": item.draft_revision, "idempotency_key": "new-sev-property-0001",
     })
@@ -2086,6 +2094,70 @@ async def test_new_sev_property_takes_over_a_part_of_the_house(
     async with get_worker_tenant_session(item.organization_id) as session:
         units = (await session.execute(select(Unit.number, Unit.mea).where(Unit.property_id == property_id))).all()
     assert [tuple(row) for row in units] == [("2", 500_000)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("case", "severity", "sentence"), [
+    ("unreadable", "BLOCKER", (
+        "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil "
+        "feststeht. Betroffen: Einheit 2. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
+    )),
+    ("two_readings", "BLOCKER", (
+        "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil "
+        "feststeht. Betroffen: Einheit 2. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."
+    )),
+    ("sev_rejected", "WARNING", (
+        "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 500.000 von 1.000.000 Miteigentumsanteilen, 500.000 fehlen."
+    )),
+    ("weg_rejected", "BLOCKER", (
+        "Es fehlen Einheiten: Erfasst ist 1 Einheit mit 500.000 von 1.000.000 Miteigentumsanteilen, 500.000 fehlen. "
+        "Die Anteile ergeben 500.000 von 1.000.000. "
+        "Bitte korrigieren Sie falsch gelesene oder fehlende Anteile oder nehmen Sie eine abgelehnte Einheit wieder auf."
+    )),
+    ("all_rejected", "BLOCKER", (
+        "Es ist keine Einheit zur Übernahme vorgesehen. Bitte nehmen Sie die abgelehnten Einheiten wieder auf."
+    )),
+])
+async def test_share_total_sentence_follows_the_final_state_without_a_stored_notice(
+    client_a_clerk, fully_reviewed_new_property_import, migrator_session, case, severity, sentence,
+):
+    """The import read every share exactly, so it stored no notice. Only the decisions open the gap."""
+    item = fully_reviewed_new_property_import.item
+    rows = {row.stable_key: row for row in await migrator_session.scalars(
+        select(DeclarationCandidate).where(DeclarationCandidate.import_id == item.id)
+    )}
+    first, second = rows["unit-create:unit:1"], rows["unit-create:unit:2"]
+    # Nothing else in the import may refer to a rejected unit.
+    rows["assignment:parking"].review_status = rows["rule:heating"].review_status = "REJECTED"
+    value = second.proposed_value_json
+    if case == "unreadable":
+        second.proposed_value_json = {key: part for key, part in value.items() if key != "mea"}
+    elif case == "two_readings":
+        second.proposed_value_json = {**value, "mea": {"alternatives": [
+            value["mea"], {**value["mea"], "numerator": 400_000},
+        ]}}
+    else:
+        second.review_status = "REJECTED"
+    if case == "all_rejected":
+        first.review_status = "REJECTED"
+    if case == "sev_rejected":
+        rows["property:type"].proposed_value_json = _text("SEV")
+    await migrator_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    line, = [row for row in preview["issues"] if row["code"] != "INCOMPLETE_UNIT"]
+    assert (line["severity"], line["message"]) == (severity, sentence)
+    # A unit without a share says so on its own card as well.
+    assert [row["candidate_id"] for row in preview["issues"] if row is not line] == [str(second.id)] * (case == "unreadable")
+    assert preview["can_approve"] == (severity == "WARNING")
+    approved = await client_a_clerk.post(f"{base}/approve", json={
+        "draft_revision": item.draft_revision, "idempotency_key": "share-total-new-property-0001",
+    })
+    if severity == "WARNING":
+        assert approved.status_code == 200, approved.text
+    else:
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == "OPEN_BLOCKER"
+        assert approved.json()["detail"]["message"].endswith(sentence)
 
 
 @pytest.mark.no_db
@@ -2133,7 +2205,7 @@ def test_both_plans_keep_the_rule_value_but_drop_resolved_conflict_edges(opposit
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("code", "stable_key", "message"), [
-    ("INCOMPLETE_UNIT", "unit-create:unit:1", "Einer Einheit fehlt die Nummer, die Nutzungsart oder der Miteigentumsanteil."),
+    ("INCOMPLETE_UNIT", "unit-create:unit:1", "Es fehlt die Nutzungsart. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
     ("INCOMPLETE_PROPERTY", "property:name", "Für das neue Objekt fehlt eine Pflichtangabe: Name, Straße, PLZ, Ort, Verwaltungsart oder MEA-Nenner."),
     ("MEA_TOTAL_INVALID", "unit-create:unit:1", "Die Anteile ergeben 500.000 von 1.000.000."),
     ("DUPLICATE_UNIT_NUMBER", "unit-create:unit:2", "Mehrfach vorhanden: 1."),
@@ -2192,9 +2264,14 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
     body = preview.json()
     assert body["can_approve"] is (not code) and not body["pending_candidate_ids"]
     assert body["draft_revision"] == item.draft_revision
+    if code == "INCOMPLETE_UNIT":
+        cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+        assert {card["id"]: card["issues"] for card in cards if card["issues"]} == {candidate_id: body["issues"]}
     if code:
         line, = body["issues"]
-        assert line["id"] == f"preview-approval:{code}" and line["code"] == code
+        assert line["id"] == f"preview-approval:{code}" + (f":{candidate_id}" if code == "INCOMPLETE_UNIT" else "")
+        assert line["code"] == code
+        refusal = "OPEN_BLOCKER" if code == "MEA_TOTAL_INVALID" else code
         assert line["severity"] == "BLOCKER" and message in line["message"] and code not in line["message"]
         if code != "MEA_TOTAL_INVALID":
             assert line["candidate_id"] == candidate_id
@@ -2204,7 +2281,388 @@ async def test_new_property_preview_and_approval_use_the_same_plan(
         "draft_revision": item.draft_revision, "idempotency_key": "preview-new-property-0001",
     })
     if code:
-        assert approved.status_code == 409 and approved.json()["detail"]["code"] == code
-        assert approved.json()["detail"]["message"] == line["message"]
+        assert approved.status_code == 409 and approved.json()["detail"]["code"] == refusal
+        assert approved.json()["detail"]["message"].endswith(line["message"])
     else:
         assert approved.status_code == 200
+
+
+@pytest.mark.no_db
+def test_unreadable_numbers_on_two_floors_survive_through_approval():
+    from dataclasses import asdict
+    from app.declarations.approval import build_approval_plan
+    from app.declarations.pipeline import _assemble_reconciliation
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    source = [dict(document_key="source", pdf_page=1, quote="Miteigentumsanteile")]
+    core = CoreExtractionOutput(units=[
+        dict(number=number, usage_type=usage, location=location, share=share, confidence=1, evidence=source)
+        for number, usage, location, share in [
+            ("[unreadable]", "WOHNUNG", "Erdgeschoss", "450"),
+            ("[unreadable]", "WOHNUNG", "Obergeschoss", "450"),
+            ("G1", "STELLPLATZ", None, "100"),
+        ]
+    ], facts=[dict(subject_key="property", field="mea_denominator", raw_value="1.000",
+                   normalized_value={"kind": "INTEGER", "value": 1000}, confidence=1, evidence=source)])
+    output, _ = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode)
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, validate_reconciliation(output, {"source": 1}, 1000),
+                                       {"source": documents[0].id}, None, [])
+    creates = [d for d in drafts if d.candidate_type == "UNIT_CREATE"]
+    assert len(creates) == 3
+    assert not issues
+    for i, draft in enumerate(creates):
+        row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                         subject_key=draft.subject_key, value=draft.proposed_value_json)
+        row.id = uuid.uuid4()
+        evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(e))
+                            for e in draft.evidence]
+        if "number" not in row.proposed_value_json:
+            row.review_status = "CORRECTED"
+            row.corrected_value_json = {**row.proposed_value_json, "number": _text(str(i + 1))}
+        rows.append(row)
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert sorted(u.mea_numerator for u in plan.units) == [100, 450, 450]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("management", ["WEG", "SEV"])
+def test_units_without_a_number_lead_from_the_answers_to_the_approval(management):
+    """Rows on far pages and on the page two requests share. The second look at that page reads the numbers of two rows."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text(management)
+    documents[0].page_count = 30
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 31)]
+
+    def unit(page, number="[unreadable]", share="50/1.000", usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=share, confidence=1,
+                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
+
+    def answer(kind, batch, units):
+        given = {page.pdf_page for page in batch.pages}
+        return _with_unit_reading(kind(units=[row for row in units if row["evidence"][0]["pdf_page"] in given]), batch)
+
+    core = _merge_core([
+        answer(lambda units: CoreExtractionOutput(units=units, facts=[]), batch, [
+            unit(2, "1", "750/1.000", "WOHNUNG"), unit(3), unit(20), unit(20), unit(24), unit(25),
+        ]) for batch in PageBatcher(20, 80_000).batch(pages)
+    ])
+    core.facts = CoreExtractionOutput(units=[], facts=[dict(
+        subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+        normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit(1)["evidence"],
+    )]).facts
+    again, = PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])
+    recheck = answer(lambda units: TargetedRecheckOutput(units=units), again, [unit(20, "G1"), unit(20, "G2")])
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 30}, 1000)],
+                                       {"source": documents[0].id}, None, [])
+    creates = [draft for draft in drafts if draft.candidate_type == "UNIT_CREATE"]
+    # The import does not decide which row is G1: page 20 has four proposals for its two parking spaces, all with a notice.
+    reread = {draft.stable_key for draft in creates if any(source.pdf_page == 20 for source in draft.evidence)}
+    assert len(creates) == 8 and len(reread) == 4
+    assert {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"} == reread
+    for draft in creates:
+        row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                         subject_key=draft.subject_key, value=draft.proposed_value_json)
+        row.id = uuid.uuid4()
+        evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(e))
+                            for e in draft.evidence]
+        rows.append(row)
+
+    unnumbered = [row for row in rows if row.candidate_type == "UNIT_CREATE" and "number" not in row.proposed_value_json]
+    assert len(unnumbered) == 5
+    with pytest.raises(ApprovalConflict):
+        build_approval_plan(item, rows, evidence, [], documents)
+    for row in unnumbered:
+        if row.stable_key in reread:
+            row.review_status = "REJECTED"
+    unnumbered = [row for row in unnumbered if row.review_status != "REJECTED"]
+    lines = open_issues([], EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None))
+    assert {(line.code, line.severity, line.candidate_id) for line in lines} == {
+        ("INCOMPLETE_UNIT", "BLOCKER", row.id) for row in unnumbered
+    } and len(unnumbered) == 3
+    with pytest.raises(ApprovalConflict, match="INCOMPLETE_UNIT") as refusal:
+        build_approval_plan(item, rows, evidence, [], documents)
+    assert refusal.value.candidate_id == unnumbered[0].id
+    assert refusal.value.values.startswith("Einheit ohne lesbare Nummer: Es fehlt die Nummer.")
+    for index, row in enumerate(unnumbered):
+        row.review_status = "CORRECTED"
+        row.corrected_value_json = {**row.proposed_value_json, "number": _text(f"S{index}")}
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert sorted(unit.number for unit in plan.units) == ["1", "G1", "G2", "S0", "S1", "S2"]
+    assert sum(unit.mea_numerator for unit in plan.units) == 1000
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("answers,decisions,expected", [
+    # Three parking spaces: G1 on the ground floor, G2 and G3 above.
+    ([
+        [("Garage", 50, None), ("G3", 50, "OG"), ("Garage", 50, "OG")],
+        [("[unreadable]", 50, None), ("G2", 50, None), ("Garage", 50, "OG")],
+        [("G [unreadable]", 50, "OG"), ("G1", 50, "EG"), ("G2", 50, None)],
+    ], {("Garage", 50, None): None, ("Garage", 50, "OG"): None, (None, 50, None): None, (None, 50, "OG"): None},
+     {("G1", 50, "EG"), ("G2", 50, None), ("G3", 50, "OG")}),
+    # Two parking spaces, one of them G2.
+    ([
+        [("[unreadable]", 50, None), ("[unreadable]", 50, "OG")],
+        [("[unreadable]", 50, None), ("G2", 50, None)],
+        [("Garage", 50, None), ("[unreadable]", 50, "OG")],
+    ], {(None, 50, None): None, (None, 50, "OG"): None}, {("G2", 50, None), ("Garage", 50, None)}),
+    # The ground floor belongs to G3. The first two answers alone would give it to G1.
+    ([
+        [("[unreadable]", 100, "EG")],
+        [("G1", 100, None)],
+        [("G3", 100, "EG"), ("G1", 100, None)],
+    ], {(None, 100, "EG"): None}, {("G1", 100, None), ("G3", 100, "EG")}),
+    # Two answers. 11 has 100 shares on the ground floor, 12 has 50 on the first floor.
+    ([
+        [("1 [unreadable]", None, "OG"), ("[unreadable]", None, None)],
+        [("11", 100, None), ("Garage", 50, None)],
+    ], {(None, None, "OG"): None, (None, None, None): None, ("Garage", 50, None): {"number": "12", "location": "OG"}},
+     {("11", 100, None), ("12", 50, "OG")}),
+    # The same with G1 and G2, whose number the second answer reads in part.
+    ([
+        [("G [unreadable]", None, "OG"), ("[unreadable]", None, None)],
+        [("G1", 100, None), ("[unreadable]2", 50, None)],
+    ], {(None, None, "OG"): None, (None, None, None): None, (None, 50, None): {"number": "G2", "location": "OG"}},
+     {("G1", 100, None), ("G2", 50, "OG")}),
+])
+def test_differing_readings_of_a_page_reach_the_approval_only_with_a_notice(answers, decisions, expected):
+    """Page 20 of 39 lies in two core requests, and a third answer is the recheck. Nothing wrong is stored in silence."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.validation import validate_reconciliation
+
+    item, graph, graph_evidence, documents = _same_page_field_path_graph()
+    documents[0].page_count = 39
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 40)]
+    batches = [*PageBatcher(20, 80_000).batch(pages), *PageBatcher(20, 80_000, overlap=False).batch(pages[19:20])]
+
+    def unit(page, number, share, location, usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=f"{share}/1.000" if share else "[unreadable]", location=location,
+                    confidence=1, evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile")])
+
+    def accept_all(share):
+        """What a user gets who accepts every proposal: the rows, their evidence and the notices by proposal."""
+        listed = [[unit(20, *row) for row in answer] for answer in answers]
+        listed[0].append(unit(2, "1", share, None, "WOHNUNG"))
+        core = _merge_core([
+            _with_unit_reading(CoreExtractionOutput(units=rows, facts=[]), batch) for rows, batch in zip(listed[:2], batches)
+        ])
+        core.facts = CoreExtractionOutput(units=[], facts=[dict(
+            subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+            normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit(1, "1", 1, None)["evidence"],
+        )]).facts
+        recheck = _with_unit_reading(TargetedRecheckOutput(units=listed[2]), batches[2]) if listed[2:] else None
+        output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+        inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+        drafts, issues = _candidate_drafts(
+            item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 39}, 1000)],
+            {"source": documents[0].id}, None, [],
+        )
+        rows, evidence = [row for row in graph if row.candidate_type == "PROPERTY_FIELD"], dict(graph_evidence)
+        for draft in drafts:
+            if draft.candidate_type == "UNIT_CREATE":
+                row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                                 subject_key=draft.subject_key, value=draft.proposed_value_json)
+                row.id = uuid.uuid4()
+                evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(source))
+                                    for source in draft.evidence]
+                rows.append(row)
+        return rows, evidence, {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"}
+
+    def shown(row):
+        value = {field: row.proposed_value_json.get(field) or {} for field in ("number", "mea", "location")}
+        return value["number"].get("value"), value["mea"].get("numerator"), value["location"].get("value")
+
+    correct = 1000 - sum(share for _, share, _ in expected)
+    rows, _, noticed = accept_all(correct)
+    page = [row for row in rows if row.candidate_type == "UNIT_CREATE" and shown(row)[0] != "1"]
+    assert noticed == {row.stable_key for row in page}
+    # Accepting every proposal is refused, also when a wrong share of the flat makes the total fit.
+    for share in (correct, 1000 - sum(shown(row)[1] or 0 for row in page)):
+        rows, evidence, _ = accept_all(share)
+        with pytest.raises(ApprovalConflict):
+            build_approval_plan(item, rows, evidence, [], documents)
+
+    rows, evidence, _ = accept_all(correct)
+    decided = {shown(row): row for row in rows if row.candidate_type == "UNIT_CREATE"}
+    for card, corrected in decisions.items():
+        row = decided[card]
+        row.review_status = "CORRECTED" if corrected else "REJECTED"
+        row.corrected_value_json = corrected and row.proposed_value_json | {key: _text(value) for key, value in corrected.items()}
+    plan = build_approval_plan(item, rows, evidence, [], documents)
+    assert {(unit.number, unit.mea_numerator, unit.location or None) for unit in plan.units} == {("1", correct, None), *expected}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("heading", [[3], []])
+@pytest.mark.parametrize("number", ["Garage", "-"])
+def test_a_page_cited_only_as_a_heading_rules_no_row_out(number, heading):
+    """Page 3 lists the units, page 4 gives their shares. No answer says whether the row without a number is 11 or 12."""
+    from dataclasses import asdict
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.batching import PageBatcher
+    from app.declarations.pipeline import _assemble_reconciliation, _merge_core, _with_unit_reading
+    from app.declarations.provider import PageInput
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from app.declarations.validation import validate_reconciliation
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = [r for r in rows if r.candidate_type == "PROPERTY_FIELD"]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text("SEV")
+    documents[0].page_count = 6
+    pages = [PageInput(document_key="source", pdf_page=page, text="Text", quality=1.0) for page in range(1, 7)]
+
+    def unit(number, *cited, share="50", usage="STELLPLATZ"):
+        return dict(number=number, usage_type=usage, share=f"{share}/1.000", confidence=1,
+                    evidence=[dict(document_key="source", pdf_page=page, quote="Miteigentumsanteile") for page in cited])
+
+    table = [unit("11", *heading, 4), unit("12", *heading, 4)]
+    batch, = PageBatcher(20, 80_000).batch(pages)
+    again, = PageBatcher(20, 80_000, overlap=False).batch(pages[2:4])
+    core = _merge_core([_with_unit_reading(CoreExtractionOutput(units=[
+        unit("1", 2, share="700", usage="WOHNUNG"), unit("11", 3), unit(number, 3), *table,
+    ], facts=[]), batch)])
+    core.facts = CoreExtractionOutput(units=[], facts=[dict(
+        subject_key="property", field="mea_denominator", raw_value="1.000", confidence=1,
+        normalized_value={"kind": "INTEGER", "value": 1000}, evidence=unit("1", 2)["evidence"],
+    )]).facts
+    recheck = _with_unit_reading(TargetedRecheckOutput(units=[unit(number, 3), unit("12", 3), *table]), again)
+    output, notices = _assemble_reconciliation(core, ReconciliationAnswer(facts=[], rules=[]), item.mode, recheck)
+    inventory = DocumentInventoryOutput(documents=[dict(document_key="source", document_type="DECLARATION", title="Urkunde")])
+    drafts, issues = _candidate_drafts(item, inventory, output, [*notices, *validate_reconciliation(output, {"source": 6}, 1000)],
+                                       {"source": documents[0].id}, None, [])
+    for draft in drafts:
+        if draft.candidate_type == "UNIT_CREATE":
+            row = _candidate(item, stable_key=draft.stable_key, candidate_type=draft.candidate_type,
+                             subject_key=draft.subject_key, value=draft.proposed_value_json)
+            row.id = uuid.uuid4()
+            evidence[row.id] = [DeclarationCandidateEvidence(id=uuid.uuid4(), candidate_id=row.id, **asdict(source))
+                                for source in draft.evidence]
+            rows.append(row)
+
+    cards = {row.stable_key: (row.proposed_value_json.get("number") or {}).get("value")
+             for row in rows if row.candidate_type == "UNIT_CREATE"}
+    noticed = {issue.candidate_stable_key for issue in issues if issue.code == "UNIT_READINGS_DIFFER"}
+    assert len(cards) == 4
+    assert noticed == {key for key, shown in cards.items() if shown != "1"}
+    # A named row still fits into the total of an SEV property, so only the notice on its card tells of the duplicate.
+    if number == "Garage":
+        plan = build_approval_plan(item, rows, evidence, [], documents)
+        assert sum(unit.mea_numerator for unit in plan.units) == 850
+    else:
+        with pytest.raises(ApprovalConflict, match="INCOMPLETE_UNIT"):
+            build_approval_plan(item, rows, evidence, [], documents)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("missing,sentence", [
+    (["number"], "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab."),
+    (["number", "mea"], "Es fehlen die Nummer und der Miteigentumsanteil. "
+                        "Bitte ergänzen Sie die Angaben als Korrektur oder lehnen Sie den Vorschlag ab."),
+    (["number", "usage_type", "mea"], "Es fehlen die Nummer, die Nutzungsart und der Miteigentumsanteil. "
+                                      "Bitte ergänzen Sie die Angaben als Korrektur oder lehnen Sie den Vorschlag ab."),
+])
+def test_an_incomplete_unit_names_what_is_missing_until_it_is_corrected_or_rejected(missing, sentence):
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+
+    item, rows, _, _ = _same_page_field_path_graph()
+    unit = next(row for row in rows if row.candidate_type == "UNIT_CREATE")
+    complete = unit.proposed_value_json
+    unit.proposed_value_json = {field: value for field, value in complete.items() if field not in missing}
+
+    def incomplete(*stored):
+        graph = EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None)
+        return [line for line in open_issues(stored, graph) if line.code == "INCOMPLETE_UNIT"]
+
+    line, = incomplete()
+    assert (line.candidate_id, line.message) == (unit.id, sentence)
+    # The unread share has a notice of its own and is not named twice.
+    share = DeclarationCandidateIssue(id=uuid.uuid4(), code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER",
+                                      resolution_status="OPEN", message="Anteil", candidate_id=unit.id)
+    if "mea" in missing:
+        line, = incomplete(share)
+        assert "Miteigentumsanteil" not in line.message
+    unit.review_status, unit.corrected_value_json = "CORRECTED", complete
+    assert not incomplete()
+    unit.corrected_value_json = {**complete, "number": {"kind": "TEXT", "value": " "}}
+    line, = incomplete()
+    assert line.message.startswith("Es fehlt die Nummer.")
+    unit.review_status = "REJECTED"
+    assert not incomplete()
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("management", ["WEG", "SEV"])
+@pytest.mark.parametrize("change,expected", [
+    (None, "900 von 1.000 Miteigentumsanteilen, 100 fehlen."),
+    (600, "Die Anteile ergeben 1.050 von 1.000."),
+    (500, "950 von 1.000 Miteigentumsanteilen, 50 fehlen."),
+    (550, ""),
+    ("reject", "1 Einheit mit 450 von 1.000 Miteigentumsanteilen, 550 fehlen."),
+    ("empty", "Es wurden keine Einheiten erkannt."),
+])
+def test_final_share_total_and_approval(management, change, expected):
+    from app.declarations.approval import ApprovalConflict, build_approval_plan
+    from app.declarations.settlement import EffectiveGraph, open_issues
+    from app.models.declaration_candidate import DeclarationCandidateIssue
+    from app.services.declaration_review_service import _evaluated_issue
+
+    item, rows, evidence, documents = _same_page_field_path_graph()
+    rows = rows[:-1] if change != "empty" else rows[:-3]
+    next(r for r in rows if r.field_key == "management_type").proposed_value_json = _text(management)
+    if change == "reject":
+        rows[-1].review_status = "REJECTED"
+    elif isinstance(change, int):
+        value = rows[-1].proposed_value_json
+        rows[-1].review_status = "CORRECTED"
+        rows[-1].corrected_value_json = {**value, "mea": {**value["mea"], "numerator": change}}
+    notice = DeclarationCandidateIssue(
+        id=uuid.uuid4(), code="MEA_TOTAL_INVALID", severity="BLOCKER", resolution_status="OPEN",
+        message=("Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet."
+                 if change == "empty" else
+                 "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 900 von 1.000 Miteigentumsanteilen, 100 fehlen."),
+        details_json={"mea_set_status": "COMPLETE"},
+    )
+    graph = EffectiveGraph.from_candidates(rows, mode=item.mode, scale=None)
+    current = open_issues([notice], graph)
+    blocked = bool(expected) and (management == "WEG" or change in {"empty", 600})
+    if expected:
+        line, = [_evaluated_issue(i, graph, preview=True) for i in current]
+        assert expected in line.message
+        assert line.severity == ("BLOCKER" if blocked else "WARNING")
+        if change == 600:
+            assert "Es fehlen" not in line.message
+        if change in {500, 600, "reject"}:
+            assert "100 fehlen." not in line.message
+        if change == "empty":
+            assert "manuell" in line.message
+    else:
+        assert not current
+    if blocked:
+        with pytest.raises(ApprovalConflict, match="OPEN_BLOCKER") as exc:
+            build_approval_plan(item, rows, evidence, [notice], documents)
+        if change == "empty":
+            assert expected in exc.value.values
+    else:
+        build_approval_plan(item, rows, evidence, [notice], documents)
