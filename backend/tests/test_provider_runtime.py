@@ -140,13 +140,13 @@ async def test_compatible_inventory_reservation_schema_and_metadata_match_actual
         result=await provider.inventory(documents,max_output_tokens=100)
         assert result.output.documents[0].document_key == "doc"
         assert estimate.input_tokens >= len(json.dumps(seen[0],ensure_ascii=False).encode())
-        assert result.metadata.harness_version == "9"
+        assert result.metadata.harness_version == "10"
         from app.declarations.prompts import INVENTORY_PROMPT
         from app.declarations.provider_runtime import _schema_instruction, _wire_schema
         # The fingerprint hashes the static contract: the schema without the keys that this request allows (issue #876).
         static_schema=_wire_schema(DocumentInventoryOutput)
         assert seen[0]["response_format"]["json_schema"]["schema"]!=static_schema
-        expected=fingerprint_static_contract(developer_prompt=INVENTORY_PROMPT+"\n\n"+_schema_instruction(static_schema),schema=static_schema,harness="declaration-openai_compatible-v9|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum")
+        expected=fingerprint_static_contract(developer_prompt=INVENTORY_PROMPT+"\n\n"+_schema_instruction(static_schema),schema=static_schema,harness="declaration-openai_compatible-v10|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum")
         assert result.metadata.schema_sha256 == expected.schema_sha256
         assert result.metadata.harness_sha256 == expected.harness_sha256
         assert len(seen)==1
@@ -292,13 +292,13 @@ async def test_compatible_core_wire_clarifies_existing_pairs_and_tagged_object_e
     import json
     from pydantic import TypeAdapter
     from app.declarations.provider import DocumentInput, PageInput
-    from app.declarations.schemas import FIXED_CORE_FIELDS, NormalizedValue
+    from app.declarations.schemas import MODEL_CORE_FIELDS, NormalizedValue
     effective=EffectiveAiSettings(provider="openai_compatible",api_key=SecretStr("local"),model="local-model",base_url="http://localhost:11434/v1")
     provider=create_extraction_provider(effective);await provider._client.close()
     seen=[]
     def respond(request):
         seen.append(json.loads(request.content))
-        return httpx.Response(200,json={"id":"chat_test","model":"local-model","choices":[{"finish_reason":"stop","message":{"content":'{"facts":[],"additional_facts":[]}'}}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
+        return httpx.Response(200,json={"id":"chat_test","model":"local-model","choices":[{"finish_reason":"stop","message":{"content":'{"units":[],"facts":[],"additional_facts":[]}'}}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
     provider._client=ProviderClient(provider="openai_compatible",api_key="local",base_url=effective.base_url,transport=httpx.MockTransport(respond))
     try:
         documents=[DocumentInput("doc",[PageInput("doc",1,"Synthetic unrelated document",1.0)])]
@@ -307,42 +307,42 @@ async def test_compatible_core_wire_clarifies_existing_pairs_and_tagged_object_e
         instruction=seen[0]["messages"][0]["content"][-1]["text"]
         assert "normalized_value must be a JSON object" in instruction
         assert "never a scalar, list or null" in instruction
-        for prefix,fields in FIXED_CORE_FIELDS.items():
+        for prefix,fields in MODEL_CORE_FIELDS.items():
             assert f"{prefix}: {', '.join(sorted(fields))}" in instruction
         assert "subject_key is a technical identifier" in instruction
         assert "A bare allowed prefix remains valid" in instruction
         subject_examples=json.loads(instruction.split("Valid subject_key syntax examples (not source identifiers):\n",1)[1].split("\n",1)[0])
-        assert {example.split(":",1)[0] for example in subject_examples}==set(FIXED_CORE_FIELDS)
+        assert {example.split(":",1)[0] for example in subject_examples}==set(MODEL_CORE_FIELDS)
         assert all(":" in example and example.split(":",1)[1] for example in subject_examples)
         from app.declarations.schemas import FactPayload
         for example in subject_examples:
             prefix=example.split(":",1)[0]
-            field="number" if prefix=="unit" else sorted(FIXED_CORE_FIELDS[prefix])[0]
+            field="number" if prefix=="unit" else sorted(MODEL_CORE_FIELDS[prefix])[0]
             FactPayload.model_validate({"subject_key":example,"field":field,"raw_value":"Unrelated example","normalized_value":{"kind":"TEXT","value":"Unrelated example"},"confidence":.9,"evidence":[{"document_key":"example-document","pdf_page":1,"quote":"Unrelated example"}]})
         examples_json=instruction.split("Structural examples (not source facts):\n",1)[1].split("\n",1)[0]
         examples=json.loads(examples_json)
-        assert {TypeAdapter(NormalizedValue).validate_python(item).kind for item in examples}=={"TEXT","INTEGER","DECIMAL","MEA"}
+        assert {TypeAdapter(NormalizedValue).validate_python(item).kind for item in examples}=={"TEXT","INTEGER","DECIMAL"}
         assert estimate.input_tokens>=len(json.dumps(seen[0],ensure_ascii=False).encode())
         assert '450' not in examples_json and '1000' not in examples_json
     finally:await provider._client.close()
 
 
 @pytest.mark.asyncio
-async def test_scalar_normalized_value_logs_dict_type_without_private_values_or_paths(caplog):
+async def test_scalar_normalized_value_logs_model_attributes_type_without_private_values_or_paths(caplog):
     import json,logging
     from app.declarations.provider import DocumentInput, PageInput, ProviderFailure
     effective=EffectiveAiSettings(provider="openai_compatible",api_key=SecretStr("local"),model="local-model",base_url="http://localhost:11434/v1")
     provider=create_extraction_provider(effective);await provider._client.close()
-    base={"subject_key":"unit:example","field":"number","raw_value":"Synthetic","normalized_value":"private-secret-value","confidence":.9,"evidence":[{"document_key":"doc","pdf_page":1,"quote":"Synthetic"}],"issues":[]}
+    base={"subject_key":"property:example","field":"name","raw_value":"Synthetic","normalized_value":"private-secret-value","confidence":.9,"evidence":[{"document_key":"doc","pdf_page":1,"quote":"Synthetic"}],"issues":[]}
     second={**base,"normalized_value":{"kind":"TEXT","value":"Example","private-secret-field":"private-secret-value"}}
     def respond(request):
-        return httpx.Response(200,json={"id":"chat_test","model":"local-model","choices":[{"finish_reason":"stop","message":{"content":json.dumps({"facts":[base,second],"additional_facts":[]})}}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
+        return httpx.Response(200,json={"id":"chat_test","model":"local-model","choices":[{"finish_reason":"stop","message":{"content":json.dumps({"units":[],"facts":[base,second],"additional_facts":[]})}}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
     provider._client=ProviderClient(provider="openai_compatible",api_key="local",base_url=effective.base_url,transport=httpx.MockTransport(respond))
     try:
         with caplog.at_level(logging.WARNING),pytest.raises(ProviderFailure) as caught:
             await provider.extract_core([DocumentInput("doc",[PageInput("doc",1,"Synthetic",1.0)])],max_output_tokens=100)
         assert caught.value.code=="PROVIDER_SCHEMA_FAILURE"
-        assert '"code":"dict_type"' in caplog.text
+        assert '"code":"model_attributes_type","location":["facts",0,"normalized_value"]' in caplog.text
         assert '"location_truncated":true' in caplog.text
         assert "private-secret-value" not in caplog.text and "private-secret-field" not in caplog.text
         assert caught.value.usage.input_tokens==20 and caught.value.usage.output_tokens==10
@@ -374,14 +374,14 @@ async def test_endpoint_timeout_defaults_and_explicit_override(name, expected):
         try:
             assert extraction._timeout_seconds == (override or expected or settings.declaration_provider_timeout_seconds)
             assert knowledge._timeout_seconds == (override or expected or settings.declaration_qa_timeout_seconds)
-            assert extraction._harness_version == ("9" if name == "openai_compatible" else settings.declaration_harness_version)
+            assert extraction._harness_version == ("10" if name == "openai_compatible" else settings.declaration_harness_version)
         finally:
             await extraction._client.close()
             await knowledge._client.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,expected", [("openai", "4"), ("openai_compatible", "9")])
+@pytest.mark.parametrize("name,expected", [("openai", "4"), ("openai_compatible", "10")])
 async def test_persisted_run_header_uses_selected_provider_harness(monkeypatch, name, expected):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace

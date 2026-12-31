@@ -2,33 +2,34 @@
 
 from __future__ import annotations
 
-from app.declarations.schemas import FIXED_CORE_FIELDS, UNREADABLE_MARKER
+from app.declarations.schemas import MODEL_CORE_FIELDS, UNREADABLE_MARKER
 
-PROMPT_VERSION = "declaration-v5"
+PROMPT_VERSION = "declaration-v6"
 READING_PROMPT_VERSION = "reading-v1"
 
 _FIXED_CORE_GUIDANCE = """Fixed-core fact contract for every item in facts:
 Use the exact, case-sensitive subject prefixes and paired field literals below.
 The prefix is the text before the first colon, or the whole subject_key when
 there is no colon. Keep subject_key identifiers consistent across passes.
-""" + '\n'.join(f"{prefix}: {', '.join(sorted(fields))}" for prefix, fields in FIXED_CORE_FIELDS.items()) + """
-usage_type requires normalized_value.kind=TEXT.
-usage_type allowed values: WOHNUNG, GEWERBE, STELLPLATZ, SONSTIGE.
-Use the canonical value supported by the source; preserve its original wording
-in raw_value and evidence. Do not emit lowercase, descriptive labels or aliases
-as normalized usage_type values. If no canonical value is supported, keep the
-uncertainty explicit rather than inventing a category.
-mea requires normalized_value.kind=MEA; use integer numerator and denominator.
+""" + '\n'.join(f"{prefix}: {', '.join(sorted(fields))}" for prefix, fields in MODEL_CORE_FIELDS.items()) + """
 mea_denominator requires normalized_value.kind=INTEGER.
-area requires normalized_value.kind=DECIMAL.
-heated_area requires normalized_value.kind=DECIMAL.
 For genuinely out-of-core, administration-relevant facts, use the existing
 additional_facts structure with evidence. Do not guess or remap an unsupported
 subject/field combination into a fixed-core fact.
 """
 
 
-_FACT_RULE_GUIDANCE = """Descriptive core inventory belongs in facts, not rules.
+_UNIT_GUIDANCE = """Return one record per unit in units, even if optional fields are null.
+number is the printed identifier alone without Nr., Wohnung or Einheit.
+usage_type is WOHNUNG for a dwelling, GEWERBE for commercial use; a garage or parking space is STELLPLATZ.
+Use SONSTIGE when none of these kinds is named. Copy share as printed with its denominator from the row or
+column heading. Never compute, reduce or convert it. Use [unreadable] for an unreadable number or share.
+location describes the floor and position, building_part the named building or wing, area the total unit area
+and heated_area its heated area, each area with its printed unit. Supply confidence and cite the source passages
+in evidence. Never put unit fields in facts or additional_facts."""
+
+_FACT_RULE_GUIDANCE = """Refer to a unit as unit:<number as printed> in rule scopes and assignments.
+Descriptive core inventory belongs in facts, not rules.
 Unit identifiers, locations, descriptive use labels and ownership shares alone
 do not establish a separate normative rule. Do not duplicate fixed-core facts
 as rules or additional facts merely because they remain relevant over time.
@@ -91,6 +92,7 @@ Extract the fixed property-management core: property identity, units, exact
 Miteigentumsanteile, legal references, and assignments. Preserve exact source
 meaning and attach page evidence to every fact. {_PRIVACY_FILTER}
 
+{_UNIT_GUIDANCE}
 {_FIXED_CORE_GUIDANCE}
 {_FACT_RULE_GUIDANCE}
 """
@@ -113,6 +115,7 @@ Reconcile the supplied inventory, core facts, and rules into one internally
 consistent result. Keep conflicts and unresolved issues explicit instead of
 choosing an unsupported value. {_PRIVACY_FILTER}
 
+Units are merged separately. Do not report their absence as an issue.
 {_FIXED_CORE_GUIDANCE}
 {_FACT_RULE_GUIDANCE}
 """
@@ -123,6 +126,7 @@ Recheck only the supplied, already-targeted pages for the given issues and
 subject keys. Do not infer or request additional pages. Images, when supplied,
 are evidence for those same pages only. {_PRIVACY_FILTER}
 
+{_UNIT_GUIDANCE}
 {_FIXED_CORE_GUIDANCE}
 {_FACT_RULE_GUIDANCE}
 """

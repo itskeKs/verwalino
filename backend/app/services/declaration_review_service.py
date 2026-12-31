@@ -32,8 +32,8 @@ from app.declarations.schemas import (
     core_subject_prefix,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, accept_refusal, effective_value, has_conflict, open_issues,
-    settlement_hint,
+    LIVE_SETTLEMENTS, SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, accept_refusal, blocker_message,
+    effective_value, has_conflict, open_issues, settlement_hint,
 )
 from app.models.declaration_candidate import (
     DeclarationCandidate,
@@ -84,9 +84,15 @@ class DeclarationReviewService:
         candidates = await self._reviews.list_candidates(import_id)
         graph, changes = await self._read_graph(item, candidates)
         cards = await self._out_candidates(import_id, candidates, graph=graph)
+        incomplete = {
+            str(issue.candidate_id): [_issue_out(issue)]
+            for issue in open_issues(await self._reviews.issues_for_import(import_id), graph)
+            if issue.code == "INCOMPLETE_UNIT"
+        }
         for card in cards:
             if card.id in changes:
                 card.issues.append(changes[card.id])
+            card.issues.extend(incomplete.get(card.id, ()))
         return cards
 
     async def review_one(
@@ -237,10 +243,7 @@ class DeclarationReviewService:
             if prop is None:
                 raise _not_found()
             units = await UnitRepository(self._session, self._organization_id).list_by_property(prop.id)
-            confirmable = prop.mea_scale_status == "LEGACY_UNCONFIRMED"
-            if confirmable and prop.management_type == "MIET":
-                confirmable = any(unit.mea is not None for unit in units)
-            scale = PropertyScale.from_property(prop, units, confirmable=confirmable)
+            scale = PropertyScale.from_property(prop, units)
             if item.status == "NEEDS_REVIEW":
                 for candidate_id in changed_targets(candidates, prop, units):
                     changes[str(candidate_id)] = IssueOut(
@@ -480,18 +483,14 @@ def _issue_out(item: DeclarationCandidateIssue) -> IssueOut:
 
 def _evaluated_issue(issue: DeclarationCandidateIssue, graph: EffectiveGraph, *, preview: bool) -> IssueOut:
     line = _issue_out(issue)
-    settlement = SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
+    settlement = LIVE_SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
     if settlement is None:
         return line
     if settlement.settled(graph, issue):
         line.resolution_status = "RESOLVED"
         return line
     line.resolution_status = "OPEN"
-    if preview and issue.candidate_id is not None and issue.code != "MEA_CANONICAL_SCALE_UNCONFIRMED":
-        return line
-    values = settlement.values(graph, issue) if preview and settlement.values else None
-    hint = settlement_hint(graph, issue)
-    line.message = " ".join(filter(None, (issue.message, values, hint)))
+    line.message = blocker_message(issue, graph) if preview else f"{issue.message} {settlement_hint(graph, issue)}"
     return line
 
 

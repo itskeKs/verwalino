@@ -35,8 +35,7 @@ from app.declarations.schemas import (
     EvidencePayload,
     FactPayload,
     IntegerValue,
-    MeaFraction,
-    ReconciliationOutput,
+    ReconciliationAnswer,
     RuleEffect,
     RuleExtractionOutput,
     RulePayload,
@@ -256,25 +255,7 @@ def _provider_for_uploaded_documents(
             confidence=0.99,
             evidence=[declaration_evidence],
         )
-        unit_number = FactPayload(
-            subject_key="unit:wohnung-1",
-            field="number",
-            raw_value="1",
-            normalized_value=TextValue(kind="TEXT", value="1"),
-            confidence=0.98,
-            evidence=[declaration_evidence],
-        )
-        unit_mea = FactPayload(
-            subject_key="unit:wohnung-1",
-            field="mea",
-            raw_value="47.500/1.000.000",
-            normalized_value=MeaFraction(
-                kind="MEA", numerator=47_500, denominator=1_000_000
-            ),
-            confidence=0.98,
-            evidence=[declaration_evidence],
-        )
-        facts.extend([denominator, unit_number, unit_mea])
+        facts.append(denominator)
     access_rule = RulePayload(
         subject_key="rule:maintenance-access",
         title="Zutritt für Instandhaltung",
@@ -305,16 +286,15 @@ def _provider_for_uploaded_documents(
             }
         )
     inventory = DocumentInventoryOutput(documents=inventory_documents)
-    core = CoreExtractionOutput(facts=facts)
+    core = CoreExtractionOutput(facts=facts, units=[dict(number="1", usage_type="WOHNUNG", share="47.500/1.000.000", confidence=.98, evidence=[declaration_evidence])] if include_unit else [])
     rules = RuleExtractionOutput(rules=[access_rule])
     return FakeDeclarationProvider(
         inventory_output=inventory,
         core_output=core,
         rules_output=rules,
-        reconciliation_output=ReconciliationOutput(
+        reconciliation_output=ReconciliationAnswer(
             facts=facts,
             rules=[access_rule],
-            mea_set_status="PARTIAL" if include_unit else "UNKNOWN",
         ),
         recheck_output=TargetedRecheckOutput(),
         usage=ProviderUsage(

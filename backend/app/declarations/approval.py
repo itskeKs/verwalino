@@ -30,10 +30,11 @@ from app.declarations.schemas import (
     RulePayload,
 )
 from app.declarations.settlement import (
-    SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, _number, denominator_values, duplicate_values, effective_value,
-    complete_mea_set, has_conflict, open_conflict_targets, open_issues, total_values,
+    SHARE_TOTAL_CODES, TERMINAL, EffectiveGraph, PropertyScale, _number, blocker_message, denominator_values, duplicate_values,
+    effective_value, has_conflict, open_conflict_targets, open_issues, unit_heading,
 )
-from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
+from .shares import MAX_MEA_DENOMINATOR as _MAX_MEA_DENOMINATOR
+from app.declarations.validation import validate_allocation_formulas
 from app.models.declaration_candidate import (
     DeclarationCandidate,
     DeclarationCandidateEvidence,
@@ -51,7 +52,6 @@ _PROPERTY_FIELDS = frozenset({"name", "street", "zip_code", "city", "management_
 _UNIT_FIELDS = frozenset({"number", "location", "building_part", "area", "heated_area", "usage_type", "mea"})
 _LEGAL_FIELDS = frozenset({"reference_type", "district", "cadastral_district", "field_number", "parcel", "sheet", "details"})
 _ASSIGNMENT_FIELDS = frozenset({"assignment_type", "designation", "location", "description", "unit_subject_key", "details"})
-_MAX_MEA_DENOMINATOR = 1_000_000_000_000
 
 
 class ApprovalConflict(Exception):
@@ -331,11 +331,14 @@ def _validate_review(
 ) -> None:
     for issue in issues:
         if issue.severity == "BLOCKER":
-            if issue.candidate_id is not None:
+            if issue.code == "INCOMPLETE_UNIT":
+                unit = unit_heading(graph.candidates_by_id[issue.candidate_id])
+                raise ApprovalConflict("INCOMPLETE_UNIT", candidate_id=issue.candidate_id, values=f"{unit}: {issue.message}")
+            if issue.candidate_id is not None and issue.code not in SHARE_TOTAL_CODES:
                 raise ApprovalConflict("OPEN_BLOCKER", candidate_id=issue.candidate_id)
-            settlement = SETTLEMENTS.get(issue.code)
-            values = settlement.values(graph, issue) if settlement and settlement.values else None
-            raise ApprovalConflict("OPEN_BLOCKER", values=values or issue.message)
+            raise ApprovalConflict(
+                "OPEN_BLOCKER", candidate_id=issue.candidate_id, values=blocker_message(issue, graph),
+            )
     for candidate in candidates:
         if candidate.operation == "DELETE":
             raise ApprovalConflict("DELETE_NOT_ALLOWED", candidate_id=candidate.id)
@@ -611,8 +614,7 @@ def build_existing_approval_plan(
         candidates, mode=item.mode,
         scale=PropertyScale.from_property(property_row, units),
     )
-    complete = any(complete_mea_set(issue) for issue in issues)
-    issues = open_issues(issues, graph, for_approval=True)
+    issues = open_issues(issues, graph)
     _validate_review(candidates, issues, graph)
     allowed_operations = {
         "PROPERTY_FIELD": "UPDATE",
@@ -751,7 +753,8 @@ def build_existing_approval_plan(
                     if not isinstance(python_value, str):
                         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
                     if field in {"number", "usage_type"} and not python_value.strip():
-                        raise ApprovalConflict("INCOMPLETE_UNIT")
+                        missing = "die Nummer" if field == "number" else "die Nutzungsart"
+                        raise ApprovalConflict("INCOMPLETE_UNIT", values=f"Es fehlt {missing}.")
                     _validate_string_lengths({field: python_value}, {"number": 50, "location": 255, "building_part": 255, "usage_type": 12})
                     if field == "usage_type" and python_value not in {"WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"}:
                         raise ApprovalConflict("APPROVAL_SCHEMA_UNSUPPORTED")
@@ -952,9 +955,6 @@ def build_existing_approval_plan(
             number for number in final_numbers if normalize_unit_number(number) in duplicates
         ))
     if final_denominator is not None and graph.touches_mea():
-        if graph.share_projection.missing_share:
-            candidate_id, hint = graph.share_projection.missing_share
-            raise ApprovalConflict("INVALID_MEA", candidate_id=candidate_id, values=hint)
         for unit in units:
             numerator_value = updates_by_unit_field.get((unit.id, "mea"), unit.mea)
             if isinstance(numerator_value, Mapping):
@@ -964,15 +964,6 @@ def build_existing_approval_plan(
             )
         for planned in new_units:
             _checked_numerator(planned.mea_numerator, planned.number, final_denominator, planned.candidate_id)
-        total = graph.share_projection.total
-        error = graph.share_projection.error(complete=complete)
-        if error and error.code != "MEA_TOTAL_INVALID":
-            raise ApprovalConflict("OPEN_BLOCKER", values=error.message)
-        if error:
-            values = total_values(total, final_denominator)
-            if complete:
-                values += " Bitte korrigieren Sie einen falschen Anteil oder lehnen Sie einen fehlerhaften Vorschlag ab."
-            raise ApprovalConflict("MEA_TOTAL_INVALID", values=values)
 
     _validate_fact_source_collisions(facts)
     return ExistingApprovalPlan(
@@ -1325,18 +1316,16 @@ def projected_fact_evidence(
 
 def _fact_sources(item: DeclarationImport, candidate: DeclarationCandidate, subject_kind: str, subject_ref: str, field: str, value: dict[str, Any], evidence: Iterable[EvidencePlan]) -> list[FactSourcePlan]:
     fingerprint = value_fingerprint(value)
-    entries = list(evidence)
     # A rule has one generic fact citation, while its complete, field-specific
     # evidence remains lossless in PropertyRuleSource rows.
     if subject_kind == "RULE":
-        entries = entries[:1]
-    indexed_entries = projected_fact_evidence(field, value, entries)
+        evidence = list(evidence)[:1]
     return [
         FactSourcePlan(
             deterministic_id(item.organization_id, item.id, "fact_source", f"{candidate.stable_key}:{field}:{fingerprint}:{entry.document_id}:{entry.pdf_page}:{index}"),
             candidate.id, subject_kind, subject_ref, field, value, entry,
         )
-        for index, entry in indexed_entries
+        for index, entry in projected_fact_evidence(field, value, evidence)
     ]
 
 
@@ -1416,8 +1405,6 @@ def _validate_property(
 
 
 def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
-    if not units:
-        raise ApprovalConflict("INCOMPLETE_UNIT", values="Es ist keine Einheit zur Übernahme vorgesehen.")
     subjects = set()
     for unit in units:
         if unit.subject_key in subjects:
@@ -1438,13 +1425,6 @@ def _validate_units(units: Sequence[PlannedUnit], denominator: int) -> None:
                 "MIXED_MEA_DENOMINATOR", candidate_id=unit.candidate_id,
                 values=denominator_values([denominator, *(row.mea_denominator for row in units)]),
             )
-    results = validate_mea_totals(
-        [(unit.subject_key, unit.mea_numerator, unit.mea_denominator) for unit in units], denominator, "COMPLETE"
-    )
-    if any(issue.severity == "BLOCKER" for issue in results):
-        raise ApprovalConflict("MEA_TOTAL_INVALID", values=total_values(
-            sum(unit.mea_numerator for unit in units), denominator
-        ))
 
 
 def _validate_unit_bounds(unit: PlannedUnit) -> None:

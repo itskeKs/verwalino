@@ -53,7 +53,7 @@ from app.declarations.schemas import (
     DocumentInventoryOutput,
     PageReadingOutput,
     ReadingBlock,
-    ReconciliationOutput,
+    ReconciliationAnswer,
     RuleExtractionOutput,
     TargetedRecheckOutput,
     inventory_output_type,
@@ -224,7 +224,7 @@ def _schema_nodes(value):
     ('inventory', DocumentInventoryOutput, INVENTORY_PROMPT),
     ('extract_core', CoreExtractionOutput, CORE_EXTRACTION_PROMPT),
     ('extract_rules', RuleExtractionOutput, RULE_EXTRACTION_PROMPT),
-    ('reconcile', ReconciliationOutput, RECONCILIATION_PROMPT),
+    ('reconcile', ReconciliationAnswer, RECONCILIATION_PROMPT),
     ('recheck', TargetedRecheckOutput, RECHECK_PROMPT),
 ], ids=['inventory', 'core', 'rules', 'reconcile', 'recheck'])
 async def test_real_sdk_wire_schema_matches_reservations_and_fingerprints(
@@ -262,12 +262,16 @@ async def test_real_sdk_wire_schema_matches_reservations_and_fingerprints(
     if method in {'extract_core', 'reconcile', 'recheck'}:
         contract = json.loads((Path(__file__).parent / 'fixtures/declaration_eval_cases.json').read_text())['fixed_core_contract']
         guidance = requests[0]['input'][0]['content'][0]['text']
-        for prefix, fields in contract['fields_by_prefix'].items():
+        for prefix in contract['model_prefixes']:
+            fields = contract['fields_by_prefix'][prefix]
             assert f"{prefix}: {', '.join(sorted(fields))}" in guidance.splitlines()
-        for field, kind in [('mea', 'MEA'), ('mea_denominator', 'INTEGER'), ('area', 'DECIMAL'), ('heated_area', 'DECIMAL')]:
-            assert f'{field} requires normalized_value.kind={kind}' in guidance
-        assert 'usage_type requires normalized_value.kind=TEXT.' in guidance.splitlines()
-        assert f"usage_type allowed values: {', '.join(contract['usage_type_values'])}." in guidance.splitlines()
+        assert 'mea_denominator requires normalized_value.kind=INTEGER' in guidance
+        assert 'mea requires normalized_value.kind=MEA' not in guidance
+        if method == 'reconcile':
+            assert 'Units are merged separately' in guidance
+            assert 'units' not in json.loads(requests[0]['input'][1]['content'][0]['text'])['core']
+        else:
+            assert all(kind in guidance for kind in contract['usage_type_values'])
         assert 'additional_facts' in guidance
     if method in {'extract_core', 'extract_rules', 'reconcile', 'recheck'}:
         guidance = requests[0]['input'][0]['content'][0]['text']
@@ -310,13 +314,13 @@ async def test_real_sdk_wire_schema_matches_reservations_and_fingerprints(
 @pytest.mark.parametrize('mutation', ['duplicate', 'non_disjoint', 'optional_kind', 'unknown_union'])
 def test_wire_conversion_rejects_unproven_or_unknown_unions(mutation):
     schema = type_to_text_format_param(CoreExtractionOutput)['schema']
-    union = schema['$defs']['FactPayload']['properties']['normalized_value']
+    union = schema['$defs']['ExtractedFact']['properties']['normalized_value']
     if mutation == 'duplicate':
         union['oneOf'].append(union['oneOf'][0])
     elif mutation == 'non_disjoint':
         schema['$defs']['IntegerValue']['properties']['kind']['const'] = 'TEXT'
     elif mutation == 'optional_kind':
-        schema['$defs']['MeaFraction']['required'].remove('kind')
+        schema['$defs']['FractionValue']['required'].remove('kind')
     else:
         schema['properties']['future_union'] = {'oneOf': [{'type': 'string'}, {'type': 'number'}]}
 
@@ -792,8 +796,10 @@ def test_wire_conversion_preserves_original_local_discriminators_and_defaults():
     original = CoreExtractionOutput.model_json_schema()
     OpenAiDeclarationProvider._sdk_text_format(CoreExtractionOutput)
     assert CoreExtractionOutput.model_json_schema() == original
-    assert 'oneOf' in original['$defs']['FactPayload']['properties']['normalized_value']
-    assert 'kind' not in original['$defs']['MeaFraction']['required']
+    assert 'oneOf' in original['$defs']['ExtractedFact']['properties']['normalized_value']
+    from app.declarations.schemas import MeaFraction
+    assert 'MeaFraction' not in original['$defs']
+    assert 'kind' not in MeaFraction.model_json_schema()['required']
 
 
 @pytest.mark.asyncio
@@ -801,7 +807,7 @@ async def test_real_sdk_parse_failure_logs_only_schema_defined_locations(fake_de
     core = (await fake_declaration_provider.extract_core([], max_output_tokens=10)).output.model_dump(mode='json')
     core['facts'][0]['normalized_value']['value'] = {'private-input': 'private-source-content'}
     core['facts'][0]['normalized_value']['confidence'] = 'private-nested-extra'
-    core['facts'][1]['private-extra-path'] = 'private-extra-value'
+    core['units'][0]['private-extra-path'] = 'private-extra-value'
     calls = []
 
     def respond(request):
@@ -826,7 +832,7 @@ async def test_real_sdk_parse_failure_logs_only_schema_defined_locations(fake_de
     expected = [
         {'code': 'string_type', 'location': ['facts', 0, 'normalized_value', 'TEXT', 'value'], 'location_truncated': False},
         {'code': 'extra_forbidden', 'location': ['facts', 0, 'normalized_value', 'TEXT'], 'location_truncated': True},
-        {'code': 'extra_forbidden', 'location': ['facts', 1], 'location_truncated': True},
+        {'code': 'extra_forbidden', 'location': ['units', 0], 'location_truncated': True},
     ]
     assert sorted(data['errors'], key=json.dumps) == sorted(expected, key=json.dumps)
     assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
@@ -854,7 +860,7 @@ async def test_real_sdk_fixed_core_guard_diagnostic_is_actionable(fake_declarati
 
     record, = [record for record in caplog.records if record.name == 'app.declarations.observability']
     data = json.loads(record.getMessage().removeprefix('event=DECLARATION_SCHEMA_VALIDATION data='))
-    assert data['errors'] == [{'code': 'fact_mea_type', 'location': ['facts', 0], 'location_truncated': False}]
+    assert data['errors'] == [{'code': 'fact_core_field_unsupported', 'location': ['facts', 0], 'location_truncated': False}]
     assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE' and len(calls) == 1
 
 
@@ -1657,7 +1663,7 @@ async def test_primary_calls_use_their_exact_schema_and_reconciliation_stays_dat
     assert [call["text_format"] for call in client.responses.calls] == [
         openai_provider._sdk_output_type(CoreExtractionOutput),
         openai_provider._sdk_output_type(RuleExtractionOutput),
-        openai_provider._sdk_output_type(ReconciliationOutput),
+        openai_provider._sdk_output_type(ReconciliationAnswer),
     ]
     reconciliation_call = client.responses.calls[2]
     assert reconciliation_call["input"][0]["role"] == "developer"

@@ -25,7 +25,10 @@ interface CandidateDecisionProps {
 }
 
 function initialCorrection(candidate: DeclarationCandidate): string {
-  return JSON.stringify(candidate.corrected_value_json ?? candidate.proposed_value_json ?? {}, null, 2);
+  const value = candidate.corrected_value_json ?? candidate.proposed_value_json ?? {};
+  // A new unit read without its number starts with the empty field, so that only the number has to be typed.
+  const unnumbered = candidate.candidate_type === "UNIT_CREATE" && !("number" in value);
+  return JSON.stringify(unnumbered ? { number: { kind: "TEXT", value: "" }, ...value } : value, null, 2);
 }
 
 /** Whether two JSON texts hold the same value, whatever their spacing; text that is not JSON counts as changed. */

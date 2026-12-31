@@ -15,10 +15,12 @@ The plain answer uses the key the pages carry, as a real request allows it. The 
 therefore no request schema, so ``unknown-document`` contradicts that schema on purpose: a real transport would turn
 such an answer into a schema failure (issue #876), and this form is what reaches the pipeline's own check behind it.
 
-``--core-answer`` changes the core extraction and reconciliation for apartment 2. With ``passage-not-on-page`` every
-field cites “2 Wohnung / Dachgeschoss 450 / 1.000” on page 1, keeping its value. With ``two-locations`` the apartment
-has “Obergeschoss links” and “Obergeschoss rechts” for its location, each citing a different excerpt of the actual
-passage. Both reach review.
+``--core-answer`` changes the units in the core extraction. Each field of a unit cites its own excerpt of the page.
+With ``passage-not-on-page`` every field of apartment 2 cites “2 Wohnung / Dachgeschoss 450 / 1.000” on page 1,
+keeping its value. With ``two-locations`` the apartment has “Obergeschoss links” and “Obergeschoss rechts” for its
+location, each citing a different excerpt of the actual passage. ``without-unit-2`` omits apartment 2, ``no-units``
+omits all units, and ``two-spellings`` gives apartment 2 two spellings of its location with different quotes.
+All reach review.
 
 The stored API key is neither decrypted nor used here (an instance has its own session secret, and no provider is
 called), so the saved key only has to exist, as for the real worker.
@@ -29,7 +31,8 @@ from what the administrator saved under Einstellungen; the instance has the queu
     cd <repository>/backend && . ../scripts/test-env.sh && uv run --locked --extra dev --extra ops \\
       python -m tests.offline_declaration_import --organization "<name or id>" \\
       --documents "$(sed -n 's/^scratch=//p' /tmp/hausverwaltung-acceptance.lock/instance)/documents" \\
-      [--inventory-answer relation-to-unmatched-document|unknown-document] [--core-answer passage-not-on-page|two-locations]
+      [--inventory-answer relation-to-unmatched-document|unknown-document] \\
+      [--core-answer passage-not-on-page|two-locations|without-unit-2|no-units|two-spellings]
 """
 from __future__ import annotations
 
@@ -69,6 +72,9 @@ INVENTORY_ANSWERS = {
 CORE_ANSWERS = {
     "passage-not-on-page": ("NEEDS_REVIEW", None),
     "two-locations": ("NEEDS_REVIEW", None),
+    "without-unit-2": ("NEEDS_REVIEW", None),
+    "no-units": ("NEEDS_REVIEW", None),
+    "two-spellings": ("NEEDS_REVIEW", None),
 }
 
 
@@ -85,35 +91,45 @@ def fictional_provider(
 
     ``inventory_answer`` is one of ``INVENTORY_ANSWERS``: the inventory then relates to a document that was not
     uploaded, or names a document of its own that is not in the import.
-    ``core_answer`` is one of ``CORE_ANSWERS`` and changes only the second apartment.
+    ``core_answer`` is one of ``CORE_ANSWERS`` and changes the units.
     """
     from app.declarations.fake_provider import FakeDeclarationProvider
     from app.declarations.schemas import (
-        CoreExtractionOutput, DocumentInventoryOutput, EvidencePayload, FactPayload, IntegerValue, MeaFraction,
-        ReconciliationOutput, RuleExtractionOutput, TargetedRecheckOutput, TextValue,
+        CoreExtractionOutput, DocumentInventoryOutput, EvidencePayload, FactPayload, IntegerValue,
+        ReconciliationAnswer, RuleExtractionOutput, TargetedRecheckOutput, TextValue, UnitRecord,
     )
+    def evidence(field, quote):
+        return EvidencePayload(document_key=document_id, pdf_page=1, quote=quote, field_path=field)
+
     facts = []
 
     def fact(subject, field, value, quote):
-        if subject == "unit:2" and core_answer == "passage-not-on-page":
-            quote = "2 Wohnung / Dachgeschoss 450 / 1.000"
-        facts.append(FactPayload(subject_key=subject, field=field, raw_value=quote, normalized_value=value, confidence=.99,
-            evidence=[EvidencePayload(document_key=document_id, pdf_page=1, quote=quote, field_path=field)]))
+        facts.append(FactPayload(subject_key=subject, field=field, raw_value=quote, normalized_value=value,
+                                 confidence=.99, evidence=[evidence(field, quote)]))
     for field_name,value,quote in [('name','WEG Lindenallee 12','WEG Lindenallee 12'), ('street','Lindenallee 12','Lindenallee 12'),
                               ('zip_code','01234','01234'), ('city','Musterstadt','Musterstadt'), ('management_type','WEG','WEG Lindenallee 12')]:
         fact('property:main',field_name,TextValue(kind='TEXT',value=value),quote)
     fact('property:main','mea_denominator',IntegerValue(kind='INTEGER',value=1000),'1.000')
-    for number,share,kind,location in [('1',450,'WOHNUNG','Erdgeschoss'),('2',450,'WOHNUNG','Obergeschoss'),('G1',100,'STELLPLATZ','Garage / Hof')]:
-        subject = f'unit:{number}'
-        usage_label = "Wohnung" if kind == "WOHNUNG" else "Garage"
-        fact(subject, "number", TextValue(kind="TEXT", value=number), f"{number} {usage_label}")
-        fact(subject, "usage_type", TextValue(kind="TEXT", value=kind), usage_label)
-        if number == "2" and core_answer == "two-locations":
-            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss links"), "Obergeschoss")
-            fact(subject, "location", TextValue(kind="TEXT", value="Obergeschoss rechts"), "Wohnung / Obergeschoss")
-        else:
-            fact(subject, "location", TextValue(kind="TEXT", value=location), location)
-        fact(subject, "mea", MeaFraction(kind="MEA", numerator=share, denominator=1000), f"{share} / 1.000")
+
+    def unit(number, usage_type, location, share, location_quote=None):
+        label = "Wohnung" if usage_type == "WOHNUNG" else "Garage"
+        quotes = {"number": f"{number} {label}", "usage_type": label, "location": location_quote or location, "mea": share}
+        if number == "2" and core_answer == "passage-not-on-page":
+            quotes = dict.fromkeys(quotes, "2 Wohnung / Dachgeschoss 450 / 1.000")
+        return UnitRecord(number=number, usage_type=usage_type, location=location, share=share, confidence=.99,
+                          evidence=[evidence(field, quote) for field, quote in quotes.items()])
+
+    units = []
+    if core_answer != "no-units":
+        units.append(unit("1", "WOHNUNG", "Erdgeschoss", "450 / 1.000"))
+        if core_answer != "without-unit-2":
+            readings = [("Obergeschoss", "Obergeschoss")]
+            if core_answer == "two-locations":
+                readings = [("Obergeschoss links", "Obergeschoss"), ("Obergeschoss rechts", "Wohnung / Obergeschoss")]
+            elif core_answer == "two-spellings":
+                readings.append(("Obergeschoß", "2 Wohnung / Obergeschoß"))
+            units.extend(unit("2", "WOHNUNG", location, "450 / 1.000", quote) for location, quote in readings)
+        units.append(unit("G1", "STELLPLATZ", "Garage / Hof", "100 / 1.000"))
     entry = {'document_key':document_id,'document_type':'DECLARATION','title':'Fiktive Teilungserklärung'}
     if inventory_answer == 'relation-to-unmatched-document':
         entry['relations'] = [{'relation_type':'REFERENCES','target_document_key':'Aufteilungsplan',
@@ -122,8 +138,8 @@ def fictional_provider(
         entry['document_key'] = 'not-a-document-of-the-import'
     return FakeDeclarationProvider(
         inventory_output=DocumentInventoryOutput(documents=[entry]),
-        core_output=CoreExtractionOutput(facts=facts), rules_output=RuleExtractionOutput(rules=[]),
-        reconciliation_output=ReconciliationOutput(facts=facts,rules=[],mea_set_status='COMPLETE'), recheck_output=TargetedRecheckOutput(),
+        core_output=CoreExtractionOutput(facts=facts, units=units), rules_output=RuleExtractionOutput(rules=[]),
+        reconciliation_output=ReconciliationAnswer(facts=facts, rules=[]), recheck_output=TargetedRecheckOutput(),
         usage=usage)
 
 
@@ -287,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="what the stand-in inventory says: a relation to a document that matches none of the import's, or a document "
                              "that is not in the import (the import then fails before any extraction call)")
     parser.add_argument("--core-answer", choices=sorted(CORE_ANSWERS),
-                        help="a missing passage or two locations for apartment 2 in extraction and reconciliation")
+                        help="omit units or vary the citation or location of apartment 2 in extraction")
     arguments = parser.parse_args(argv)
     from app.core.config import settings
     from app.core.declaration_test_database import require_disposable_database_settings

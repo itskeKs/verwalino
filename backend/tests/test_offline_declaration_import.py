@@ -142,9 +142,20 @@ async def test_the_inventory_answer_option_makes_the_import_fail_before_any_extr
     assert (state.json()["status"], state.json()["error_code"]) == ("FAILED", "UNKNOWN_INVENTORY_DOCUMENT")
 
 
-@pytest.mark.parametrize("answer", [None, "passage-not-on-page", "two-locations"])
-async def test_core_answer_changes_only_the_second_units_evidence_or_location(
-    seed_data, client_a_admin, tmp_path, monkeypatch, answer,
+@pytest.mark.parametrize("answer, numbers, notice", [
+    (None, {"1", "2", "G1"}, None),
+    ("passage-not-on-page", {"1", "2", "G1"}, None),
+    ("two-locations", {"1", "2", "G1"}, None),
+    ("two-spellings", {"1", "2", "G1"}, None),
+    ("without-unit-2", {"1", "G1"},
+     "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen. "
+     "Die Anteile ergeben 550 von 1.000. Bitte korrigieren Sie falsch gelesene oder fehlende Anteile."),
+    ("no-units", set(),
+     "Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet. "
+     "Bitte legen Sie unter „Objekte“ das Objekt und anschließend die Einheiten manuell an."),
+])
+async def test_core_answer_changes_the_units_and_the_review_preview(
+    seed_data, client_a_admin, tmp_path, monkeypatch, answer, numbers, notice,
 ):
     organization = seed_data["org_a_id"]
     configure_ai(organization, model="saved-extraction-model", document_model="saved-reading-model", import_enabled=True)
@@ -156,7 +167,16 @@ async def test_core_answer_changes_only_the_second_units_evidence_or_location(
     base = f"/api/declaration-imports/{import_id}"
     candidates = (await client_a_admin.get(f"{base}/candidates")).json()
     units = [row for row in candidates if row["candidate_type"] == "UNIT_CREATE"]
-    assert {row["proposed_value_json"]["number"]["value"] for row in units} == {"1", "2", "G1"}
+    assert {row["proposed_value_json"]["number"]["value"] for row in units} == numbers
+    preview = (await client_a_admin.get(f"{base}/approval-preview")).json()
+    blockers = [issue for issue in preview["issues"] if issue["severity"] == "BLOCKER" and issue["resolution_status"] == "OPEN"]
+    missing = [issue for issue in blockers if issue["code"] == "MEA_TOTAL_INVALID" and issue["candidate_id"] is None]
+    assert [issue["message"] for issue in missing] == ([notice] if notice else [])
+    if notice:
+        own = done.stdout.split(f"import {import_id}: NEEDS_REVIEW\n", 1)[1].split("\nimport ", 1)[0]
+        calls = [line.split(" call=")[1].split(" ")[0] for line in own.splitlines() if line.startswith("  extraction ")]
+        assert calls == ["inventory", "extract_core", "extract_rules", "reconcile"]
+        return
     second, = [row for row in units if row["subject_key"] == "unit:2"]
     assert second["proposed_value_json"]["mea"] == {"kind": "MEA", "numerator": 450, "denominator": 1000}
     assert {source["pdf_page"] for source in second["evidence"]} == {1}
@@ -165,14 +185,14 @@ async def test_core_answer_changes_only_the_second_units_evidence_or_location(
         quotes = {"2 Wohnung / Dachgeschoss 450 / 1.000"}
     elif answer == "two-locations":
         quotes.add("Wohnung / Obergeschoss")
+    elif answer == "two-spellings":
+        quotes.add("2 Wohnung / Obergeschoß")
     assert {source["quote"] for source in second["evidence"]} == quotes
-    preview = (await client_a_admin.get(f"{base}/approval-preview")).json()
-    blockers = [issue for issue in preview["issues"] if issue["severity"] == "BLOCKER" and issue["resolution_status"] == "OPEN"]
     location = second["proposed_value_json"]["location"]
     if answer == "two-locations":
         assert {entry["value"] for entry in location["alternatives"]} == {"Obergeschoss links", "Obergeschoss rechts"}
         assert {issue["code"] for issue in blockers} == {"CONFLICTING_ALTERNATIVES", "CONFLICTING_FACT_ALTERNATIVES"}
     else:
         assert location == {"kind": "TEXT", "value": "Obergeschoss"}
-        assert [issue["code"] for issue in blockers] == (["EVIDENCE_QUOTE_NOT_FOUND"] if answer else [])
+        assert [issue["code"] for issue in blockers] == (["EVIDENCE_QUOTE_NOT_FOUND"] if answer == "passage-not-on-page" else [])
     assert all(issue["candidate_id"] == second["id"] for issue in blockers)

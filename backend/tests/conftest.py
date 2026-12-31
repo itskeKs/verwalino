@@ -1370,7 +1370,7 @@ def fake_declaration_provider():
         DocumentInventoryOutput,
         EvidencePayload,
         FactPayload,
-        ReconciliationOutput,
+        ReconciliationAnswer,
         RuleEffect,
         RuleExtractionOutput,
         RulePayload,
@@ -1391,14 +1391,6 @@ def fake_declaration_provider():
         raw_value="Hauptstraße 1",
         normalized_value=TextValue(kind="TEXT", value="Hauptstraße 1"),
         confidence=0.99,
-        evidence=[evidence],
-    )
-    unit_number = FactPayload(
-        subject_key="unit:1",
-        field="number",
-        raw_value="1",
-        normalized_value=TextValue(kind="TEXT", value="1"),
-        confidence=0.98,
         evidence=[evidence],
     )
     heating_rule = RulePayload(
@@ -1424,14 +1416,14 @@ def fake_declaration_provider():
             }
         ]
     )
-    core = CoreExtractionOutput(facts=[address, unit_number])
+    core = CoreExtractionOutput(facts=[address], units=[dict(number="1", usage_type="WOHNUNG", share="1/1", confidence=.98, evidence=[evidence])])
     rules = RuleExtractionOutput(rules=[heating_rule])
     return FakeDeclarationProvider(
         inventory_output=inventory,
         core_output=core,
         rules_output=rules,
-        reconciliation_output=ReconciliationOutput(
-            facts=[address, unit_number], rules=[heating_rule]
+        reconciliation_output=ReconciliationAnswer(
+            facts=[address], rules=[heating_rule]
         ),
         recheck_output=TargetedRecheckOutput(),
     )
