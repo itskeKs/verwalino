@@ -444,8 +444,8 @@ async def add_statement(session, ids, scope, start, end, *, state='finalized', d
     await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true),"
                                "set_config('app.current_scope_id',:scope,true)"),
                           {'org': str(org), 'actor': str(ids['actor']), 'scope': str(ids[scope]) if scope else ''})
-    columns = 'id,organization_id,property_id,run_type,period_start,period_end,status,engine_version'
-    values = ":run,:org,:property,:kind,:start,:end,:status,'test'"
+    columns = 'id,organization_id,property_id,run_type,period_start,period_end,status,engine_version,updated_at'
+    values = ":run,:org,:property,:kind,:start,:end,:status,'test',:finalized_at"
     if state == 'finalized':
         columns += ',snapshot_payload,snapshot_sha256,finalized_at,finalized_by'
         values += ',CAST(:payload AS jsonb),:digest,:finalized_at,:actor'

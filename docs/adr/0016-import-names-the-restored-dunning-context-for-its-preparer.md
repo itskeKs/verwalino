@@ -139,8 +139,22 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
 
 For reserves the signed-in user must be an active administrator of this organization. The entry's
 creator must be that administrator or a same-organization inactive placeholder with password `!`.
-The statement for an entry or cost for a payout must belong to this organization and carry the
-current transaction's `xmin`. A marker cannot open a previously committed finalized statement.
+
+The statement for an entry or cost for a payout must belong to this organization and have been inserted
+by the current transaction: its row version carries the current `xmin` and an `updated_at` other than
+`now()`. `xmin` alone also fits a committed row that the transaction updated. So revision 0256 sets
+`updated_at` to `now()` on every UPDATE of `settlement_run` and `cost_entry`, whatever the statement
+sets, while a restored row is inserted with its archived value.
+
+Raw SQL as `app_rw` can therefore not use a marker to add a row to a statement that was committed
+before, or to book a payout on a cost item that was committed before. Updating that row first does not
+help. Signed in as an active administrator it can still insert a new statement or cost item with a
+chosen `updated_at` and name rows for it in the same transaction, as the import does. For those rows the
+guards skip the checks that depend on order and on sibling rows: the new statement may lie in a period
+that is already finalized, a withdrawal in it may name a committed cost item, and a new cost item may be
+linked behind a committed one. The funding of that cost item can then exceed its gross amount, although
+each single amount fits it. The import's own checks of the restored state do not run for such SQL.
+
 RLS, scope access, property, period dates, component and counter-entry shape, payment facts,
 confirmed cost, individual gross limits and accepted registered resolution checks remain in force.
 Only the guards can execute the private definer function. A missing or malformed marker grants nothing.

@@ -3,7 +3,8 @@
 Each labelled exception has a corresponding import invariant or proof:
 frozen statement membership, take-back eligibility, first ledger period,
 historical contribution limits, per-item funding and late cash eligibility.
-The marker itself verifies the archived actor.
+The marker itself verifies the archived actor and that this transaction
+inserted the statement or cost item the row belongs to.
 """
 
 from alembic import op
@@ -26,7 +27,7 @@ BEGIN
     restored:=NULLIF(current_setting('app.organization_import_reserve_ledger_entry',true),'')::jsonb;
     IF restored IS DISTINCT FROM jsonb_build_object('entry_id',row_id,'created_by',named)
       OR NOT EXISTS(SELECT FROM public.settlement_run r WHERE r.organization_id=org AND r.id=parent_id
-                    AND r.xmin=pg_current_xact_id()::xid)
+                    AND r.xmin=pg_current_xact_id()::xid AND r.updated_at IS DISTINCT FROM now())
       OR (named IS DISTINCT FROM NULLIF(current_setting('app.current_user_id',true),'')::uuid
           AND NOT EXISTS(SELECT FROM public."user" u WHERE u.organization_id=org AND u.id=named
                          AND NOT u.is_active AND u.password_hash='!')) THEN
@@ -36,7 +37,7 @@ BEGIN
     restored:=NULLIF(current_setting('app.organization_import_reserve_payout',true),'')::jsonb;
     IF restored IS DISTINCT FROM jsonb_build_object('payment_id',row_id,'cost_entry_id',named)
       OR NOT EXISTS(SELECT FROM public.cost_entry c WHERE c.organization_id=org AND c.id=named
-                    AND c.xmin=pg_current_xact_id()::xid) THEN
+                    AND c.xmin=pg_current_xact_id()::xid AND c.updated_at IS DISTINCT FROM now()) THEN
       RETURN false;
     END IF;
   ELSE
@@ -46,6 +47,19 @@ BEGIN
 EXCEPTION WHEN data_exception THEN RETURN false;
 END $$;
 """
+
+# xmin alone also fits a committed row that this transaction updated. Every
+# UPDATE therefore leaves now() in updated_at, whatever the statement sets,
+# while a restored row was inserted with its archived value.
+STAMP = """
+CREATE FUNCTION public.stamp_updated_row() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  NEW.updated_at:=now();
+  RETURN NEW;
+END $$;
+"""
+STAMPED = ('settlement_run', 'cost_entry')
 
 # Leave the amount of this row in the comparison. Only the aggregate of its
 # siblings waits until the import has restored the entire cost chain.
@@ -104,7 +118,7 @@ PATCHES = {
 
 
 def guards(reverse=False):
-    op.execute('LOCK TABLE payment,reserve_ledger_entry,settlement_run IN SHARE ROW EXCLUSIVE MODE NOWAIT')
+    op.execute('LOCK TABLE payment,reserve_ledger_entry,settlement_run,cost_entry IN SHARE ROW EXCLUSIVE MODE NOWAIT')
     definitions = []
     for name, changes in PATCHES.items():
         definition = op.get_bind().scalar(text('SELECT pg_get_functiondef(CAST(:name AS regprocedure))'),
@@ -124,6 +138,12 @@ def upgrade():
     definitions = guards()
     op.execute(MARKER)
     op.execute(f'REVOKE ALL ON FUNCTION {SIGNATURE} FROM PUBLIC,app_rw,app_worker,app_review')
+    op.execute(STAMP)
+    op.execute('REVOKE ALL ON FUNCTION public.stamp_updated_row() FROM PUBLIC,app_rw,app_worker,app_review')
+    for table in STAMPED:
+        # Triggers fire by name; no other one may write updated_at after this.
+        op.execute(f'CREATE TRIGGER zzz_stamp_updated_row BEFORE UPDATE ON public.{table} '
+                   'FOR EACH ROW EXECUTE FUNCTION public.stamp_updated_row()')
     for definition in definitions:
         op.execute(definition)
 
@@ -132,3 +152,6 @@ def downgrade():
     for definition in guards(reverse=True):
         op.execute(definition)
     op.execute(f'DROP FUNCTION {SIGNATURE}')
+    for table in STAMPED:
+        op.execute(f'DROP TRIGGER zzz_stamp_updated_row ON public.{table}')
+    op.execute('DROP FUNCTION public.stamp_updated_row()')

@@ -500,6 +500,51 @@ async def test_restore_keeps_the_complete_reserve_history(
             assert (await history(rent_db, import_target['org'], cost))[2] == 500
 
 
+# Each step passed the live rules at its time. Later take-backs leave more funding than the current item allows,
+# and nothing that still stands shows why. Amounts in whole euros; `back` names the draw or adjustment by position.
+ENDS_ABOVE_GROSS = {
+    'lowered cost': (1000, 600, [('payout', 600), ('WITHDRAWAL', 400), ('gross', 200), ('ADJUSTMENT', 1000), ('ADJUSTMENT', -200),
+                                 ('ADJUSTMENT', 200), ('back', 2), ('back', 0), ('back', 4)]),
+    'full gross': (1000, 1000, [('payout', 500), ('WITHDRAWAL', 500), ('gross', 500), ('ADJUSTMENT', 1000), ('WITHDRAWAL', 100),
+                                ('ADJUSTMENT', -400), ('ADJUSTMENT', 500), ('back', 2), ('back', 0), ('back', 5)]),
+    'three payouts': (1300, 1300, [('payout', 100), ('payout', 200), ('payout', 1000), ('gross', 1000), ('ADJUSTMENT', 1300),
+                                   ('WITHDRAWAL', 1000), ('ADJUSTMENT', 1000), ('back', 3), ('back', 2), ('back', 5)]),
+    'adjustments only': (2000, 2000, [('ADJUSTMENT', -600), ('ADJUSTMENT', -1400), ('ADJUSTMENT', 1400), ('ADJUSTMENT', 100),
+                                      ('gross', 1900), ('ADJUSTMENT', -1400), ('back', 3), ('back', 1), ('back', 2)]),
+}
+
+
+async def play_cost_history(api, w, steps):
+    rows = []
+    for step, value in steps:
+        if step == 'gross':
+            w['cost'] = await correct_cost(api, w['cost'], gross_amount=f'{value}.00')
+        elif step == 'payout':
+            rows.append((step, await reserve_payout(api, w, f'{value}.00')))
+        elif step == 'back':
+            kind, key = rows[value]
+            answer = (await api.post(f'/api/payments/{key}/reverse', json={'note': 'Payout cancelled'}) if kind == 'payout'
+                      else await take_back(api, w['run'], key))
+            assert answer.status_code == 201, answer.text
+        else:
+            rows.append((step, await add_entry(api, w, w['run'], step, f'{value}.00')))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ENDS_ABOVE_GROSS)
+async def test_funding_the_live_rules_reached_round_trips(
+        case, isolated_reserve_admin, rent_world, rent_db, import_target, export_store):
+    api, seed = isolated_reserve_admin
+    gross, funding, steps = ENDS_ABOVE_GROSS[case]
+    w = await reserve_world(api, seed, iban=IBAN)
+    w['cost'] = await make_cost(api, w, f'{gross}.00')
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    await play_cost_history(api, w, steps)
+    assert (await history(rent_db, rent_world['org'], w['cost']))[2] == funding
+    ids = await assert_unchanged_round_trip(api, [w['run']], rent_world, rent_db, import_target, draft=w['run'])
+    assert (await history(rent_db, import_target['org'], ids['cost_entry'][w['cost']]))[2] == funding
+
+
 async def assert_empty_target(db, target):
     org = target['org']
     for name in await inventory(db):
@@ -734,6 +779,8 @@ async def forge_cost(api, seed, case):
                 counter(rows, withdrawal, '-600.00')
             else:
                 adjustment = next(row for row in rows if row['component'] == 'ADJUSTMENT')
+                if case == 'adjustment counter peak':
+                    next(row for row in rows if row['component'] == 'WITHDRAWAL' and row['amount'] == '700.00')['amount'] = '950.00'
                 if case == 'phantom peak':
                     next(row for row in rows if row['cost_entry_id'] == w['cost'])['amount'] = '100.00'
                 if case == 'excess adjustment counter':
@@ -1581,18 +1628,26 @@ async def test_reserve_restore_guard_round_trip(migrator_session):
         return {name: await session.scalar(text('SELECT pg_get_functiondef(CAST(:name AS regprocedure))'),
                                            {'name': f'public.{name}'}) for name in revision.PATCHES}
 
+    async def stamps():
+        return (await session.scalars(text("""SELECT pg_get_triggerdef(oid) FROM pg_trigger
+            WHERE tgname='zzz_stamp_updated_row' ORDER BY tgrelid::regclass::text"""))).all()
+
     savepoint = await session.begin_nested()
     try:
-        current = await guards()
+        current, stamped = await guards(), await stamps()
+        assert [re.search(r' ON public\.(\w+) ', row)[1] for row in stamped] == ['cost_entry', 'settlement_run']
+        assert all('BEFORE UPDATE ON' in row and 'FOR EACH ROW' in row and ' WHEN ' not in row for row in stamped)
         for role in ('app_rw', 'app_worker', 'app_review'):
             assert not await session.scalar(text("SELECT has_function_privilege(:role,:sig,'EXECUTE')"),
                                             {'role': role, 'sig': revision.SIGNATURE})
         await session.run_sync(lambda sync: run_revision_step(revision.downgrade, sync))
         previous = await guards()
         assert all('import_restores_reserve_row' not in body for body in previous.values())
-        assert await session.scalar(text('SELECT to_regprocedure(:sig)'), {'sig': revision.SIGNATURE}) is None
+        for signature in (revision.SIGNATURE, 'public.stamp_updated_row()'):
+            assert await session.scalar(text('SELECT to_regprocedure(:sig)'), {'sig': signature}) is None
+        assert await stamps() == []
         await session.run_sync(lambda sync: run_revision_step(revision.upgrade, sync))
-        assert await guards() == current
+        assert (await guards(), await stamps()) == (current, stamped)
         await session.run_sync(lambda sync: run_revision_step(revision.downgrade, sync))
         assert await guards() == previous
         for name, changes in revision.PATCHES.items():
@@ -1624,12 +1679,12 @@ async def test_live_reserve_insert_still_requires_an_open_period(client_a_admin,
             set_config('app.current_user_id',:user,true)"""), {'org': str(organization), 'user': str(user)})
 
     await sign_in(admin, org)
-    # This draft has the right xmin. Only the marker could admit an opening
-    # beside the finalized annual statement, so each condition matters.
+    # This draft counts as restored here: its xmin and an updated_at of its own. Only the marker could
+    # admit an opening beside the finalized annual statement, so each condition matters.
     draft = uuid.uuid4()
     await session.execute(text("""INSERT INTO settlement_run
-        (id,organization_id,property_id,run_type,period_start,period_end,status,engine_version,advance_payments_source)
-        VALUES (:id,:org,:property,'VERMOEGENSBERICHT','2025-01-01','2025-12-31','draft','0.1','MANUAL')"""),
+        (id,organization_id,property_id,run_type,period_start,period_end,status,engine_version,advance_payments_source,updated_at)
+        VALUES (:id,:org,:property,'VERMOEGENSBERICHT','2025-01-01','2025-12-31','draft','0.1','MANUAL','2026-01-01T00:00:00Z')"""),
         {'id': draft, 'org': org, 'property': world['property']})
     for case in ('missing', 'wrong_id', 'malformed', 'array', 'extra_key', 'committed', 'clerk', 'colleague', 'foreign'):
         identity = uuid.uuid4()
@@ -1657,3 +1712,76 @@ async def test_live_reserve_insert_still_requires_an_open_period(client_a_admin,
             assert error.value.orig.__cause__.constraint_name == 'reserve_period_finalized', case
         await sign_in(admin, org)
         assert not await session.scalar(text('SELECT EXISTS(SELECT FROM reserve_ledger_entry WHERE id=:id)'), {'id': identity})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('changed', ['superseded_by_id=:other', "superseded_by_id=:other,updated_at='2026-01-01T00:00:00Z'"])
+@pytest.mark.parametrize('parent', ['settlement_run', 'cost_entry'])
+async def test_an_update_does_not_make_a_committed_parent_look_restored(parent, changed, client_a_admin, seed_data, app_rw_session):
+    api, session = client_a_admin, app_rw_session
+    org, admin = seed_data['org_a_id'], seed_data['user_a_admin_id']
+    world = await reserve_world(api, seed_data)
+    world['cost'] = await make_cost(api, world)
+    world['register'] = (await reserve_evidence(api, world))['reserve_register_entry_id']
+    payout = await reserve_payout(api, world, '1000.00')
+    await finalize_declared(api, world, world['run'])
+    committed = world['run'] if parent == 'settlement_run' else world['cost']
+    await session.execute(text("""SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:user,true)"""),
+                          {'org': str(org), 'user': str(admin)})
+    identity, other = uuid.uuid4(), uuid.uuid4()
+    # The new row would count as restored, the committed one it follows must not.
+    await session.execute(text(f"""INSERT INTO {parent} SELECT (jsonb_populate_record(p,CAST(:fresh AS jsonb))).*
+        FROM {parent} p WHERE id=:id"""), {'id': uuid.UUID(committed), 'fresh': json.dumps({
+            'id': str(other), 'updated_at': '2026-01-01T00:00:00Z', 'finalized_at': None, 'finalized_by': None,
+            'snapshot_payload': None, 'snapshot_sha256': None,
+            'status': 'draft' if parent == 'settlement_run' else 'needs_review'})})
+    assert (await session.execute(text(f'UPDATE {parent} SET {changed} WHERE id=:id'),
+                                  {'id': uuid.UUID(committed), 'other': other})).rowcount == 1
+    if parent == 'settlement_run':
+        setting, named = 'app.organization_import_reserve_ledger_entry', {'entry_id': str(identity), 'created_by': str(admin)}
+        row, values = """INSERT INTO reserve_ledger_entry
+            (id,organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by)
+            VALUES (:id,:org,:property,:run,'2025-01-01','OPENING',300,'Opening',:admin)""", {
+                'org': org, 'property': world['property'], 'run': uuid.UUID(committed), 'admin': admin}
+    else:
+        setting, named = 'app.organization_import_reserve_payout', {'payment_id': str(identity), 'cost_entry_id': committed}
+        row, values = """INSERT INTO payment SELECT (jsonb_populate_record(p,jsonb_build_object('id',CAST(:id AS uuid)))).*
+            FROM payment p WHERE id=:payout""", {'payout': uuid.UUID(payout)}
+    await session.execute(text('SELECT set_config(:setting,:marker,true)'), {'setting': setting, 'marker': json.dumps(named)})
+    with pytest.raises(DBAPIError) as error:
+        async with session.begin_nested():
+            await session.execute(text(row), {'id': identity, **values})
+    assert error.value.orig.sqlstate == '23514'
+    assert error.value.orig.__cause__.constraint_name == (
+        'reserve_period_finalized' if parent == 'settlement_run' else 'reserve_payout_evidence_required')
+
+
+@pytest.mark.asyncio
+async def test_revision_0256_keeps_every_row_in_both_directions(client_a_admin, seed_data, migrator_session):
+    from importlib import import_module
+    from tests.test_reserve_ledger import run_revision_step
+
+    api, session = client_a_admin, migrator_session
+    revision = import_module('migrations.versions.0256_import_restores_reserve_ledger')
+    w = await cost_world(api, seed_data)
+    await cancel_entry(api, w, 'WITHDRAWAL', '100.00')
+    await add_entry(api, w, w['run'], 'WITHDRAWAL', '300.00')
+    await reserve_payout(api, w, '200.00')
+    await finalize_declared(api, w, w['run'])
+    await correction(api, w['run'])
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='600.00')
+
+    async def rows():
+        return {table: (await session.scalars(text(f"SELECT to_jsonb(r) FROM {table} r WHERE organization_id=:org ORDER BY id"),
+                                              {'org': seed_data['org_a_id']})).all()
+                for table in ('settlement_run', 'cost_entry', 'payment', LEDGER)}
+
+    savepoint = await session.begin_nested()
+    try:
+        before = await rows()
+        assert len(before[LEDGER]) == 3 and any(row['status'] == 'finalized' for row in before['settlement_run'])
+        for step in (revision.downgrade, revision.upgrade, revision.downgrade, revision.upgrade):
+            await session.run_sync(lambda sync, step=step: run_revision_step(step, sync))
+            assert await rows() == before
+    finally:
+        await savepoint.rollback()

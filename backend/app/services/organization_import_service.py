@@ -438,7 +438,7 @@ async def check_reserve_history(repo, id_map, payouts):
                'der Liegenschaft im Abrechnungszeitraum.')
 
     movements = [Movement(row.cost_entry_id, row.amount if row.component == 'WITHDRAWAL' else -row.amount,
-                          bool(net[row.id]), not row.drafted)
+                          bool(net[row.id]))
                  for row in entries.values() if row.id in net and row.component in ('WITHDRAWAL', 'ADJUSTMENT')]
     # A FUNDING row supplies evidence for the payout. Count that cash exactly once.
     links = {row.payment_id: row for row in entries.values() if row.component == 'FUNDING'}
@@ -446,8 +446,7 @@ async def check_reserve_history(repo, id_map, payouts):
         link = links.get(key)
         cost = payment.reserve_cost_entry_id or (link.cost_entry_id if link else None)
         if cost is not None and payment.status == 'booked' and payment.reverses_id is None:
-            movements.append(Movement(cost, payment.amount, payment.reversed_by_id is None,
-                                      payment.reserve_cost_entry_id is not None or not link.drafted))
+            movements.append(Movement(cost, payment.amount, payment.reversed_by_id is None))
     if movements:
         costs = await repo.restored_costs()
         try:

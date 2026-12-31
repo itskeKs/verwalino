@@ -1,8 +1,11 @@
 """Necessary funding conditions for a restored reserve ledger (#1506).
 
-Follow corrections in dependency order. A timestamp cannot prove the order
-of movements within an item. The bounds therefore test totals and individual
-amounts without requiring a particular split into intermediate balances.
+The live rules decided each movement on the balance of its moment. The archive
+does not prove that moment: a later take-back leaves no trace of the room its
+row once made, and overlapping requests can record their times in another order
+than they were decided in. Every bound here follows from two facts that hold in
+any order: a draw had to fit the gross amount of its item on top of a balance
+that is never negative, and only a positive adjustment lowers standing draws.
 """
 from collections import defaultdict
 from collections.abc import Hashable, Iterable, Mapping
@@ -16,16 +19,13 @@ class Movement(NamedTuple):
     cost: Hashable
     amount: Decimal  # Positive for a withdrawal, payout or negative adjustment.
     stands: bool  # Neither taken back nor reversed.
-    settled: bool  # Listed in a finalized statement or a payout with its own evidence.
 
 
 class _Chain(NamedTuple):
-    raised: Decimal  # Standing raises including all predecessors.
-    gone: Decimal  # Raises taken back or reversed.
+    drawn: Decimal  # Standing draws including all predecessors.
+    ever: Decimal  # The same with draws taken back or reversed.
     lowered: Decimal  # Standing positive adjustments.
-    back: Decimal  # Positive adjustments taken back.
-    bound: Decimal  # Greatest funding admitted by this item or its predecessors together.
-    before: Decimal  # Funding the standing predecessor raises could have reached.
+    adjusted: Decimal  # The same with adjustments taken back.
 
 
 def unreachable_funding(gross: Mapping, successor: Mapping, movements: Iterable[Movement]) -> tuple[set, set]:
@@ -46,69 +46,33 @@ def unreachable_funding(gross: Mapping, successor: Mapping, movements: Iterable[
     ready = [key for key in gross if not waiting[key]]
     while ready:
         key = ready.pop()
-        items = [chain[item] for item in earlier[key]]
-        rows = own[key]
-        previous = sum((item.raised for item in items), ZERO)
-        prior_lowered = sum((item.lowered for item in items), ZERO)
-        prior_bound = sum((item.bound for item in items), ZERO)
-        standing = sum((m.amount for m in rows if m.amount > 0 and m.stands), ZERO)
+        before = _Chain(*(sum(amounts, ZERO) for amounts in zip(*(chain[item] for item in earlier[key])))) if earlier[key] \
+            else _Chain(ZERO, ZERO, ZERO, ZERO)
+        draws = [m for m in own[key] if m.amount > 0]
+        lowering = [m for m in own[key] if m.amount < 0]
         now = _Chain(
-            previous + standing,
-            sum((item.gone for item in items), ZERO) + sum(m.amount for m in rows if m.amount > 0 and not m.stands),
-            prior_lowered - sum(m.amount for m in rows if m.amount < 0 and m.stands),
-            sum((item.back for item in items), ZERO) - sum(m.amount for m in rows if m.amount < 0 and not m.stands),
-            max(gross[key], prior_bound),
-            min(previous, prior_bound),
+            before.drawn + sum(m.amount for m in draws if m.stands),
+            before.ever + sum(m.amount for m in draws),
+            before.lowered - sum(m.amount for m in lowering if m.stands),
+            before.adjusted - sum(m.amount for m in lowering),
         )
-        # Even if every adjustment came first, each raise had to fit from a nonnegative balance.
-        left = previous - now.lowered - now.back
-        if (standing and left + standing > gross[key]) or any(
-                max(left, ZERO) + m.amount > gross[key] for m in rows if m.amount > 0):
+        # At the last standing draw of this item all others were there. No more than all adjustments,
+        # including those taken back later, can have made room for it.
+        carried = max(before.drawn - now.adjusted, ZERO)
+        if any(carried + m.amount > gross[key] for m in draws) or (
+                any(m.stands for m in draws) and now.drawn - now.adjusted > gross[key]):
             over.add(key)
-        available = min(now.raised + now.gone - prior_lowered, now.bound)
-        if any(-m.amount > available for m in rows if m.amount < 0) or now.raised + now.gone < now.lowered:
+        if now.ever < now.lowered or any(before.lowered - m.amount > now.ever for m in lowering):
             under.add(key)
         chain[key] = now
         following = successor.get(key)
-        if following is not None:
+        if following is None:
+            if now.drawn < now.lowered:
+                under.add(key)
+        else:
             waiting[following] -= 1
             if not waiting[following]:
                 ready.append(following)
     if len(chain) != len(gross):
         raise ValueError('The receipt chain has a cycle or names a missing item.')
-
-    for last in (key for key in gross if successor.get(key) is None):
-        whole = chain[last]
-        funding = whole.raised - whole.lowered
-        if funding < 0:
-            under.add(last)
-        if funding > whole.bound:
-            over.add(last)
-        if whole.back:
-            over.update(_above_take_back_ceiling(last, chain, earlier, own, gross))
     return over, under
-
-
-def _above_take_back_ceiling(last, chain, earlier, own, gross):
-    """Apply 0252 to raises that relied on a subsequently cancelled adjustment."""
-    members, pending = [], [last]
-    while pending:
-        key = pending.pop()
-        members.append(key)
-        pending.extend(earlier[key])
-    rows = [m for key in members for m in own[key]]
-    settled = min(sum((m.amount for m in rows if m.amount > 0 and m.stands and m.settled), ZERO),
-                  max(gross[m.cost] for m in rows if m.amount < 0 and not m.stands))
-    # Work backwards carrying the largest later gross and the room from merged branches.
-    stack = [(last, ZERO, ZERO)]
-    while stack:
-        key, later, beside = stack.pop()
-        later = max(later, gross[key])
-        here = chain[key]
-        level = here.raised - here.lowered
-        if level > gross[key] and any(m.amount > 0 and m.stands for m in own[key]):
-            if level - (chain[last].lowered - here.lowered) > max(later, settled, here.before) + beside:
-                yield key
-        others = {item: min(chain[item].raised + chain[item].gone, chain[item].bound) for item in earlier[key]}
-        combined = beside + sum(others.values())
-        stack.extend((item, later, combined - room) for item, room in others.items())

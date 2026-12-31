@@ -2430,7 +2430,7 @@ before that release is declared done.
 | 0253 (accepted source; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
 | 0254 (accepted source; parent 0253) | Adds the Bundesbank base rate of 2.02% effective 1 January 2027 (#415). Downgrade removes only that row. New reminders requiring the removed rate are refused. |
 | 0255 (accepted source; parent 0254) | Extends the managed blocker lists in the two declaration review commands (#1593). Upgrade and downgrade preserve recorded resolutions, function ownership and grants. Downgrade restores the former lists. |
-| 0256 (head; parent 0255) | Allows the organization import to restore named reserve movements and payouts under the two existing guards (#1506). No data changes. Downgrade restores both guard definitions and removes the private marker function. |
+| 0256 (head; parent 0255) | Allows the organization import to restore named reserve movements and payouts under the two existing guards (#1506). Every UPDATE of `settlement_run` and `cost_entry` now sets `updated_at` to the transaction time (trigger `zzz_stamp_updated_row`). No data changes. Downgrade restores both guard definitions and removes the private marker function and the two triggers. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
@@ -2445,7 +2445,7 @@ it does not prove live data validity or cross-version runtime compatibility.
 The 0253→0256 rehearsal checks the new rate and restores all prior rows on downgrade.
 The 0254→0256 rehearsal checks both function bodies, owners and privileges across
 upgrade, downgrade and re-upgrade and preserves a settled declaration blocker.
-The 0255→0256 rehearsal checks both reserve guard definitions across upgrade,
+The 0255→0256 rehearsal checks both reserve guard definitions and both `updated_at` triggers across upgrade,
 downgrade and re-upgrade.
 The 0251→0256 rehearsal checks existing rows and table security.
 The 0252→0256 rehearsal stores `warm` first, checks that column and constraint are

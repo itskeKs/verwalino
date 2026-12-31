@@ -267,6 +267,8 @@ recheck_transaction_computations/recheck_computation:
     organization ownership_history payment person property settlement_line settlement_run unit
 sepa_input_lock/a_sepa_creditor_input_lock sepa_creditor
 sepa_input_lock/a_sepa_mandate_input_lock sepa_mandate
+stamp_updated_row/zzz_stamp_updated_row:
+    cost_entry settlement_run
 t55_active_reference_guard:
     bank_transaction cost_entry payment sepa_creditor sepa_mandate
 t55_bank_details_guard bank_account

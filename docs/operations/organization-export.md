@@ -590,15 +590,29 @@ preserves these entries even when their total exceeds €1,100.01. Finalization 
 against its current share of booked Hausgeld and refuses unsupported contributions.
 A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
 
-A withdrawal or adjustment stands or is cancelled in full. For each cost item the import checks
-draws, payouts and adjustments against its gross and the funding carried from earlier items.
-A reduction or merger can preserve a larger prior balance. Final funding must be nonnegative and
-within the larger of the confirmed gross (zero otherwise) and the combined limits of predecessor
-items. A ledger where v0.6.0 allowed a cancelled adjustment to raise funding above today's
-take-back ceiling (#1167) is refused.
+A withdrawal or adjustment stands or is cancelled in full. The archive does not prove what the funding
+of a cost item was at the moment of each movement, so the import checks what holds in every order. A
+draw is a withdrawal, a payout or a negative adjustment. For each cost item, together with the items
+corrected into it:
+
+- Every single draw, also one taken back or reversed, fits the gross amount of its item (zero for an
+  unconfirmed item), on top of the standing draws on the items corrected into it less every positive
+  adjustment ever recorded.
+- If a draw on the item stands, all standing draws less every positive adjustment ever recorded fit the
+  gross amount.
+- Positive adjustments never exceed the draws recorded, and the final funding is not negative.
+
+Without a cancelled positive adjustment, funding stays within the largest gross amount of the chain (for
+merged items: their combined limits). A cancelled positive adjustment widens this by its amount, because
+the live ledger can have used its room for a later draw. No reserve history that the live funding rules
+of this release or of v0.6.0 accept is refused by this check. A hand-edited archive can use the same
+width: invented adjustments with their counter-entries raise the funding the import accepts for a cost
+item, while each single draw still has to fit its gross amount.
 
 **Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
 require a different split to reach the same standing withdrawals, payouts and net funding.
+The checks of statement membership compare recorded times. If a request stalls between its start and its
+lock while an opposing request runs to its end, such an export can be refused; no amount is involved.
 
 Every frozen ledger line carrying a ledger entry ID must have that entry in the archive, including
 payment assignments on ordinary cash lines and negative late cash after a Storno. The import checks
