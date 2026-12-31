@@ -1837,10 +1837,15 @@ class WorkflowTests(unittest.TestCase):
         tag = triggers["workflow_dispatch"]["inputs"]["tag"]
         self.assertTrue(tag["required"])
         self.assertEqual(tag["type"], "string")
-        condition = " ".join(self.job["if"].split())
-        for expected in ("github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event == 'push'",
-                         "github.event.workflow_run.head_repository.full_name == github.repository"):
-            self.assertIn(expected, condition)
+        self.assertEqual(" ".join(self.job["if"].split()), (
+            "github.triggering_actor == github.repository_owner && "
+            "(github.event_name == 'workflow_dispatch' || "
+            "(github.event.workflow_run.triggering_actor.login == github.repository_owner && "
+            "github.event.workflow_run.actor.login == github.repository_owner && "
+            "github.event.workflow_run.conclusion == 'success' && "
+            "github.event.workflow_run.event == 'push' && "
+            "startsWith(github.event.workflow_run.head_branch, 'v') && "
+            "github.event.workflow_run.head_repository.full_name == github.repository))"))
 
     def test_token_is_read_only_and_deploys_never_overlap(self):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
@@ -1861,6 +1866,57 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(env["RUN_TAG"], "${{ github.event.workflow_run.head_branch }}")
         self.assertIn(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", self.steps["Validate release tag"]["run"])
 
+    def test_an_image_run_deploys_only_a_tag_that_is_the_commit_it_built(self):
+        self.assertEqual([step["name"] for step in self.job["steps"]],
+                         ["Validate release tag", "Check the tag of the image run", "Deploy over SSH", "Remove the key"])
+        step = self.steps["Check the tag of the image run"]
+        self.assertEqual(step["if"], "github.event_name == 'workflow_run'")
+        self.assertEqual(step["env"], {
+            "TAG": "${{ steps.release.outputs.tag }}",
+            "RUN_SHA": "${{ github.event.workflow_run.head_sha }}",
+            "TOKEN": "${{ github.token }}",
+            "REMOTE": "${{ github.server_url }}/${{ github.repository }}.git",
+        })
+        with tempfile.TemporaryDirectory() as remote:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+            def git(*args):
+                return subprocess.run(["git", "-C", remote, *args], env=env, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def check(tag, sha, url=remote):
+                return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                                      env={**env, "TAG": tag, "RUN_SHA": sha, "TOKEN": "t", "REMOTE": url},
+                                      capture_output=True, text=True, timeout=30).returncode
+
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "released")
+            released = git("rev-parse", "HEAD")
+            git("tag", "v1.0.0")
+            git("tag", "-a", "-m", "release", "v1.0.1")
+            git("commit", "-q", "--allow-empty", "-m", "later")
+            later = git("rev-parse", "HEAD")
+            # Branches that carry a tag's name; ls-remote also matches the second one for refs/tags/v1.0.2.
+            git("branch", "v1.0.2", released)
+            git("branch", "refs/tags/v1.0.2", released)
+            for tag in ("v1.0.0", "v1.0.1"):
+                with self.subTest(tag):
+                    self.assertEqual(check(tag, released), 0)
+            refused = {
+                "lightweight tag on another commit": ("v1.0.0", later),
+                "annotated tag on another commit": ("v1.0.1", later),
+                "the tag object instead of its commit": ("v1.0.1", git("rev-parse", "v1.0.1")),
+                "only a branch of that name": ("v1.0.2", released),
+                "no such ref": ("v9.9.9", released),
+                "no commit reported": ("v9.9.9", ""),
+                "unreadable repository": ("v1.0.0", released, remote + "/none"),
+            }
+            for name, args in refused.items():
+                with self.subTest(name):
+                    self.assertNotEqual(check(*args), 0)
+
     def test_ssh_sends_only_the_tag_with_a_private_key_file_and_pinned_host_key(self):
         script = self.steps["Deploy over SSH"]["run"]
         self.assertLess(script.index("umask 077"), script.index('> "$HOME/.ssh/deploy_key"'))
@@ -1869,7 +1925,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking=yes", script)
         self.assertIn("BatchMode=yes", script)
         ssh = script[script.index("ssh -T"):]
-        self.assertTrue(ssh.rstrip().endswith('"$DEPLOY_USER@$DEPLOY_HOST" "$TAG"'), ssh)
+        self.assertTrue(ssh.rstrip().endswith('-- "$DEPLOY_USER@$DEPLOY_HOST" "$TAG"'), ssh)
         self.assertEqual(self.steps["Deploy over SSH"]["env"]["TAG"], "${{ steps.release.outputs.tag }}")
         self.assertEqual(self.steps["Remove the key"]["if"], "always()")
 
@@ -1971,14 +2027,19 @@ class StagingLayoutTests(unittest.TestCase):
         })
         self.assertEqual(set(workflow["jobs"]), {"deploy"})
         deploy = workflow["jobs"]["deploy"]
-        for required in ("github.event.workflow_run.conclusion == 'success'",
-                         "github.event.workflow_run.event == 'push'",
-                         "github.event.workflow_run.head_repository.full_name == github.repository"):
-            self.assertIn(required, deploy["if"])
+        self.assertEqual(" ".join(deploy["if"].split()), (
+            "github.triggering_actor == github.repository_owner && "
+            "github.event.workflow_run.triggering_actor.login == github.repository_owner && "
+            "github.event.workflow_run.actor.login == github.repository_owner && "
+            "github.event.workflow_run.conclusion == 'success' && "
+            "github.event.workflow_run.event == 'push' && "
+            "github.event.workflow_run.head_branch == 'main' && "
+            "github.event.workflow_run.head_repository.full_name == github.repository"))
         self.assertEqual(deploy["steps"][0]["env"]["SHA"], "${{ github.event.workflow_run.head_sha }}")
         self.assertEqual(deploy["concurrency"], {"group": "deploy-hosted-staging", "cancel-in-progress": False})
         script = deploy["steps"][0]["run"]
-        for required in ('"staging $SHA"', "StrictHostKeyChecking=yes", "BatchMode=yes", "umask 077"):
+        for required in ('-- "$DEPLOY_USER@$DEPLOY_HOST" "staging $SHA"', "StrictHostKeyChecking=yes",
+                         "BatchMode=yes", "umask 077"):
             self.assertIn(required, script)
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         release = yaml.safe_load((ROOT / ".github/workflows/release-image.yaml").read_text())
@@ -2200,7 +2261,7 @@ class WebsiteWorkflowTests(unittest.TestCase):
         for entry in job["steps"]:
             self.assertNotIn("${{", entry.get("run", ""))
             self.assertNotIn("uses", entry)
-        self.assertIn('"$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"', step["run"])
+        self.assertIn('-- "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"', step["run"])
         self.assertIn("StrictHostKeyChecking=yes", step["run"])
         self.assertIn("BatchMode=yes", step["run"])
         self.assertEqual(cleanup["if"], "always()")

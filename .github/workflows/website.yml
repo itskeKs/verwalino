@@ -135,7 +135,7 @@ jobs:
           ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o ConnectTimeout=20 -o ServerAliveInterval=30 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"
+            -- "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"
       - name: Remove the key
         if: always()
         run: rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"

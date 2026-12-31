@@ -6,7 +6,10 @@ name: Deploy hosted server
 # the release checklist (a pushed vX.Y.Z tag is), and it would fire before the image exists. This
 # runs only after the image workflow finished successfully, so the tag's image is pushed and signed.
 # GitHub reads a workflow_run workflow from the default branch: it takes effect once it is on main.
-# Only successful tag pushes deploy automatically; a manual re-run of the image workflow does not.
+# Only a successful image run that a tag push started deploys automatically, and only when the
+# repository owner started that run and, on a re-run, re-ran it. Such a re-run keeps the event
+# "push", so it is a deploy start. An image run started by hand (workflow_dispatch) deploys nothing.
+# The automatic start also refuses unless refs/tags/<tag> is the commit the image run built.
 # To deploy (or redeploy) a tag by hand, the repository owner runs this workflow from main with the
 # "tag" input. The job is skipped for anyone else; the server secrets live in the environment
 # "deploy", which accepts only main (DEPLOY.md, "Who can deploy").
@@ -52,7 +55,9 @@ jobs:
     if: >-
       github.triggering_actor == github.repository_owner &&
       (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.triggering_actor.login == github.repository_owner &&
+      github.event.workflow_run.actor.login == github.repository_owner &&
+      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       startsWith(github.event.workflow_run.head_branch, 'v') &&
       github.event.workflow_run.head_repository.full_name == github.repository))
@@ -74,6 +79,27 @@ jobs:
             exit 1
           fi
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      # head_branch of the image run is only a name: a branch called vX.Y.Z passes the checks above.
+      - name: Check the tag of the image run
+        if: github.event_name == 'workflow_run'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          TOKEN: ${{ github.token }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          # The token reaches git through its configuration variables, never through the command line.
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          refs="$(git ls-remote "$REMOTE" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          # Only the exact tag ref counts. An annotated tag lists its commit after it, as "<ref>^{}".
+          commit="$(awk -v ref="refs/tags/$TAG" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }' <<< "$refs")"
+          if [[ -z "$commit" || "$commit" != "$RUN_SHA" ]]; then
+            echo "::error::refs/tags/$TAG does not exist or is not the commit of the image run."
+            exit 1
+          fi
 
       - name: Deploy over SSH
         env:
@@ -99,7 +125,7 @@ jobs:
           ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o ConnectTimeout=20 -o ServerAliveInterval=30 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "$TAG"
+            -- "$DEPLOY_USER@$DEPLOY_HOST" "$TAG"
 
       - name: Remove the key
         if: always()

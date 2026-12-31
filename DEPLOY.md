@@ -2004,8 +2004,9 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
 
 1. Push `vX.Y.Z` ([release checklist](#maintainer-release-checklist)). `Release image` publishes and signs it.
 2. When that run succeeds, [Deploy hosted server](.github/workflows/deploy.yaml) (`workflow_run`) calls
-   `ssh chris@host vX.Y.Z`. **Actions → Deploy hosted server → Run workflow** from branch `main` with a `tag`
-   redeploys any published tag ([repository owner only](#who-can-deploy)); on the server,
+   `ssh chris@host vX.Y.Z`, if the repository owner started that run (and re-ran it, if it was re-run) and the tag
+   is the commit it built ([who can deploy](#who-can-deploy)). **Actions → Deploy hosted server → Run workflow**
+   from branch `main` with a `tag` redeploys any published tag (repository owner only); on the server,
    `/srv/verwalino/app/scripts/deploy-server.sh vX.Y.Z` does the same.
 3. [`scripts/deploy-server.sh`](scripts/deploy-server.sh) validates the optional private
    [production app config](#production-app-mode-and-mail-opt-in) before any side effects. It checks that the external network
@@ -2053,8 +2054,15 @@ secret.
 Three jobs reach the server: [Deploy hosted server](.github/workflows/deploy.yaml),
 [Deploy staging](.github/workflows/deploy-staging.yaml) and the `deploy` job of
 [Website](.github/workflows/website.yml). Each names the GitHub environment `deploy` and runs only when
-`github.triggering_actor` is the repository owner; for anyone else, including a person who re-runs a deploy run,
-the job is skipped. `make test-ci-plan` fails when a job reads a `DEPLOY_*` secret without both.
+`github.triggering_actor` is the repository owner. The first two also start on their own after an image run
+(`Release image`, `Build main image`); such a start further requires that the owner started that image run and,
+if it was re-run, re-ran it (`workflow_run.actor` and `workflow_run.triggering_actor`). So the job is skipped
+when someone else re-runs a deploy run, and also when someone else re-runs an image run. After an image run,
+Deploy hosted server additionally fails before it reaches the server unless `refs/tags/vX.Y.Z` of this repository
+is the commit that run built: a branch that only carries a tag's name deploys nothing.
+
+`make test-ci-plan` fails when a job reads a `DEPLOY_*` secret without the environment and the owner condition,
+or, in a workflow with a `workflow_run` trigger, without the `workflow_run.triggering_actor` condition.
 
 The four `DEPLOY_*` secrets live in that environment, which accepts only the branch `main`: a workflow run of
 another branch or of a tag cannot read them. Keep no repository secret of these names beside them, because a
@@ -2174,8 +2182,9 @@ The [website runbook](docs/operations/website-hosting.md) covers the independent
 
 The hosted-only [staging and canary runbook](docs/operations/staging-and-canary.md)
 covers first enablement, independent credentials, synthetic fixtures, alerts and rollback.
-The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file and repository secrets;
-the first real deployment and alert-delivery checks remain operator work (#25).
+The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file, the canary and alert repository
+secrets and the `DEPLOY_*` secrets of the environment `deploy` ([who can deploy](#who-can-deploy)); the first real
+deployment and alert-delivery checks remain operator work (#25).
 
 Staging is Compose project `verwalino-staging`, using
 [`infra/docker-compose.staging.yml`](infra/docker-compose.staging.yml) alone, its own database/backend network
