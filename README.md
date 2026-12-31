@@ -18,12 +18,12 @@
 
 # Verwalino
 
-> **Project status (2026-12-29, version 0.7.0).** Verwalino is in active development and has
+> **Project status (2026-12-31, version 0.7.1).** Verwalino is in active development and has
 > no 1.0 release; published versions are on the
 > [releases page](https://github.com/itskeKs/verwalino/releases). **In place**
 > ([docs/feature-status.md](docs/feature-status.md)): properties and units, leases, the tenant
 > ledger with bank import, operating and heating cost statements, WEG plans and settlements,
-> dunning; 146 feature files (676 scenarios) run as automated checks, and the
+> dunning; 147 feature files (685 scenarios) run as automated checks, and the
 > [core journeys](docs/acceptance/journeys.md) are written for blind acceptance runs.
 > **Not done:** photos, bank retrieval (PSD2/FinTS) and the tenant portal are not built, other
 > areas are partial (same file), the AI import of large declarations of division is not
