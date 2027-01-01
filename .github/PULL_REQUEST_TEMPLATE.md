@@ -12,6 +12,11 @@ Refs #
 <!-- Which scenario in features/ and which unit tests were added or changed, and that they were
 red before the change. "None" needs a reason. -->
 
+## Fixed in passing
+
+<!-- For each incidental fix allowed by AGENTS.md ("Work comes from issues"), give the file,
+defect and regression test on one line. Delete this section when empty. -->
+
 ## User check
 
 <!-- Copy the issue's user check. The acceptance run on this state reports here as a comment
