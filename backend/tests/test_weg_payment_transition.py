@@ -34,12 +34,15 @@ from tests.test_m4_weg import (
     _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world  # noqa: F401
+from tests.weg_record_clock import clock as clock
 from tests.weg_statement import legacy_engine
 
 LEVY = 'SONDERZAHLUNG'
 FINALIZED = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
 BEFORE, AFTER = datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc), datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
 BETWEEN = datetime(2026, 1, 20, 9, 0, tzinfo=timezone.utc)  # after BEFORE, before FINALIZED
+# The API tests that reverse a payment book at these instants too (`clock`): the Storno of a payment a finalized statement counted
+# counts in the year of its booking day, so one booked on the day of the test run leaves the statement of 2026 when 2026 ends (#1614).
 OWNER = uuid.UUID(int=7)
 Y = PreviousStatement(date(2025, 1, 1), date(2025, 12, 31), FINALIZED, 'm4.11.0')
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -938,17 +941,20 @@ async def test_finalized_statements_of_one_period_resolve_to_the_smallest_id_as_
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_credited_once_across_both_years(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, clock):
     # 600,00 for December 2025 received on 05.01.2026, booked before 2025 was finalized (2025 froze 600,00). It is reversed
     # afterwards and booked again for January 2026 with the same value date: the bank received 600,00 once, so by hand
     # 2026 credits 0,00 (the review reproduced 600,00, 1.200,00 for 600,00 received).
     api = client_a_admin
+    clock(BEFORE)
     w = await _single_unit_weg(api, seed_data, reserve='0.00')
     payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2025, 12))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    clock(AFTER)
     response = await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic: booked for the wrong month'})
     assert response.status_code == 201, response.text
     run_2026 = await _next_statement_run(api, w)
@@ -962,17 +968,20 @@ async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_cre
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_payment_received_in_the_finalized_year_and_reversed_afterwards_is_credited_once_across_both_years(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, clock):
     # 600,00 for December 2025, received on 15.12.2025 and booked before 2025 was finalized (2025 froze 600,00). It is
     # reversed afterwards and booked again for January 2026 with the same value date: the bank received 600,00 once, so by
     # hand 2026 credits 0,00 (the review reproduced 600,00, 1.200,00 over both years). Only reversed, 2026 takes it back.
     api = client_a_admin
+    clock(BEFORE)
     w = await _single_unit_weg(api, seed_data, reserve='0.00')
     payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-12-15', assigned=(2025, 12))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    clock(AFTER)
     response = await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic: booked for the wrong month'})
     assert response.status_code == 201, response.text
     run_2026 = await _next_statement_run(api, w)
@@ -985,16 +994,19 @@ async def test_a_payment_received_in_the_finalized_year_and_reversed_afterwards_
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_payment_of_the_finalized_year_reversed_and_booked_again_for_a_month_of_that_year_is_credited_once(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, clock):
     # As above, but the new booking is for December 2025 again: a payment 2025 never saw. 2025 froze 600,00 and the bank
     # received 600,00 once, so by hand 2026 credits -600,00 + 600,00 = 0,00 (the new booking is caught up whatever its month).
     api = client_a_admin
+    clock(BEFORE)
     w = await _single_unit_weg(api, seed_data, reserve='0.00')
     payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-12-15', assigned=(2025, 12))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    clock(AFTER)
     response = await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic: booked twice'})
     assert response.status_code == 201, response.text
     run_2026 = await _next_statement_run(api, w)
@@ -1090,15 +1102,18 @@ async def test_a_former_owner_whose_only_payment_the_finalized_year_counted_is_n
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_former_owner_whose_counted_payment_was_reversed_afterwards_stays_on_the_statement_with_the_credit_taken_back(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, clock):
     api = client_a_admin
+    clock(BEFORE)
     w = await _single_unit_weg(api, seed_data)
     bernd = await _sell_unit(api, w['unit'], '2025-12-31', '2026-01-01')
     payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2025, 12))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    clock(AFTER)
     assert (await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic duplicate'})).status_code == 201
     run_2026 = await _next_statement_run(api, w)
     assert await _roster(api, run_2026) == sorted([w['anna'], bernd])
