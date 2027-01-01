@@ -2072,7 +2072,7 @@ repository secret is handed to a workflow run of any branch.
 The repository settings that go with this are not part of the tree:
 
 - only the owner updates `main`;
-- only the owner creates, moves or deletes `v*` tags;
+- only the owner creates, moves or deletes a tag, whatever its name;
 - workflows of a pull request from a fork by an outside contributor run only after approval.
 
 ### Production app mode and mail opt-in
