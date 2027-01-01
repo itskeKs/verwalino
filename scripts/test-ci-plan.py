@@ -335,8 +335,9 @@ class WorkflowWiringTests(unittest.TestCase):
         "plan": ("Plan (full run or reuse)", None, None),
         "backend-shards": ("Backend shard ${{ matrix.shard }}/8", "plan", HEAVY),
         "backend-hosted": ("Backend hosted scenarios ${{ matrix.shard }}/4", "plan", HEAVY),
+        "backend-clock": ("Backend clock ${{ matrix.years }} year(s) ahead", "plan", HEAVY),
         "backend-checks": ("Backend checks (ruff, installer, collection)", "plan", HEAVY),
-        "backend": ("Backend (ruff, pytest)", "[plan, backend-shards, backend-hosted, backend-checks]", "always()"),
+        "backend": ("Backend (ruff, pytest)", "[plan, backend-shards, backend-hosted, backend-clock, backend-checks]", "always()"),
         "frontend": ("Frontend (eslint, tsc, vitest)", None, None),
         "browser-shards": ("Browser shard ${{ matrix.shard }}/8", "plan", HEAVY),
         "browser": ("Browser (Chromium features)", "[plan, browser-shards]", "always()"),
@@ -358,9 +359,12 @@ class WorkflowWiringTests(unittest.TestCase):
     SHARD = "-q -p no:randomly --splits {} --group ${{{{ matrix.shard }}}} --splitting-algorithm least_duration"
     MEASURED = " --durations-path {}-${{{{ matrix.shard }}}}.json --store-durations --clean-durations"
     SPLITS = {"backend-shards": 8, "backend-hosted": 4, "browser-shards": 8}
+    YEARS = {"backend-clock": 2}  # not a split: each job runs the same files, so many years ahead (#1614)
     COMMANDS = {
         "backend-shards": [f'make test-backend PYTEST_ARGS="{SHARD.format(8)}{MEASURED.format("test-durations")}"'],
         "backend-hosted": [f'make test-bdd-hosted PYTEST_ARGS="{SHARD.format(4)}"'],
+        "backend-clock": [
+            """make test-clock TEST_DAY="$(date -d '+${{ matrix.years }} year' +%F)" PYTEST_ARGS="-q -p no:randomly\""""],
         "backend-checks": [
             "make lint-backend", "python3 -B scripts/test-backend-shards.py",
             "uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8",
@@ -381,12 +385,13 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_every_sharded_job_runs_all_groups_of_its_split(self):
         jobs = workflow_jobs()
-        self.assertEqual({name for name, job in jobs.items() if "strategy:" in job}, set(self.SPLITS))
-        for name, count in self.SPLITS.items():
+        self.assertEqual({name for name, job in jobs.items() if "strategy:" in job}, {*self.SPLITS, *self.YEARS})
+        for name, count in {**self.SPLITS, **self.YEARS}.items():
             with self.subTest(name):
                 strategy = re.search(r"(?m)^    strategy:\n((?: {6}.*\n)+)", jobs[name])[1]
                 groups = ", ".join(map(str, range(1, count + 1)))
-                self.assertEqual(strategy, f"      fail-fast: false\n      matrix:\n        shard: [{groups}]\n")
+                key = "years" if name in self.YEARS else "shard"
+                self.assertEqual(strategy, f"      fail-fast: false\n      matrix:\n        {key}: [{groups}]\n")
 
     def test_every_job_behind_the_marker_runs_its_whole_suite_on_the_checked_out_tree(self):
         jobs = workflow_jobs()
@@ -422,7 +427,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_both_result_jobs_verify_every_job_they_stand_for(self):
         jobs = workflow_jobs()
-        for name, needed in {"backend": ("backend-shards", "backend-hosted", "backend-checks"),
+        for name, needed in {"backend": ("backend-shards", "backend-hosted", "backend-clock", "backend-checks"),
                              "browser": ("browser-shards",)}.items():
             with self.subTest(name):
                 checkout, verify, *durations = steps(jobs[name])

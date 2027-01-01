@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from tests.weg_record_clock import at, clock as clock
 from tests.weg_statement import statement_block
 from tests.test_m4_weg import _seed_weg, _create_and_finalize_plan
 from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
@@ -1696,11 +1697,15 @@ async def test_populated_reserve_downgrade_refuses_without_losing_state(client_a
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("correction_finalized", [False, True])
-async def test_late_storno_and_hausgeld_keep_original_ratio_and_are_carried_once(client_a_admin, seed_data, correction_finalized):
+async def test_late_storno_and_hausgeld_keep_original_ratio_and_are_carried_once(client_a_admin, seed_data, clock, correction_finalized):
+    # A Storno is late cash of the year of its booking day: 2025 is finalized on 01.02.2026, the payment reversed on 10.02.2026.
     api = client_a_admin
+    clock(at('2026-01-10'))
     w = await reserve_world(api, seed_data)
     original = await payment(api, w, '100.00')
+    clock(at('2026-02-01'))
     await finalize(api, w)
+    clock(at('2026-02-10'))
     response = await api.post(f'/api/payments/{original}/reverse', json={'note': 'Late synthetic cancellation'})
     assert response.status_code == 201, response.text
     storno = response.json()['id']
@@ -1715,6 +1720,7 @@ async def test_late_storno_and_hausgeld_keep_original_ratio_and_are_carried_once
     values = {'bank_balances': [{'bank_account_id': w[key], 'label': key, 'account_type': kind, 'balance': '0.00'}
         for key, kind in [('bank_giro', 'LAUFEND'), ('bank_ruecklage', 'RUECKLAGE')]], 'receivables': [], 'payables': []}
     for year, opening, late_total in [(2026, '100.00', '500.00'), (2027, '600.00', '0.00')]:
+        clock(at(f'{year + 1}-02-01'))
         response = await api.post('/api/weg-settlements/asset-reports', json={
             'property_id': w['property'], 'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'})
         assert response.status_code == 201, response.text

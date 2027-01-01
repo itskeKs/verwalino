@@ -63,6 +63,8 @@ pytest_plugins = (
     "tests.bdd.report",
     # A run that needs the shared test database refuses to start without its lock (#782).
     "tests.testdb_lock",
+    # VERWALINO_TEST_DAY runs the session on another day (make test-clock, #1614).
+    "tests.shifted_clock",
     # A test fails when the app answers one of its requests with an English refusal (#643).
     "tests.german_answers",
     "tests.test_declaration_approval_new_property",
