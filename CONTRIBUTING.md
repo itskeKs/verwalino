@@ -110,6 +110,8 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
   full run, and the triggers, job wiring, shard matrices and test commands of the workflow
   ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
+  It also checks that every job of any workflow that reads a `DEPLOY_*` secret names the environment
+  `deploy` and runs for the [repository owner only](DEPLOY.md#who-can-deploy).
   Python stdlib, fake GitHub, real git on sandbox repositories, no database.
 - **`make test-acceptance-handoff`** — the refusals and a capture → deliver round trip of the
   acceptance hand-off page script; Node's built-in test runner on a fake IndexedDB, URL, DOM and
@@ -259,8 +261,9 @@ neither takes nor releases it. In order, the script
    check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
    the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
-6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
-   --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
+6. merges with a merge commit pinned to that commit (`gh pr merge --merge --admin --delete-branch
+   --match-head-commit`; never squash or rebase; `--admin` is what lets the repository owner pass the ruleset
+   that reserves `main` for the owner, and the required status checks bind administrators too), verifies state `MERGED` and the
    merge commit on `origin/main`, and prints the merge commit;
 7. ticks the boxes of the `## Acceptance` section of the issues the PR closes (`Closes #N` means every
    box is done; with a box that has no proof, do not merge with `Closes`) and closes those that are
@@ -378,11 +381,11 @@ git diff -- backend/.test_durations_browser
 
 | `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
-| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |
+| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key, for the [repository owner only](DEPLOY.md#who-can-deploy) |
 | `.github/workflows/canary.yaml`, `scripts/canary.py`, `scripts/test-canary.py` | 15-minute production API journey, sanitized reports, e-mail/issue alerts and fake HTTP contracts |
 | `frontend/src/` | `pages/`, `components/`, `api/`, `lib/` |
 | `website/` | bilingual static Astro site, checked multi-stage image and local Caddy file server |
-| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy |
+| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy (repository owner only) |
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |

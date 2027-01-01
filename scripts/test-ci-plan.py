@@ -460,5 +460,137 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("run: make test-ci-plan\n", workflow_jobs()["docs"])
 
 
+# The server credentials, and the ways to get them without naming one (index, filter, whole context, inherit).
+DEPLOY_SECRET = re.compile(
+    r"(?i)\bsecrets\s*(?:\.\s*(?:DEPLOY_|\*)|\[)|\btoJSON\s*\(\s*secrets\s*\)|\bsecrets:\s*inherit\b")
+OWNER_CONDITION = "github.triggering_actor == github.repository_owner"
+# After a workflow_run, github.triggering_actor does not name the person who re-ran the upstream run.
+UPSTREAM_CONDITION = "github.event.workflow_run.triggering_actor.login == github.repository_owner"
+DISPATCH_CONDITION = "github.event_name == 'workflow_dispatch'"
+# Any mention of the trigger outside comments, however `on:` is written; `github.event.workflow_run.x` is not one.
+WORKFLOW_RUN_TRIGGER = re.compile(r"(?m)^[^#\n]*\bworkflow_run\b(?!\.)")
+
+
+def job_condition(job):
+    """The job's `if` on one line, block scalar or not; empty without one."""
+    found = re.search(r"(?m)^    if:(.*)\n((?:(?: {5,}.*| *)\n)*)", job)
+    if not found:
+        return ""
+    first = re.sub(r"^\s*[>|][+-]?\s*$", "", found[1])
+    # YAML ends a plain line at " #": a clause that only stands in a comment is not part of the condition.
+    # A block scalar keeps "#" as text, so nothing is dropped there.
+    lines = f"{first}\n{found[2]}".split("\n")
+    if first == found[1]:
+        lines = [re.sub(r"^((?:[^'#]|'[^']*')*?)(?:^|\s)#.*$", r"\1", line) for line in lines]
+    return re.sub(r"^\$\{\{ *(.*?) *\}\}$", r"\1", " ".join(" ".join(lines).split()))
+
+
+def required(condition, *clauses):
+    """Whether the job stays skipped while all `clauses` are false, however its other comparisons come out.
+
+    Each other comparison counts as true, which lets the job start most easily; a negation would turn that round
+    and is refused."""
+    flat = re.sub(r"'[^']*'", lambda quoted: re.sub(r"[&|()!]", "_", quoted[0]), condition)
+
+    def holds(expression):
+        return any(all(atom.strip() not in (*clauses, "false") for atom in term.split("&&"))
+                   for term in expression.split("||"))
+
+    replaced = 1
+    while replaced:
+        flat, replaced = re.subn(r"\(([^()]*)\)", lambda group: "true" if holds(group[1]) else "false", flat)
+    return not re.search(r"!(?!=)", flat) and not holds(flat)
+
+
+def deploy_secret_readers(workflow):
+    """Every part of a workflow that reads a server credential, and whether it has the environment and owner conditions.
+
+    Text outside the jobs, such as a workflow-wide `env:`, has neither."""
+    head, _, body = workflow.partition("\njobs:\n")
+    parts = [head, *re.split(r"(?m)^(?=(?:  )?[^ #\n])", body)]
+    after_a_run = WORKFLOW_RUN_TRIGGER.search(workflow)
+
+    def bound(part):
+        condition = job_condition(part)
+        return (job_key(part, "environment") == "deploy" and required(condition, OWNER_CONDITION)
+                and (not after_a_run or required(condition, UPSTREAM_CONDITION, DISPATCH_CONDITION)))
+
+    return [(part.split(":", 1)[0].strip(), bound(part)) for part in parts if DEPLOY_SECRET.search(part)]
+
+
+class DeployBindingTests(unittest.TestCase):
+    # The jobs that reach the server today, so that the sweep cannot pass by finding nothing.
+    DEPLOY_JOBS = {("deploy.yaml", "deploy"), ("deploy-staging.yaml", "deploy"), ("website.yml", "deploy")}
+    BOUND = f"    environment: deploy\n    if: {OWNER_CONDITION}\n"
+
+    def test_every_job_that_reads_a_deploy_secret_has_the_environment_and_the_owner_condition(self):
+        readers = [(path.name, job, bound) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+                   for job, bound in deploy_secret_readers(path.read_text())]
+        self.assertLessEqual(self.DEPLOY_JOBS, {(name, job) for name, job, _ in readers})
+        self.assertEqual([(name, job) for name, job, bound in readers if not bound], [])
+
+    def readers(self, job=BOUND, head="on: push\n", read="KEY: ${{ secrets.DEPLOY_SSH_KEY }}", tail=""):
+        ship = f"  ship:\n{job}    runs-on: ubuntu-latest\n    env:\n      {read}\n"
+        return deploy_secret_readers(f"{head}\njobs:\n{ship}{tail}")
+
+    def test_only_a_job_with_both_bindings_passes(self):
+        environment, condition = self.BOUND.splitlines(keepends=True)
+        block = f"    if: >-\n      {OWNER_CONDITION} &&\n      (github.ref == 'a' ||\n      github.ref == 'b')\n"
+        for name, job in {"one line": self.BOUND, "block with a grouped ||": environment + block}.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(job), [("ship", True)])
+        unbound = {
+            "no environment": condition,
+            "another environment": "    environment: staging\n" + condition,
+            "no condition": environment,
+            "owner as an alternative": f"{environment}    if: {OWNER_CONDITION} || github.ref == 'a'\n",
+            "|| beside the owner": f"{environment}    if: github.ref == 'a' || github.ref == 'b' && {OWNER_CONDITION}\n",
+            "owner only in a comment": f"{environment}    if: github.ref == 'a' # && {OWNER_CONDITION}\n",
+            "|| behind a # in a block": f"{environment}    if: >-\n      {OWNER_CONDITION} && github.ref != 'x\n      # ' || true\n",
+            "owner only quoted": f"{environment}    if: github.ref == '&& {OWNER_CONDITION} &&'\n",
+            "|| after a blank line": f"{environment}{block}\n      || github.ref == 'c'\n",
+            "|| on a shallow continuation": f"{environment}    if: {OWNER_CONDITION} &&\n     github.ref || true\n",
+        }
+        for name, job in unbound.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(job), [("ship", False)])
+
+    def test_a_job_after_a_workflow_run_also_needs_the_owner_behind_that_run(self):
+        environment, owner = self.BOUND.splitlines(keepends=True)
+        head = "on:\n  workflow_run:\n    workflows: [Build]\n"
+        upstream = f"{UPSTREAM_CONDITION} && github.event.workflow_run.conclusion == 'success'"
+        bound = {
+            "beside the owner": f"{owner.rstrip()} && {upstream}\n",
+            "beside a manual dispatch": f"{owner.rstrip()} && ({DISPATCH_CONDITION} || ({upstream}))\n",
+        }
+        for name, condition in bound.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(environment + condition, head=head), [("ship", True)])
+        unbound = {
+            "no upstream clause": owner,
+            "upstream as an alternative": f"{owner.rstrip()} && ({UPSTREAM_CONDITION} || github.ref == 'a')\n",
+            "upstream beside one alternative": f"{owner.rstrip()} && (github.ref == 'a' || {upstream})\n",
+            "upstream only for a dispatch": f"{owner.rstrip()} && ({DISPATCH_CONDITION} && {upstream} || true)\n",
+            "upstream negated": f"{owner.rstrip()} && !({UPSTREAM_CONDITION})\n",
+        }
+        for name, condition in unbound.items():
+            with self.subTest(name):
+                self.assertEqual(self.readers(environment + condition, head=head), [("ship", False)])
+        with self.subTest("the list form of on:"):
+            self.assertEqual(self.readers(head="on: [push, workflow_run]\n"), [("ship", False)])
+
+    def test_a_reader_beside_a_bound_job_is_reported(self):
+        for read in ("KEY: ${{ secrets['DEPLOY_HOST'] }}", "ALL: ${{ toJSON(secrets) }}",
+                     "ALL: ${{ toJSON (secrets) }}", "secrets: inherit"):
+            with self.subTest(read):
+                self.assertEqual(self.readers(job="", read=read), [("ship", False)])
+        key = "${{ secrets.DEPLOY_SSH_KEY }}"
+        with self.subTest("a later job"):
+            found = self.readers(tail=f"  other: # new\n    env:\n      KEY: {key}\n")
+            self.assertEqual(found, [("ship", True), ("other", False)])
+        with self.subTest("the whole workflow"):
+            self.assertIn(("env", False), self.readers(head=f"env:\n  KEY: {key}\n", read="KEY: x"))
+
+
 if __name__ == "__main__":
     unittest.main()

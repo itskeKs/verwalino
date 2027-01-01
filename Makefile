@@ -46,7 +46,7 @@ test-record-finding: ## Record-finding contracts (stdlib only; GitHub is faked, 
 test-review-worktree: ## Review-worktree contracts (stdlib only; gh, uv and lsof are faked, git runs on sandbox repositories, no DB)
 	python3 -B scripts/test-review-worktree.py
 
-test-ci-plan: ## CI plan contracts: what a run executes, what proves a tree, job wiring (stdlib only; gh is faked, git runs on sandbox repositories, no DB)
+test-ci-plan: ## CI plan contracts: what a run executes, what proves a tree, job wiring, who may deploy (stdlib only; gh is faked, git runs on sandbox repositories, no DB)
 	python3 -B scripts/test-ci-plan.py
 
 test-acceptance-handoff: ## Acceptance hand-off page script contracts (node:test on a fake IndexedDB, URL, DOM and DataTransfer; no browser, no DB)

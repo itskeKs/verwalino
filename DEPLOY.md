@@ -1976,7 +1976,8 @@ token.
 
 ### Deploy key
 
-Create a key pair that is used for nothing else and put the private half into the secret `DEPLOY_SSH_KEY`. On the
+Create a key pair that is used for nothing else and put the private half into the secret `DEPLOY_SSH_KEY` of the
+GitHub environment `deploy` ([who can deploy](#who-can-deploy)). On the
 server append the public half to the admin user's `authorized_keys`, restricted to the deploy script:
 
 ```bash
@@ -2003,8 +2004,10 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
 
 1. Push `vX.Y.Z` ([release checklist](#maintainer-release-checklist)). `Release image` publishes and signs it.
 2. When that run succeeds, [Deploy hosted server](.github/workflows/deploy.yaml) (`workflow_run`) calls
-   `ssh chris@host vX.Y.Z`. **Actions → Deploy hosted server → Run workflow** with a `tag` redeploys any
-   published tag; on the server, `/srv/verwalino/app/scripts/deploy-server.sh vX.Y.Z` does the same.
+   `ssh chris@host vX.Y.Z`, if the repository owner started that run (and re-ran it, if it was re-run) and the tag
+   is the commit it built ([who can deploy](#who-can-deploy)). **Actions → Deploy hosted server → Run workflow**
+   from branch `main` with a `tag` redeploys any published tag (repository owner only); on the server,
+   `/srv/verwalino/app/scripts/deploy-server.sh vX.Y.Z` does the same.
 3. [`scripts/deploy-server.sh`](scripts/deploy-server.sh) validates the optional private
    [production app config](#production-app-mode-and-mail-opt-in) before any side effects. It checks that the external network
    `verwalino-staging_proxy` exists if the operator's `config/Caddyfile.hosted` exists; a missing network
@@ -2042,8 +2045,35 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
    (#9, #76). Before the digest is pinned, a failure restores the previous checkout. Fix forward with a new tag,
    or restore the pre-deploy backup.
 
-Secrets of the workflow (repository secrets, names only): `DEPLOY_HOST`, `DEPLOY_USER` (the admin user),
-`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. The token is read-only (`contents: read`) and the job uses no other secret.
+Secrets of the workflow (secrets of the environment `deploy`, names only): `DEPLOY_HOST`, `DEPLOY_USER` (the admin
+user), `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. The token is read-only (`contents: read`) and the job uses no other
+secret.
+
+### Who can deploy
+
+Three jobs reach the server: [Deploy hosted server](.github/workflows/deploy.yaml),
+[Deploy staging](.github/workflows/deploy-staging.yaml) and the `deploy` job of
+[Website](.github/workflows/website.yml). Each names the GitHub environment `deploy` and runs only when
+`github.triggering_actor` is the repository owner. The production deploy also requires the owner as
+`github.actor`, so a manual run that someone else dispatched stays skipped when the owner re-runs it. The first two also start on their own after an image run
+(`Release image`, `Build main image`); such a start further requires that the owner started that image run and,
+if it was re-run, re-ran it (`workflow_run.actor` and `workflow_run.triggering_actor`). So the job is skipped
+when someone else re-runs a deploy run, and also when someone else re-runs an image run. After an image run,
+Deploy hosted server additionally fails before it reaches the server unless `refs/tags/vX.Y.Z` of this repository
+is the commit that run built: a branch that only carries a tag's name deploys nothing.
+
+`make test-ci-plan` fails when a job reads a `DEPLOY_*` secret without the environment and the owner condition,
+or, in a workflow with a `workflow_run` trigger, without the `workflow_run.triggering_actor` condition.
+
+The four `DEPLOY_*` secrets live in that environment, which accepts only the branch `main`: a workflow run of
+another branch or of a tag cannot read them. Keep no repository secret of these names beside them, because a
+repository secret is handed to a workflow run of any branch.
+
+The repository settings that go with this are not part of the tree:
+
+- only the owner updates `main`;
+- only the owner creates, moves or deletes a tag, whatever its name;
+- workflows of a pull request from a fork by an outside contributor run only after approval.
 
 ### Production app mode and mail opt-in
 
@@ -2153,8 +2183,9 @@ The [website runbook](docs/operations/website-hosting.md) covers the independent
 
 The hosted-only [staging and canary runbook](docs/operations/staging-and-canary.md)
 covers first enablement, independent credentials, synthetic fixtures, alerts and rollback.
-The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file and repository secrets;
-the first real deployment and alert-delivery checks remain operator work (#25).
+The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file, the canary and alert repository
+secrets and the `DEPLOY_*` secrets of the environment `deploy` ([who can deploy](#who-can-deploy)); the first real
+deployment and alert-delivery checks remain operator work (#25).
 
 Staging is Compose project `verwalino-staging`, using
 [`infra/docker-compose.staging.yml`](infra/docker-compose.staging.yml) alone, its own database/backend network
@@ -2183,7 +2214,8 @@ refuses with exit 2 if its session secret or any database password reuses a prod
 [Build main image](.github/workflows/build-main-image.yaml) runs on relevant main pushes, excluding website-only
 and docs-only changes. It publishes only `:sha-<sha>` with provenance, SBOMs and a keyless cosign signature.
 [Deploy staging](.github/workflows/deploy-staging.yaml) runs after that workflow succeeds for a main push
-in this repository and sends its completed SHA as `staging <sha>` with the existing key.
+in this repository and sends its completed SHA as `staging <sha>` with the existing key, for the
+[repository owner only](#who-can-deploy).
 [Release image](.github/workflows/release-image.yaml) remains for stable tags and installer bundles only.
 The target verifies main ancestry, exports its own runtime files and validates the hosted wrapper with
 that revision's snippets before image pulls or service operations. The three public Caddy snippets are

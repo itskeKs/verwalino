@@ -96,8 +96,11 @@ jobs:
   deploy:
     name: Deploy site to the hosted server
     needs: build-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.triggering_actor == github.repository_owner &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: deploy
     timeout-minutes: 10
     # Own group: GitHub keeps one pending entry per group, so sharing the app
     # release group would let a site push cancel a queued release (or vice
@@ -132,7 +135,7 @@ jobs:
           ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o ConnectTimeout=20 -o ServerAliveInterval=30 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"
+            -- "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"
       - name: Remove the key
         if: always()
         run: rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"

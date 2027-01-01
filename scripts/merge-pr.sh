@@ -17,7 +17,7 @@
 #   4. wait for CI on that commit: every check passed or skipped, and the job FULL_RUN of the workflow CI_WORKFLOW
 #      passed, which only a full run on exactly this tree reports; one bounded wait (CI_WAIT_SECONDS);
 #   5. post the note file as a comment on the PR;
-#   6. merge with a merge commit (never squash, never an admin override) pinned to that commit, and delete the branch;
+#   6. merge with a merge commit (never squash; --admin only passes the owner-only ruleset of the base branch) pinned to that commit, and delete the branch;
 #   7. tick the acceptance boxes of the issues the PR closes, and close those that are still open;
 #   8. remove the issue worktree and its local branch when the tree is clean and no process uses it;
 #   9. release the merge lock.
@@ -386,7 +386,9 @@ merge_pr() {
   gh pr comment "$PR" -R "$REPO" --body-file "$NOTE" >/dev/null \
     || die "the note was not posted on PR #$PR; nothing was merged"
   echo "Posted $NOTE on PR #$PR."
-  gh pr merge "$PR" -R "$REPO" --merge --delete-branch --match-head-commit "$TARGET_SHA" </dev/null || status=$?
+  # --admin: a ruleset lets only the repository owner update the base branch, and the owner passes it only
+  # with this option. The required status checks still bind administrators.
+  gh pr merge "$PR" -R "$REPO" --merge --admin --delete-branch --match-head-commit "$TARGET_SHA" </dev/null || status=$?
   facts="$(pr_view state,mergeCommit | python3 -I -c '
 import json, sys
 data = json.load(sys.stdin)
