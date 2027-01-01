@@ -162,11 +162,13 @@ elif (area, verb) == ("pr", "comment"):
     path = value("--body-file")
     state.setdefault("comments", []).append(pathlib.Path(path).read_text())
 elif (area, verb) == ("pr", "merge"):
-    for forbidden in ("--squash", "--rebase", "--admin", "--auto", "--disable-auto"):
+    for forbidden in ("--squash", "--rebase", "--auto", "--disable-auto"):
         if forbidden in args:
             fail("fake gh: %s must never be used" % forbidden, 97)
     if "--merge" not in args or "--delete-branch" not in args:
         fail("fake gh: the merge needs --merge and --delete-branch", 97)
+    if "--admin" not in args:
+        fail("fake gh: the base branch policy prohibits the merge", 1)
     pr = state["prs"][number]
     refs = subprocess.run(["git", "--git-dir", str(ORIGIN), "for-each-ref", "--format=%(refname) %(objectname)"],
                           capture_output=True, text=True).stdout
@@ -973,7 +975,7 @@ class SurfaceTests(MergePrCase):
         self.assertNotRegex(text, r"push[^\n]*(--force|--mirror|--delete| -f |\+refs)")
         # The merge is one command and always a merge commit, pinned to the commit that was checked.
         self.assertEqual(len(re.findall(r"gh pr merge ", text)), 1)
-        self.assertIn('--merge --delete-branch --match-head-commit "$TARGET_SHA"', text)
+        self.assertIn('--merge --admin --delete-branch --match-head-commit "$TARGET_SHA"', text)
         self.assertEqual(len(re.findall(r'(?m)^\s+git -C "\$SCRATCH/tree" push ', text)), 1)
         self.assertEqual(len(re.findall(r"(?m)^\s+git [^\n]*\bpush\b", text)), 1)
         self.assertRegex(text, r"(?m)^MERGE_LOCK=/tmp/hausverwaltung-merge\.lock$")

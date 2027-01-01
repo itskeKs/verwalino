@@ -258,8 +258,9 @@ neither takes nor releases it. In order, the script
    check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
    the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
-6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
-   --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
+6. merges with a merge commit pinned to that commit (`gh pr merge --merge --admin --delete-branch
+   --match-head-commit`; never squash or rebase; `--admin` is what lets the repository owner pass the ruleset
+   that reserves `main` for the owner, and the required status checks bind administrators too), verifies state `MERGED` and the
    merge commit on `origin/main`, and prints the merge commit;
 7. ticks the boxes of the `## Acceptance` section of the issues the PR closes (`Closes #N` means every
    box is done; with a box that has no proof, do not merge with `Closes`) and closes those that are
