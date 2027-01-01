@@ -24,7 +24,7 @@ define TESTDB_LOCK
 . ./scripts/testdb-lock.sh make-$@
 endef
 
-.PHONY: help test test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-ci-plan test-acceptance-handoff test-backend test-installer test-selfhost-format test-frontend test-bdd test-bdd-hosted test-browser test-scenarios-report typecheck lint lint-backend lint-frontend \
+.PHONY: help test test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-ci-plan test-acceptance-handoff test-backend test-clock test-installer test-selfhost-format test-frontend test-bdd test-bdd-hosted test-browser test-scenarios-report typecheck lint lint-backend lint-frontend \
         docs-check mail-previews review-worktree review-worktree-remove screenshots frontend-deps hooks check-testdb
 
 help: ## List the documented targets
@@ -55,6 +55,17 @@ test-acceptance-handoff: ## Acceptance hand-off page script contracts (node:test
 test-backend: check-testdb ## Backend pytest against the test DB (PYTEST_ARGS="-q tests/test_x.py -k name" narrows it)
 	@$(TESTDB_LOCK); \
 	( . ./scripts/test-env.sh && cd backend && $(UV_TEST) pytest $(PYTEST_ARGS) )
+
+# The files whose tests named a year and failed when 2026 ended (#1614). The deselected test rehearses a downgrade, which compares
+# the function texts of the migrations that the shifted database clock rewrites; it reads no date.
+CLOCK_TESTS := tests/test_m4_weg.py tests/test_m9_dsgvo.py tests/test_reserve_ledger.py \
+	tests/test_weg_former_owner_reserve_share.py tests/test_weg_payment_transition.py tests/test_weg_statement_recipients.py \
+	--deselect tests/test_reserve_ledger.py::test_reserve_migration_roundtrip_below_oldest_affected_revision
+
+test-clock: check-testdb ## The year-bound backend tests on another day (TEST_DAY=2028-02-29; moves the clocks of Python and the test DB)
+	@test -n "$(TEST_DAY)" || { echo "usage: make test-clock TEST_DAY=<YYYY-MM-DD>" >&2; exit 2; }
+	@$(TESTDB_LOCK); \
+	( . ./scripts/test-env.sh && cd backend && VERWALINO_TEST_DAY="$(TEST_DAY)" $(UV_TEST) pytest $(CLOCK_TESTS) $(PYTEST_ARGS) )
 
 test-installer: ## Self-host installer, hosted-server, acceptance-environment, merge script and test-DB lock contract tests (no DB; Docker, uv, npm and gh are faked)
 	python3 -B scripts/test-install.py

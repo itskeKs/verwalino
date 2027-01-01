@@ -39,6 +39,7 @@ from tests.test_weg_payment_transition import (
     AFTER, BEFORE, FINALIZED, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _storno,
     freeze_as_assigned_month_engine, has_payments_to_settle,
 )
+from tests.weg_record_clock import clock as clock
 from tests.weg_statement import legacy_engine, statement_block
 
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -1177,8 +1178,9 @@ def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_of_a_r
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
 async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_the_seller_as_far_as_the_finalized_year_credited_it(
-        client_a_admin, seed_data, case):
+        client_a_admin, seed_data, clock, case):
     api = client_a_admin
+    clock(BEFORE)
     paid, credited_2025, credited_2026, expected, opening = REVERSED_AFTER_THE_FINALIZATION[case]
     w = await _single_unit_weg(api, seed_data)
     anna = w['anna']
@@ -1186,9 +1188,11 @@ async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_
     await _owner_payment(api, w, anna, paid, HV, '2025-06-05', assigned=(2025, 6))
     share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {anna: credited_2025})
+    clock(AFTER)
     reversed_share = await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})
     assert reversed_share.status_code == 201, reversed_share.text
     run_2026 = await _next_statement_run(api, w)
@@ -1382,8 +1386,9 @@ def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_forme
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(WALK))
 async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve_once_whatever_becomes_of_her_reserve_shares(
-        client_a_admin, seed_data, case):
+        client_a_admin, seed_data, clock, case):
     api = client_a_admin
+    clock(BEFORE)
     walk = WALK[case]
     w = await _single_unit_weg(api, seed_data, reserve=walk.get('reserve', '0.00'))
     anna = w['anna']
@@ -1391,12 +1396,14 @@ async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve
     booked = [await _owner_payment(api, w, anna, amount, payment_type, value_date, direction=direction, assigned=assigned)
               for amount, payment_type, direction, value_date, assigned in walk['before']]
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     # What the statement of 2025 credits her, by hand; it is frozen as an engine that counted by the assigned month froze it.
     credit_2025 = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
     assert credit_2025 == Decimal(walk['credit_2025'])
     freeze_as_assigned_month_engine(run_2025, {anna: walk['credit_2025']})
+    clock(AFTER)
     for event in walk['after']:
         if event[0] == 'reverse':
             response = await api.post(f'/api/payments/{booked[event[1]]}/reverse', json={'note': 'Synthetic: reversed after the finalization'})
@@ -1420,21 +1427,24 @@ async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve
 
 @pytest.mark.engine_m4_20
 @pytest.mark.asyncio
-async def test_a_former_owner_whose_share_was_reversed_is_credited_the_share_she_pays_again_in_the_next_year(client_a_admin, seed_data):
+async def test_a_former_owner_whose_share_was_reversed_is_credited_the_share_she_pays_again_in_the_next_year(client_a_admin, seed_data, clock):
     # Soll 6.000,00 paid as Hausgeld; her share of 1.000,00 of 10.06.2025 was booked before 2025 was finalized (m4.11.0) and
     # is reversed after it; she pays a new share of 1.000,00 on 15.01.2026. By hand: the cover of 2025 took nothing of the
     # share, so nothing is taken back: 2026 credits +1.000,00 and the reserve closes at 0,00 (the old share is gone with its
     # Storno): 6.000,00 + 1.000,00 + 0,00 = the 7.000,00 of the bank.
     api = client_a_admin
+    clock(BEFORE)
     w = await _single_unit_weg(api, seed_data)
     anna = w['anna']
     bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
     await _owner_payment(api, w, anna, '6000.00', HV, '2025-06-05', assigned=(2025, 6))
     share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    clock(FINALIZED)
     with legacy_engine():
         await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {anna: '6000.00'})
+    clock(AFTER)
     assert (await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})).status_code == 201
     await _owner_payment(api, w, anna, '1000.00', RN, '2026-01-15', assigned=(2026, 1))
     run_2026 = await _next_statement_run(api, w)
