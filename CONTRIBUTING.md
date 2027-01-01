@@ -115,7 +115,10 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   `../verwalino-review-<n>` on the head of open PR `<n>`, the locked backend environment installed
   (`uv sync --locked --extra dev --extra ops`), then the directory and the line that loads the
   test environment. It refuses a directory that already exists (that PR is under review), a PR that is
-  not open and a PR from a fork (its head is not a branch of this repository). It takes no
+  not open and a PR from a fork (its head is not a branch of this repository). The install runs the
+  build code of that head on the reviewing machine, so it also refuses a PR that the repository owner
+  did not open, a PR with a commit whose recorded author or co-author is another GitHub login, and a PR
+  with 100 commits or more (`gh` lists only 100, so the later authors cannot be checked). It takes no
   test-database lock and runs no tests; frontend dependencies stay a review's own business.
   `make review-worktree-remove PR=<n>` is the last step: it removes that worktree only when its
   tree is clean and no process uses it, otherwise it says what keeps it.

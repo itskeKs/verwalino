@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/review-worktree.sh"
 BASH = shutil.which("bash")
 REPO = "itskeKs/verwalino"
+OWNER = REPO.split("/")[0]
 BRANCH = "feat/thing"
 UV_ARGS = ["sync", "--locked", "--extra", "dev", "--extra", "ops"]
 
@@ -44,10 +45,33 @@ if name == "gh":
     if pull_request is None or (STATE / "gh_fail").exists():
         print("fake gh: no pull request found", file=sys.stderr)
         sys.exit(1)
+    # The part of Go templates the script uses: {{.a.b}}, {{len .a}}, {{"\n"}} and nested {{range .a}}...{{end}}.
+    def parse(tokens):
+        nodes = []
+        for token in tokens:  # one iterator, shared with the nested calls
+            if token == "{{end}}":
+                break
+            nodes.append((token[9:-2], parse(tokens)) if token.startswith("{{range .") else token)
+        return nodes
+    def render(nodes, value):
+        text = ""
+        for node in nodes:
+            if isinstance(node, tuple):
+                text += "".join(render(node[1], item) for item in value[node[0]])
+            elif node == '{{"\\n"}}':
+                text += "\n"
+            elif node.startswith("{{len ."):
+                text += str(len(value[node[7:-2]]))
+            elif node.startswith("{{."):
+                found = value
+                for key in node[3:-2].split("."):
+                    found = found[key]
+                text += ("true" if found else "false") if isinstance(found, bool) else found
+            else:
+                text += node
+        return text
     template = args[args.index("--template") + 1]
-    def render(value):
-        return ("true" if value else "false") if isinstance(value, bool) else value
-    sys.stdout.write(re.sub(r"\{\{\.(\w+)\}\}", lambda match: render(pull_request[match.group(1)]), template))
+    sys.stdout.write(render(parse(iter(re.split(r"(\{\{.*?\}\})", template))), pull_request))
 elif name == "uv":
     if (STATE / "uv_fail").exists():
         print("fake uv: resolution failed", file=sys.stderr)
@@ -72,6 +96,11 @@ elif name == "lsof":
 else:
     sys.exit(96)
 '''
+
+
+def commits(*logins_per_commit):
+    """The `commits` of a PR as gh lists them: every commit with the logins of its author and co-authors."""
+    return [{"authors": [{"login": login} for login in logins]} for logins in logins_per_commit]
 
 
 class Sandbox(unittest.TestCase):
@@ -154,7 +183,10 @@ class Sandbox(unittest.TestCase):
         return self.git(self.seed, "rev-parse", "HEAD").stdout.strip()
 
     def set_pull_requests(self, pull_requests):
-        (self.state / "pull-requests.json").write_text(json.dumps(pull_requests))
+        """A PR is the owner's, opened and committed, unless it says otherwise."""
+        owned = {"author": {"login": OWNER}, "commits": commits([OWNER])}
+        (self.state / "pull-requests.json").write_text(
+            json.dumps({number: {**owned, **fields} for number, fields in pull_requests.items()}))
 
     def set_processes(self, processes):
         (self.state / "processes.json").write_text(json.dumps(processes))
@@ -198,6 +230,18 @@ class Sandbox(unittest.TestCase):
         self.assertFalse(self.review_dir(pr).exists())
         self.assertEqual(self.registered_worktrees(), [str(self.checkout)])
 
+    def assertRefusedBeforeAnyFetch(self, reason, **fields):
+        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": False, **fields}})
+        tracked = self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip()
+
+        result = self.create()
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, f"review-worktree: PR #42 {reason}; no review worktree was made\n")
+        self.assertNothingChanged()
+        self.assertEqual(self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip(), tracked, "no fetch ran")
+        self.assertEqual(self.calls("uv"), [])
+
 
 class CreateTests(Sandbox):
     def test_create_makes_a_detached_worktree_on_the_fetched_head_of_the_branch(self):
@@ -212,11 +256,55 @@ class CreateTests(Sandbox):
         self.assertEqual(self.git(review, "status", "--porcelain").stdout, "", "clean, .venv is ignored")
         self.assertEqual((review / "feature.txt").read_text(), "second\n")
 
-    def test_create_asks_github_once_for_the_state_origin_and_head_branch_of_that_pr(self):
+    def test_create_asks_github_once_for_the_state_origin_head_branch_and_authors_of_that_pr(self):
         self.create_ok()
+        template = (
+            '{{.state}} {{.isCrossRepository}} {{.headRefName}} {{len .commits}}{{"\\n"}}'
+            "@{{.author.login}}{{range .commits}}{{range .authors}} @{{.login}}{{end}}{{end}}"
+        )
         self.assertEqual(
             [call["args"] for call in self.calls("gh")],
-            [["pr", "view", "42", "-R", REPO, "--json", "state,isCrossRepository,headRefName", "--template", "{{.state}} {{.isCrossRepository}} {{.headRefName}}"]],
+            [["pr", "view", "42", "-R", REPO, "--json", "state,isCrossRepository,headRefName,author,commits",
+              "--template", template]],
+        )
+
+    def test_create_accepts_a_pr_opened_and_committed_by_the_owner(self):
+        # 99 commits: the most for which gh's list is known to be complete.
+        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": False,
+                                       "commits": commits(*[[OWNER]] * 98, [OWNER, OWNER])}})
+        self.create_ok()
+        self.assertTrue(self.review_dir().is_dir())
+
+    def test_create_refuses_a_pr_of_another_author_before_any_fetch(self):
+        self.push_new_commit()
+        for login in ("mallory", "app/dependabot"):
+            with self.subTest(author=login):
+                self.assertRefusedBeforeAnyFetch(
+                    f"was opened by {login}, not by {OWNER}: refused because its head's build code would run here",
+                    author={"login": login},
+                )
+
+    def test_create_refuses_a_commit_by_another_login_in_the_owners_pr(self):
+        self.push_new_commit()
+        cases = {
+            "a later commit": (commits([OWNER], ["mallory"], [OWNER]), "mallory"),
+            "a co-author": (commits([OWNER, "mallory"]), "mallory"),
+            "a bracket in the login": (commits([OWNER], ["bot[bot]"]), "bot[bot]"),
+            "no GitHub account": (commits([OWNER], [""]), "an author without a GitHub login"),
+        }
+        for case, (listed, name) in cases.items():
+            with self.subTest(case=case):
+                self.assertRefusedBeforeAnyFetch(
+                    f"has a commit by {name}, not only by {OWNER}: refused because its head's build code would run here",
+                    commits=listed,
+                )
+
+    def test_create_refuses_a_pr_with_more_commits_than_gh_lists(self):
+        self.push_new_commit()
+        self.assertRefusedBeforeAnyFetch(
+            "has 100 commits or more and gh lists only 100, so not every author can be checked: "
+            "refused because its head's build code would run here",
+            commits=commits(*[[OWNER]] * 100),
         )
 
     def test_create_installs_the_locked_backend_extras_in_the_review_backend(self):

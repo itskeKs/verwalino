@@ -4,12 +4,14 @@
 #   scripts/review-worktree.sh create <PR>
 #   scripts/review-worktree.sh remove <PR>
 #
-# `create` asks GitHub for the PR's state, origin and head branch, refuses a PR that is not open, a PR from a
-# fork and a directory that already exists (an existing review worktree means that PR is under review),
-# fetches the branch, adds the detached worktree ../verwalino-review-<PR> beside the main checkout on
-# origin/<branch>, installs the locked backend environment there and prints the directory and the line that
-# loads the test environment. A failed install removes the worktree again, so that a second call is not
-# refused because of it.
+# `create` asks GitHub for the PR's state, origin, head branch and authors, refuses a PR that is not open, a PR
+# from a fork and a directory that already exists (an existing review worktree means that PR is under review).
+# The install runs the head's build code on this machine, so it also refuses a PR that the repository owner did
+# not open, one with a commit whose author or co-author is another login, and one with 100 commits or more (gh
+# lists only 100). Otherwise it fetches the branch, adds the detached worktree ../verwalino-review-<PR> beside
+# the main checkout on origin/<branch>, installs the locked backend environment there and prints the directory
+# and the line that loads the test environment. A failed install removes the worktree again, so that a second
+# call is not refused because of it.
 #
 # `remove` needs no network. It removes the worktree only when its tree is clean and no process has a file or
 # its working directory in it; otherwise it names what keeps it and changes nothing.
@@ -18,6 +20,7 @@
 set -euo pipefail
 
 REPO=itskeKs/verwalino
+OWNER="${REPO%%/*}"
 
 usage() {
   cat <<'EOF'
@@ -34,17 +37,28 @@ usage_error() {
 die() { echo "review-worktree: $*" >&2; exit 1; }
 
 create() { # PR
-  local pr="$1" dir="$BASE/verwalino-review-$1" listing state cross branch
+  local pr="$1" dir="$BASE/verwalino-review-$1" listing state cross branch count logins login
+  local unsafe="refused because its head's build code would run here; no review worktree was made"
   if [ -e "$dir" ] || [ -L "$dir" ]; then
     die "$dir exists: PR #$pr is under review there, or it is a leftover; nothing was changed"
   fi
-  listing="$(gh pr view "$pr" -R "$REPO" --json state,isCrossRepository,headRefName \
-    --template '{{.state}} {{.isCrossRepository}} {{.headRefName}}')" \
+  # The second line is the PR's author and then every commit author; the @ keeps an empty login a word.
+  listing="$(gh pr view "$pr" -R "$REPO" --json state,isCrossRepository,headRefName,author,commits \
+    --template '{{.state}} {{.isCrossRepository}} {{.headRefName}} {{len .commits}}{{"\n"}}@{{.author.login}}{{range .commits}}{{range .authors}} @{{.login}}{{end}}{{end}}')" \
     || die "cannot read PR #$pr from GitHub"
-  read -r state cross branch <<< "$listing"
+  { read -r state cross branch count; read -r -a logins; } <<< "$listing"
   [ "$state" = OPEN ] || die "PR #$pr is ${state:-unknown}, not open; no review worktree was made"
   [ "$cross" = false ] || die "PR #$pr comes from a fork, its head is not a branch of $REPO; no review worktree was made"
   [ -n "$branch" ] || die "PR #$pr has no head branch; no review worktree was made"
+  login="${logins[0]#@}"
+  [ "$login" = "$OWNER" ] || die "PR #$pr was opened by ${login:-an author without a GitHub login}, not by $OWNER: $unsafe"
+  for login in "${logins[@]}"; do
+    login="${login#@}"
+    [ "$login" = "$OWNER" ] \
+      || die "PR #$pr has a commit by ${login:-an author without a GitHub login}, not only by $OWNER: $unsafe"
+  done
+  [ "$count" -lt 100 ] \
+    || die "PR #$pr has 100 commits or more and gh lists only 100, so not every author can be checked: $unsafe"
   git -C "$MAIN" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" \
     || die "cannot fetch branch $branch of PR #$pr from origin; no review worktree was made"
   git -C "$MAIN" worktree add --quiet --detach "$dir" "origin/$branch"
