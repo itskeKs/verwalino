@@ -10,12 +10,15 @@ labels: task
 
 ## Why it happens
 
-<!-- Only for defects and gaps: the cause, with file references checked against current main
-(`backend/app/api/x.py:120`). Leave out for new capabilities. -->
+<!-- For defects and gaps only. Start with `Reproduced: <what ran> → <what it showed>` or
+`Not reproduced: <reason>`. Explain the cause with references checked against current main
+(`backend/app/api/x.py:120`). Mark any unconfirmed cause as assumed. -->
 
 ## Proposed change
 
-<!-- The smallest change that solves it. Reuse what exists; name the files. -->
+<!-- The smallest change that solves it. Name the files. For a new capability, begin with
+the mechanism to reuse, the routes, commands or screens affected and what already works.
+Give a file and line checked against current main for each. -->
 
 ## User check
 

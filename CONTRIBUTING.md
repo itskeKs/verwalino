@@ -230,8 +230,11 @@ If `frontend/node_modules` is missing, eslint is skipped with a message.
 ## Making a change
 
 1. **Start from an issue.** Every change has one, written as a spec with the
-   [task template](.github/ISSUE_TEMPLATE/task.md): What, Why it happens (file references checked
-   against `main`), Proposed change, Acceptance, Out of scope. Order: [docs/roadmap.md](docs/roadmap.md).
+   [task template](.github/ISSUE_TEMPLATE/task.md). Reproduce defects before explaining the cause
+   under "Why it happens", or document why reproduction was impossible. For a new capability,
+   start "Proposed change" with where it fits and what already works. Check file references
+   against `main`. Include acceptance criteria and scope exclusions. Follow the
+   [roadmap](docs/roadmap.md) for ordering.
 2. **Branch** from `main`: `<type>/<short-name>`, e.g. `feat/signup`, `fix/bank-import-dedup`.
 3. **Red first.** Write the scenario (happy path, `features/`) and the unit tests (edge and error
    cases, in the area's existing test file) and see them fail.

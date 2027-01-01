@@ -4,6 +4,13 @@ description: Issue cuts, recording findings, the three-round freeze, the merge a
 
 # Issue size and review rounds
 
+- Reproduce a defect before naming its cause. Run the smallest command, test or request that
+  shows the problem. Begin "Why it happens" with `Reproduced: <what ran> → <what it showed>`
+  or `Not reproduced: <reason>`. Mark any unconfirmed cause as assumed. Repeat the reproduction
+  in the issue worktree and correct a mismatched diagnosis in the issue before writing tests.
+- For a new capability, start "Proposed change" with the mechanism to reuse, the affected routes,
+  commands or screens and what already works. Check each file reference against `main`. If the
+  code already provides the whole capability, do not open an issue.
 - Cut before coding: an issue that touches more than one domain mechanism (for example a ledger
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
@@ -24,7 +31,9 @@ description: Issue cuts, recording findings, the three-round freeze, the merge a
   changed lines including their tests; it needs no migration and no new route, field, parameter or
   configuration key; it changes no existing route, API contract or visible behaviour beyond the
   defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
-  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  permissions, auth, backup and restore, security, audit rules or paid external calls including
+  AI pipeline cost). Blocker categories are excluded. After the scope freeze, record all incidental
+  findings. List each earlier fix under "Fixed in passing" in the PR body. When
   in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
   own by default. A finding is what a review or an acceptance run saw and the session confirmed
   against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
@@ -57,8 +66,10 @@ description: Issue cuts, recording findings, the three-round freeze, the merge a
   changes no code.
 - A class is closed only with a guard (test, lint rule or check) that fails when it reappears; a
   bundle's acceptance names the guard or says why none is possible.
-- Pick work by tier and order, not by issue number: labels `tier:1` (launch blocker), `tier:2`
-  (before launch), `tier:3` (after launch).
+- Pick work by outcome in `docs/roadmap.md`. Respect dependencies, items that ship together
+  and holds under "Outcomes". Within that order use `tier:1` (launch blocker), `tier:2`
+  (before launch) and `tier:3` (after launch), then roadmap order. Bundles qualify like other
+  issues. Skip the inbox and issues without a tier.
 - Before a question goes to the owner, read the recorded decisions (issue comments starting
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A fresh review covers the PR's diff and the code the diff calls or whose behaviour it changes. A
