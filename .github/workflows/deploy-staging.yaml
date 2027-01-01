@@ -20,11 +20,15 @@ defaults:
 jobs:
   deploy:
     if: >-
+      github.triggering_actor == github.repository_owner &&
+      github.event.workflow_run.triggering_actor.login == github.repository_owner &&
+      github.event.workflow_run.actor.login == github.repository_owner &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    environment: deploy
     timeout-minutes: 10
     concurrency:
       group: deploy-hosted-staging
@@ -54,7 +58,7 @@ jobs:
           ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o ConnectTimeout=20 -o ServerAliveInterval=30 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "staging $SHA"
+            -- "$DEPLOY_USER@$DEPLOY_HOST" "staging $SHA"
       - name: Remove the key
         if: always()
         run: rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"

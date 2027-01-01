@@ -119,7 +119,9 @@ login remains required; robots controls discourage indexing, not access.
 5. Run staging through the existing forced-command key, or select **Actions → Build
    main image** for the exact merged main commit you intend to deploy and rerun it;
    success triggers **Deploy staging** for that run's original SHA. Rerunning an
-   older build deploys that older SHA, even if main has advanced.
+   older build deploys that older SHA, even if main has advanced. It deploys only
+   when the repository owner both started and reruns that build; after anyone
+   else's rerun the deploy job is skipped ([who can deploy](../../DEPLOY.md#who-can-deploy)).
    After success, create a staging admin:
 
    ```bash
@@ -269,7 +271,7 @@ structured error kinds, never credentials, cookies, response bodies or money dat
 
 | Secret | Purpose |
 | --- | --- |
-| `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | Existing forced-command deployment path |
+| `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | Existing forced-command deployment path; secrets of the environment `deploy`, not repository secrets ([who can deploy](../../DEPLOY.md#who-can-deploy)) |
 | `CANARY_EMAIL`, `CANARY_PASSWORD` | Dedicated production canary login |
 | `ALERT_EMAIL` | Alert recipient: `alarm@verwalino.de` (the owner's role address) |
 | `ALERT_SMTP_URL` | Workflow-only SMTP connection: `smtp+starttls://USER:PASSWORD@HOST:587` or `smtps://USER:PASSWORD@HOST:465`; URL-encode credentials |
