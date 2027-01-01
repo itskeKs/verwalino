@@ -43,6 +43,8 @@ ISSUE_BODY = """## What
 
 - [ ] a bullet in another section
 """
+# The message of the merge of main that the script makes itself.
+OWN_MESSAGE = "Merge remote-tracking branch 'origin/main' into feat/thing"
 ISSUE_BODY_TICKED = ISSUE_BODY.replace("- [ ] the first box", "- [x] the first box").replace(
     "- [ ] the second box", "- [x] the second box")
 
@@ -58,9 +60,10 @@ FAILED = [PASSED[0], dict(PASSED[1], name="Frontend", conclusion="FAILURE")]
 
 # Stands in for gh. The state of "GitHub" is one JSON file; the head of a PR is the live tip of its branch in the
 # local bare repository, so what the script pushes is what the next call sees. The file name selects nothing:
-# only the calls the script is meant to make are served, every other one fails loudly.
+# only the calls the script is meant to make are served, every other one fails loudly. Like GitHub it tells refs
+# apart by their exact name, whatever the file system does.
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, pathlib, subprocess, sys
+import json, pathlib, subprocess, sys, urllib.parse
 BASE = pathlib.Path("@BASE@")
 STATE_FILE = BASE / "state" / "github.json"
 ORIGIN = BASE / "origin.git"
@@ -95,31 +98,54 @@ def value(name):
 
 
 def tip(branch):
-    done = subprocess.run(["git", "--git-dir", str(ORIGIN), "rev-parse", "--verify", "--quiet", "refs/heads/" + branch],
-                          capture_output=True, text=True)
-    return done.stdout.strip() or None
+    listing = git("--git-dir", str(ORIGIN), "for-each-ref", "--format=%(refname) %(objectname)")
+    return dict(line.split(" ") for line in listing.splitlines()).get("refs/heads/" + branch)
 
 
-def clone():
+def clone(*commits):
     path = BASE / "gh-clone"
     if not path.exists():
-        git("clone", "-q", "--no-tags", str(ORIGIN), str(path))
-    git("fetch", "-q", "origin", cwd=path)
+        git("init", "-q", str(path))
+        git("remote", "add", "origin", str(ORIGIN), cwd=path)
+    git("fetch", "-q", "--no-tags", "origin", *commits, cwd=path)
+    git("checkout", "-q", "--detach", commits[0], cwd=path)
     return path
 
 
 def event(kind):
     if kind["do"] == "push":
-        path = clone()
-        git("checkout", "-q", "-B", kind["branch"], "origin/" + kind["branch"], cwd=path)
+        path = clone(tip(kind["branch"]))
         (path / "late.txt").write_text("pushed during the wait\n")
         git("add", "late.txt", cwd=path)
         git("commit", "-q", "-m", "late commit", cwd=path)
-        git("push", "-q", "origin", kind["branch"], cwd=path)
+        git("push", "-q", "origin", "HEAD:refs/heads/" + kind["branch"], cwd=path)
     elif kind["do"] == "open-dependent":
         state["prs"]["9"] = {"state": "OPEN", "base": kind["branch"], "branch": "feat/next", "closing": [], "merge_commit": None}
+    elif kind["do"] == "retarget":
+        state["prs"]["7"]["base"] = kind["base"]
+    elif kind["do"] == "checkout":
+        git("checkout", "-q", kind["branch"], cwd=kind["worktree"])
 
 
+if args[0] == "api":
+    # The one endpoint: a ref by its exact name, 404 when there is none (a prefix or another case is none).
+    endpoint = urllib.parse.unquote(args[1].split("#")[0].split("?")[0])
+    prefix = "repos/@REPO@/git/ref/heads/"
+    if len(args) != 2 or not endpoint.startswith(prefix):
+        fail("fake gh: unexpected call %s" % " ".join(args), 98)
+    branch = endpoint[len(prefix):]
+    sha = tip(branch)
+    stale = state.get("stale_main")
+    if stale and branch == "main" and state["prs"]["7"]["state"] == "MERGED" and stale["answers"] > 0:
+        stale["answers"] -= 1
+        sha = stale["sha"]
+    answer = {"ref": "refs/heads/" + branch, "object": {"sha": sha, "type": "commit"}}
+    answer = state.get("ref_answers", {}).get(branch, answer if sha else None)
+    print(json.dumps(answer or {"message": "Not Found", "status": "404"}))
+    if not answer:
+        fail("gh: Not Found (HTTP 404)")
+    save()
+    sys.exit()
 if value("-R") != "@REPO@":
     fail("fake gh: every call needs -R @REPO@", 99)
 area, verb = args[0], args[1]
@@ -177,14 +203,14 @@ elif (area, verb) == ("pr", "merge"):
         fail(state["merge_error"])
     if value("--match-head-commit") != tip(pr["branch"]):
         fail("Head branch was modified. Review and try the merge again.")
-    path = clone()
-    git("checkout", "-q", "-B", "main", "origin/main", cwd=path)
-    git("merge", "--no-ff", "-q", "-m", "Merge pull request #%s from @REPO@" % number, "origin/" + pr["branch"], cwd=path)
-    git("push", "-q", "origin", "main", cwd=path)
+    base = state.get("merges_into", "main")
+    path = clone(tip(base), tip(pr["branch"]))
+    git("merge", "--no-ff", "-q", "-m", "Merge pull request #%s from @REPO@" % number, tip(pr["branch"]), cwd=path)
+    git("push", "-q", "origin", "HEAD:refs/heads/" + base, cwd=path)
     pr["merge_commit"] = git("rev-parse", "HEAD", cwd=path)
     pr["state"] = "MERGED"
     if not state.get("keep_branch"):
-        git("push", "-q", "origin", "--delete", pr["branch"], cwd=path)
+        git("push", "-q", "origin", "--delete", "refs/heads/" + pr["branch"], cwd=path)
     if state.get("auto_close"):
         for n in pr["closing"]:
             state["issues"][str(n)]["state"] = "CLOSED"
@@ -209,21 +235,29 @@ if [ -f "@BASE@/state/lsof_extra" ]; then cat "@BASE@/state/lsof_extra"; fi
 '''
 
 
-# Stands in for git only in the tests that install it. Every call goes to the real git, except the fetch of the main
-# checkout once the PR is merged: that one is logged, and the first fetch_failures of them fail the way git fails when
-# another session's fetch holds the lock on the same ref.
+# Stands in for git only in the tests that install it. Every call goes to the real git. Around a fetch of the main
+# checkout it does two things, each when its file is there: once the PR is merged, the fetch is logged and the first
+# fetch_failures of them fail; and after any fetch the refs in local_refs hold the commits named there. The latter is
+# what a remote branch "Main" does to refs/remotes/origin/main on a file system that ignores case, on any file system.
 FAKE_GIT = r'''#!/bin/sh
 state="@BASE@/state"
-if [ "$*" = "-c core.hooksPath=/dev/null -C @CHECKOUT@ fetch --quiet origin" ] && grep -q '"state": "MERGED"' "$state/github.json"; then
+case "$*" in
+  "-c core.hooksPath=/dev/null -C @CHECKOUT@ fetch "*) ;;
+  *) exec "@GIT@" "$@" ;;
+esac
+if [ -f "$state/fetch_failures" ] && grep -q '"state": "MERGED"' "$state/github.json"; then
   echo fetch >> "$state/verifying_fetches"
   failures="$(cat "$state/fetch_failures")"
   if [ "$failures" -gt 0 ]; then
     echo $((failures - 1)) > "$state/fetch_failures"
-    echo "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '@CHECKOUT@/.git/refs/remotes/origin/main.lock': File exists." >&2
+    echo "fatal: unable to access 'origin': the connection was reset" >&2
     exit 1
   fi
 fi
-exec "@GIT@" "$@"
+status=0
+"@GIT@" "$@" || status=$?
+if [ -f "$state/local_refs" ]; then "@GIT@" -C "@CHECKOUT@" update-ref --stdin < "$state/local_refs" || exit 99; fi
+exit "$status"
 '''
 
 
@@ -407,14 +441,44 @@ class MergePrCase(unittest.TestCase):
     def merge_commit(self, *parents, tree_of=None):
         """A merge commit as anybody can write one: these parents, and the tree of any commit."""
         arguments = [argument for parent in parents for argument in ("-p", parent)]
-        return self.git(self.seed, "commit-tree", *arguments, "-m", "Merge remote-tracking branch 'origin/main' into feat/thing",
-                        f"{tree_of or parents[0]}^{{tree}}")
+        return self.git(self.seed, "commit-tree", *arguments, "-m", OWN_MESSAGE, f"{tree_of or parents[0]}^{{tree}}")
 
     def merged_by_git(self, first, second):
         """The merge of two commits that git itself makes, as a commit of the seed clone."""
         self.git(self.seed, "checkout", "-q", "--detach", first)
-        self.git(self.seed, "merge", "-q", "--no-ff", "-m", "merge main", second)
+        self.git(self.seed, "merge", "-q", "--no-ff", "-m", OWN_MESSAGE, second)
         return self.git(self.seed, "rev-parse", "HEAD")
+
+    def foreign_commit(self):
+        """A commit that nobody reviewed and that is not on main, on a branch of its own; the checkout knows it."""
+        self.git(self.seed, "checkout", "-q", "-b", "elsewhere", "main")
+        sha = self.commit(self.seed, "foreign.txt", "never reviewed\n")
+        self.git(self.seed, "push", "-q", "origin", "elsewhere")
+        self.git(self.checkout, "fetch", "-q", "origin", "elsewhere")
+        return sha
+
+    def add_packed_branch(self, name, sha):
+        """A branch on origin whose name differs from another one only in case. GitHub tells the two apart; here origin
+        does so as long as both are lines of packed-refs, also on a file system that ignores case."""
+        self.origin("pack-refs", "--all", "--prune")
+        packed = self.base / "origin.git/packed-refs"
+        header, *refs = packed.read_text().splitlines()
+        refs = sorted([*refs, f"{sha} refs/heads/{name}"], key=lambda line: line.split(" ")[1])
+        packed.write_text("\n".join([header, *refs]) + "\n")
+        self.assertIn(f"refs/heads/{name} {sha}", self.origin_refs().splitlines())
+
+    def install_fake_git(self):
+        (self.bin / "git").write_text(FAKE_GIT.replace("@BASE@", str(self.base)).replace("@CHECKOUT@", str(self.checkout))
+                                      .replace("@GIT@", GIT))
+        (self.bin / "git").chmod(0o755)
+
+    def hold_local_refs(self, **refs):
+        """These remote-tracking refs of the checkout hold these commits, before the run and after every fetch of it."""
+        self.install_fake_git()
+        lines = "".join(f"update refs/remotes/origin/{name} {sha}\n" for name, sha in refs.items())
+        (self.state_dir / "local_refs").write_text(lines)
+        for name, sha in refs.items():
+            self.git(self.checkout, "update-ref", f"refs/remotes/origin/{name}", sha)
 
     def push_to_branch(self, name="after-review.txt"):
         sha = self.commit(self.seed, name, "pushed after the review\n", branch="feat/thing")
@@ -425,6 +489,12 @@ class MergePrCase(unittest.TestCase):
 
     def arguments(self, pr="7", reviewed=None, note=None):
         return [pr, "--reviewed", reviewed or self.reviewed, "--note-file", str(note or self.note)]
+
+    def run_from(self, worktree):
+        """The script runs from its copy in this worktree of the checkout."""
+        (worktree / "scripts").mkdir()
+        shutil.copyfile(self.script_path, worktree / "scripts/merge-pr.sh")
+        self.script_path = worktree / "scripts/merge-pr.sh"
 
     def script(self, *args, timeout=120):
         return run([BASH, str(self.script_path), *args], cwd=self.base, env=self.environment(),
@@ -563,7 +633,7 @@ class MergeTests(MergePrCase):
     def test_accepts_the_head_an_earlier_run_produced_by_merging_main(self):
         main_tip = self.advance_main()
         self.git(self.seed, "checkout", "-q", "feat/thing")
-        self.git(self.seed, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+        self.git(self.seed, "merge", "-q", "--no-ff", "-m", OWN_MESSAGE, "main")
         self.git(self.seed, "push", "-q", "origin", "feat/thing")
         merged_head = self.origin_tip("feat/thing")
         result = self.merge()
@@ -576,12 +646,15 @@ class MergeTests(MergePrCase):
     def test_accepts_the_merges_of_main_that_interrupted_runs_left_on_the_branch(self):
         self.install_script(CI_WAIT_SECONDS="0")
         self.change_github(rollups=[RUNNING])
+        # A setting of the developer that makes git add a list of the merged commits to every merge message.
+        self.git(self.checkout, "config", "merge.log", "true")
         left = [self.reviewed]
         for name in ("first.txt", "second.txt"):
             main_tip = self.advance_main(name)
             self.assertRefused(self.merge(), "within 0s")
             head = self.origin_tip("feat/thing")
             self.assertEqual(self.origin("rev-list", "--parents", "-n1", head).split()[1:], [left[-1], main_tip])
+            self.assertEqual(self.origin("cat-file", "commit", head).partition("\n\n")[2], OWN_MESSAGE)
             left.append(head)
         self.install_script()
         self.change_github(rollups=[PASSED], rollup_calls=0)
@@ -594,10 +667,11 @@ class MergeTests(MergePrCase):
         foreign = self.commit(self.seed, "foreign.txt", "never on main\n")
         self.git(self.seed, "tag", "origin/main", foreign)
         self.git(self.seed, "push", "-q", "origin", "elsewhere", "refs/tags/origin/main")
+        # An earlier fetch brought the tag along, so the short name means the foreign commit in the checkout.
+        self.git(self.checkout, "fetch", "-q", "--tags", "origin")
+        self.assertEqual(self.git(self.checkout, "rev-parse", "origin/main"), foreign)
         main_tip = self.advance_main()
         result = self.merge()
-        # The fetch brought the tag along, so the short name means the foreign commit in the checkout.
-        self.assertEqual(self.git(self.checkout, "rev-parse", "refs/tags/origin/main"), foreign)
         self.assertMerged(result)
         self.assertEqual(self.origin("rev-list", "--parents", "-n1", self.head_of_the_merge()).split()[1:],
                          [self.reviewed, main_tip])
@@ -650,25 +724,115 @@ class MergeTests(MergePrCase):
         self.assertEqual(self.github()["issues"]["12"]["state"], "OPEN")
 
 
+class TipsFromGitHubTests(MergePrCase):
+    """The tips of main and of the PR are what GitHub answers; no local ref says what is merged or compared."""
+
+    def assertMergedWithMain(self, result, main_tip):
+        """The reviewed commit and this tip of main were merged and nothing else, and the merge was confirmed."""
+        self.assertMerged(result)
+        self.assertEqual(self.origin("rev-list", "--parents", "-n1", self.head_of_the_merge()).split()[1:],
+                         [self.reviewed, main_tip])
+        self.assertEqual(self.github()["issues"]["12"]["state"], "CLOSED")
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_remote_branch_whose_name_differs_from_main_in_case_is_not_merged(self):
+        foreign = self.foreign_commit()
+        self.add_packed_branch("Main", foreign)
+        result = self.merge()
+        self.assertMerged(result)
+        self.assertEqual(self.head_of_the_merge(), self.reviewed)  # main had not moved, so there was nothing to merge
+        self.assertNotIn(foreign, self.origin("rev-list", "refs/heads/main").split())
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_remote_branch_whose_name_differs_from_main_in_case_does_not_hide_a_new_tip_of_main(self):
+        main_tip = self.advance_main()
+        self.add_packed_branch("Main", self.foreign_commit())
+        self.assertMergedWithMain(self.merge(), main_tip)
+
+    def test_local_refs_that_hold_a_foreign_commit_change_nothing(self):
+        foreign = self.foreign_commit()
+        main_tip = self.advance_main()
+        self.hold_local_refs(**{"main": foreign, "feat/thing": foreign})
+        self.assertMergedWithMain(self.merge(), main_tip)
+
+    def test_a_local_ref_that_lags_behind_main_does_not_hide_its_new_tip(self):
+        old = self.origin_tip("main")
+        main_tip = self.advance_main()
+        self.hold_local_refs(main=old)
+        self.assertMergedWithMain(self.merge(), main_tip)
+
+    def test_refuses_the_merge_of_a_commit_that_only_the_local_ref_has_on_main(self):
+        foreign = self.foreign_commit()
+        merged = self.put_on_branch(self.merged_by_git(self.reviewed, foreign))
+        self.hold_local_refs(main=foreign)
+        self.assertUnexpected(self.merge(), foreign, merged)
+
+    def test_refuses_when_github_does_not_answer_with_exactly_the_ref_it_was_asked_for(self):
+        foreign = self.foreign_commit()
+        commit = {"sha": foreign, "type": "commit"}
+        cases = {
+            "no such ref": None,
+            "another case": {"ref": "refs/heads/Main", "object": commit},
+            "a longer name": {"ref": "refs/heads/main2", "object": commit},
+            "a tag": {"ref": "refs/tags/main", "object": commit},
+            "matches of a prefix": [{"ref": "refs/heads/main", "object": commit}],
+            "no commit": {"ref": "refs/heads/main", "object": dict(commit, type="tag")},
+            "a short id": {"ref": "refs/heads/main", "object": dict(commit, sha=foreign[:12])},
+            "no id": {"ref": "refs/heads/main"},
+        }
+        refs_before = self.origin_refs()
+        for name, answer in cases.items():
+            with self.subTest(name):
+                self.change_github(ref_answers={"main": answer})
+                self.assertRefused(self.merge(), "GitHub names no commit as the tip of main")
+                self.assertEqual(self.origin_refs(), refs_before)
+
+    def test_refuses_a_head_that_is_not_the_tip_of_the_branch_in_this_repository(self):
+        for name, answer, reason in (
+                ("the PR of a fork", None, "GitHub names no commit as the tip of feat/thing"),
+                ("another tip", {"ref": "refs/heads/feat/thing", "object": {"sha": "2" * 40, "type": "commit"}}, "2" * 40)):
+            with self.subTest(name):
+                self.change_github(ref_answers={"feat/thing": answer})
+                self.assertRefused(self.merge(), reason)
+
+    def test_a_branch_name_with_characters_a_url_gives_a_meaning_is_asked_for_in_full(self):
+        branch = "fix/#12-50%25-{branch}-Rückzahlung"
+        self.git(self.seed, "push", "-q", "origin", f"{self.reviewed}:refs/heads/{branch}")
+        github = self.github()
+        github["prs"]["7"]["branch"] = branch
+        self.write_state(github)
+        self.assertMerged(self.merge())
+        endpoint = self.calls_of("api repos/itskeKs/verwalino/git/ref/heads/fix/%2312-50%2525-%7Bbranch%7D-R%C3%BCckzahlung")
+        self.assertEqual(len(endpoint), 1)
+
+
 class AfterTheMergeTests(MergePrCase):
     def fail_the_verifying_fetch(self, times):
-        """The next `times` fetches of the main checkout after the merge fail with git's lock error."""
-        fake = self.bin / "git"
-        fake.write_text(FAKE_GIT.replace("@BASE@", str(self.base)).replace("@CHECKOUT@", str(self.checkout))
-                        .replace("@GIT@", GIT))
-        fake.chmod(0o755)
+        """The next `times` fetches of the main checkout after the merge fail."""
+        self.install_fake_git()
         (self.state_dir / "fetch_failures").write_text(f"{times}\n")
 
     def verifying_fetches(self):
         path = self.state_dir / "verifying_fetches"
         return path.read_text().splitlines() if path.exists() else []
 
-    def test_the_verifying_fetch_is_tried_once_more_when_another_fetch_holds_the_lock(self):
+    def assertNothingDependsOnIt(self, result):
+        """The merge is not confirmed: reported, no issue touched, the worktree and its branch kept, nothing left."""
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("GitHub does not confirm that the merge commit", result.stderr)
+        self.assertIn(self.github()["prs"]["7"]["merge_commit"], result.stderr)
+        self.assertEqual(self.github()["prs"]["7"]["state"], "MERGED")
+        self.assertEqual([kind for kind in self.kinds() if kind.startswith("issue")], [])
+        self.assertEqual(self.github()["issues"]["12"], {"state": "OPEN", "body": ISSUE_BODY})
+        self.assertIn("feat/thing", self.git(self.checkout, "branch", "--list", "feat/thing"))
+        self.assertNothingLeft()
+
+    def test_the_verifying_fetch_is_tried_once_more_when_it_fails(self):
         self.fail_the_verifying_fetch(1)
         result = self.script(*self.arguments())
         self.assertMerged(result)
         self.assertEqual(len(self.verifying_fetches()), 2)
-        self.assertIn("cannot lock ref 'refs/remotes/origin/main'", result.stderr)
+        self.assertIn("the connection was reset", result.stderr)
         self.assertIn("trying once more", result.stdout)
         self.assertNotIn("merge-pr:", result.stderr)
         # The merge is verified on the second try, so the cleanup that depends on it runs.
@@ -679,22 +843,32 @@ class AfterTheMergeTests(MergePrCase):
         self.assertFalse(self.merge_lock.exists())
         self.assertEqual(self.scratch_dirs(), [])
 
-    def test_a_verifying_fetch_that_fails_twice_is_reported_and_the_merge_is_not_called_verified(self):
+    def test_a_verifying_fetch_that_fails_twice_is_reported_and_nothing_that_depends_on_it_runs(self):
         self.fail_the_verifying_fetch(2)
-        result = self.script(*self.arguments())
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        # One retry and no more; the failure is reported as before, and the merge commit is not on origin/main here.
+        result = self.merge()
+        # One retry and no more.
         self.assertEqual(len(self.verifying_fetches()), 2)
-        self.assertIn("cannot fetch origin to verify the merge commit", result.stderr)
-        self.assertIn("is not on origin/main after the fetch", result.stderr)
-        self.assertEqual(self.github()["prs"]["7"]["state"], "MERGED")
-        self.assertIn(self.github()["prs"]["7"]["merge_commit"], result.stdout)
-        # Nothing that depends on the verified merge ran: the worktree and its branch stay.
-        self.assertNotIn("Removed the worktree", result.stdout)
-        self.assertTrue(self.worktree.is_dir())
-        self.assertIn("feat/thing", self.git(self.checkout, "branch", "--list", "feat/thing"))
-        self.assertFalse(self.merge_lock.exists())
-        self.assertEqual(self.scratch_dirs(), [])
+        self.assertNothingDependsOnIt(result)
+
+    def test_the_tip_of_main_is_read_once_more_when_github_still_reports_the_old_one(self):
+        self.change_github(stale_main={"sha": self.origin_tip("main"), "answers": 1})
+        result = self.merge()
+        self.assertMerged(result)
+        self.assertIn("trying once more", result.stdout)
+        self.assertFalse(self.worktree.exists())
+        self.assertEqual(self.github()["issues"]["12"], {"state": "CLOSED", "body": ISSUE_BODY_TICKED})
+
+    def test_a_tip_of_main_without_the_merge_is_reported_and_nothing_that_depends_on_it_runs(self):
+        self.change_github(stale_main={"sha": self.origin_tip("main"), "answers": 2})
+        self.assertNothingDependsOnIt(self.merge())
+
+    def test_a_merge_that_landed_on_another_branch_than_main_ticks_nothing_and_keeps_the_worktree(self):
+        self.foreign_commit()
+        main_before = self.origin_tip("main")
+        self.change_github(merges_into="elsewhere")  # the PR was retargeted after the last look at its base
+        result = self.merge()
+        self.assertEqual(self.origin_tip("main"), main_before)
+        self.assertNothingDependsOnIt(result)
 
     def test_a_branch_that_is_still_on_the_remote_is_reported_and_the_rest_is_finished(self):
         self.change_github(keep_branch=True)
@@ -753,17 +927,32 @@ class WorktreeRemovalTests(MergePrCase):
         self.assertKept(self.merge(), "locked")
 
     def test_never_removes_the_main_checkout(self):
-        self.git(self.worktree, "checkout", "-q", "--detach")
+        self.git(self.worktree, "checkout", "-q", "--detach", "origin/main")
         self.git(self.checkout, "checkout", "-q", "feat/thing")
-        self.assertMerged(self.merge())
+        self.run_from(self.worktree)
+        result = self.merge()
+        self.assertMerged(result)
+        self.assertIn(f"Kept {self.checkout} and feat/thing: the main checkout", result.stdout)
         self.assertTrue(self.checkout.is_dir())
         self.assertIn("feat/thing", self.git(self.checkout, "branch", "--list", "feat/thing"))
 
     def test_never_removes_the_worktree_it_runs_from(self):
-        (self.worktree / "scripts").mkdir()
-        shutil.copyfile(self.script_path, self.worktree / "scripts/merge-pr.sh")
-        self.script_path = self.worktree / "scripts/merge-pr.sh"
+        self.git(self.worktree, "checkout", "-q", "--detach", "origin/main")
+        self.run_from(self.worktree)
+        # It held another commit at the start, and somebody checks the branch out there while the CI runs.
+        self.change_github(events=[{"on_rollup_call": 1, "do": "checkout", "worktree": str(self.worktree),
+                                    "branch": "feat/thing"}])
         self.assertKept(self.merge(), "runs from")
+
+    def test_keeps_a_local_branch_whose_name_differs_from_the_branch_of_the_pr_in_case(self):
+        # On a file system that ignores case both names are one file, and deleting one deletes the other.
+        self.git(self.seed, "push", "-q", "origin", "--delete", "feat/thing")
+        self.git(self.seed, "push", "-q", "origin", f"{self.reviewed}:refs/heads/feat/THING")
+        github = self.github()
+        github["prs"]["7"]["branch"] = "feat/THING"
+        self.write_state(github)
+        self.assertKept(self.merge(), "No local branch feat/THING")
+        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), self.reviewed)
 
     def test_removes_the_local_branch_alone_when_no_worktree_holds_it(self):
         self.git(self.checkout, "worktree", "remove", str(self.worktree))
@@ -857,6 +1046,28 @@ class RefusalTests(MergePrCase):
                 self.assertUnexpected(self.merge(), *commits)
                 self.assertEqual(self.origin_refs(), refs_before)
 
+    def test_refuses_a_pure_merge_of_main_whose_message_is_not_the_one_the_script_writes(self):
+        main_tip = self.advance_main()
+        pure = self.merged_by_git(self.reviewed, main_tip)
+        header = self.git(self.seed, "cat-file", "commit", pure).partition("\n\n")[0]
+        messages = {
+            "another subject": "Closes #6",
+            "the message of git or of the update button": "Merge branch 'main' into feat/thing",
+            "another branch": OWN_MESSAGE.replace("feat/thing", "feat/other"),
+            "more after the subject": f"{OWN_MESSAGE} (closes #6)",
+            "a body": f"{OWN_MESSAGE}\n\nCloses #6\n",
+            "a body after a zero byte": f"{OWN_MESSAGE}\0\n\nCloses #6\n",
+            "more blank lines": f"{OWN_MESSAGE}\n\n",
+            "no message": "",
+        }
+        for name, message in messages.items():
+            with self.subTest(name):
+                written = self.base / "commit"
+                written.write_text(f"{header}\n\n{message}")
+                sha = self.git(self.seed, "hash-object", "-t", "commit", "-w", "--literally", str(written))
+                self.put_on_branch(sha)
+                self.assertUnexpected(self.merge(), sha)
+
     def test_refuses_a_merge_of_main_whose_conflict_somebody_resolved(self):
         main_tip = self.advance_main("feature.txt", "main's own feature.txt\n")
         resolved = self.put_on_branch(self.merge_commit(self.reviewed, main_tip))
@@ -873,6 +1084,7 @@ class RefusalTests(MergePrCase):
         self.git(self.seed, "checkout", "-q", "-b", "elsewhere", "main")
         elsewhere = self.commit(self.seed, "elsewhere.txt", "x\n")
         self.git(self.seed, "push", "-q", "origin", "elsewhere")
+        self.git(self.checkout, "fetch", "-q", "origin")  # as the session that reviewed it has done
         self.assertRefused(self.merge(reviewed=elsewhere), elsewhere, "does not contain")
 
     def test_refuses_a_reviewed_commit_this_checkout_does_not_know(self):
@@ -964,6 +1176,17 @@ class RefusalTests(MergePrCase):
         self.assertEqual(set(constants), {"FULL_RUN", "CI_WORKFLOW"})
         self.assertRegex(workflow, rf"(?m)^name: {re.escape(constants['CI_WORKFLOW'])}$")
         self.assertRegex(workflow, rf"(?m)^  full-run:\n    name: {re.escape(constants['FULL_RUN'])}$")
+
+    def test_refuses_a_pr_that_is_retargeted_while_the_checks_run_and_ticks_nothing(self):
+        self.change_github(rollups=[RUNNING, PASSED], events=[{"on_rollup_call": 2, "do": "retarget", "base": "feat/base"}])
+        refs_before = self.origin_refs()
+        self.assertRefused(self.merge(), "based on feat/base now, not main", posted=True)
+        self.assertEqual(self.origin_refs(), refs_before)
+        self.assertEqual(self.github()["issues"]["12"], {"state": "OPEN", "body": ISSUE_BODY})
+
+    def test_refuses_to_run_from_the_worktree_that_has_the_branch_of_the_pr(self):
+        self.run_from(self.worktree)
+        self.assertRefused(self.merge(), f"runs from {self.worktree}", "feat/thing")
 
     def test_refuses_when_the_head_moves_while_the_checks_run(self):
         self.change_github(rollups=[RUNNING, PASSED], events=[{"on_rollup_call": 2, "do": "push", "branch": "feat/thing"}])
@@ -1098,10 +1321,34 @@ class SurfaceTests(MergePrCase):
         self.assertEqual(len(re.findall(r"(?m)^\s+git [^\n]*\bpush\b", text)), 1)
         # Every git command goes through the one function that turns hooks off.
         self.assertIn('\ngit() { command git -c core.hooksPath=/dev/null "$@"; }\n', text)
-        self.assertEqual(len(re.findall(r"\bcommand git\b|/git\b", text)), 1)
+        self.assertEqual(len(re.findall(r"\bcommand git\b|/git\b(?!/ref/)", text)), 1)
         self.assertRegex(text, r"(?m)^MERGE_LOCK=/tmp/hausverwaltung-merge\.lock$")
         self.assertRegex(text, r"(?m)^MAINTAINER_LOCK=/tmp/verwalino-maintainer\.lock$")
         self.assertNotIn("verwalino-merge.lock", text)
+
+    def test_no_ref_of_the_checkout_says_what_is_merged_or_compared(self):
+        code = "\n".join(line for line in SCRIPT.read_text().splitlines() if not line.lstrip().startswith("#"))
+        for name in ("refs/remotes", "refs/tags", "FETCH_HEAD", "ORIG_HEAD", "@{"):
+            self.assertNotIn(name, code)
+        # The one fetch names commits and writes no ref.
+        self.assertEqual(re.findall(r"(?m)^.*\bgit [^\n]*\bfetch\b.*$", code),
+                         ['  git -C "$ROOT" fetch --quiet --no-tags --no-write-fetch-head "$REMOTE" "$@"'])
+        # The remote's name joined to a branch name stands only in messages, never in an argument of a git command.
+        for line in code.splitlines():
+            if "$REMOTE/" in line:
+                self.assertRegex(line, r"^\s*(echo|\|\| die|die|left) |^merge_message\(\) ")
+
+    def test_refuses_without_a_git_program_although_the_script_has_a_function_of_that_name(self):
+        tools = self.base / "tools"
+        tools.mkdir()
+        for name in ("dirname", "tr", "python3"):
+            (tools / name).symlink_to(shutil.which(name))
+        (tools / "gh").symlink_to(self.bin / "gh")
+        result = run([BASH, str(self.script_path), *self.arguments()], cwd=self.base,
+                     env=dict(self.environment(), PATH=str(tools)), capture_output=True, text=True, timeout=120)
+        self.assertEqual((result.returncode, result.stderr), (1, "merge-pr: git is required and was not found\n"))
+        self.assertEqual(self.calls(), [])
+        self.assertNothingLeft()
 
     def test_runs_under_the_bash_3_2_of_macos_when_it_is_there(self):
         old = Path("/bin/bash")

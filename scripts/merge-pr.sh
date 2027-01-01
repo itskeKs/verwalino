@@ -10,28 +10,37 @@
 # failure and on interrupt. In order:
 #
 #   1. take the merge lock, waiting while another merge holds it (at most LOCK_WAIT_SECONDS);
-#   2. check that the PR is open and based on main, that its head is an accepted commit (below) and that no other open
-#      PR is based on its branch;
-#   3. merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push the PR
+#   2. check that the PR is open and based on main, that this script is not the copy in a worktree that has the PR's
+#      branch checked out, that the head of the PR is an accepted commit (below) and that no other open PR is based on
+#      its branch;
+#   3. merge the tip of main into the PR branch in a temporary detached worktree, stop on a conflict, and push the PR
 #      branch when that produced a commit; that is the only push, and never to main;
 #   4. wait for CI on that commit: every check passed or skipped, and the job FULL_RUN of the workflow CI_WORKFLOW
 #      passed, which only a full run on exactly this tree reports; one bounded wait (CI_WAIT_SECONDS);
 #   5. post the note file as a comment on the PR;
-#   6. merge with a merge commit (never squash; --admin only passes the owner-only ruleset of the base branch) pinned to that commit, and delete the branch;
+#   6. read the base of the PR again and stop when it is not main any more; merge with a merge commit (never squash;
+#      --admin only passes the owner-only ruleset of the base branch) pinned to that commit, and delete the branch; ask
+#      GitHub again for the tip of main and check that it contains the merge commit: without that, 7 and 8 do not run;
 #   7. tick the acceptance boxes of the issues the PR closes, and close those that are still open;
 #   8. remove the issue worktree and its local branch when the tree is clean and no process uses it;
 #   9. release the merge lock.
 #
 # What is merged is one commit: the reviewed one, or the merge of an accepted commit with the tip of main that step 2
-# fetched, which step 3 makes. Accepted are the reviewed commit and, because an interrupted run leaves its merge on the
-# branch, a merge commit that proves itself: two parents, the first one accepted, the second one on main, and the tree
-# that git gives when it merges the two again without a conflict. Who wrote it does not matter, since it holds nothing
-# but the two. Every other commit above the reviewed one is named and refused: anybody with the write role can push to
-# the branch of a PR.
+# read, which step 3 makes. Accepted are the reviewed commit and, because an interrupted run leaves its merge on the
+# branch, a merge commit that proves itself: two parents, the first one accepted, the second one on main, the tree that
+# git gives when it merges the two again without a conflict, and exactly the message this script writes. Who wrote it
+# does not matter, since it holds nothing but the two. Every other commit above the reviewed one is named and refused:
+# anybody with the write role can push to the branch of a PR.
 #
-# Refs are named in full and commits by their id, so a tag of a similar name misleads nothing. Git runs no hook here,
-# and the script runs no file of the tree it merges. Run it from a checkout of main, never from the PR's own worktree:
-# the copy there is the PR's.
+# No local ref says what is merged or what it is compared with. A name can mean another commit here than on GitHub: a
+# tag shadows a short name, and on a file system that ignores case a remote branch "Main" is the same file as main.
+# The script asks GitHub for a tip by the exact name of its ref, checks that the answer is about that ref, fetches the
+# commit by its id and uses ids from there on; the fetch writes no ref. The limit: it trusts what GitHub answers for the
+# tips of main and of the PR.
+#
+# Git runs no hook here, and the script runs no file of the tree it merges. Run it from a checkout of main: the copy in
+# a checkout of the PR is the PR's. It refuses the worktree that has the PR's branch checked out, but does not recognize
+# a detached checkout of the PR, such as a review worktree.
 #
 # A refusal is decided by structured state (gh --json fields, exit codes, ancestry), never by message text. Nothing is
 # rolled back after the merge: what could not be finished is reported and makes the exit status 1. A lock that is
@@ -48,7 +57,7 @@ LOCK_POLL_SECONDS=60
 # 45 minutes: the whole suite runs in about 25, and the lock may not be held for longer than CI, the gates and the merge.
 CI_WAIT_SECONDS=2700
 CI_POLL_SECONDS=30
-# The pause before the one retry of the fetch that verifies the merge, when another session's fetch holds a ref lock.
+# The pause before the one retry of the check that the merge commit is on main: a request can fail or come too soon.
 FETCH_RETRY_SECONDS=2
 
 REPO=itskeKs/verwalino
@@ -57,7 +66,6 @@ FULL_RUN="Full run"
 CI_WORKFLOW="Tests on PR"
 REMOTE=origin
 MAIN=main
-MAIN_REF="refs/remotes/$REMOTE/$MAIN"
 ISSUE_WORKTREE=verwalino-issue-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
@@ -72,6 +80,7 @@ MAIN_SHA=""
 TARGET_SHA=""
 CLOSING=""
 MERGE_COMMIT=""
+ON_MAIN=0
 HOLD_LOCK=0
 LOCK_INFO=""
 SCRATCH=""
@@ -278,12 +287,36 @@ on_exit() {
   exit "$status"
 }
 
-# ---- step 2: the PR ----------------------------------------------------------
+# ---- commits by id ------------------------------------------------------------
+
+# The tip of a branch as GitHub reports it. The endpoint matches a name exactly, case included, and answers 404 for a
+# prefix; an answer about any other ref, or one that is no commit, counts as none.
+github_tip() { # branch; prints the commit id
+  local name
+  name="$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1")" || return 1
+  gh api "repos/$REPO/git/ref/heads/$name" | python3 -I -c '
+import json, re, sys
+answer = json.load(sys.stdin)
+if answer.get("ref") != sys.argv[1]:
+    sys.exit(1)
+tip = answer.get("object") or {}
+if tip.get("type") != "commit" or not re.fullmatch("[0-9a-f]{40}", tip.get("sha") or ""):
+    sys.exit(1)
+print(tip["sha"])
+' "refs/heads/$1"
+}
+
+# Brings commits with their history and writes no ref, so no other fetch is in its way either.
+fetch_commits() { # commit ids
+  git -C "$ROOT" fetch --quiet --no-tags --no-write-fetch-head "$REMOTE" "$@"
+}
 
 # 0 only when the first commit is certainly contained in the second; an unknown commit counts as not contained.
 is_ancestor() { # ancestor descendant
   git -C "$ROOT" merge-base --is-ancestor "$1" "$2" 2>/dev/null
 }
+
+# ---- step 2: the PR ----------------------------------------------------------
 
 read_pr() {
   local facts key value
@@ -300,6 +333,9 @@ read_pr() {
   done <<< "$facts"
 }
 
+# The whole message of the merge that step 3 makes.
+merge_message() { echo "Merge remote-tracking branch '$REMOTE/$MAIN' into $BRANCH"; }
+
 # 0 only when the commit is a merge of main into an accepted commit and holds nothing else.
 is_merge_of_main() { # commit accepted-commits
   local parents first second others tree
@@ -310,7 +346,12 @@ is_merge_of_main() { # commit accepted-commits
   is_ancestor "$second" "$MAIN_SHA" || return 1
   # Fails on a conflict: whoever resolved it decided something nobody reviewed.
   tree="$(git -C "$ROOT" merge-tree --write-tree --no-messages "$first" "$second" 2>/dev/null)" || return 1
-  [ "$tree" = "$(git -C "$ROOT" rev-parse --verify --quiet "$1^{tree}")" ]
+  [ "$tree" = "$(git -C "$ROOT" rev-parse --verify --quiet "$1^{tree}")" ] || return 1
+  # Byte for byte: GitHub acts on a message that reaches main ("Closes #6").
+  git -C "$ROOT" cat-file commit "$1" | python3 -I -c '
+import os, sys
+sys.exit(sys.stdin.buffer.read().partition(b"\n\n")[2] != os.fsencode(sys.argv[1]) + b"\n")
+' "$(merge_message)"
 }
 
 # The head is an accepted commit: the reviewed one, or the last of the merges of main above it.
@@ -347,13 +388,14 @@ check_pr() {
   [ "$PR_STATE" = OPEN ] || die "PR #$PR is $PR_STATE, not open; nothing was merged"
   [ "$PR_BASE" = "$MAIN" ] || die "PR #$PR is based on $PR_BASE, not $MAIN; merge its base first and retarget it onto $MAIN; nothing was merged"
   [ -n "$BRANCH" ] && [ "$BRANCH" != "$MAIN" ] || die "PR #$PR has no head branch other than $MAIN; nothing was merged"
-  git -C "$ROOT" fetch --quiet "$REMOTE" || die "cannot fetch $REMOTE; nothing was merged"
-  tip="$(git -C "$ROOT" rev-parse --verify --quiet "refs/remotes/$REMOTE/$BRANCH^{commit}")" \
-    || die "$REMOTE/$BRANCH does not exist after the fetch; nothing was merged"
+  [ "$(git -C "$ROOT" symbolic-ref --quiet HEAD)" != "refs/heads/$BRANCH" ] \
+    || die "this script runs from $ROOT, which has $BRANCH checked out, so it is the copy of PR #$PR; run the one in a checkout of $MAIN; nothing was merged"
+  tip="$(github_tip "$BRANCH")" \
+    || die "GitHub names no commit as the tip of $BRANCH in $REPO (the branch of a fork is not there); nothing was merged"
   [ "$tip" = "$HEAD_SHA" ] \
-    || die "$REMOTE/$BRANCH is at $tip, but GitHub reports $HEAD_SHA as the head of PR #$PR; try again in a moment; nothing was merged"
-  MAIN_SHA="$(git -C "$ROOT" rev-parse --verify --quiet "$MAIN_REF^{commit}")" \
-    || die "$REMOTE/$MAIN does not exist after the fetch; nothing was merged"
+    || die "$BRANCH is at $tip, but GitHub reports $HEAD_SHA as the head of PR #$PR; try again in a moment; nothing was merged"
+  MAIN_SHA="$(github_tip "$MAIN")" || die "GitHub names no commit as the tip of $MAIN in $REPO; nothing was merged"
+  fetch_commits "$HEAD_SHA" "$MAIN_SHA" || die "cannot fetch $HEAD_SHA and $MAIN_SHA from $REMOTE; nothing was merged"
   check_head
   require_no_dependents
 }
@@ -371,7 +413,8 @@ update_branch() {
   : > "$SCRATCH/.merge-pr"
   git -C "$ROOT" worktree add --quiet --detach "$SCRATCH/tree" "$HEAD_SHA" \
     || die "cannot create the temporary worktree; nothing was merged"
-  if ! git -C "$SCRATCH/tree" merge --quiet --no-ff -m "Merge remote-tracking branch '$REMOTE/$MAIN' into $BRANCH" "$MAIN_SHA" >/dev/null 2>&1; then
+  # --no-log: merge.log in the developer's configuration would add to the message.
+  if ! git -C "$SCRATCH/tree" merge --quiet --no-ff --no-log -m "$(merge_message)" "$MAIN_SHA" >/dev/null 2>&1; then
     conflicts="$(git -C "$SCRATCH/tree" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' || true)"
     die "merging $REMOTE/$MAIN into $BRANCH failed${conflicts:+ with a conflict in: $conflicts}; resolve it in the branch and review the result; nothing was merged"
   fi
@@ -418,11 +461,22 @@ wait_for_ci() {
 
 # ---- steps 5 and 6: note and merge ----------------------------------------------
 
+# 0 when the tip of main that GitHub reports now contains the merge commit; MAIN_SHA is that tip then.
+merge_is_on_main() {
+  local tip
+  tip="$(github_tip "$MAIN")" && fetch_commits "$tip" && is_ancestor "$MERGE_COMMIT" "$tip" || return 1
+  MAIN_SHA="$tip"
+}
+
 merge_pr() {
-  local status=0 state facts key value
+  local status=0 base state facts key value
   gh pr comment "$PR" -R "$REPO" --body-file "$NOTE" >/dev/null \
     || die "the note was not posted on PR #$PR; nothing was merged"
   echo "Posted $NOTE on PR #$PR."
+  # Anybody with the write role can retarget the PR while the CI runs.
+  base="$(pr_view baseRefName | json_field baseRefName)" \
+    || die "cannot read the base of PR #$PR again; nothing was merged (the note is posted)"
+  [ "$base" = "$MAIN" ] || die "PR #$PR is based on $base now, not $MAIN; nothing was merged (the note is posted)"
   # --admin: a ruleset lets only the repository owner update the base branch, and the owner passes it only
   # with this option. The required status checks still bind administrators.
   gh pr merge "$PR" -R "$REPO" --merge --admin --delete-branch --match-head-commit "$TARGET_SHA" </dev/null || status=$?
@@ -439,16 +493,14 @@ print("commit=%s" % (data.get("mergeCommit") or {}).get("oid", ""))
   [ "$state" = MERGED ] || die "PR #$PR was not merged (gh exited with $status; the note is posted); nothing else was done"
   [ "$status" -eq 0 ] || left "gh exited with $status after merging PR #$PR; check what it did not finish"
   echo "Merged PR #$PR: merge commit ${MERGE_COMMIT:-unknown}"
-  # Another session may fetch at the same moment and hold the lock on a ref: one retry after a short pause settles it.
-  git -C "$ROOT" fetch --quiet "$REMOTE" || {
-    echo "Fetching $REMOTE failed; trying once more in ${FETCH_RETRY_SECONDS}s."
+  if merge_is_on_main || {
+    echo "The merge commit is not confirmed on $MAIN yet; trying once more in ${FETCH_RETRY_SECONDS}s."
     nap "$FETCH_RETRY_SECONDS"
-    git -C "$ROOT" fetch --quiet "$REMOTE" || left "cannot fetch $REMOTE to verify the merge commit"
-  }
-  if [ -z "$MERGE_COMMIT" ]; then
-    left "GitHub names no merge commit for PR #$PR; check it by hand"
-  elif ! is_ancestor "$MERGE_COMMIT" "$MAIN_REF"; then
-    left "the merge commit $MERGE_COMMIT is not on $REMOTE/$MAIN after the fetch"
+    merge_is_on_main
+  }; then
+    ON_MAIN=1
+  else
+    left "GitHub does not confirm that the merge commit ${MERGE_COMMIT:-(none named)} of PR #$PR is on $MAIN; check it by hand; no issue was ticked or closed, and the issue worktree is kept"
   fi
   status=0
   git -C "$ROOT" ls-remote --exit-code --heads "$REMOTE" "refs/heads/$BRANCH" >/dev/null 2>&1 || status=$?
@@ -518,12 +570,13 @@ remove_issue_worktree() {
     esac
   done < <(git -C "$ROOT" worktree list --porcelain 2>/dev/null || true; echo)
 
-  if ! git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-    echo "No local branch $BRANCH; nothing to remove."
-    return 0
-  fi
-  tip="$(git -C "$ROOT" rev-parse --verify "refs/heads/$BRANCH")"
-  if ! is_ancestor "$tip" "$MAIN_REF"; then
+  # From the list of names: where the file system ignores case, a lookup also finds a branch that differs in it.
+  tip="$(git -C "$ROOT" for-each-ref --format='%(refname) %(objectname)' "refs/heads/$BRANCH")"
+  case "$tip" in
+    "refs/heads/$BRANCH "*) tip="${tip##* }" ;;
+    *) echo "No local branch $BRANCH; nothing to remove."; return 0 ;;
+  esac
+  if ! is_ancestor "$tip" "$MAIN_SHA"; then
     echo "Kept the local branch $BRANCH${holder:+ and its worktree $holder}: it has commits that are not on $MAIN."
     return 0
   fi
@@ -600,8 +653,10 @@ main() {
   wait_for_ci
   require_no_dependents
   merge_pr
-  finish_issues
-  remove_issue_worktree
+  if [ "$ON_MAIN" = 1 ]; then
+    finish_issues
+    remove_issue_worktree
+  fi
   if release_merge_lock; then echo "Released $MERGE_LOCK."; else LEFT=1; fi
   [ "$LEFT" -eq 0 ] || exit 1
 }
