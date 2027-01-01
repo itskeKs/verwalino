@@ -119,8 +119,10 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   one commit, the head SHA it checked, of a PR from a branch of this repository that the repository owner
   opened, and only when GitHub's list of pushes to that branch is a gapless chain from the creation of the
   branch to the checked head and names only the owner (the branch's activity list, read in full; of a
-  branch deleted and made anew, from the newest creation on). It trusts GitHub's list as far as the chain
-  shows and does not cover someone who controls the owner's account or token. A refused PR is read as its
+  branch deleted and made anew, from the newest creation on). The list says who moved the branch, not
+  whose commits a move carries: a branch the owner creates, restores or merges into at someone else's
+  commits passes. It trusts GitHub's list as far as the chain shows and does not cover someone who
+  controls the owner's account or token. A refused PR is read as its
   diff, of which nothing runs here (`gh pr diff <n> -R itskeKs/verwalino`). It takes no
   test-database lock and runs no tests; frontend dependencies stay a review's own business.
   `make review-worktree-remove PR=<n>` is the last step: it removes that worktree only when its

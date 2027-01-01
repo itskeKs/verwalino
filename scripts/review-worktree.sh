@@ -8,9 +8,10 @@
 # checked, of an open PR from a branch of this repository that the repository owner opened, and only when GitHub's list
 # of pushes to that branch is a gapless chain from the creation of the branch to the checked head and names only the
 # owner. The list is GitHub's activity list of the ref, read in full; of a branch that was deleted and made anew, the
-# chain starts at the newest creation and what came before it does not count. Limits: it trusts GitHub's list as far
-# as the chain shows, and does not cover someone who controls the owner's account or token. A refusal ends with the
-# command that shows the PR's diff, of which nothing runs here.
+# chain starts at the newest creation and what came before it does not count. Limits: the list says who moved the
+# branch, not whose commits a move carries, so a branch the owner creates, restores or merges into at someone else's
+# commits passes; it trusts GitHub's list as far as the chain shows; and it does not cover someone who controls the
+# owner's account or token. A refusal ends with the command that shows the PR's diff, of which nothing runs here.
 #
 # It also refuses a directory that already exists (an existing review worktree means that PR is under review).
 # Otherwise it fetches that commit, adds the detached worktree ../verwalino-review-<PR> beside the main checkout on
