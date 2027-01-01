@@ -968,8 +968,10 @@ class SurfaceTests(MergePrCase):
         text = SCRIPT.read_text()
         for name in CONSTANTS:
             self.assertEqual(len(re.findall(rf"(?m)^{name}=", text)), 1, name)
-        for forbidden in ("--squash", "--rebase", "--admin", "--no-verify", "--auto", "worktree prune", "rm -rf"):
+        for forbidden in ("--squash", "--rebase", "--no-verify", "--auto", "worktree prune", "rm -rf"):
             self.assertNotIn(forbidden, text)
+        # --admin passes the owner-only ruleset of the base branch; only the one merge carries it.
+        self.assertEqual(len(re.findall(r"(?m)^[^#\n]*--admin", text)), 1)
         # The one --force is git's own manager removing the script's temporary worktree; no push is ever forced.
         self.assertEqual(re.findall(r"--force\b[^\n]*", text), ['--force "$scratch/tree" >/dev/null 2>&1 || true'])
         self.assertNotRegex(text, r"push[^\n]*(--force|--mirror|--delete| -f |\+refs)")
