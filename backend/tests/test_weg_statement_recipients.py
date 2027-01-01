@@ -733,7 +733,11 @@ async def test_a_frozen_recipient_is_retained_with_the_statement(worker_tenant, 
                                           'entity_id': w['run'], 'retention_until': '2034-12-31'}]
     plan = (await db.execute(text('SELECT entity, identity, retention_until FROM organization_retention_plan(:org)'),
                              {'org': own['org_a_id']})).all()
-    assert ('person', {'id': w['clara_person']}, date(2034, 12, 31)) in [(e, i, d) for e, i, d in plan]
+    # The plan keeps her as long as the statement: to the end of the year its lines were written in (the day of this run, German
+    # time) plus eight. That the status above names only the end of the period is #1346.
+    finalized = await db.scalar(text("SELECT (finalized_at AT TIME ZONE 'Europe/Berlin')::date FROM settlement_run WHERE id=:r"),
+                                {'r': w['run']})
+    assert ('person', {'id': w['clara_person']}, date(finalized.year + 8, 12, 31)) in [(e, i, d) for e, i, d in plan]
     assert ('owner_profile', {'id': w['clara']}) in [(e, i) for e, i, _ in plan]
     assert 'settlement_run_recipient' in {e for e, _, _ in plan}
     assert await db.scalar(text('SELECT owner_name FROM settlement_run_recipient WHERE settlement_run_id=:r'),

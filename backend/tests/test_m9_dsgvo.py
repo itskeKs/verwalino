@@ -448,15 +448,18 @@ async def test_original_categories_agree_in_disclosure_command_and_organization_
                 {**values, 'type': 'BK_MIETER' if category == 'rental' else 'WEG_JAHRESABRECHNUNG',
                  'tenant': values['recipient'] if category == 'rental' else None})
             if category == 'weg':
+                # A line is kept eight years after the year it was written in, so it names that day (the default is the day of the run).
                 await rent_db.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,
-                    addressee_owner_profile_id,line_type,label,amount) VALUES (:org,:bound,:owner,'SUBTOTAL','Original owner',99)"""),
+                    addressee_owner_profile_id,line_type,label,amount,created_at)
+                    VALUES (:org,:bound,:owner,'SUBTOTAL','Original owner',99,'2026-12-31T12:00:00+01:00')"""),
                     {**values, 'bound': bound})
         elif category == 'plan':
             bound = await rent_db.scalar(text("""INSERT INTO economic_plan(organization_id,property_id,plan_year,
                 period_start,period_end,reserve_contribution_total,status,engine_version,snapshot_payload,snapshot_sha256)
                 VALUES (:org,:property,2026,'2026-01-01','2026-12-31',0,'finalized','legacy','{}',repeat('b',64)) RETURNING id"""), values)
             await rent_db.execute(text("""INSERT INTO economic_plan_line(organization_id,economic_plan_id,
-                owner_profile_id,line_type,label,planned_amount) VALUES (:org,:bound,:owner,'SUBTOTAL','Original plan',99)"""),
+                owner_profile_id,line_type,label,planned_amount,created_at)
+                VALUES (:org,:bound,:owner,'SUBTOTAL','Original plan',99,'2026-12-31T12:00:00+01:00')"""),
                 {**values, 'bound': bound})
         else:
             bound = await rent_db.scalar(text("""INSERT INTO dunning_notice(organization_id,tenant_profile_id,
