@@ -104,6 +104,9 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-record-finding`** — record-finding line format, duplicate skip, one comment per issue and refusals; Python stdlib, fake GitHub, no network or database.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
+- **`make test-clock TEST_DAY=2028-02-29`** — the backend test files whose tests name a year, run on that
+  day: `backend/tests/shifted_clock.py` moves the clocks of Python and of the test database (taking the
+  database lock) and empties the schema at the end. One test that rehearses a downgrade is deselected.
 - **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
   full run, and the triggers, job wiring, shard matrices and test commands of the workflow
   ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
@@ -289,8 +292,9 @@ green:
 | `plan` (`Plan (full run or reuse)`) | picks the mode (below) with `scripts/ci_plan.py` and writes it with its reason to the job summary; when it fails, the result jobs are red |
 | `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
+| `backend-clock` | the test files whose tests name a year (`make test-clock`), one job a year ahead and one two years ahead |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
-| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
+| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job, both clock jobs and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
 | `frontend` | eslint, TypeScript, vitest |
 | `browser-shards` | eight disjoint selections of the `@browser` scenarios (`make test-browser`), each with locked Chromium and its own Postgres, API and Vite stack |
 | `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded, with the same exception for a reused run |

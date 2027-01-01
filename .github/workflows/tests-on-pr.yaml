@@ -198,6 +198,67 @@ jobs:
           HV_DEPLOYMENT_MODE: hosted
         run: make test-bdd-hosted PYTEST_ARGS="-q -p no:randomly --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration"
 
+  # The files whose tests name a year, one and two years ahead (tests/shifted_clock.py, #1614): a test whose
+  # expectation holds only while today lies in that year fails here and not on the next 1 January.
+  backend-clock:
+    name: Backend clock ${{ matrix.years }} year(s) ahead
+    needs: plan
+    if: needs.plan.outputs.mode != 'reuse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        years: [1, 2]
+    services:
+      mailpit:
+        image: axllent/mailpit:v1.32.0@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd="/mailpit readyz"
+          --health-interval=2s --health-timeout=2s --health-retries=15
+    env:
+      # uv run must never rewrite uv.lock in CI.
+      UV_LOCKED: "1"
+      HV_SMTP_HOST: "127.0.0.1"
+      HV_SMTP_PORT: "1025"
+      HV_SMTP_SECURITY: "plain"
+      HV_SMTP_FROM: "verwaltung@example.invalid"
+      HV_SMTP_USERNAME: ""
+      HV_SMTP_PASSWORD: ""
+      VERWALINO_MAILPIT_API: "http://127.0.0.1:8025"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libcairo2
+          libgdk-pixbuf-2.0-0 libffi8 fonts-dejavu-core shared-mime-info
+          poppler-utils qpdf
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked --extra dev --extra ops
+
+      # Same disposable database and Mailpit as the pytest shards, one set per matrix job.
+      - name: Start test database
+        run: docker compose -f infra/docker-compose.declaration-test.yml up -d --wait postgres
+
+      - name: Year-bound backend tests on a later day
+        run: make test-clock TEST_DAY="$(date -d '+${{ matrix.years }} year' +%F)" PYTEST_ARGS="-q -p no:randomly"
+
   # Installer contracts take about ten minutes. Run them beside pytest, not
   # before one shard. Collection loads configuration but executes no DB fixtures.
   backend-checks:
@@ -267,11 +328,11 @@ jobs:
             caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   # Keep the branch-protection context stable and fail closed on failed,
-  # skipped or cancelled dependencies, covering ruff, every pytest shard and every hosted scenario job.
+  # skipped or cancelled dependencies, covering ruff, every pytest shard, every hosted scenario job and both clock jobs.
   # Only a reused run on main expects them skipped (scripts/ci_plan.py verify).
   backend:
     name: Backend (ruff, pytest)
-    needs: [plan, backend-shards, backend-hosted, backend-checks]
+    needs: [plan, backend-shards, backend-hosted, backend-clock, backend-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -287,10 +348,11 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           SHARD_RESULT: ${{ needs.backend-shards.result }}
           HOSTED_RESULT: ${{ needs.backend-hosted.result }}
+          CLOCK_RESULT: ${{ needs.backend-clock.result }}
           CHECK_RESULT: ${{ needs.backend-checks.result }}
         run: >-
           python3 scripts/ci_plan.py verify --event "$EVENT_NAME" --ref "$REF" --mode "$MODE" --plan "$PLAN_RESULT"
-          "$SHARD_RESULT" "$HOSTED_RESULT" "$CHECK_RESULT"
+          "$SHARD_RESULT" "$HOSTED_RESULT" "$CLOCK_RESULT" "$CHECK_RESULT"
 
       - name: Download shard duration measurements
         if: needs.plan.outputs.mode != 'reuse'

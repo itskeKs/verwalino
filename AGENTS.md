@@ -229,6 +229,7 @@ Report cleanup in one line in the status/report, never in a repository file.
 | `make lint` | ruff (backend), eslint and `tsc -b` (frontend) |
 | `make test` | agent rules, installer contracts, backend pytest (with BDD), frontend vitest and typecheck |
 | `make test-agent-rules` | paired rule parity, `CLAUDE.md` symlink and Codex hook contracts (no DB) |
+| `make test-clock TEST_DAY=<YYYY-MM-DD>` | the backend test files whose tests name a year, on that day: moves the clocks of Python and of the test database (`backend/tests/shifted_clock.py`); CI runs them one and two years ahead |
 | `make test-bdd` | API scenarios in `features/` |
 | `make test-browser` | headless `@browser` scenarios; owns the shared DB lock and local stack |
 | `make docs-check` | relative links in all Markdown outside `docs/archive/` |
