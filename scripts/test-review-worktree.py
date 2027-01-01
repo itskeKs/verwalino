@@ -22,6 +22,8 @@ REPO = "itskeKs/verwalino"
 OWNER = REPO.split("/")[0]
 BRANCH = "feat/thing"
 UV_ARGS = ["sync", "--locked", "--extra", "dev", "--extra", "ops"]
+NOTHING = "0" * 40  # GitHub's commit before a branch exists and after it is gone
+UNLISTED = "1" * 40  # a commit that only a push moved the branch to which GitHub does not list
 
 # One source for every fake binary; the file name selects the tool. Each call is logged with its arguments and
 # working directory, so the tests can say exactly what the script asked for.
@@ -224,17 +226,28 @@ class Sandbox(unittest.TestCase):
         (self.state / "pull-requests.json").write_text(json.dumps(pull_requests))
         return self.head
 
-    def entry(self, after, login=OWNER, activity_type="push"):
+    def entry(self, after, login=OWNER, activity_type="push", before=None, when=None):
         """One entry of GitHub's activity list of the PR branch; no login means GitHub names no actor."""
         actor = None if login is None else {"login": login}
-        return {"ref": f"refs/heads/{BRANCH}", "after": after, "activity_type": activity_type, "actor": actor}
+        return {"ref": f"refs/heads/{BRANCH}", "before": before, "after": after, "timestamp": when,
+                "activity_type": activity_type, "actor": actor}
 
     def activity(self):
         return json.loads((self.state / "activity.json").read_text())
 
     def set_activity(self, *entries):
-        """Newest first."""
-        (self.state / "activity.json").write_text(json.dumps(list(entries)))
+        """Newest first. An entry that names no `before` starts where the one below it ended, a creation at
+        nothing; one that names no time gets a second of its own."""
+        listed, ended = [], NOTHING
+        for age, item in enumerate(reversed(entries)):
+            item = dict(item)
+            if item["before"] is None:
+                item["before"] = NOTHING if item["activity_type"] == "branch_creation" else ended
+            if item["timestamp"] is None:
+                item["timestamp"] = f"2027-01-01T00:{age // 60:02d}:{age % 60:02d}Z"
+            ended = item["after"]
+            listed.insert(0, item)
+        (self.state / "activity.json").write_text(json.dumps(listed))
 
     def pull_request(self, **fields):
         """A PR is open, the owner's, from this repository, and its head is the branch's, unless it says otherwise."""
@@ -326,7 +339,7 @@ class CreateTests(Sandbox):
         view, activity = [call["args"] for call in self.calls("gh")]
         self.assertEqual(view, [
             "pr", "view", "42", "-R", REPO, "--json", "state,isCrossRepository,headRefName,headRefOid,author",
-            "--template", "{{.state}} {{.isCrossRepository}} {{.headRefName}} {{.headRefOid}} {{.author.login}}",
+            "--template", "{{.state}}:{{.isCrossRepository}}:{{.headRefName}}:{{.headRefOid}}:{{.author.login}}",
         ])
         self.assertEqual(activity[:-1], [
             "api", "-X", "GET", f"repos/{REPO}/activity", "--paginate", "-f", f"ref=refs/heads/{BRANCH}",
@@ -358,10 +371,15 @@ class CreateTests(Sandbox):
             "a push the owner pushed on top of": ([self.entry(tip), self.entry(first, "mallory"), created], "mallory"),
             "the creation of the branch": (
                 [self.entry(tip), self.entry(first, "mallory", "branch_creation")], "mallory"),
-            "a deletion before the owner made the branch anew": (
-                [self.entry(tip), self.entry("0" * 40, "mallory", "branch_deletion"), created], "mallory"),
+            "a deletion after the creation": (
+                [self.entry(tip), self.entry(NOTHING, "mallory", "branch_deletion"), created], "mallory"),
+            "the newest creation, after the owner deleted the branch": (
+                [self.entry(tip), self.entry(first, "mallory", "branch_creation"),
+                 self.entry(NOTHING, activity_type="branch_deletion"), created], "mallory"),
             "a bracket in the login": ([self.entry(tip, "bot[bot]"), created], "bot[bot]"),
             "no actor": ([self.entry(tip, None), created], "an account without a GitHub login"),
+            "no actor further down": (
+                [self.entry(tip), self.entry(first, None), created], "an account without a GitHub login"),
         }
         for case, (entries, name) in cases.items():
             with self.subTest(case=case):
@@ -379,11 +397,10 @@ class CreateTests(Sandbox):
         first = self.head
         tip = self.push_new_commit()
         created = self.entry(first, activity_type="branch_creation")
-        unlisted = "1" * 40
         cases = {
             "a head that GitHub lists no push for": ([created], tip, first),
-            "a push after the PR facts were read": ([self.entry(unlisted), self.entry(tip), created], tip, unlisted),
-            "a deleted branch": ([self.entry("0" * 40, activity_type="branch_deletion"), created], tip, "0" * 40),
+            "a push after the PR facts were read": ([self.entry(UNLISTED), self.entry(tip), created], tip, UNLISTED),
+            "a deleted branch": ([self.entry(NOTHING, activity_type="branch_deletion"), created], tip, NOTHING),
         }
         for case, (entries, head, newest) in cases.items():
             with self.subTest(case=case):
@@ -392,13 +409,88 @@ class CreateTests(Sandbox):
                 self.assertRefusedBeforeAnyFetch(
                     f"the newest push GitHub lists for branch {BRANCH} of PR #42 is {newest}, not its head {head}", tip)
 
+    def test_create_refuses_a_list_that_skips_a_change_of_the_branch(self):
+        first = self.head
+        tip = self.push_new_commit()
+        created = self.entry(first, activity_type="branch_creation")
+        twice = self.entry(tip, before=first)
+        cases = {
+            "under the owner's last push": ([self.entry(tip, before=UNLISTED), created], first, UNLISTED),
+            "further down": ([self.entry(tip), self.entry(first, before=UNLISTED), created], first, UNLISTED),
+            "the same push listed again at another time": ([twice, twice, created], tip, first),
+        }
+        for case, (entries, left, reached) in cases.items():
+            with self.subTest(case=case):
+                self.set_activity(*entries)
+                self.assertRefusedBeforeAnyFetch(
+                    f"GitHub's list of pushes to branch {BRANCH} of PR #42 has a gap: "
+                    f"no listed push moves it from {left} to {reached}", tip)
+
+    def test_create_refuses_a_list_that_does_not_go_back_to_the_creation_of_the_branch(self):
+        first = self.head
+        tip = self.push_new_commit()
+        self.set_activity(self.entry(tip), self.entry(first, before=UNLISTED))
+        self.assertRefusedBeforeAnyFetch(
+            f"GitHub's list of pushes to branch {BRANCH} of PR #42 does not go back to the creation of the branch", tip)
+
+    def test_create_accepts_a_list_that_names_an_entry_twice(self):
+        first = self.head
+        tip = self.push_new_commit()
+        pushed = self.entry(tip, before=first, when="2027-01-01T00:00:02Z")
+        created = self.entry(first, activity_type="branch_creation", when="2027-01-01T00:00:01Z")
+        merged = self.entry(tip, activity_type="pr_merge", before=tip, when="2027-01-01T00:00:03Z")
+        for case, entries in (("a push", [pushed, pushed, created]), ("the head's entry", [merged, merged, pushed, created]),
+                              ("the creation", [pushed, created, created])):
+            with self.subTest(case=case):
+                self.set_activity(*entries)
+                self.create_ok()
+                self.assertEqual(self.remove().returncode, 0)
+
+    def test_create_refuses_another_login_in_the_second_listing_of_an_entry(self):
+        first = self.head
+        tip = self.push_new_commit()
+        when = "2027-01-01T00:00:02Z"
+        self.set_activity(self.entry(tip, before=first, when=when), self.entry(tip, "mallory", before=first, when=when),
+                          self.entry(first, activity_type="branch_creation"))
+        self.assertRefusedBeforeAnyFetch(
+            f"branch {BRANCH} of PR #42 was pushed by mallory, not only by {OWNER}", tip)
+
+    def test_create_accepts_a_branch_that_was_deleted_and_made_anew_by_the_owner(self):
+        first = self.head
+        tip = self.push_new_commit()
+        self.set_activity(
+            self.entry(tip),
+            self.entry(first, activity_type="branch_creation"),
+            self.entry(NOTHING, activity_type="branch_deletion"),
+            # Before the deletion: none of it counts.
+            self.entry(UNLISTED, "mallory"),
+            self.entry(first, "mallory", "branch_creation"),
+        )
+        self.create_ok()
+        self.assertEqual(self.git(self.review_dir(), "rev-parse", "HEAD").stdout.strip(), tip)
+
+    def test_create_refuses_a_deletion_with_no_creation_of_the_branch_after_it(self):
+        first = self.head
+        tip = self.push_new_commit()
+        self.set_activity(self.entry(tip), self.entry(NOTHING, activity_type="branch_deletion"),
+                          self.entry(first, activity_type="branch_creation"))
+        self.assertRefusedBeforeAnyFetch(
+            f"GitHub lists a deletion of branch {BRANCH} of PR #42 and no creation of it since", tip)
+
+    def test_create_refuses_a_pr_without_a_head_branch_or_head_commit(self):
+        tip = self.push_new_commit()
+        for field, what in (("headRefName", "head branch"), ("headRefOid", "head commit")):
+            with self.subTest(empty=field):
+                self.set_pull_requests({"42": self.pull_request(**{field: ""})})
+                self.assertRefusedBeforeAnyFetch(f"PR #42 has no {what}", tip)
+
     def test_create_reads_every_page_of_the_activity(self):
         tip = self.push_new_commit()
-        owned = [self.entry(tip) for _ in range(250)]
+        owned = [self.entry(tip) for _ in range(249)] + [self.entry(tip, activity_type="branch_creation")]
         for position in (100, 249):  # the first entry of the second page, the last of the third
             with self.subTest(position=position):
                 entries = list(owned)
-                entries[position] = self.entry(tip, "mallory")
+                entries[position] = self.entry(tip, "mallory", owned[position]["activity_type"])
                 self.set_activity(*entries)
                 self.assertRefusedBeforeAnyFetch(
                     f"branch {BRANCH} of PR #42 was pushed by mallory, not only by {OWNER}", tip)
@@ -464,7 +556,7 @@ git rev-parse HEAD > {shlex.quote(str(self.state / "moved"))}
 
     def test_create_refuses_a_head_commit_that_origin_does_not_have(self):
         unknown = "2" * 40
-        self.set_activity(self.entry(unknown))
+        self.set_activity(self.entry(unknown, activity_type="branch_creation"))
         self.set_pull_requests({"42": self.pull_request(headRefOid=unknown)})
         self.assertRefused(f"cannot fetch commit {unknown} of PR #42 from origin")
 
@@ -478,6 +570,64 @@ git rev-parse HEAD > {shlex.quote(str(self.state / "moved"))}
         hook.chmod(0o755)
         self.assertRefused(
             f"the new worktree of PR #42 is at {main}, not at the checked commit {tip}, and was removed again")
+
+    def assertWorktreeNotAdded(self):
+        """git failed to add the worktree: the script's own last line, nothing installed."""
+        result = self.create()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[-1],
+            f"review-worktree: git could not add the worktree {self.review_dir()} for PR #42; no review worktree "
+            f"was made. To read its diff, of which nothing runs here: gh pr diff 42 -R {REPO}",
+        )
+        self.assertEqual(self.calls("uv"), [])
+
+    def test_a_worktree_add_that_fails_half_way_leaves_nothing_behind(self):
+        # git keeps the worktree it checked out when the post-checkout hook fails.
+        hook = self.checkout / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 3\n")
+        hook.chmod(0o755)
+        self.assertWorktreeNotAdded()
+        self.assertNothingChanged()
+        hook.unlink()
+        self.create_ok()
+
+    def test_a_half_made_worktree_that_cannot_be_removed_is_named(self):
+        # A locked worktree withstands `git worktree remove --force`.
+        hook = self.checkout / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\ngit worktree lock "$PWD"\nexit 3\n')
+        hook.chmod(0o755)
+        result = self.create()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[-1],
+            f"review-worktree: git could not add the worktree {self.review_dir()} and what it left could not be "
+            f"removed; remove {self.review_dir()} by hand",
+        )
+        self.assertEqual(self.calls("uv"), [])
+
+    def test_a_refused_worktree_add_leaves_no_directory_behind(self):
+        # A registration whose directory someone deleted by hand: git refuses to add a worktree there.
+        self.git(self.checkout, "worktree", "add", "-q", "--detach", str(self.review_dir()), "origin/main")
+        shutil.rmtree(self.review_dir())
+        self.assertWorktreeNotAdded()
+        self.assertFalse(self.review_dir().exists())
+
+    def test_a_directory_that_appears_during_the_checks_is_left_alone(self):
+        # Another run makes the review worktree of the same PR between this run's first check and its own add.
+        self.flag("after_activity", f"git -C {shlex.quote(str(self.checkout))} worktree add -q --detach "
+                                    f"{shlex.quote(str(self.review_dir()))} origin/main\n")
+        result = self.create()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[-1],
+            f"review-worktree: cannot make the directory {self.review_dir()}; nothing was changed",
+        )
+        self.assertIn(str(self.review_dir()), self.registered_worktrees())
+        self.assertEqual((self.review_dir() / "README.md").read_text(), "readme\n")
+        self.assertEqual(self.calls("uv"), [])
 
     def test_create_installs_the_locked_backend_extras_in_the_review_backend(self):
         self.create_ok()

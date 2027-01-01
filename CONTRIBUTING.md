@@ -117,10 +117,11 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   test environment. It refuses a directory that already exists (that PR is under review) and a PR that is
   not open. The install runs the build code of that head on the reviewing machine, so it builds exactly
   one commit, the head SHA it checked, of a PR from a branch of this repository that the repository owner
-  opened, and only when nobody but the owner ever pushed that branch: GitHub's activity list of it, read
-  in full, is not empty, names the owner as actor of every entry and its newest entry ends at that SHA.
-  It does not cover someone who controls the owner's account or token. A refused PR is read as its diff,
-  of which nothing runs here (`gh pr diff <n> -R itskeKs/verwalino`). It takes no
+  opened, and only when GitHub's list of pushes to that branch is a gapless chain from the creation of the
+  branch to the checked head and names only the owner (the branch's activity list, read in full; of a
+  branch deleted and made anew, from the newest creation on). It trusts GitHub's list as far as the chain
+  shows and does not cover someone who controls the owner's account or token. A refused PR is read as its
+  diff, of which nothing runs here (`gh pr diff <n> -R itskeKs/verwalino`). It takes no
   test-database lock and runs no tests; frontend dependencies stay a review's own business.
   `make review-worktree-remove PR=<n>` is the last step: it removes that worktree only when its
   tree is clean and no process uses it, otherwise it says what keeps it.
