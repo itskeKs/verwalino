@@ -2443,9 +2443,13 @@ async def test_asset_report_recipients_have_authoritative_retention_bindings(wor
             cur.execute('SELECT entity FROM privacy_retention_facts(%s,%s) WHERE kind=%s',
                 (str(m4_seed['org_a_id']), m4_seed['person_b'], 'settlement_run'))
             assert report_id in {str(row[0]) for row in cur.fetchall()}
+            # The report 2025 is written on the day of this run (German time), and its lines keep its recipients to the end of that
+            # year plus eight, longer than its period alone (31.12.2033).
+            cur.execute("SELECT (finalized_at AT TIME ZONE 'Europe/Berlin')::date FROM settlement_run WHERE id=%s", (report_id,))
+            written = date(cur.fetchone()[0].year + 8, 12, 31)
             cur.execute("SELECT retention_until FROM organization_retention_plan(%s) WHERE entity='person' AND identity->>'id'=%s",
                 (str(m4_seed['org_a_id']), m4_seed['person_b']))
-            assert cur.fetchone()[0] == date(2034, 12, 31)
+            assert cur.fetchone()[0] == written
 
             cur.execute('UPDATE ownership_history SET valid_to=%s WHERE owner_profile_id=%s',
                 ('2026-01-01', m4_seed['owner_b']))
@@ -2454,7 +2458,7 @@ async def test_asset_report_recipients_have_authoritative_retention_bindings(wor
     status = await client_a_admin.get(url + '/status')
     assert status.status_code == 200, status.text
     assert status.json()['decision'] == 'RESTRICT'
-    assert status.json()['governing_retention_until'] == '2034-12-31'
+    assert status.json()['governing_retention_until'] == written.isoformat()
     assert any(b['entity_id'] == report_id for b in status.json()['bindings'])
     assert (await client_b_admin.get(url + '/status')).status_code == 404
     deletion = await client_a_admin.post(url + '/request-deletion')

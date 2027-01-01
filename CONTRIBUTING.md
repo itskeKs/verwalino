@@ -104,18 +104,31 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-record-finding`** — record-finding line format, duplicate skip, one comment per issue and refusals; Python stdlib, fake GitHub, no network or database.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
+- **`make test-clock TEST_DAY=2028-02-29`** — the backend test files whose tests name a year, run on that
+  day: `backend/tests/shifted_clock.py` moves the clocks of Python and of the test database (taking the
+  database lock) and empties the schema at the end. One test that rehearses a downgrade is deselected.
 - **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
   full run, and the triggers, job wiring, shard matrices and test commands of the workflow
   ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
+  It also checks that every job of any workflow that reads a `DEPLOY_*` secret names the environment
+  `deploy` and runs for the [repository owner only](DEPLOY.md#who-can-deploy).
   Python stdlib, fake GitHub, real git on sandbox repositories, no database.
 - **`make test-acceptance-handoff`** — the refusals and a capture → deliver round trip of the
   acceptance hand-off page script; Node's built-in test runner on a fake IndexedDB, URL, DOM and
   `DataTransfer`, no browser, dependency or database.
 - **`make review-worktree PR=<n>`** — first step of a fresh review: the detached worktree
-  `../verwalino-review-<n>` on the head of open PR `<n>`, the locked backend environment installed
-  (`uv sync --locked --extra dev --extra ops`), then the directory and the line that loads the
-  test environment. It refuses a directory that already exists (that PR is under review), a PR that is
-  not open and a PR from a fork (its head is not a branch of this repository). It takes no
+  `../verwalino-review-<n>` on the checked head commit of open PR `<n>`, the locked backend environment
+  installed (`uv sync --locked --extra dev --extra ops`), then the directory and the line that loads the
+  test environment. It refuses a directory that already exists (that PR is under review) and a PR that is
+  not open. The install runs the build code of that head on the reviewing machine, so it builds exactly
+  one commit, the head SHA it checked, of a PR from a branch of this repository that the repository owner
+  opened, and only when GitHub's list of pushes to that branch is a gapless chain from the creation of the
+  branch to the checked head and names only the owner (the branch's activity list, read in full; of a
+  branch deleted and made anew, from the newest creation on). The list says who moved the branch, not
+  whose commits a move carries: a branch the owner creates, restores or merges into at someone else's
+  commits passes. It trusts GitHub's list as far as the chain shows and does not cover someone who
+  controls the owner's account or token. A refused PR is read as its
+  diff, of which nothing runs here (`gh pr diff <n> -R itskeKs/verwalino`). It takes no
   test-database lock and runs no tests; frontend dependencies stay a review's own business.
   `make review-worktree-remove PR=<n>` is the last step: it removes that worktree only when its
   tree is clean and no process uses it, otherwise it says what keeps it.
@@ -259,8 +272,9 @@ neither takes nor releases it. In order, the script
    check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
    the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
-6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
-   --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
+6. merges with a merge commit pinned to that commit (`gh pr merge --merge --admin --delete-branch
+   --match-head-commit`; never squash or rebase; `--admin` is what lets the repository owner pass the ruleset
+   that reserves `main` for the owner, and the required status checks bind administrators too), verifies state `MERGED` and the
    merge commit on `origin/main`, and prints the merge commit;
 7. ticks the boxes of the `## Acceptance` section of the issues the PR closes (`Closes #N` means every
    box is done; with a box that has no proof, do not merge with `Closes`) and closes those that are
@@ -292,8 +306,9 @@ green:
 | `plan` (`Plan (full run or reuse)`) | picks the mode (below) with `scripts/ci_plan.py` and writes it with its reason to the job summary; when it fails, the result jobs are red |
 | `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
+| `backend-clock` | the test files whose tests name a year (`make test-clock`), one job a year ahead and one two years ahead |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
-| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
+| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job, both clock jobs and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
 | `frontend` | eslint, TypeScript, vitest |
 | `browser-shards` | eight disjoint selections of the `@browser` scenarios (`make test-browser`), each with locked Chromium and its own Postgres, API and Vite stack |
 | `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded, with the same exception for a reused run |
@@ -377,11 +392,11 @@ git diff -- backend/.test_durations_browser
 
 | `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
-| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |
+| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key, for the [repository owner only](DEPLOY.md#who-can-deploy) |
 | `.github/workflows/canary.yaml`, `scripts/canary.py`, `scripts/test-canary.py` | 15-minute production API journey, sanitized reports, e-mail/issue alerts and fake HTTP contracts |
 | `frontend/src/` | `pages/`, `components/`, `api/`, `lib/` |
 | `website/` | bilingual static Astro site, checked multi-stage image and local Caddy file server |
-| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy |
+| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy (repository owner only) |
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
