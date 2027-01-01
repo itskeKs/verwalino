@@ -9,6 +9,7 @@ Run from the repository root: python3 -B scripts/test-review-worktree.py
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ UV_ARGS = ["sync", "--locked", "--extra", "dev", "--extra", "ops"]
 # One source for every fake binary; the file name selects the tool. Each call is logged with its arguments and
 # working directory, so the tests can say exactly what the script asked for.
 FAKE_TOOL = r'''#!/usr/bin/env python3
-import json, os, pathlib, re, sys
+import json, os, pathlib, re, subprocess, sys
 STATE = pathlib.Path("@STATE@")
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -38,30 +39,25 @@ def read(file, default=""):
     return path.read_text() if path.exists() else default
 
 if name == "gh":
-    # pr view <n> -R <repo> --json <fields> --template <template>
-    if args[:2] != ["pr", "view"] or args[3:4] != ["-R"] or "--json" not in args or "--template" not in args:
-        sys.exit(97)
-    pull_request = json.loads(read("pull-requests.json", "{}")).get(args[2])
-    if pull_request is None or (STATE / "gh_fail").exists():
-        print("fake gh: no pull request found", file=sys.stderr)
-        sys.exit(1)
-    # The part of Go templates the script uses: {{.a.b}}, {{len .a}}, {{"\n"}} and nested {{range .a}}...{{end}}.
+    # The part of Go templates the script uses: {{.a.b}}, {{"\n"}} and nested {{range .a}} or {{with .a}}...{{end}}.
     def parse(tokens):
         nodes = []
         for token in tokens:  # one iterator, shared with the nested calls
             if token == "{{end}}":
                 break
-            nodes.append((token[9:-2], parse(tokens)) if token.startswith("{{range .") else token)
+            block = re.fullmatch(r"\{\{(range|with) \.(\w*)\}\}", token)
+            nodes.append((block[1], block[2], parse(tokens)) if block else token)
         return nodes
     def render(nodes, value):
         text = ""
         for node in nodes:
             if isinstance(node, tuple):
-                text += "".join(render(node[1], item) for item in value[node[0]])
+                kind, key, children = node
+                inner = value[key] if key else value
+                items = inner if kind == "range" else [inner] if inner else []
+                text += "".join(render(children, item) for item in items)
             elif node == '{{"\\n"}}':
                 text += "\n"
-            elif node.startswith("{{len ."):
-                text += str(len(value[node[7:-2]]))
             elif node.startswith("{{."):
                 found = value
                 for key in node[3:-2].split("."):
@@ -70,8 +66,51 @@ if name == "gh":
             else:
                 text += node
         return text
-    template = args[args.index("--template") + 1]
-    sys.stdout.write(render(parse(iter(re.split(r"(\{\{.*?\}\})", template))), pull_request))
+    def emit(template, value):
+        sys.stdout.write(render(parse(iter(re.split(r"(\{\{.*?\}\})", template))), value))
+    if args[:2] == ["pr", "view"]:
+        # pr view <n> -R <repo> --json <fields> --template <template>
+        if args[3:4] != ["-R"] or "--json" not in args or "--template" not in args:
+            sys.exit(97)
+        pull_request = json.loads(read("pull-requests.json", "{}")).get(args[2])
+        if pull_request is None or (STATE / "gh_fail").exists():
+            print("fake gh: no pull request found", file=sys.stderr)
+            sys.exit(1)
+        emit(args[args.index("--template") + 1], pull_request)
+    elif args[:1] == ["api"]:
+        # api -X GET repos/<repo>/activity [--paginate] -f <key>=<value>... --template <template>
+        options, fields, paginate, paths = {}, {}, False, []
+        words = iter(args[1:])
+        for word in words:
+            if word in ("-X", "--template"):
+                options[word] = next(words)
+            elif word == "-f":
+                key, _, value = next(words).partition("=")
+                fields[key] = value
+            elif word == "--paginate":
+                paginate = True
+            else:
+                paths.append(word)
+        # Without -X GET, gh would send the fields as the body of a POST.
+        if options.get("-X") != "GET" or paths != ["repos/@REPO@/activity"] or "--template" not in options:
+            sys.exit(97)
+        # As GitHub: the entries of exactly that ref, newest first unless asked otherwise, 30 a page and at most 100.
+        entries = [item for item in json.loads(read("activity.json", "[]")) if item["ref"] == fields.get("ref")]
+        if fields.get("direction") == "asc":
+            entries.reverse()
+        size = min(int(fields.get("per_page", "30")), 100)
+        pages = [entries[start:start + size] for start in range(0, len(entries), size)] or [[]]
+        for number, page in enumerate(pages if paginate else pages[:1], 1):
+            if (STATE / "activity_fail").exists() and number >= int(read("activity_fail")):
+                print("fake gh: HTTP 502", file=sys.stderr)
+                sys.exit(1)
+            emit(options["--template"], page)
+        sys.stdout.flush()
+        # What happens on origin after this reply and before the script's next step.
+        if (STATE / "after_activity").exists():
+            subprocess.run(["sh", str(STATE / "after_activity")], check=True, stdout=subprocess.DEVNULL)
+    else:
+        sys.exit(97)
 elif name == "uv":
     if (STATE / "uv_fail").exists():
         print("fake uv: resolution failed", file=sys.stderr)
@@ -98,11 +137,6 @@ else:
 '''
 
 
-def commits(*logins_per_commit):
-    """The `commits` of a PR as gh lists them: every commit with the logins of its author and co-authors."""
-    return [{"authors": [{"login": login} for login in logins]} for logins in logins_per_commit]
-
-
 class Sandbox(unittest.TestCase):
     """A bare origin, a main checkout cloned from it, fake tools, and a way to run the script."""
 
@@ -116,12 +150,14 @@ class Sandbox(unittest.TestCase):
         self.bin.mkdir()
         for tool in ("gh", "uv", "lsof"):
             path = self.bin / tool
-            path.write_text(FAKE_TOOL.replace("@STATE@", str(self.state)))
+            path.write_text(FAKE_TOOL.replace("@STATE@", str(self.state)).replace("@REPO@", REPO))
             path.chmod(0o755)
         self.origin = self.base / "origin.git"
         self.checkout = self.base / "checkout"
         self.make_repositories()
-        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": False}})
+        self.head = self.git(self.seed, "rev-parse", "HEAD").stdout.strip()
+        self.set_activity(self.entry(self.head, activity_type="branch_creation"))
+        self.set_pull_requests({"42": self.pull_request()})
 
     # ---- fixtures ----------------------------------------------------------
 
@@ -176,17 +212,37 @@ class Sandbox(unittest.TestCase):
         self.script = target
 
     def push_new_commit(self):
-        """The PR branch moves on origin; the main checkout's remote-tracking ref is stale until a fetch."""
+        """The owner pushes to the PR branch: GitHub records it and moves the PR's head; the main checkout does
+        not have the commit until it fetches."""
         (self.seed / "feature.txt").write_text("second\n")
         self.git(self.seed, "commit", "-q", "-am", "second")
         self.git(self.seed, "push", "-q", "origin", BRANCH)
-        return self.git(self.seed, "rev-parse", "HEAD").stdout.strip()
+        self.head = self.git(self.seed, "rev-parse", "HEAD").stdout.strip()
+        self.set_activity(self.entry(self.head), *self.activity())
+        pull_requests = json.loads((self.state / "pull-requests.json").read_text())
+        pull_requests["42"]["headRefOid"] = self.head
+        (self.state / "pull-requests.json").write_text(json.dumps(pull_requests))
+        return self.head
+
+    def entry(self, after, login=OWNER, activity_type="push"):
+        """One entry of GitHub's activity list of the PR branch; no login means GitHub names no actor."""
+        actor = None if login is None else {"login": login}
+        return {"ref": f"refs/heads/{BRANCH}", "after": after, "activity_type": activity_type, "actor": actor}
+
+    def activity(self):
+        return json.loads((self.state / "activity.json").read_text())
+
+    def set_activity(self, *entries):
+        """Newest first."""
+        (self.state / "activity.json").write_text(json.dumps(list(entries)))
+
+    def pull_request(self, **fields):
+        """A PR is open, the owner's, from this repository, and its head is the branch's, unless it says otherwise."""
+        return {"state": "OPEN", "headRefName": BRANCH, "headRefOid": self.head, "isCrossRepository": False,
+                "author": {"login": OWNER}, **fields}
 
     def set_pull_requests(self, pull_requests):
-        """A PR is the owner's, opened and committed, unless it says otherwise."""
-        owned = {"author": {"login": OWNER}, "commits": commits([OWNER])}
-        (self.state / "pull-requests.json").write_text(
-            json.dumps({number: {**owned, **fields} for number, fields in pull_requests.items()}))
+        (self.state / "pull-requests.json").write_text(json.dumps(pull_requests))
 
     def set_processes(self, processes):
         (self.state / "processes.json").write_text(json.dumps(processes))
@@ -230,24 +286,33 @@ class Sandbox(unittest.TestCase):
         self.assertFalse(self.review_dir(pr).exists())
         self.assertEqual(self.registered_worktrees(), [str(self.checkout)])
 
-    def assertRefusedBeforeAnyFetch(self, reason, **fields):
-        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": False, **fields}})
-        tracked = self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip()
+    def has_commit(self, commit):
+        return self.git(self.checkout, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode == 0
 
+    def assertRefused(self, reason):
+        """The whole message, ending in how to read the PR; no worktree and nothing installed."""
         result = self.create()
 
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stderr, f"review-worktree: PR #42 {reason}; no review worktree was made\n")
+        self.assertEqual(
+            result.stderr.splitlines()[-1],
+            f"review-worktree: {reason}; no review worktree was made. "
+            f"To read its diff, of which nothing runs here: gh pr diff 42 -R {REPO}",
+        )
         self.assertNothingChanged()
-        self.assertEqual(self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip(), tracked, "no fetch ran")
         self.assertEqual(self.calls("uv"), [])
+
+    def assertRefusedBeforeAnyFetch(self, reason, commit):
+        """`commit` is on origin only, so the checkout having it afterwards would mean a fetch ran."""
+        self.assertFalse(self.has_commit(commit))
+        self.assertRefused(reason)
+        self.assertFalse(self.has_commit(commit), "no fetch ran")
 
 
 class CreateTests(Sandbox):
-    def test_create_makes_a_detached_worktree_on_the_fetched_head_of_the_branch(self):
-        stale = self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip()
+    def test_create_makes_a_detached_worktree_on_the_checked_head_commit(self):
         tip = self.push_new_commit()
-        self.assertNotEqual(stale, tip)
+        self.assertFalse(self.has_commit(tip))
         self.create_ok()
         review = self.review_dir()
         self.assertEqual(self.git(review, "rev-parse", "HEAD").stdout.strip(), tip)
@@ -256,56 +321,163 @@ class CreateTests(Sandbox):
         self.assertEqual(self.git(review, "status", "--porcelain").stdout, "", "clean, .venv is ignored")
         self.assertEqual((review / "feature.txt").read_text(), "second\n")
 
-    def test_create_asks_github_once_for_the_state_origin_head_branch_and_authors_of_that_pr(self):
+    def test_create_asks_github_for_the_pr_and_then_for_every_activity_of_its_head_branch(self):
         self.create_ok()
-        template = (
-            '{{.state}} {{.isCrossRepository}} {{.headRefName}} {{len .commits}}{{"\\n"}}'
-            "@{{.author.login}}{{range .commits}}{{range .authors}} @{{.login}}{{end}}{{end}}"
-        )
-        self.assertEqual(
-            [call["args"] for call in self.calls("gh")],
-            [["pr", "view", "42", "-R", REPO, "--json", "state,isCrossRepository,headRefName,author,commits",
-              "--template", template]],
-        )
+        view, activity = [call["args"] for call in self.calls("gh")]
+        self.assertEqual(view, [
+            "pr", "view", "42", "-R", REPO, "--json", "state,isCrossRepository,headRefName,headRefOid,author",
+            "--template", "{{.state}} {{.isCrossRepository}} {{.headRefName}} {{.headRefOid}} {{.author.login}}",
+        ])
+        self.assertEqual(activity[:-1], [
+            "api", "-X", "GET", f"repos/{REPO}/activity", "--paginate", "-f", f"ref=refs/heads/{BRANCH}",
+            "-f", "direction=desc", "-f", "per_page=100", "--template",
+        ])
 
-    def test_create_accepts_a_pr_opened_and_committed_by_the_owner(self):
-        # 99 commits: the most for which gh's list is known to be complete.
-        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": False,
-                                       "commits": commits(*[[OWNER]] * 98, [OWNER, OWNER])}})
+    def test_create_accepts_a_pr_the_owner_opened_and_alone_pushed(self):
+        first = self.head
+        tip = self.push_new_commit()
+        self.set_activity(*(self.entry(tip, activity_type=kind) for kind in ("pr_merge", "force_push", "push")),
+                          self.entry(first, activity_type="branch_creation"))
         self.create_ok()
-        self.assertTrue(self.review_dir().is_dir())
+        self.assertEqual(self.git(self.review_dir(), "rev-parse", "HEAD").stdout.strip(), tip)
 
     def test_create_refuses_a_pr_of_another_author_before_any_fetch(self):
-        self.push_new_commit()
-        for login in ("mallory", "app/dependabot"):
+        tip = self.push_new_commit()
+        for login, name in (("mallory", "mallory"), ("app/dependabot", "app/dependabot"),
+                            ("", "an author without a GitHub login")):
             with self.subTest(author=login):
-                self.assertRefusedBeforeAnyFetch(
-                    f"was opened by {login}, not by {OWNER}: refused because its head's build code would run here",
-                    author={"login": login},
-                )
+                self.set_pull_requests({"42": self.pull_request(author={"login": login})})
+                self.assertRefusedBeforeAnyFetch(f"PR #42 was opened by {name}, not by {OWNER}", tip)
 
-    def test_create_refuses_a_commit_by_another_login_in_the_owners_pr(self):
-        self.push_new_commit()
+    def test_create_refuses_a_branch_that_another_login_ever_pushed(self):
+        first = self.head
+        tip = self.push_new_commit()
+        created = self.entry(first, activity_type="branch_creation")
         cases = {
-            "a later commit": (commits([OWNER], ["mallory"], [OWNER]), "mallory"),
-            "a co-author": (commits([OWNER, "mallory"]), "mallory"),
-            "a bracket in the login": (commits([OWNER], ["bot[bot]"]), "bot[bot]"),
-            "no GitHub account": (commits([OWNER], [""]), "an author without a GitHub login"),
+            "the last push": ([self.entry(tip, "mallory"), created], "mallory"),
+            "a push the owner pushed on top of": ([self.entry(tip), self.entry(first, "mallory"), created], "mallory"),
+            "the creation of the branch": (
+                [self.entry(tip), self.entry(first, "mallory", "branch_creation")], "mallory"),
+            "a deletion before the owner made the branch anew": (
+                [self.entry(tip), self.entry("0" * 40, "mallory", "branch_deletion"), created], "mallory"),
+            "a bracket in the login": ([self.entry(tip, "bot[bot]"), created], "bot[bot]"),
+            "no actor": ([self.entry(tip, None), created], "an account without a GitHub login"),
         }
-        for case, (listed, name) in cases.items():
+        for case, (entries, name) in cases.items():
             with self.subTest(case=case):
+                self.set_activity(*entries)
                 self.assertRefusedBeforeAnyFetch(
-                    f"has a commit by {name}, not only by {OWNER}: refused because its head's build code would run here",
-                    commits=listed,
-                )
+                    f"branch {BRANCH} of PR #42 was pushed by {name}, not only by {OWNER}", tip)
 
-    def test_create_refuses_a_pr_with_more_commits_than_gh_lists(self):
-        self.push_new_commit()
+    def test_create_refuses_when_github_lists_no_activity_of_the_branch(self):
+        tip = self.push_new_commit()
+        self.set_activity()
         self.assertRefusedBeforeAnyFetch(
-            "has 100 commits or more and gh lists only 100, so not every author can be checked: "
-            "refused because its head's build code would run here",
-            commits=commits(*[[OWNER]] * 100),
-        )
+            f"GitHub lists no push to branch {BRANCH} of PR #42, so who pushed it cannot be checked", tip)
+
+    def test_create_refuses_when_the_newest_activity_does_not_end_at_the_head(self):
+        first = self.head
+        tip = self.push_new_commit()
+        created = self.entry(first, activity_type="branch_creation")
+        unlisted = "1" * 40
+        cases = {
+            "a head that GitHub lists no push for": ([created], tip, first),
+            "a push after the PR facts were read": ([self.entry(unlisted), self.entry(tip), created], tip, unlisted),
+            "a deleted branch": ([self.entry("0" * 40, activity_type="branch_deletion"), created], tip, "0" * 40),
+        }
+        for case, (entries, head, newest) in cases.items():
+            with self.subTest(case=case):
+                self.set_activity(*entries)
+                self.set_pull_requests({"42": self.pull_request(headRefOid=head)})
+                self.assertRefusedBeforeAnyFetch(
+                    f"the newest push GitHub lists for branch {BRANCH} of PR #42 is {newest}, not its head {head}", tip)
+
+    def test_create_reads_every_page_of_the_activity(self):
+        tip = self.push_new_commit()
+        owned = [self.entry(tip) for _ in range(250)]
+        for position in (100, 249):  # the first entry of the second page, the last of the third
+            with self.subTest(position=position):
+                entries = list(owned)
+                entries[position] = self.entry(tip, "mallory")
+                self.set_activity(*entries)
+                self.assertRefusedBeforeAnyFetch(
+                    f"branch {BRANCH} of PR #42 was pushed by mallory, not only by {OWNER}", tip)
+        self.set_activity(*owned)
+        self.create_ok()
+
+    def test_create_refuses_when_the_activity_cannot_be_read(self):
+        tip = self.push_new_commit()
+        self.set_activity(*(self.entry(tip) for _ in range(150)))
+        for page in ("1", "2"):  # the whole call, and a later page after a good first one
+            with self.subTest(failing_page=page):
+                self.flag("activity_fail", page)
+                self.assertRefusedBeforeAnyFetch(f"cannot read who pushed branch {BRANCH} of PR #42", tip)
+
+    def move_branch_after_the_activity_reply(self, commit_options="", push_options=""):
+        """origin gets another commit between GitHub's last answer and the script's fetch."""
+        self.flag("after_activity", f"""set -e
+cd {shlex.quote(str(self.seed))}
+echo moved > feature.txt
+git -c user.name=t -c user.email=t@example.invalid commit -q -a {commit_options} -m moved
+git push -q {push_options} origin {BRANCH}
+git rev-parse HEAD > {shlex.quote(str(self.state / "moved"))}
+""")
+
+    def test_create_builds_the_checked_commit_when_the_branch_moves_after_the_answer(self):
+        tip = self.push_new_commit()
+        self.move_branch_after_the_activity_reply()
+        self.create_ok()
+        moved = (self.state / "moved").read_text().strip()
+        self.assertEqual(self.git(self.origin, "rev-parse", BRANCH).stdout.strip(), moved)
+        self.assertNotEqual(moved, tip)
+        self.assertEqual(self.git(self.review_dir(), "rev-parse", "HEAD").stdout.strip(), tip)
+        self.assertEqual((self.review_dir() / "feature.txt").read_text(), "second\n")
+
+    def test_create_never_builds_the_commit_of_a_force_push_after_the_answer(self):
+        tip = self.push_new_commit()
+        self.move_branch_after_the_activity_reply(commit_options="--amend", push_options="--force")
+        result = self.create()
+        self.assertTrue((self.state / "moved").exists())
+        # The checked commit is no longer on any branch: it is built anyway, or the PR is refused.
+        if result.returncode == 0:
+            self.assertEqual(self.git(self.review_dir(), "rev-parse", "HEAD").stdout.strip(), tip)
+            self.assertEqual((self.review_dir() / "feature.txt").read_text(), "second\n")
+        else:
+            self.assertNothingChanged()
+            self.assertEqual(self.calls("uv"), [])
+
+    def test_a_tag_named_like_the_remote_branch_or_the_commit_does_not_win(self):
+        self.git(self.seed, "checkout", "-q", "-b", "foreign", "main")
+        (self.seed / "feature.txt").write_text("foreign\n")
+        self.git(self.seed, "add", ".")
+        self.git(self.seed, "commit", "-q", "-m", "foreign")
+        foreign = self.git(self.seed, "rev-parse", "HEAD").stdout.strip()
+        self.git(self.seed, "push", "-q", "origin", "foreign")
+        self.git(self.checkout, "fetch", "-q", "origin")
+        for tag in (f"origin/{BRANCH}", self.head):
+            self.git(self.checkout, "update-ref", f"refs/tags/{tag}", foreign)
+
+        self.create_ok()
+
+        self.assertEqual(self.git(self.review_dir(), "rev-parse", "HEAD").stdout.strip(), self.head)
+        self.assertEqual((self.review_dir() / "feature.txt").read_text(), "first\n")
+
+    def test_create_refuses_a_head_commit_that_origin_does_not_have(self):
+        unknown = "2" * 40
+        self.set_activity(self.entry(unknown))
+        self.set_pull_requests({"42": self.pull_request(headRefOid=unknown)})
+        self.assertRefused(f"cannot fetch commit {unknown} of PR #42 from origin")
+
+    def test_create_removes_a_worktree_that_is_not_at_the_checked_commit(self):
+        tip = self.push_new_commit()
+        main = self.git(self.checkout, "rev-parse", "origin/main").stdout.strip()
+        # A hook of the main checkout moves the new worktree's HEAD away from what was asked for.
+        hook = self.checkout / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\ngit update-ref --no-deref HEAD "$(git rev-parse refs/remotes/origin/main)"\n')
+        hook.chmod(0o755)
+        self.assertRefused(
+            f"the new worktree of PR #42 is at {main}, not at the checked commit {tip}, and was removed again")
 
     def test_create_installs_the_locked_backend_extras_in_the_review_backend(self):
         self.create_ok()
@@ -348,7 +520,7 @@ class CreateTests(Sandbox):
     def test_create_refuses_a_pr_that_is_not_open(self):
         for state in ("MERGED", "CLOSED"):
             with self.subTest(state=state):
-                self.set_pull_requests({"42": {"state": state, "headRefName": BRANCH, "isCrossRepository": False}})
+                self.set_pull_requests({"42": self.pull_request(state=state)})
                 result = self.create()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(state, result.stderr)
@@ -358,21 +530,10 @@ class CreateTests(Sandbox):
 
     def test_create_refuses_a_pr_from_a_fork_before_any_fetch(self):
         # The fork's head branch has the name of a branch that exists on origin: without the refusal the
-        # worktree would be built on that unrelated branch and the script would report success.
-        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": BRANCH, "isCrossRepository": True}})
+        # script would go on to check that unrelated branch.
         tip = self.push_new_commit()
-        tracked = self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip()
-        self.assertNotEqual(tracked, tip)
-
-        result = self.create()
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("PR #42", result.stderr)
-        self.assertIn("from a fork", result.stderr)
-        self.assertIn("no review worktree was made", result.stderr)
-        self.assertNothingChanged()
-        self.assertEqual(self.git(self.checkout, "rev-parse", f"origin/{BRANCH}").stdout.strip(), tracked, "no fetch ran")
-        self.assertEqual(self.calls("uv"), [])
+        self.set_pull_requests({"42": self.pull_request(isCrossRepository=True)})
+        self.assertRefusedBeforeAnyFetch(f"PR #42 comes from a fork, its head is not a branch of {REPO}", tip)
 
     def test_create_refuses_a_pr_github_does_not_know(self):
         result = self.create("43")
@@ -384,14 +545,6 @@ class CreateTests(Sandbox):
         self.flag("gh_fail")
         result = self.create()
         self.assertNotEqual(result.returncode, 0)
-        self.assertNothingChanged()
-        self.assertEqual(self.calls("uv"), [])
-
-    def test_create_refuses_a_branch_that_is_gone_from_origin(self):
-        self.set_pull_requests({"42": {"state": "OPEN", "headRefName": "feat/deleted", "isCrossRepository": False}})
-        result = self.create()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("feat/deleted", result.stderr)
         self.assertNothingChanged()
         self.assertEqual(self.calls("uv"), [])
 
@@ -441,7 +594,7 @@ class RemoveTests(Sandbox):
         self.assertNothingChanged()
 
     def test_remove_works_for_a_pr_that_is_no_longer_open_and_never_asks_github(self):
-        self.set_pull_requests({"42": {"state": "MERGED", "headRefName": BRANCH, "isCrossRepository": False}})
+        self.set_pull_requests({"42": self.pull_request(state="MERGED")})
         self.flag("gh_fail")
         self.assertEqual(self.remove().returncode, 0)
         self.assertEqual([call["tool"] for call in self.calls()[self.calls_before:]], ["lsof"])
