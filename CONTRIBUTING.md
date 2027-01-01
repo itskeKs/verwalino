@@ -244,18 +244,23 @@ whole merge under the lock. `<sha>` is the full id of the commit the last review
 file holds the merge comment (reviewed SHA, gates run on that SHA with results, user check outcome,
 follow-up issues) and is posted as written. The caller holds the maintainer lock
 `/tmp/verwalino-maintainer.lock` (a directory whose `info` names a PR number and a time); the script
-neither takes nor releases it. In order, the script
+neither takes nor releases it. Run it from a checkout of `main`, never from the PR's own worktree: the
+copy there is the PR's. In order, the script
 
 1. takes the merge lock `/tmp/hausverwaltung-merge.lock` (`info`: PR number and time), waiting while
    another merge holds it, for at most 155 minutes; it releases only what it took, on failure and on
    interrupt too, and removes no crash remnant: a lock still held when the wait ends is reported with
    its `info`;
-2. checks that the PR is open and based on `main`, that its head is the reviewed commit (or that commit
-   plus merges of `main`, which an earlier run left) and that no other open PR is based on its branch:
-   deleting the branch at the merge would close that PR, so the script names it and stops; retarget
-   it first (`gh pr edit <number> --base main`);
-3. merges `origin/main` into the branch in a temporary detached worktree under `/tmp`, stops on a
-   conflict, and pushes the branch when that produced a commit (the only push, never to `main`);
+2. checks that the PR is open and based on `main`, that its head is the reviewed commit and that no
+   other open PR is based on its branch: deleting the branch at the merge would close that PR, so the
+   script names it and stops; retarget it first (`gh pr edit <number> --base main`). Anybody with the
+   write role can push to the branch, so a commit above the reviewed one is named and refused; review the
+   new head then. The one exception is the merge of `main` that an interrupted run left: a merge commit
+   with two parents, the first one the reviewed commit or another such merge, the second one on `main`,
+   and exactly the tree that git gives when it merges the two again without a conflict;
+3. merges the tip of `refs/remotes/origin/main` it fetched into the branch in a temporary detached
+   worktree under `/tmp`, with git hooks off as in all its git commands, stops on a conflict, and pushes
+   the branch when that produced a commit (the only push, never to `main`);
 4. waits for CI on exactly that commit, in one bounded wait of 45 minutes: every check concluded
    success or skipped, and the job `Full run` of `Tests on PR` concluded success; a failed or neutral
    check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of

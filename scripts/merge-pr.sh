@@ -10,8 +10,8 @@
 # failure and on interrupt. In order:
 #
 #   1. take the merge lock, waiting while another merge holds it (at most LOCK_WAIT_SECONDS);
-#   2. check that the PR is open and based on main, that its head is the reviewed commit (or that commit plus merges
-#      of main, which an earlier run of this script left behind) and that no other open PR is based on its branch;
+#   2. check that the PR is open and based on main, that its head is an accepted commit (below) and that no other open
+#      PR is based on its branch;
 #   3. merge origin/main into the PR branch in a temporary detached worktree, stop on a conflict, and push the PR
 #      branch when that produced a commit; that is the only push, and never to main;
 #   4. wait for CI on that commit: every check passed or skipped, and the job FULL_RUN of the workflow CI_WORKFLOW
@@ -21,6 +21,17 @@
 #   7. tick the acceptance boxes of the issues the PR closes, and close those that are still open;
 #   8. remove the issue worktree and its local branch when the tree is clean and no process uses it;
 #   9. release the merge lock.
+#
+# What is merged is one commit: the reviewed one, or the merge of an accepted commit with the tip of main that step 2
+# fetched, which step 3 makes. Accepted are the reviewed commit and, because an interrupted run leaves its merge on the
+# branch, a merge commit that proves itself: two parents, the first one accepted, the second one on main, and the tree
+# that git gives when it merges the two again without a conflict. Who wrote it does not matter, since it holds nothing
+# but the two. Every other commit above the reviewed one is named and refused: anybody with the write role can push to
+# the branch of a PR.
+#
+# Refs are named in full and commits by their id, so a tag of a similar name misleads nothing. Git runs no hook here,
+# and the script runs no file of the tree it merges. Run it from a checkout of main, never from the PR's own worktree:
+# the copy there is the PR's.
 #
 # A refusal is decided by structured state (gh --json fields, exit codes, ancestry), never by message text. Nothing is
 # rolled back after the merge: what could not be finished is reported and makes the exit status 1. A lock that is
@@ -46,6 +57,7 @@ FULL_RUN="Full run"
 CI_WORKFLOW="Tests on PR"
 REMOTE=origin
 MAIN=main
+MAIN_REF="refs/remotes/$REMOTE/$MAIN"
 ISSUE_WORKTREE=verwalino-issue-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
@@ -56,6 +68,7 @@ REVIEWED=""
 NOTE=""
 BRANCH=""
 HEAD_SHA=""
+MAIN_SHA=""
 TARGET_SHA=""
 CLOSING=""
 MERGE_COMMIT=""
@@ -79,6 +92,10 @@ die() { echo "merge-pr: $*" >&2; exit 1; }
 
 # After the merge nothing is undone: what did not finish is named, and the exit status says so.
 left() { echo "merge-pr: $*" >&2; LEFT=1; }
+
+# Every git command of this script: core.hooksPath is .githooks in a developer's clone, which is a directory of the tree
+# that is checked out, so a hook of the merged branch would run on this machine.
+git() { command git -c core.hooksPath=/dev/null "$@"; }
 
 # ---- structured reads -------------------------------------------------------
 
@@ -283,18 +300,36 @@ read_pr() {
   done <<< "$facts"
 }
 
-# The head is the reviewed commit, or that commit plus merges of main and nothing else.
+# 0 only when the commit is a merge of main into an accepted commit and holds nothing else.
+is_merge_of_main() { # commit accepted-commits
+  local parents first second others tree
+  parents="$(git -C "$ROOT" rev-list --parents --max-count=1 "$1")" || return 1
+  read -r _ first second others <<< "$parents"
+  [ -n "$second" ] && [ -z "$others" ] || return 1
+  case " $2 " in *" $first "*) ;; *) return 1 ;; esac
+  is_ancestor "$second" "$MAIN_SHA" || return 1
+  # Fails on a conflict: whoever resolved it decided something nobody reviewed.
+  tree="$(git -C "$ROOT" merge-tree --write-tree --no-messages "$first" "$second" 2>/dev/null)" || return 1
+  [ "$tree" = "$(git -C "$ROOT" rev-parse --verify --quiet "$1^{tree}")" ]
+}
+
+# The head is an accepted commit: the reviewed one, or the last of the merges of main above it.
 check_head() {
-  local extra
+  local commits commit accepted="$REVIEWED" unexpected=""
   [ "$HEAD_SHA" = "$REVIEWED" ] && return 0
   git -C "$ROOT" cat-file -e "$REVIEWED^{commit}" 2>/dev/null \
     || die "the reviewed commit $REVIEWED is not known in $ROOT (the PR head is $HEAD_SHA); nothing was merged"
   is_ancestor "$REVIEWED" "$HEAD_SHA" \
     || die "the head $HEAD_SHA of PR #$PR does not contain the reviewed commit $REVIEWED; nothing was merged"
-  extra="$(git -C "$ROOT" rev-list --no-merges "$REVIEWED..$HEAD_SHA" "^$REMOTE/$MAIN")" \
+  commits="$(git -C "$ROOT" rev-list --topo-order --reverse "$HEAD_SHA" "^$REVIEWED" "^$MAIN_SHA")" \
     || die "cannot list the commits after $REVIEWED; nothing was merged"
-  [ -z "$extra" ] \
-    || die "the head $HEAD_SHA of PR #$PR has commits after the reviewed commit $REVIEWED that are not merges of $MAIN; nothing was merged"
+  for commit in $commits; do # parents before children
+    if is_merge_of_main "$commit" "$accepted"; then accepted="$accepted $commit"; else unexpected="$unexpected $commit"; fi
+  done
+  # A head that is on main itself is not in that list, and is not accepted either.
+  case " $accepted " in *" $HEAD_SHA "*) ;; *) unexpected="${unexpected:- $HEAD_SHA}" ;; esac
+  [ -z "$unexpected" ] \
+    || die "PR #$PR has commits after the reviewed commit $REVIEWED that are not merges of $MAIN and nothing else:$unexpected; review the head $HEAD_SHA first; nothing was merged"
 }
 
 require_no_dependents() {
@@ -317,6 +352,8 @@ check_pr() {
     || die "$REMOTE/$BRANCH does not exist after the fetch; nothing was merged"
   [ "$tip" = "$HEAD_SHA" ] \
     || die "$REMOTE/$BRANCH is at $tip, but GitHub reports $HEAD_SHA as the head of PR #$PR; try again in a moment; nothing was merged"
+  MAIN_SHA="$(git -C "$ROOT" rev-parse --verify --quiet "$MAIN_REF^{commit}")" \
+    || die "$REMOTE/$MAIN does not exist after the fetch; nothing was merged"
   check_head
   require_no_dependents
 }
@@ -326,7 +363,7 @@ check_pr() {
 update_branch() {
   local conflicts
   TARGET_SHA="$HEAD_SHA"
-  if is_ancestor "$REMOTE/$MAIN" "$HEAD_SHA"; then
+  if is_ancestor "$MAIN_SHA" "$HEAD_SHA"; then
     echo "$REMOTE/$MAIN is already in $BRANCH; nothing to merge."
     return 0
   fi
@@ -334,7 +371,7 @@ update_branch() {
   : > "$SCRATCH/.merge-pr"
   git -C "$ROOT" worktree add --quiet --detach "$SCRATCH/tree" "$HEAD_SHA" \
     || die "cannot create the temporary worktree; nothing was merged"
-  if ! git -C "$SCRATCH/tree" merge --quiet --no-ff -m "Merge remote-tracking branch '$REMOTE/$MAIN' into $BRANCH" "$REMOTE/$MAIN" >/dev/null 2>&1; then
+  if ! git -C "$SCRATCH/tree" merge --quiet --no-ff -m "Merge remote-tracking branch '$REMOTE/$MAIN' into $BRANCH" "$MAIN_SHA" >/dev/null 2>&1; then
     conflicts="$(git -C "$SCRATCH/tree" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' || true)"
     die "merging $REMOTE/$MAIN into $BRANCH failed${conflicts:+ with a conflict in: $conflicts}; resolve it in the branch and review the result; nothing was merged"
   fi
@@ -410,7 +447,7 @@ print("commit=%s" % (data.get("mergeCommit") or {}).get("oid", ""))
   }
   if [ -z "$MERGE_COMMIT" ]; then
     left "GitHub names no merge commit for PR #$PR; check it by hand"
-  elif ! is_ancestor "$MERGE_COMMIT" "$REMOTE/$MAIN"; then
+  elif ! is_ancestor "$MERGE_COMMIT" "$MAIN_REF"; then
     left "the merge commit $MERGE_COMMIT is not on $REMOTE/$MAIN after the fetch"
   fi
   status=0
@@ -486,7 +523,7 @@ remove_issue_worktree() {
     return 0
   fi
   tip="$(git -C "$ROOT" rev-parse --verify "refs/heads/$BRANCH")"
-  if ! is_ancestor "$tip" "$REMOTE/$MAIN"; then
+  if ! is_ancestor "$tip" "$MAIN_REF"; then
     echo "Kept the local branch $BRANCH${holder:+ and its worktree $holder}: it has commits that are not on $MAIN."
     return 0
   fi
@@ -546,8 +583,8 @@ parse_arguments() {
 main() {
   local tool
   parse_arguments "$@"
-  for tool in git gh python3; do
-    command -v "$tool" >/dev/null 2>&1 || die "$tool is required and was not found"
+  for tool in git gh python3; do # -P: a program, not the function git above
+    type -P "$tool" >/dev/null 2>&1 || die "$tool is required and was not found"
   done
   [ -f "$NOTE" ] && [ -r "$NOTE" ] || die "the note file $NOTE does not exist; nothing was done"
   grep -q '[^[:space:]]' "$NOTE" || die "the note file $NOTE is empty; nothing was done"

@@ -103,7 +103,7 @@ def tip(branch):
 def clone():
     path = BASE / "gh-clone"
     if not path.exists():
-        git("clone", "-q", str(ORIGIN), str(path))
+        git("clone", "-q", "--no-tags", str(ORIGIN), str(path))
     git("fetch", "-q", "origin", cwd=path)
     return path
 
@@ -214,7 +214,7 @@ if [ -f "@BASE@/state/lsof_extra" ]; then cat "@BASE@/state/lsof_extra"; fi
 # another session's fetch holds the lock on the same ref.
 FAKE_GIT = r'''#!/bin/sh
 state="@BASE@/state"
-if [ "$1" = "-C" ] && [ "$2" = "@CHECKOUT@" ] && [ "$3" = "fetch" ] && grep -q '"state": "MERGED"' "$state/github.json"; then
+if [ "$*" = "-c core.hooksPath=/dev/null -C @CHECKOUT@ fetch --quiet origin" ] && grep -q '"state": "MERGED"' "$state/github.json"; then
   echo fetch >> "$state/verifying_fetches"
   failures="$(cat "$state/fetch_failures")"
   if [ "$failures" -gt 0 ]; then
@@ -399,6 +399,23 @@ class MergePrCase(unittest.TestCase):
         self.git(self.seed, "push", "-q", "origin", "main")
         return sha
 
+    def put_on_branch(self, sha):
+        """Somebody else moves the PR branch to this commit of the seed clone."""
+        self.git(self.seed, "push", "-q", "--force", "origin", f"{sha}:refs/heads/feat/thing")
+        return sha
+
+    def merge_commit(self, *parents, tree_of=None):
+        """A merge commit as anybody can write one: these parents, and the tree of any commit."""
+        arguments = [argument for parent in parents for argument in ("-p", parent)]
+        return self.git(self.seed, "commit-tree", *arguments, "-m", "Merge remote-tracking branch 'origin/main' into feat/thing",
+                        f"{tree_of or parents[0]}^{{tree}}")
+
+    def merged_by_git(self, first, second):
+        """The merge of two commits that git itself makes, as a commit of the seed clone."""
+        self.git(self.seed, "checkout", "-q", "--detach", first)
+        self.git(self.seed, "merge", "-q", "--no-ff", "-m", "merge main", second)
+        return self.git(self.seed, "rev-parse", "HEAD")
+
     def push_to_branch(self, name="after-review.txt"):
         sha = self.commit(self.seed, name, "pushed after the review\n", branch="feat/thing")
         self.git(self.seed, "push", "-q", "origin", "feat/thing")
@@ -423,6 +440,11 @@ class MergePrCase(unittest.TestCase):
         return [line.split(" ", 1)[1] for line in self.git(self.checkout, "worktree", "list", "--porcelain").splitlines()
                 if line.startswith("worktree ")]
 
+    def head_of_the_merge(self):
+        """The commit the one call of `gh pr merge` was pinned to."""
+        call, = self.calls_of("pr merge")
+        return call["args"][call["args"].index("--match-head-commit") + 1]
+
     # ---- assertions ------------------------------------------------------
 
     def assertMerged(self, result):
@@ -440,6 +462,11 @@ class MergePrCase(unittest.TestCase):
         self.assertEqual(len(self.calls_of("pr merge")), 1 if attempted else 0)
         self.assertEqual(len(self.calls_of("pr comment")), 1 if posted else 0)
         self.assertNothingLeft()
+
+    def assertUnexpected(self, result, *commits):
+        """A refusal that names exactly these commits, oldest first."""
+        self.assertRefused(result, f"after the reviewed commit {self.reviewed} that are not merges of main",
+                           f"nothing else: {' '.join(commits)};")
 
     def assertNothingLeft(self):
         self.assertFalse(self.merge_lock.exists())
@@ -545,6 +572,59 @@ class MergeTests(MergePrCase):
         self.assertEqual(merge_call[merge_call.index("--match-head-commit") + 1], merged_head)
         self.assertEqual(self.git(self.base / "origin.git", "merge-base", "--is-ancestor", main_tip, merged_head,
                                   check=False).returncode, 0)
+
+    def test_accepts_the_merges_of_main_that_interrupted_runs_left_on_the_branch(self):
+        self.install_script(CI_WAIT_SECONDS="0")
+        self.change_github(rollups=[RUNNING])
+        left = [self.reviewed]
+        for name in ("first.txt", "second.txt"):
+            main_tip = self.advance_main(name)
+            self.assertRefused(self.merge(), "within 0s")
+            head = self.origin_tip("feat/thing")
+            self.assertEqual(self.origin("rev-list", "--parents", "-n1", head).split()[1:], [left[-1], main_tip])
+            left.append(head)
+        self.install_script()
+        self.change_github(rollups=[PASSED], rollup_calls=0)
+        third = self.advance_main("third.txt")
+        self.assertMerged(self.merge())
+        self.assertEqual(self.origin("rev-list", "--parents", "-n1", self.head_of_the_merge()).split()[1:], [left[-1], third])
+
+    def test_a_tag_named_like_the_remote_branch_moves_nothing(self):
+        self.git(self.seed, "checkout", "-q", "-b", "elsewhere", "main")
+        foreign = self.commit(self.seed, "foreign.txt", "never on main\n")
+        self.git(self.seed, "tag", "origin/main", foreign)
+        self.git(self.seed, "push", "-q", "origin", "elsewhere", "refs/tags/origin/main")
+        main_tip = self.advance_main()
+        result = self.merge()
+        # The fetch brought the tag along, so the short name means the foreign commit in the checkout.
+        self.assertEqual(self.git(self.checkout, "rev-parse", "refs/tags/origin/main"), foreign)
+        self.assertMerged(result)
+        self.assertEqual(self.origin("rev-list", "--parents", "-n1", self.head_of_the_merge()).split()[1:],
+                         [self.reviewed, main_tip])
+        # The checks after the merge read the branch too: the merge commit is found on it and the worktree goes.
+        self.assertFalse(self.worktree.exists())
+
+    def test_runs_no_hook_of_the_tree_it_merges(self):
+        ran = self.state_dir / "hooks_ran"
+        hooks = ("post-checkout", "post-index-change", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+                 "post-merge", "pre-push", "reference-transaction")
+        self.git(self.seed, "checkout", "-q", "feat/thing")
+        # In the reviewed tree, and in the checkout itself for the commands that run there.
+        for tree in (self.seed, self.checkout):
+            (tree / ".githooks").mkdir()
+            for hook in hooks:
+                (tree / ".githooks" / hook).write_text(f'#!/bin/sh\necho "{hook} $PWD" >> {shlex.quote(str(ran))}\n')
+                (tree / ".githooks" / hook).chmod(0o755)
+        self.git(self.seed, "add", ".githooks")
+        self.git(self.seed, "commit", "-q", "-m", "add hooks")
+        self.reviewed = self.put_on_branch(self.git(self.seed, "rev-parse", "HEAD"))
+        main_tip = self.advance_main()
+        self.git(self.checkout, "config", "core.hooksPath", ".githooks")
+        self.assertMerged(self.merge())
+        self.assertEqual(self.origin("rev-list", "--parents", "-n1", self.head_of_the_merge()).split()[1:],
+                         [self.reviewed, main_tip])
+        self.assertFalse(self.worktree.exists())
+        self.assertEqual(ran.read_text() if ran.exists() else "", "")
 
     def test_ticks_only_the_acceptance_section_and_does_not_close_an_issue_github_already_closed(self):
         self.change_github(auto_close=True)
@@ -749,9 +829,45 @@ class RefusalTests(MergePrCase):
         self.assertRefused(self.merge(), "feat/base", "main")
 
     def test_refuses_a_head_that_has_a_commit_after_the_reviewed_one(self):
-        self.push_to_branch()
-        result = self.merge()
-        self.assertRefused(result, self.reviewed, "not merges")
+        late = [self.push_to_branch("one.txt"), self.push_to_branch("two.txt")]
+        self.assertUnexpected(self.merge(), *late)
+
+    def test_refuses_a_merge_commit_that_holds_more_than_the_merge_of_main_and_names_it(self):
+        old_main = self.origin_tip("main")
+        self.git(self.seed, "checkout", "-q", "-b", "elsewhere", "main")
+        foreign = self.commit(self.seed, "foreign.txt", "never reviewed\n")
+        main_tip = self.advance_main()
+        pure = self.merged_by_git(self.reviewed, main_tip)
+        self.git(self.seed, "checkout", "-q", "--detach", pure)
+        changed = self.commit(self.seed, "feature.txt", "changed in the merge\n")
+        cases = {
+            "a changed tree": [self.merge_commit(self.reviewed, main_tip, tree_of=changed)],
+            "main left out of the tree": [self.merge_commit(self.reviewed, main_tip)],
+            "main as the first parent": [self.merge_commit(main_tip, self.reviewed, tree_of=pure)],
+            "three parents": [self.merge_commit(self.reviewed, main_tip, old_main, tree_of=pure)],
+            "a commit that is not on main": [foreign, self.merged_by_git(self.reviewed, foreign)],
+        }
+        # A merge that is pure by itself is refused all the same on top of a commit that is not.
+        below = self.merge_commit(self.reviewed, main_tip, tree_of=changed)
+        cases["on top of an unexpected commit"] = [below, self.merged_by_git(below, self.advance_main("later.txt"))]
+        for name, commits in cases.items():
+            with self.subTest(name):
+                self.put_on_branch(commits[-1])
+                refs_before = self.origin_refs()
+                self.assertUnexpected(self.merge(), *commits)
+                self.assertEqual(self.origin_refs(), refs_before)
+
+    def test_refuses_a_merge_of_main_whose_conflict_somebody_resolved(self):
+        main_tip = self.advance_main("feature.txt", "main's own feature.txt\n")
+        resolved = self.put_on_branch(self.merge_commit(self.reviewed, main_tip))
+        self.assertUnexpected(self.merge(), resolved)
+
+    def test_refuses_a_head_that_is_a_commit_of_main(self):
+        self.git(self.seed, "checkout", "-q", "main")
+        self.git(self.seed, "merge", "-q", "--no-ff", "-m", "merged by another way", self.reviewed)
+        self.git(self.seed, "push", "-q", "origin", "main")
+        head = self.put_on_branch(self.advance_main())
+        self.assertUnexpected(self.merge(), head)
 
     def test_refuses_a_head_that_does_not_contain_the_reviewed_commit(self):
         self.git(self.seed, "checkout", "-q", "-b", "elsewhere", "main")
@@ -980,6 +1096,9 @@ class SurfaceTests(MergePrCase):
         self.assertIn('--merge --admin --delete-branch --match-head-commit "$TARGET_SHA"', text)
         self.assertEqual(len(re.findall(r'(?m)^\s+git -C "\$SCRATCH/tree" push ', text)), 1)
         self.assertEqual(len(re.findall(r"(?m)^\s+git [^\n]*\bpush\b", text)), 1)
+        # Every git command goes through the one function that turns hooks off.
+        self.assertIn('\ngit() { command git -c core.hooksPath=/dev/null "$@"; }\n', text)
+        self.assertEqual(len(re.findall(r"\bcommand git\b|/git\b", text)), 1)
         self.assertRegex(text, r"(?m)^MERGE_LOCK=/tmp/hausverwaltung-merge\.lock$")
         self.assertRegex(text, r"(?m)^MAINTAINER_LOCK=/tmp/verwalino-maintainer\.lock$")
         self.assertNotIn("verwalino-merge.lock", text)
