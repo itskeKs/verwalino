@@ -61,7 +61,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode != 'reuse'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
