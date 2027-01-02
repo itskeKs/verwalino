@@ -23,7 +23,8 @@ export function failedReload(error: Error) {
       await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
       expect(scroll).toHaveBeenCalledTimes(times - 1);
       if (!rejectReload) throw new Error("The reload did not request the list");
-      await act(rejectReload);
+      const respond = rejectReload;
+      await act(async () => respond());
       rejectReload = undefined;
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
     }

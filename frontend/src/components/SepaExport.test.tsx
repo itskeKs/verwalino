@@ -125,6 +125,9 @@ it("changes only manually confirmed history and explicitly confirmed revocation"
   fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie speichern SIGNED-1" }));
   await waitFor(() => expect(sepa.updateSepaMandate).toHaveBeenCalledWith("m1", { sequence_type: "RCUR", last_used_on: "2026-09-20" }));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(2));
+  // The account reload replaces the form. Wait for the server's sequence to replace the edited one.
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Sequenz SIGNED-1"))).toHaveValue("FRST"));
+  await waitFor(() => expect(screen.getByLabelText(/Widerruf von SIGNED-1/)).toBeEnabled());
   expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toHaveTextContent(/^Mandat widerrufen$/);
   expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toBeDisabled();
   fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" }));
