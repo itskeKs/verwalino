@@ -151,7 +151,7 @@ it("returns the focus to the row's button after the person is saved", async () =
   fireEvent.click(edit);
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await screen.findByRole("status");
-  expect(edit).toHaveFocus();
+  await waitFor(() => expect(edit).toHaveFocus());
 });
 
 it("states a refused person save in the form above its buttons, in view, and drops it with the next form", async () => {

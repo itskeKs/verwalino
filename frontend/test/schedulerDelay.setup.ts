@@ -1,21 +1,14 @@
-import { relative, resolve, sep } from "node:path";
-import { expect } from "vitest";
-import { DELAY_ALL_ENV, SCHEDULER_DELAY_EXEMPT, SCHEDULER_DELAY_MS } from "./schedulerDelay";
+// Capture the real timer before a test can install fake timers.
+export const realTimers = { setTimeout: globalThis.setTimeout };
+const immediate = globalThis.setImmediate;
+const SCHEDULER_DELAY_MS = 15;
 
-// First setup file: the scheduler picks its timer when `react-dom` first loads it, so the timer has to
-// be replaced before anything imports React, and put back right after.
-const root = resolve(import.meta.dirname, "..");
-const testFile = relative(root, expect.getState().testPath ?? "").split(sep).join("/");
-const exempt =
-  process.env[DELAY_ALL_ENV] !== "1" && SCHEDULER_DELAY_EXEMPT.some((entry) => entry.file === testFile);
-
-if (!exempt) {
-  const { setImmediate: realSetImmediate, setTimeout: realSetTimeout } = globalThis;
-  // The real `setTimeout`, taken now: a test with fake timers must not stop the scheduler.
-  globalThis.setImmediate = ((callback: () => void) => realSetTimeout(callback, SCHEDULER_DELAY_MS)) as unknown as typeof setImmediate;
-  try {
-    await import("react-dom/client");
-  } finally {
-    globalThis.setImmediate = realSetImmediate;
-  }
+// React's scheduler captures setImmediate on first import. Restore it immediately so
+// only React's scheduled work is delayed, including work in tests that use fake timers.
+globalThis.setImmediate = ((callback: () => void) =>
+  realTimers.setTimeout(callback, SCHEDULER_DELAY_MS)) as unknown as typeof setImmediate;
+try {
+  await import("react-dom/client");
+} finally {
+  globalThis.setImmediate = immediate;
 }

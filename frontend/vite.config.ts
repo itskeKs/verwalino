@@ -21,6 +21,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Load React's scheduler before the Testing Library setup imports react-dom.
+    sequence: { setupFiles: "list" },
     setupFiles: ["./test/schedulerDelay.setup.ts", "./src/test/setup.ts"],
     restoreMocks: true,
     // Vitest replaces stylesheets with empty text; `?raw` imports keep the real CSS
