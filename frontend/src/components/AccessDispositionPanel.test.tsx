@@ -1,3 +1,4 @@
+import { failedReload } from "../test/failedReload";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api, ApiError } from "../api/client";
@@ -13,8 +14,6 @@ const items = [
 const state = { manifest_digest: "a".repeat(64), assessment_digest: "b".repeat(64), current: true, reviewed: true, acceptance_available: true,
   ready_count: 0, retained_count: 1, team_count: 1, blocker_count: 0, active_work_count: 0, acceptance: null };
 const receipt = { id: "accepted", accepted_at: "2026-10-02T21:00:00Z", reason: "Keep restricted legacy source", retained_count: 1, team_count: 1 };
-// A failed request answers in a later task than the press, as on a network.
-const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const panel = (chosen?: (decision: unknown) => void, loaded = true) => <AccessDispositionPanel snapshotId="snapshot" reviewed generatedAt="2026-10-02T20:00:00Z" complete memberName={() => loaded ? "Anna Weber" : "Teammitglied nicht verfügbar"} memberLoaded={() => loaded} onDecisionSelected={chosen} />;
 const button = () => screen.getByRole("button", { name: "Altbestandsentscheidung speichern" });
@@ -118,21 +117,16 @@ it.each([
   ["/items", "Entscheidungseinträge erneut laden"],
   ["/disposition", "Entscheidungsgrundlage erneut laden"],
 ])("brings a failed reload of %s into view, not the failed first load", async (failing, label) => {
+  const reload = failedReload(new Error("lost"));
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
   try {
     vi.spyOn(api, "get").mockImplementation(async url => {
-      if (url.endsWith(failing) || url.includes(`${failing}?`)) return later(new Error("lost"));
+      if (url.endsWith(failing) || url.includes(`${failing}?`)) return reload.request();
       return url.includes("/items") ? { items, next_cursor: null } : state;
     });
     render(panel());
     await screen.findByRole("alert");
-    expect(scroll).not.toHaveBeenCalled();
-    for (const times of [1, 2]) {
-      fireEvent.click(screen.getByRole("button", { name: label }));
-      // The press itself does not move the page to the message it is about to replace.
-      expect(scroll).toHaveBeenCalledTimes(times - 1);
-      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
-    }
+    await reload.checkScroll(label, scroll);
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });
 

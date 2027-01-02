@@ -172,7 +172,7 @@ it.each(['Weitere Freigaben', 'Widerruf bestätigen'])('brings the refusal after
     }
     fireEvent.click(screen.getByRole('button', { name: press }));
     await screen.findByRole('alert');
-    expect(scroll).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
   } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
 });
 

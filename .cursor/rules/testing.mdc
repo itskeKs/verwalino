@@ -56,6 +56,11 @@ alwaysApply: false
   Never restart a running test database. Only when it is down, hold the otherwise free
   lock and use `docker compose -f infra/docker-compose.declaration-test.yml up -d postgres`
   as allowed by AGENTS.md's Worktrees and cleanup rule.
+- Every frontend Vitest file runs with React's scheduler delayed by 15 ms
+  (`frontend/test/schedulerDelay.setup.ts`). This exposes races between the test and React's
+  work on a slow runner. Wait for the settled state (`findBy…`, `waitFor`,
+  `await act(async () => render(…))`). Keep the original assertion and timeout.
+  `frontend/test/schedulerDelay.test.ts` checks the delay React requests for a render.
 - Iterate selectively (`cd backend && uv run pytest tests/test_x.py -k name`
   or `cd frontend && npm test -- <file>`); the whole backend suite takes about 30 minutes.
   Run `make lint` before a push and `make test` before a merge; `make test-agent-rules` needs no DB.

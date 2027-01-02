@@ -136,6 +136,10 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - While iterating, run one file: `cd backend && uv run pytest tests/test_x.py -k name`,
   `cd frontend && npm test -- src/pages/X.test.tsx`; `make test-backend PYTEST_ARGS="…"` does the
   same with the test environment loaded.
+- Vitest delays React's scheduler by 15 ms in every frontend test file (`frontend/test/schedulerDelay.setup.ts`).
+  This makes it easier to spot tests that read the screen before React finishes an update. Wait for the
+  content or control state that signals completion. The scheduler test checks the requested delay directly
+  (`cd frontend && npm test -- test/schedulerDelay.test.ts`).
 - `cd backend && uv run pytest -m no_db` runs the pure tests (all of `tests/engine` and every other test
   marked `no_db`) without the database: no migrations and no engine, so `infra-postgres-1` need not
   run and no lock is needed; the test environment still has to be loaded (`. scripts/test-env.sh`)

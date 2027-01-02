@@ -1,3 +1,4 @@
+import { failedReload } from "../test/failedReload";
 import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -13,8 +14,6 @@ vi.mock("./AccessGrantProposalPanel",()=>({AccessGrantProposalPanel:vi.fn(()=>nu
 const snapshot = { id:"snapshot-1",generated_at:"2026-10-02T15:00:00Z",manifest_digest:"a".repeat(64),item_count:1,finding_count:1,review:null };
 const item = { id:"property:property-1",kind:"property",resource_id:"property-1",label:"Lindenweg 4",references:{},findings:["DOMAIN_REQUIRED"],audience:[] };
 const users = [{ id:"team-1",email:"anna@example.test",display_name:"Anna Weber",is_active:true },{ id:"team-2",email:"ben@example.test",display_name:"",is_active:true }];
-// A failed request answers in a later task than the press, as on a network.
-const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 function setup() {
   vi.spyOn(api,"get").mockImplementation(async url=> url === "/api/users" ? users : url.includes("/items") ? {items:[item],next_cursor:null} : {items:[snapshot],next_cursor:null});
@@ -90,11 +89,12 @@ it.each([
   ["/snapshots?", "Gespeicherte Prüfstände laden"],
   ["/items", "Einträge erneut laden"],
 ])("brings a failed reload of %s into view, not the failed first load", async (failing, label) => {
+  const reload = failedReload(new Error("lost"));
   const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
   try {
     vi.spyOn(api, "get").mockImplementation(async url => {
       if (url === "/api/users") return users;
-      if (url.includes(failing)) return later(new Error("lost"));
+      if (url.includes(failing)) return reload.request();
       return { items: [snapshot], next_cursor: null };
     });
     render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
@@ -104,13 +104,7 @@ it.each([
       scroll.mockClear();
     }
     await screen.findByRole("alert");
-    expect(scroll).not.toHaveBeenCalled();
-    for (const times of [1, 2]) {
-      fireEvent.click(screen.getByRole("button", { name: label }));
-      // The press itself does not move the page to the message it is about to replace.
-      expect(scroll).toHaveBeenCalledTimes(times - 1);
-      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
-    }
+    await reload.checkScroll(label, scroll);
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });
 

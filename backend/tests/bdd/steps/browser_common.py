@@ -216,9 +216,8 @@ async def assert_touch_target(control: Locator):
 
 async def assert_fits_mobile(page):
     """The closed-drawer phone layout shows the main content without sideways scroll."""
-    await page.set_viewport_size({"width": 390, "height": 844})
-    await page.wait_for_function(
-        "() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 1; }")
+    await resize_window(page, 390, 844)
+    await expect(page.locator("#mobile-navigation")).to_be_hidden()
     # A page may nest a second <main>; every one of them must fit.
     for widths in await page.locator("main").evaluate_all(
             "nodes => nodes.map(node => ({visible: node.clientWidth, content: node.scrollWidth}))"):
