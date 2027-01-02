@@ -1,14 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { Notice } from "./ui/notice";
+import { ListState } from "./ui/list-state";
+import { DataTable } from "./ui/table";
+import { DateField } from "./ui/date-field";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createMeter, createMeterReading, listMeterReadings, listMeters, updateMeter } from "../api/endpoints";
 import type { Meter, MeterReading } from "../api/types";
-import { canonicalValue } from "../lib/utils";
+import { canonicalValue, headerRow } from "../lib/utils";
 import { ApiError } from "../api/client";
-import { formatDate } from "../lib/format";
+import { formatDate, formatDecimal } from "../lib/format";
+import { useFormOpener } from "./openForm";
+import { meterTypeLabel } from "../lib/domainLabels";
+import { BreakableText } from "./ui/BreakableText";
 
 interface MeterPanelProps { propertyId: string; unitId?: string; canWrite: boolean }
 type FormKind = "create" | "edit" | "reading" | null;
-const emptyMeter = { number: "", type: "KALTWASSER", location: "" };
+type MeterField = "number" | "type" | "location";
+const emptyMeter = { number: "", type: "", location: "" };
+/** The meter fields in the order of the form, with the length the API accepts. */
+const METER_LIMITS = [["number", "Zählernummer", 100], ["type", "Zählertyp", 50], ["location", "Standort", 255]] as const;
 const emptyReading = { date: "", value: "", period: "" };
 
 function scaled(input: string): bigint | null {
@@ -16,7 +26,18 @@ function scaled(input: string): bigint | null {
   return value === null ? null : BigInt(value.replace(".", ""));
 }
 function display(input: string): string {
-  return canonicalValue(input)?.replace(".", ",") ?? "Ablesungen prüfen";
+  const value = canonicalValue(input);
+  return value === null ? "Ablesungen prüfen" : formatDecimal(value);
+}
+/** What is wrong with a meter's texts, and in which fields: a missing entry is named alone, a length only where it is exceeded. */
+function meterRefusal(entries: typeof emptyMeter): { fields: MeterField[]; message: string } | null {
+  const missing = [!entries.number.trim() && "number", !entries.type.trim() && "type"].filter(Boolean) as MeterField[];
+  if (missing.length) return { fields: missing, message: missing.length === 2 ? "Bitte geben Sie Zählernummer und Zählertyp an."
+    : `Bitte geben Sie ${missing[0] === "number" ? "die Zählernummer" : "den Zählertyp"} an.` };
+  const long = METER_LIMITS.filter(([field, , limit]) => (field === "location" ? entries[field] : entries[field].trim()).length > limit);
+  if (!long.length) return null;
+  const parts = long.map(([, name, limit], index) => `${name} (maximal ${limit}${index === long.length - 1 ? " Zeichen" : ""})`);
+  return { fields: long.map(([field]) => field), message: `${[parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" und ")} prüfen.` };
 }
 function ordered(rows: MeterReading[]): MeterReading[] {
   return [...rows].sort((a, b) => a.reading_date.localeCompare(b.reading_date) || a.id.localeCompare(b.id));
@@ -30,7 +51,7 @@ function consumption(rows: MeterReading[]): string | null {
     return "Ablesungen prüfen: Rückgang oder mehrdeutige Ablesetage; keine automatische Verbrauchsdifferenz.";
   }
   const delta = b - a;
-  return `Verbrauch: ${delta / 10000n},${String(delta % 10000n).padStart(4, "0")} (${formatDate(start.reading_date)} bis ${formatDate(end.reading_date)})`;
+  return `Verbrauch: ${formatDecimal(`${delta / 10000n}.${String(delta % 10000n).padStart(4, "0")}`)} (${formatDate(start.reading_date)} bis ${formatDate(end.reading_date)})`;
 }
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -61,7 +82,11 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   const [meterForm, setMeterForm] = useState(emptyMeter);
   const [readingForm, setReadingForm] = useState(emptyReading);
   const [formError, setFormError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<MeterField[]>([]);
+  const refusalId = useId();
+  const { formRef, press: pressOpener } = useFormOpener<HTMLFormElement>(form !== null);
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const mutationLock = useRef(false);
   const alive = useRef(false);
   const selectedId = selected?.id;
@@ -93,13 +118,21 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   function choose(meter: Meter) {
     if (mutationLock.current) return;
     setSelected(meter); setReadings([]); setHistoryError(null); setHistoryLoading(true);
-    setHistoryVersion(value => value + 1); setForm(null); setFormError(null);
+    setHistoryVersion(value => value + 1); setForm(null); setFormError(null); setStatus(null);
   }
-  function open(kind: Exclude<FormKind, null>, meter?: Meter) {
-    if (!canWrite || mutationLock.current) return;
-    setForm(kind); setFormError(null); setEditing(meter ?? null);
-    setMeterForm(meter ? { number: meter.meter_number, type: meter.meter_type, location: meter.location } : emptyMeter);
+  function open(button: HTMLElement, kind: Exclude<FormKind, null>, meter?: Meter) {
+    if (!canWrite || mutationLock.current || pressOpener(button, form === kind && editing?.id === meter?.id)) return;
+    setForm(kind); setFormError(null); setInvalid([]); setStatus(null); setEditing(meter ?? null);
+    setMeterForm(meter ? { number: meter.meter_number, type: meterTypeLabel(meter.meter_type), location: meter.location } : emptyMeter);
     setReadingForm(emptyReading);
+  }
+  function editMeter(entries: typeof emptyMeter) {
+    setMeterForm(entries);
+    if (!invalid.length) return;
+    // A field that is put right loses its mark and its part of the message at once.
+    const refusal = meterRefusal(entries);
+    setInvalid(refusal?.fields ?? []);
+    setFormError(refusal?.message ?? null);
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -110,12 +143,12 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         setFormError("Datum und nichtnegativen Zählerstand mit höchstens zehn Ganzzahl- und vier Nachkommastellen prüfen; Zeitraum maximal 50 Zeichen.");
         return;
       }
-    } else if (!meterForm.number.trim() || meterForm.number.trim().length > 100
-      || !meterForm.type.trim() || meterForm.type.trim().length > 50 || meterForm.location.length > 255) {
-      setFormError("Zählernummer (maximal 100), Zählertyp (maximal 50) und Standort (maximal 255 Zeichen) prüfen.");
-      return;
+    } else {
+      const refusal = meterRefusal(meterForm);
+      setInvalid(refusal?.fields ?? []);
+      if (refusal) { setFormError(refusal.message); return; }
     }
-    mutationLock.current = true; setSaving(true); setFormError(null);
+    mutationLock.current = true; setSaving(true); setFormError(null); setStatus(null);
     try {
       if (form === "reading" && selected && value !== null) {
         const row = await createMeterReading(selected.id, {
@@ -123,8 +156,11 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         });
         if (!alive.current) return;
         setReadings(current => ordered([...current, row]));
+        setStatus("Stand gespeichert.");
       } else {
-        const descriptors = { meter_number: meterForm.number.trim(), meter_type: meterForm.type.trim(), location: meterForm.location.trim() };
+        // The form shows a stored code in German; a type the user did not change keeps the stored text.
+        const type = editing && meterForm.type.trim() === meterTypeLabel(editing.meter_type) ? editing.meter_type : meterForm.type.trim();
+        const descriptors = { meter_number: meterForm.number.trim(), meter_type: type, location: meterForm.location.trim() };
         const row = form === "edit" && editing
           ? await updateMeter(editing.id, descriptors)
           : await createMeter({ property_id: propertyId, unit_id: unitId ?? null, ...descriptors });
@@ -132,6 +168,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         setMeters(current => current.some(item => item.id === row.id)
           ? current.map(item => item.id === row.id ? row : item) : [...current, row]);
         setSelected(current => current?.id === row.id ? row : current);
+        setStatus(form === "edit" ? "Zähler gespeichert." : "Zähler angelegt.");
       }
       setForm(null);
     } catch (error) {
@@ -142,49 +179,54 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     }
   }
   const difference = consumption(readings);
-  return <section aria-label="Zähler" style={{ marginBlock: "2rem" }}>
-    <h2>Zähler</h2>
-    {loading && <p>Zähler werden geladen …</p>}
-    {listError && <div role="alert">{listError} <button type="button" className="btn" onClick={() => {
+  const marked = (field: MeterField) => ({ "aria-invalid": formError !== null && invalid.includes(field),
+    "aria-describedby": formError !== null && invalid.includes(field) ? refusalId : undefined });
+  return <section aria-label="Zähler" className="card grid gap-4 [&>*]:!my-0">
+    <div className={headerRow}>
+      <h2>Zähler</h2>
+      {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={event => open(event.currentTarget, "create")}>Zähler anlegen</button>}
+    </div>
+    {status && <Notice tone="success" confirmation onClose={() => setStatus(null)}>{status}</Notice>}
+    <ListState flush loading={loading} error={listError} retry={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
-    }}>Erneut versuchen</button></div>}
-    {!loading && !listError && meters.length === 0 && <p>Keine Zähler vorhanden.</p>}
-    {!listError && meters.length > 0 && <table className="data-table" aria-label="Zählerliste">
-      <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
+    }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
+    {!listError && meters.length > 0 && <DataTable wide staticRows aria-label="Zählerliste">
+      <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th><span className="sr-only">Aktionen</span></th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
-        <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "—"}</td>
-        <td><button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
-          {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}</td>
+        <td><BreakableText>{meter.meter_number}</BreakableText></td><td><BreakableText>{meterTypeLabel(meter.meter_type)}</BreakableText></td><td><BreakableText>{meter.location || "—"}</BreakableText></td>
+        <td data-label=""><div className="actions justify-end">
+          <button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
+            {canWrite && <button type="button" className="btn" disabled={saving} onClick={event => open(event.currentTarget, "edit", meter)}>Zähler bearbeiten</button>}
+        </div></td>
       </tr>)}</tbody>
-    </table>}
-    {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
-    {selected && <section aria-label={`Verlauf: ${selected.meter_number}`}>
-      <h3>Verlauf: {selected.meter_number}</h3>
-      {historyLoading && <p>Ablesungen werden geladen …</p>}
-      {historyError && <div role="alert">{historyError} <button type="button" className="btn" disabled={saving} onClick={() => choose(selected)}>Verlauf erneut laden</button></div>}
+    </DataTable>}
+    {selected && <section className="grid gap-4 [&>*]:!my-0" aria-label={`Verlauf: ${selected.meter_number}`}>
+      <h3>Verlauf: <BreakableText>{selected.meter_number}</BreakableText></h3>
+      <ListState flush loading={historyLoading} error={historyError} retry={() => choose(selected)}
+        empty={readings.length ? null : "Keine Ablesungen vorhanden."} />
       {!historyLoading && !historyError && <>
-        {readings.length === 0 ? <p>Keine Ablesungen vorhanden.</p> : <table className="data-table" aria-label="Ablesungen">
+        {readings.length > 0 && <DataTable wide staticRows aria-label="Ablesungen">
           <thead><tr><th>Ablesedatum</th><th>Zählerstand</th><th>Zeitraum</th></tr></thead>
-          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "—"}</td></tr>)}</tbody>
-        </table>}
+          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td><BreakableText>{row.period ?? "—"}</BreakableText></td></tr>)}</tbody>
+        </DataTable>}
         {difference && <p role="status" aria-label="Verbrauch">{difference}</p>}
-        {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}
+        {canWrite && <div className="actions"><button type="button" className="btn" disabled={saving} onClick={event => open(event.currentTarget, "reading")}>Stand erfassen</button></div>}
       </>}
     </section>}
-    {form && canWrite && <form onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
+    {form && canWrite && <form ref={formRef} onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
       <h3>{form === "reading" ? "Stand erfassen" : form === "create" ? "Zähler anlegen" : "Zähler bearbeiten"}</h3>
-      {formError && <p role="alert">{formError}</p>}
+      {formError && <Notice tone="error" id={refusalId} inView>{formError}</Notice>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
         {form === "reading" ? <>
-          <label>Ablesedatum *<input type="date" required value={readingForm.date} onChange={event => setReadingForm({ ...readingForm, date: event.target.value })} /></label>
+          <label>Ablesedatum *<DateField required value={readingForm.date} onChange={event => setReadingForm({ ...readingForm, date: event.target.value })} /></label>
           <label>Zählerstand *<input type="text" inputMode="decimal" required value={readingForm.value} onChange={event => setReadingForm({ ...readingForm, value: event.target.value })} /></label>
           <label>Zeitraum<input type="text" maxLength={50} value={readingForm.period} onChange={event => setReadingForm({ ...readingForm, period: event.target.value })} /></label>
         </> : <>
-          <label>Zählernummer *<input type="text" required maxLength={100} value={meterForm.number} onChange={event => setMeterForm({ ...meterForm, number: event.target.value })} /></label>
-          <label>Zählertyp *<input type="text" required maxLength={50} value={meterForm.type} onChange={event => setMeterForm({ ...meterForm, type: event.target.value })} /></label>
-          <label>Standort<input type="text" maxLength={255} value={meterForm.location} onChange={event => setMeterForm({ ...meterForm, location: event.target.value })} /></label>
+          <label>Zählernummer *<input type="text" required maxLength={100} {...marked("number")} value={meterForm.number} onChange={event => editMeter({ ...meterForm, number: event.target.value })} /></label>
+          <label>Zählertyp *<input type="text" required maxLength={50} {...marked("type")} placeholder="z. B. Kaltwasser" value={meterForm.type} onChange={event => editMeter({ ...meterForm, type: event.target.value })} /></label>
+          <label>Standort<input type="text" maxLength={255} {...marked("location")} value={meterForm.location} onChange={event => editMeter({ ...meterForm, location: event.target.value })} /></label>
         </>}
-        <div><button type="submit" className="btn btn--primary">{form === "reading" ? "Stand speichern" : "Zähler speichern"}</button>
+        <div className="actions"><button type="submit" className="btn btn--primary">{form === "reading" ? "Stand speichern" : "Zähler speichern"}</button>
           <button type="button" className="btn" onClick={() => { if (!mutationLock.current) { setForm(null); setFormError(null); } }}>Abbrechen</button></div>
       </fieldset>
     </form>}

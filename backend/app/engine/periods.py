@@ -92,7 +92,7 @@ def plan_instalment_count(period_start: date, period_end: date) -> int:
     the instalments of a unit always sum to its planned amount.
     """
     if period_end < period_start:
-        raise ValueError("A plan period must not end before it starts")
+        raise ValueError("Das Ende des Zeitraums des Wirtschaftsplans darf nicht vor dem Beginn liegen.")
     months = (period_end.year - period_start.year) * 12 + period_end.month - period_start.month + 1
     return min(months, PLAN_MAX_INSTALMENTS)
 
@@ -264,8 +264,9 @@ def build_unit_cover(
     for prev, nxt in zip(clipped, clipped[1:]):
         if nxt.start <= prev.end:
             raise PeriodOverlapError(
-                f"Overlapping lease periods for unit {unit_id}: "
-                f"[{prev.start}..{prev.end}] and [{nxt.start}..{nxt.end}]"
+                f"Zwei Mietverhältnisse überschneiden sich (im berechneten Zeitraum "
+                f"{prev.start:%d.%m.%Y} bis {prev.end:%d.%m.%Y} und {nxt.start:%d.%m.%Y} bis {nxt.end:%d.%m.%Y}). "
+                "Bitte prüfen Sie Beginn und Ende der Mietverträge."
             )
 
     cover: list[CoverPeriod] = []
@@ -371,6 +372,11 @@ class OwnerCoverPeriod:
         return day_count(self.start, self.end)
 
 
+def _days(start: date, end: date) -> str:
+    """The first words of a refusal about the days from start to end, both included."""
+    return f"Am {start:%d.%m.%Y}" if start == end else f"Vom {start:%d.%m.%Y} bis {end:%d.%m.%Y}"
+
+
 def build_owner_cover(
     unit_id: uuid.UUID,
     period_start: date,
@@ -409,9 +415,8 @@ def build_owner_cover(
 
     if not clipped:
         raise PeriodOverlapError(
-            f"No ownership record covers unit {unit_id} in "
-            f"[{period_start}..{period_end}] -- a WEG unit must always have an "
-            f"owner; escalate rather than invent one (m4 section 4.4)."
+            f"{_days(period_start, period_end)} ist kein Eigentümer erfasst. "
+            "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
         )
 
     _assert_owner_cover_no_gap(clipped, unit_id, period_start, period_end)
@@ -440,9 +445,8 @@ def _assert_owner_cover_no_gap(
         if lo > cursor:
             # There is a day with no owner between cursor and lo.
             raise PeriodOverlapError(
-                f"Ownership gap for unit {unit_id}: no owner on "
-                f"[{cursor}..{_prev_day(lo)}] within [{period_start}..{period_end}] "
-                f"-- escalate (m4 section 4.4)."
+                f"{_days(cursor, _prev_day(lo))} ist kein Eigentümer erfasst. "
+                "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
             )
         if hi >= cursor:
             cursor = _next_day(hi)
@@ -450,9 +454,8 @@ def _assert_owner_cover_no_gap(
             break
     if cursor <= period_end:
         raise PeriodOverlapError(
-            f"Ownership gap for unit {unit_id}: no owner on "
-            f"[{cursor}..{period_end}] within [{period_start}..{period_end}] "
-            f"-- escalate (m4 section 4.4)."
+            f"{_days(cursor, period_end)} ist kein Eigentümer erfasst. "
+            "Bitte ergänzen Sie die Eigentümer-Historie der Einheit."
         )
 
 
@@ -468,25 +471,25 @@ def _assert_full_cover(
         # Empty settlement period would mean start > end -- caller validates.
         if period_start <= period_end:
             raise ValueError(
-                f"Empty cover for unit {unit_id} over "
-                f"[{period_start}..{period_end}]"
+                f"Die Belegung einer Einheit im Zeitraum vom {period_start:%d.%m.%Y} bis {period_end:%d.%m.%Y} "
+                "konnte nicht ermittelt werden."
             )
         return
     if ordered[0].start != period_start:
         raise ValueError(
-            f"Cover for unit {unit_id} does not start at {period_start} "
-            f"(starts at {ordered[0].start})"
+            f"Die Belegung einer Einheit ist zu Beginn des Zeitraums unvollständig "
+            f"(Zeitraum ab {period_start:%d.%m.%Y}, Belegung ab {ordered[0].start:%d.%m.%Y})."
         )
     if ordered[-1].end != period_end:
         raise ValueError(
-            f"Cover for unit {unit_id} does not end at {period_end} "
-            f"(ends at {ordered[-1].end})"
+            f"Die Belegung einer Einheit ist zum Ende des Zeitraums unvollständig "
+            f"(Zeitraum bis {period_end:%d.%m.%Y}, Belegung bis {ordered[-1].end:%d.%m.%Y})."
         )
     for prev, nxt in zip(ordered, ordered[1:]):
         if nxt.start != _next_day(prev.end):
             raise ValueError(
-                f"Gap or overlap in cover for unit {unit_id}: "
-                f"[..{prev.end}] then [{nxt.start}..]"
+                f"Die Belegung einer Einheit hat zwischen dem {prev.end:%d.%m.%Y} und dem {nxt.start:%d.%m.%Y} "
+                "eine Lücke oder Überschneidung."
             )
 
 

@@ -31,7 +31,7 @@ async def record_computation(session, org_id, user_id, subject, operation, basis
         code=getattr(error.orig,'sqlstate',None)
         if code in {'42501','22023','23505','23514','23503'}:
             raise HTTPException({'42501':404,'23505':409}.get(code,422),
-                'Complete financial computation evidence unavailable; review current inputs and authority') from None
+                'Der vollständige Nachweis der Berechnung ist nicht verfügbar. Bitte prüfen Sie die aktuellen Angaben und Ihre Berechtigung.') from None
         raise
 
 
@@ -50,5 +50,5 @@ async def begin_computation(session, org_id, subject, operation):
             if refusal is not None:
                 raise refusal from None
             raise HTTPException(404 if code == '42501' else 422,
-                'Complete stable computation inputs unavailable; review inputs and retry') from None
+                'Die Angaben für die Berechnung sind derzeit nicht vollständig verfügbar. Bitte prüfen Sie die Angaben und Ihre Berechtigung und versuchen Sie es erneut.') from None
         raise

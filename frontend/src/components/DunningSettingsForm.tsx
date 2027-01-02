@@ -1,5 +1,8 @@
+import { Notice } from "./ui/notice";
+import { formatDate } from "../lib/format";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { errorMessage } from "../api/client";
 import { getDunningSettings, saveDunningSettings } from "../api/endpoints";
 import type { DunningSettings } from "../api/types";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
@@ -23,11 +26,6 @@ function daysUntil(date: string): number {
   return Math.round((target - today) / 86_400_000);
 }
 
-function formatGermanDate(date: string): string {
-  const [year, month, day] = date.split("-");
-  return `${day}.${month}.${year}`;
-}
-
 export function DunningSettingsForm({ editable }: { editable: boolean }) {
   const [settings, setSettings] = useState<DunningSettings | null>(null);
   const [fees, setFees] = useState<Fees | null>(null);
@@ -41,7 +39,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
     getDunningSettings().then(value => {
       if (active) { setSettings(value); setFees(feeTexts(value)); }
     }).catch(reason => {
-      if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      if (active) setError(errorMessage(reason));
     });
     return () => { active = false; };
   }, [revision]);
@@ -68,26 +66,26 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
       setFees(feeTexts(saved));
       setMessage("Mahneinstellungen gespeichert.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <details className="card mb-4">
+    <details className="card [&::details-content]:grid [&::details-content]:gap-4">
       <summary className="cursor-pointer font-semibold">Mahneinstellungen</summary>
       {!settings && !error && <p role="status">Mahneinstellungen werden geladen…</p>}
       {settings && fees && (
-        <form onSubmit={save} className="mt-4">
+        <form onSubmit={save} className="grid gap-4 [&>*]:!my-0">
           {settings.base_rate_covered_until !== null
             && daysUntil(settings.base_rate_covered_until) <= BASE_RATE_NOTICE_DAYS && (
             <p className="muted">
-              Der amtliche Basiszinssatz ist nur bis {formatGermanDate(settings.base_rate_covered_until)}{" "}
+              Der amtliche Basiszinssatz ist nur bis {formatDate(settings.base_rate_covered_until)}{" "}
               hinterlegt. Mahnungen mit Verzugszinsen sind danach erst mit dem nächsten Update möglich.
             </p>
           )}
-          <fieldset disabled={saving} className="form-grid min-w-0 border-0 p-0">
+          <fieldset disabled={saving} className="form-grid min-w-0 border-0 p-0 [&>*]:!my-0">
             {FEES.map((fee, index) => (
               <label key={fee}>
                 Mahngebühr Stufe {index + 1} (EUR)
@@ -99,8 +97,8 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
                   }} />
               </label>
             ))}
-            <label className="form-full-width !flex-row items-center gap-2">
-              <input type="checkbox" className="!w-auto" checked={settings.default_interest_enabled}
+            <label className="form-full-width">
+              <input type="checkbox" checked={settings.default_interest_enabled}
                 disabled={!editable}
                 onChange={event => {
                   setMessage("");
@@ -110,15 +108,15 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
             </label>
           </fieldset>
           <p className="muted">Die Mahngebühren gelten nur für Mieter. Mahnungen an Eigentümer berechnen die Gebühr, die die Eigentümer der WEG beschlossen haben und die am Objekt hinterlegt ist, sonst keine Gebühr. Die Einstellungen gelten für neue Einzelmahnungen und Mahnläufe. Die Voreinstellung für Stufe 1 beträgt {"0,00\u00a0€"}.</p>
-          {editable && <button className="btn btn--primary mt-2" disabled={saving}>Mahneinstellungen speichern</button>}
+          {editable && <div className="actions"><button className="btn btn--primary" disabled={saving}>Mahneinstellungen speichern</button></div>}
         </form>
       )}
-      {error && <p role="alert">{error}</p>}
-      {!settings && error && <button className="btn" onClick={() => {
+      {error && <Notice tone="error">{error}</Notice>}
+      {!settings && error && <div className="actions"><button className="btn" onClick={() => {
         setError("");
         setRevision(value => value + 1);
-      }}>Erneut laden</button>}
-      {message && <p role="status" className="mt-2">{message}</p>}
+      }}>Erneut laden</button></div>}
+      {message && <Notice tone="success" confirmation onClose={() => setMessage("")}>{message}</Notice>}
     </details>
   );
 }

@@ -1,11 +1,10 @@
 """A statement draft in an Abrechnungskreis with an unclassified account names the account when finalized (#553)."""
-import asyncio
 import hashlib
 
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, confirm_in_app
 from tests.bdd.steps.browser_setup import create, rental
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
@@ -70,10 +69,9 @@ async def browser_finalize(browser_world, width):
     await browser_world.visit(f"/abrechnungen/{browser_world.world.data['draft']['id']}")
     button = page.get_by_role('group', name='Abrechnung bearbeiten', exact=True).get_by_role('button', name='Finalisieren', exact=True)
     await expect(button).to_be_enabled()
-    # The page asks before it finalizes; a browser dismisses that question unless it is answered.
-    page.once('dialog', lambda dialog: asyncio.ensure_future(dialog.accept()))
     async with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/finalize')) as pending:
         await button.click()
+        await confirm_in_app(page, "Finalisieren")
     assert (await pending.value).status == 409
 
 
@@ -87,6 +85,7 @@ async def browser_refusal(browser_world):
         await expect(alerts).to_contain_text(f"Das Bankkonto „{browser_world.world.data['account']['label']}“ hat noch keinen Abrechnungskreis.")
         await expect(alerts).to_contain_text('unter „Bankkonten“ einen Abrechnungskreis zu')
         await expect(page.get_by_role('group', name='Abrechnung bearbeiten', exact=True).get_by_role('alert')).to_have_count(1)
+        await expect(alerts.get_by_role('link')).to_have_attribute('href', '/bankkonten')
         await expect(alerts).to_be_in_viewport()
     except AssertionError as error:
         error.add_note(f"Alerts: {await alerts.all_text_contents()}")

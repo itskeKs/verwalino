@@ -1,15 +1,11 @@
-/**
- * Shared routed work with Klar and Warm navigation layouts.
- */
-
+import { ConfirmProvider } from "./ui/confirm-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Building2, Inbox, LayoutDashboard, X } from "lucide-react";
-import { NavLink } from "react-router-dom";
-import { useDesignTheme } from "../design/useDesignTheme";
+import { X } from "lucide-react";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 import { Topbar } from "./Topbar";
+import { TODAY_MOBILE_QUERY } from "./navigation";
 import { Sidebar } from "./Sidebar";
 
 interface Props {
@@ -18,21 +14,19 @@ interface Props {
 
 /** The frame every signed-in page sits in; the entry for the Meldungen and the list page read one answer of the server. */
 export function AppShell({ children }: Props) {
-  return <MeldungenProvider><AppFrame>{children}</AppFrame></MeldungenProvider>;
+  return <MeldungenProvider><ConfirmProvider><AppFrame>{children}</AppFrame></ConfirmProvider></MeldungenProvider>;
 }
 
 function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { theme } = useDesignTheme();
-  const desktopQuery = theme === "warm" ? "(min-width: 1024px)" : "(min-width: 768px)";
-  const [desktop, setDesktop] = useState(() => window.matchMedia(desktopQuery).matches);
+  const [desktop, setDesktop] = useState(() => !window.matchMedia(TODAY_MOBILE_QUERY).matches);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const desktopNavRef = useRef<HTMLDivElement>(null);
   const navigationHadFocus = useRef(false);
   const restoreAfterResize = useRef(false);
 
   const restoreNavigationFocus = useCallback(() => {
-    if (window.matchMedia(desktopQuery).matches) {
+    if (!window.matchMedia(TODAY_MOBILE_QUERY).matches) {
       const navigation = desktopNavRef.current;
       const link = navigation?.querySelector<HTMLAnchorElement>('a[aria-current="page"]')
         ?? navigation?.querySelector<HTMLAnchorElement>("a");
@@ -43,20 +37,20 @@ function AppFrame({ children }: Props) {
     } else {
       toggleRef.current?.focus();
     }
-  }, [desktopQuery]);
+  }, []);
 
   useEffect(() => {
-    const media = window.matchMedia(desktopQuery);
+    const media = window.matchMedia(TODAY_MOBILE_QUERY);
     const resize = () => {
       // Remember navigation focus before the old layout is removed.
       restoreAfterResize.current = navigationHadFocus.current;
-      setDesktop(media.matches);
+      setDesktop(!media.matches);
       setSidebarOpen(false);
     };
-    if (media.matches !== desktop) resize();
+    if (!media.matches !== desktop) resize();
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
-  }, [desktopQuery, desktop]);
+  }, [desktop]);
 
   useLayoutEffect(() => {
     if (restoreAfterResize.current) {
@@ -68,8 +62,7 @@ function AppFrame({ children }: Props) {
   return (
     <Dialog.Root open={!desktop && sidebarOpen} onOpenChange={setSidebarOpen}>
       <div
-        className={`app-layout app-layout--${theme}`}
-        data-design-theme={theme}
+        className="app-layout"
         data-navigation={desktop ? "desktop" : "mobile"}
         onFocusCapture={(event: FocusEvent<HTMLElement>) => {
           navigationHadFocus.current = event.target === toggleRef.current
@@ -78,13 +71,13 @@ function AppFrame({ children }: Props) {
         }}
       >
         {desktop ? (
-          <div ref={desktopNavRef} className="flex min-h-0 shrink-0">
+          <div ref={desktopNavRef} className="app-desktop-nav flex min-h-0 shrink-0">
             <Sidebar onClose={() => setSidebarOpen(false)} />
           </div>
         ) : (
           <Dialog.Portal>
             <Dialog.Overlay
-              className="fixed inset-0 z-30 bg-black/40"
+              className="fixed inset-0 z-30 dialog-overlay"
               onClick={(event) => {
                 // The backdrop can receive a click before Radix registers its outside-pointer listener.
                 if (event.button === 0 && !event.ctrlKey) setSidebarOpen(false);
@@ -127,11 +120,6 @@ function AppFrame({ children }: Props) {
             navigationOpen={sidebarOpen && !desktop}
             navigationButtonRef={toggleRef}
           />
-          <nav className="mobile-shortcuts" aria-label="Schnellnavigation">
-            <NavLink to="/" end><LayoutDashboard aria-hidden="true" />Übersicht</NavLink>
-            <NavLink to="/objekte"><Building2 aria-hidden="true" />Objekte</NavLink>
-            <NavLink to="/posteingang"><Inbox aria-hidden="true" />Posteingang</NavLink>
-          </nav>
           <main className="app-main">
             <div className="app-page"><OrganizationDeletionBanner />{children}</div>
           </main>

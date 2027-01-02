@@ -27,7 +27,8 @@ Under **Aufgaben** (tasks) (`/aufgaben`), tasks can be filtered, edited,
 completed, reopened, and deleted. **Aufgabe anlegen** (create task) in property and unit
 takes over the loaded context but saves only after deliberate confirmation.
 The assignee is selected from actual organization members;
-Readonly members see no write actions.
+Readonly members see no write actions. **Zurück** and **Weiter** appear only when
+there is a page in that direction.
 
 Tasks filters (`/aufgaben`), the Letters form (`/briefe`) and the Reports property
 selector (`/berichte`) fit a 360 px screen before and after choosing long property
@@ -40,17 +41,56 @@ inside the dialog at both widths. Changing the property preserves title, note, d
 date and assignee; Save persists the chosen values and Cancel discards unsaved edits.
 Its browser checks measure the dialog itself, including empty, long and short choices.
 
-The dashboard shows open, dated tasks up to and including seven local
-calendar days into the future, regardless of their assignee. Undated and
-later-due tasks remain available in the task list. **Erledigen** (complete)
-removes the task from the widget only after a successful API response.
-Tasks and master data remain visible independent of financial deadlines.
-`GET /api/fristen/context` checks only whether a deliberate accounting-scope selection
-is necessary; bound financial data is neither fetched as organization-wide deadlines
-beforehand nor displayed as an empty overview. Access errors remain visible.
-`scripts/acceptance/t42_tasks_browser.cjs` verifies real property/unit tasks,
-the task due tomorrow including completing and reload, and the explicit
-scope selection after a real account creation.
+### Work overview
+
+Open **Heute** for open tasks through the next seven Berlin calendar days and due
+or overdue entries from the deadline monitor. **Objekt**, **Meine Aufgaben** and
+**Fristen** narrow the list. The organization-wide **Überfällige offene Posten**
+entry remains visible when you select a property. A positive count calls for action
+under **Überfällig**, contributes one entry to **Fristen überfällig**, and shows the
+**Überfällig** status in the Fristenmonitor. **Überfällige Posten** displays the
+number of individual overdue items. When deadline results are missing, the counts say so.
+„Beleg-Aufbewahrung“ counts released receipts only, because the retention period starts with the release; without one
+it reads „Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe.“
+**Vorgänge suchen** matches names, titles and available
+record context, including lease dates in the displayed German date format. The task list has no total, so a count reads “auf dieser Seite” as soon
+as there is more than one page, and “weitere vorhanden” while another page follows.
+Deadline entries appear once, with the first page. Overdue tasks on a later page appear
+when you open that page with **Weitere Aufgaben** (**Weitere Aufgaben durchsuchen** while
+searching); **Vorherige Aufgaben** returns. Undated and later tasks are available under
+**Alle Aufgaben**, even when no tasks are due. If a task page fails to load,
+use **Aufgaben erneut laden** in the error message or return to the previous
+page with **Vorherige Aufgaben** when available.
+
+Select a record to open its dossier. On a phone, use the browser’s Back button or
+**Zurück zur Arbeitsübersicht** to return to the same search, filters and record.
+An owner/admin or clerk can use
+**Erledigen**; the sentence beside the button and its accessible name give the task’s
+title. The list refreshes after each attempt. If completion fails, the message
+stays visible even when someone else has already completed the task and it
+disappears from the list. A reader
+can open the authorized task list. For deadline entries, follow **Fristenmonitor
+öffnen**. Choose the accounting scope again there when required.
+
+Select a readable WEG accounting scope for the task’s property to view a linked
+unit’s Hausgeld in scoped organizations. In a legacy unscoped context the unit
+statement uses the authorized finalized plan directly. The dossier lists monthly
+expected, paid and open amounts through the reference date. **Saldo der Einheit (inkl. Sonderzahlungen)**
+shows the statement balance for that period. Positive balances are amounts owed by the unit,
+and negative balances carry “(Guthaben)” as on the unit account page.
+For mixed properties, choose a WEG scope that covers the unit when the organization
+requires an accounting scope. A missing or mismatched scope displays the same hint as on
+a pure WEG property. While the unit's membership is being checked, Hausgeld displays a
+loading message. When the check fails, the dossier reports that it could not verify the
+unit's membership and asks you to reload the page. A unit known to be outside the chosen WEG
+scope and tasks linked to a lease on a mixed property have no Hausgeld section.
+Loading, absent plan data, unavailable scope and failed reads have separate messages.
+
+Tasks remain usable while financial deadlines are pending or unavailable.
+`GET /api/fristen/context` checks whether a deliberate scope selection is necessary.
+The [browser scenario](../../features/responsive_property_dashboard.feature)
+covers search, selection, return and completion. The [T42 browser check](../../scripts/acceptance/t42_tasks_browser.cjs)
+also verifies completion and reload with an explicitly chosen scope.
 
 ## General document storage
 
@@ -116,7 +156,8 @@ Under **Briefe** (letters), plain-text templates with `{{mieter.name}}`,
 saved and edited. Explicitly choose property, template, and reference date and
 confirm „Jetzt erstellen“ (create now): all tenants current on that day each receive their own
 PDF per person, even with multiple leases only once. Unknown
-placeholders are rejected; HTML and scripts remain printed plain text.
+placeholders are rejected, and the form names the refused one at „Betreff“ or „Text“ before it
+sends; HTML and scripts remain printed plain text.
 
 Complete property/history and contact export permissions are required;
 a hidden recipient blocks the entire issuance. Readers cannot change a

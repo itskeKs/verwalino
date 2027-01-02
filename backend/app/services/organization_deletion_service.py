@@ -363,10 +363,10 @@ async def run_deletion(db, org, *, now=None, nowait=False):
       email=NULL,phone=NULL,street='',zip_code='',city='',iban=NULL,bic=NULL,bank_name=NULL,anonymized_at=:now
       WHERE organization_id=:org AND NOT(id=ANY(CAST(:retained AS uuid[])))'''), {'org': org, 'now': now, 'retained': person_ids})
     await scrub_retained_payloads(db, org, tables, hashes, scrub)
-    # Account ids are audit identities, never an entitlement to retain credentials
-    # or personal preferences. The generation trigger invalidates every old cookie.
+    # Account ids are audit identities, never an entitlement to retain credentials.
+    # The generation trigger invalidates every old cookie.
     await db.execute(text('''UPDATE "user" SET email=id::text||'@deleted.invalid',display_name='Gelöscht',
-        password_hash='!',design_theme=DEFAULT,is_active=false WHERE organization_id=:org'''), {'org': org})
+        password_hash='!',is_active=false WHERE organization_id=:org'''), {'org': org})
     await db.execute(text('DELETE FROM password_reset_request WHERE organization_id=:org'), {'org': org})
     await db.execute(text('DELETE FROM user_invitation WHERE organization_id=:org'), {'org': org})
     for name, columns in ERASURE_SCRUB_COLUMNS.items():

@@ -17,7 +17,7 @@ Scope (SDD section 12, roadmap M9):
      calendar date the way 556 III does; "promptly after year end" is the norm.
      We use a provisional offset (default: end of the following year).
   3. Wirtschaftsplan for the COMING year: due per WEG; PROVISIONAL due date.
-  4. Overdue open items (count, from M6) -- nachrichtlich.
+  4. Overdue open items (aggregate count, from M6).
   5. Beleg-Aufbewahrung (retention_until) -- nachrichtlich (informational).
 
 Output: a flat list of DeadlineItem (kind, reference, due_date, status). The
@@ -44,7 +44,7 @@ KIND_BK_ABRECHNUNG = "BK_ABRECHNUNG"          # section 556 III BGB (HARD)
 KIND_WEG_JAHRESABRECHNUNG = "WEG_JAHRESABRECHNUNG"  # [section 18/fachlich]
 KIND_WEG_VERMOEGENSBERICHT = "WEG_VERMOEGENSBERICHT"  # [section 18/fachlich]
 KIND_WIRTSCHAFTSPLAN = "WIRTSCHAFTSPLAN"      # coming year, [section 18/fachlich]
-KIND_OFFENE_POSTEN = "OFFENE_POSTEN"          # overdue items (nachrichtlich)
+KIND_OFFENE_POSTEN = "OFFENE_POSTEN"          # overdue-item aggregate
 KIND_BELEG_AUFBEWAHRUNG = "BELEG_AUFBEWAHRUNG"  # retention (nachrichtlich)
 
 # ---------------------------------------------------------------------------
@@ -53,8 +53,8 @@ KIND_BELEG_AUFBEWAHRUNG = "BELEG_AUFBEWAHRUNG"  # retention (nachrichtlich)
 STATUS_OK = "OK"            # done / no action (e.g. a finalized settlement exists)
 STATUS_UPCOMING = "UPCOMING"  # due in the future, within the look-ahead window
 STATUS_DUE = "DUE"          # due now / very soon (within DUE_SOON_DAYS of deadline)
-STATUS_OVERDUE = "OVERDUE"  # deadline passed without fulfilment
-STATUS_INFO = "INFO"        # purely informational (retention, open-item count)
+STATUS_OVERDUE = "OVERDUE"  # deadline passed without fulfilment, or a positive overdue-item count
+STATUS_INFO = "INFO"        # purely informational (retention)
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional rule parameters -- must be validated by a
@@ -164,11 +164,11 @@ class WirtschaftsplanObligationInput:
 
 @dataclass(frozen=True)
 class OverdueItemsInput:
-    """Nachrichtlich: the count of overdue open items (from the M6 derivation).
+    """The count of overdue open items (from the M6 derivation).
 
     The service runs the M6 account_statement + find_overdue_items per
-    lease/owner and supplies the aggregate count + total. The engine only
-    surfaces it as an INFO/DUE item (it does not recompute Mahnwesen).
+    lease/owner and supplies the aggregate count. The engine surfaces it as an
+    OVERDUE/OK item (it does not recompute Mahnwesen).
     """
 
     overdue_item_count: int
@@ -199,7 +199,7 @@ class DeadlineItem:
 
     `kind`       -- one of the KIND_* constants.
     `reference`  -- human-readable subject (property name + period / year).
-    `due_date`   -- the (possibly provisional) deadline; None for pure INFO.
+    `due_date`   -- the (possibly provisional) deadline; None for undated entries.
     `status`     -- one of the STATUS_* constants.
     `is_statutory` -- True only for the HARD section 556 III BK deadline.
     `is_provisional` -- True where the deadline rule is [section 18/fachlich].
@@ -253,7 +253,7 @@ def evaluate_bk_obligations(
             items.append(
                 DeadlineItem(
                     kind=KIND_BK_ABRECHNUNG,
-                    reference=f"{ob.property_name} -- BK {ob.fiscal_year_label}",
+                    reference=f"{ob.property_name} – BK {ob.fiscal_year_label}",
                     due_date=deadline,
                     status=STATUS_OK,
                     is_statutory=True,
@@ -268,12 +268,12 @@ def evaluate_bk_obligations(
         items.append(
             DeadlineItem(
                 kind=KIND_BK_ABRECHNUNG,
-                reference=f"{ob.property_name} -- BK {ob.fiscal_year_label}",
+                reference=f"{ob.property_name} – BK {ob.fiscal_year_label}",
                 due_date=deadline,
                 status=status,
                 is_statutory=True,
                 property_id=ob.property_id,
-                detail="Frist = Abrechnungszeitraum-Ende + 12 Monate (section 556 III BGB).",
+                detail="Frist = Abrechnungszeitraum-Ende + 12 Monate (§ 556 Abs. 3 BGB).",
             )
         )
     return items
@@ -323,7 +323,7 @@ def evaluate_weg_obligations(
                 subject="Jahresabrechnung",
                 done_detail="Finalisierte WEG-Jahresabrechnung vorhanden.",
                 open_detail=(
-                    "[section 18/fachlich] PROVISORISCHE Frist (WEMoG setzt keine "
+                    "Vorläufige Frist (WEMoG setzt keine "
                     "harte Kalenderfrist); fachlich zu bestätigen."
                 ),
             )
@@ -336,10 +336,10 @@ def evaluate_weg_obligations(
                 reference_date,
                 kind=KIND_WEG_VERMOEGENSBERICHT,
                 done=ob.has_finalized_vermoegensbericht,
-                subject="Vermögensbericht (section 28 IV WEG)",
+                subject="Vermögensbericht (§ 28 Abs. 4 WEG)",
                 done_detail="Finalisierter Vermögensbericht vorhanden.",
                 open_detail=(
-                    "[section 18/fachlich] PROVISORISCHE Frist; fachlich zu bestätigen."
+                    "Vorläufige Frist; fachlich zu bestätigen."
                 ),
             )
         )
@@ -361,7 +361,7 @@ def _weg_item(
         return [
             DeadlineItem(
                 kind=kind,
-                reference=f"{ob.property_name} -- {subject} {ob.fiscal_year_label}",
+                reference=f"{ob.property_name} – {subject} {ob.fiscal_year_label}",
                 due_date=deadline,
                 status=STATUS_OK,
                 is_provisional=True,
@@ -375,7 +375,7 @@ def _weg_item(
     return [
         DeadlineItem(
             kind=kind,
-            reference=f"{ob.property_name} -- {subject} {ob.fiscal_year_label}",
+            reference=f"{ob.property_name} – {subject} {ob.fiscal_year_label}",
             due_date=deadline,
             status=status,
             is_provisional=True,
@@ -410,13 +410,13 @@ def evaluate_wirtschaftsplan_obligations(
             if status == STATUS_UPCOMING and (deadline - reference_date).days > LOOK_AHEAD_DAYS:
                 continue
             detail = (
-                "[section 18/fachlich] PROVISORISCHE Frist (Plan für das kommende "
+                "Vorläufige Frist (Plan für das kommende "
                 "Jahr); fachlich zu bestätigen."
             )
         items.append(
             DeadlineItem(
                 kind=KIND_WIRTSCHAFTSPLAN,
-                reference=f"{ob.property_name} -- Wirtschaftsplan {ob.plan_year}",
+                reference=f"{ob.property_name} – Wirtschaftsplan {ob.plan_year}",
                 due_date=deadline,
                 status=status,
                 is_provisional=True,
@@ -428,12 +428,12 @@ def evaluate_wirtschaftsplan_obligations(
 
 
 # ===========================================================================
-# Overdue open items + retention -- nachrichtlich.
+# Overdue open items + informational retention.
 # ===========================================================================
 def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
-    """Surface the overdue-open-item count as a single DUE/INFO item (M6/M7).
+    """Surface the overdue-open-item count as a single OVERDUE/OK item (M6/M7).
 
-    > 0 overdue items -> STATUS_DUE (action: consider Mahnwesen). 0 -> STATUS_OK.
+    > 0 overdue items -> STATUS_OVERDUE (action: consider Mahnwesen). 0 -> STATUS_OK.
     No deadline date (it is a running aggregate, not a single Frist).
     """
     if overdue.overdue_item_count <= 0:
@@ -446,13 +446,14 @@ def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
                 detail="Keine überfälligen offenen Posten.",
             )
         ]
+    items = "überfälliger" if overdue.overdue_item_count == 1 else "überfällige"
     return [
         DeadlineItem(
             kind=KIND_OFFENE_POSTEN,
             reference="Überfällige offene Posten",
             due_date=None,
-            status=STATUS_DUE,
-            detail=f"{overdue.overdue_item_count} überfällige(r) Posten (Mahnwesen prüfen).",
+            status=STATUS_OVERDUE,
+            detail=f"{overdue.overdue_item_count} {items} Posten (Mahnwesen prüfen).",
         )
     ]
 
@@ -470,15 +471,14 @@ def evaluate_retention_anchors(
     """
     items: list[DeadlineItem] = []
     for a in anchors:
+        # Only a released receipt has a retention date, so only released ones are counted.
+        documents = f"{a.document_count} {'freigegebener Beleg' if a.document_count == 1 else 'freigegebene Belege'}"
         if not a.coverage_complete:
             detail = "Aufbewahrungsübersicht nicht verfügbar; die Belegzuordnung ist noch unvollständig."
         elif a.earliest_retention_until is None or a.document_count == 0:
-            detail = f"{a.document_count} Beleg(e); keine anstehende Aufbewahrungsfrist."
+            detail = "Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe."
         else:
-            detail = (
-                f"{a.document_count} Beleg(e); frühester Aufbewahrungsablauf "
-                f"{a.earliest_retention_until.isoformat()}."
-            )
+            detail = f"{documents}; frühester Aufbewahrungsablauf {a.earliest_retention_until:%d.%m.%Y}."
         items.append(
             DeadlineItem(
                 kind=KIND_BELEG_AUFBEWAHRUNG,
@@ -514,8 +514,9 @@ def build_fristenmonitor(
     """Assemble the full Fristenmonitor from all input groups (deterministic).
 
     Order: by status urgency (OVERDUE -> DUE -> UPCOMING -> INFO -> OK), then by
-    due_date (None last), then by kind, then by reference -- so the same inputs
-    always produce the same monitor (prueffest, testable).
+    due_date (None last), then by kind; items that tie keep the order the caller
+    passes them in -- so the same inputs in the same order always produce the same
+    monitor (prueffest, testable).
     """
     items: list[DeadlineItem] = []
     items += evaluate_bk_obligations(fiscal_obligations, reference_date)
@@ -532,9 +533,9 @@ def build_fristenmonitor(
             _STATUS_RANK.get(it.status, 99),
             it.due_date or date.max,
             it.kind,
-            it.reference,
         )
 
+    # Stable: items that tie keep the order the caller passes them in (properties in German order).
     return sorted(items, key=_key)
 
 

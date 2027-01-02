@@ -78,7 +78,7 @@ def save_and_reload(browser_world, reports, width):
         await field(page, "Grundlage der Prüfung").fill("Synthetic fixture: bank statements checked")
         await page.get_by_role("checkbox").check()
         await button(page, "Datengrundlage speichern").click()
-        await expect(page.get_by_role("status")).to_contain_text("Prüfung gespeichert.")
+        await expect(page.get_by_role("region", name="Datengrundlage bestätigen").get_by_role("status")).to_contain_text("Prüfung gespeichert.")
         await page.reload()
         await expect(field(page, GIRO)).to_be_visible()
         form = page.locator(".card").filter(has=page.get_by_role("heading", name="Vermögenswerte erfassen", exact=True)).last

@@ -4,8 +4,10 @@ import re
 import uuid
 from pathlib import Path
 from playwright.async_api import expect
-from pytest_bdd import given, when, then
+from pytest_bdd import given, parsers, when, then
 
+from tests.bdd.steps.browser_common import native
+from tests.bdd.steps.browser_setup import create
 from tests.declaration_fixtures import DeclarationProcessingGate
 from tests.offline_declaration_import import fictional_provider, process_queued_imports  # noqa: F401
 
@@ -20,6 +22,11 @@ DESKTOP, PHONE = {'width': 1440, 'height': 1000}, {'width': 360, 'height': 800}
 
 async def _fits_the_width(page):
     assert not await page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), 'horizontal scrolling'
+
+
+def _proposed(card, label):
+    """The value of one row of a card's proposal. The passages among the card's sources can quote the same words."""
+    return card.locator(f"dl.declaration-rule-details dt:text-is('{label}') + dd")
 
 
 @given("the organization enables declaration import with its synthetic AI key")
@@ -67,18 +74,30 @@ def declaration_models_after_reload(browser_world):
         for viewport in (DESKTOP, PHONE):
             await b.page.set_viewport_size(viewport)
             await b.page.reload()
-            await expect(b.page.get_by_label('Dokumente einlesen', exact=True)).to_have_value(READING_MODEL)
-            await expect(b.page.get_by_label('Informationen extrahieren', exact=True)).to_have_value(EXTRACTION_MODEL)
+            await expect(await native(b.page.get_by_label('Dokumente einlesen', exact=True))).to_have_value(READING_MODEL)
+            await expect(await native(b.page.get_by_label('Informationen extrahieren', exact=True))).to_have_value(EXTRACTION_MODEL)
             await _fits_the_width(b.page)
         await b.page.set_viewport_size(DESKTOP)
     b.run(run())
 
 
+@given("WEG Lindenallee 12 exists without a confirmed MEA scale")
+def existing_lindenallee(world):
+    prop = create(world, "/api/properties", {
+        "name": "WEG Lindenallee 12", "management_type": "WEG", "street": "Lindenallee 12",
+        "zip_code": "01234", "city": "Musterstadt",
+    })
+    assert (prop["mea_scale_status"], prop["mea_denominator"]) == ("LEGACY_UNCONFIRMED", None)
+    world.data["declaration_target"] = prop["id"]
+
+
+@when("the manager uploads the fictional Lindenallee declaration for that property")
 @when("the manager uploads the fictional Lindenallee declaration in the browser")
 def upload_declaration(browser_world):
     b = browser_world
     async def run():
-        await b.visit('/objekte')
+        target = b.world.data.get("declaration_target")
+        await b.visit(f"/objekte/{target}" if target else "/objekte")
         await b.page.get_by_role('link', name=re.compile('Teilungserklärung')).click()
         await expect(b.page.get_by_label('PDF-Dateien auswählen')).to_be_enabled()
         await b.page.get_by_label('PDF-Dateien auswählen').set_input_files(str(ROOT / 'docs/acceptance/data/teilungserklaerung-lindenallee-12.pdf'))
@@ -95,8 +114,14 @@ def upload_declaration(browser_world):
     b.run(run())
 
 
+@when("the offline worker processes the scan with a passage missing from the cited page")
+def extract_without_passage(world, browser_storage):
+    extract_declaration(world, browser_storage, core_answer="passage-not-on-page")
+
+
 @when("the offline worker finishes processing the slow scan on its first attempt")
-def extract_declaration(world, browser_storage):
+@when(parsers.parse('the offline worker processes the scan with core answer "{core_answer}"'))
+def extract_declaration(world, browser_storage, core_answer=None):
     from sqlalchemy import select
     from app.core.db import get_worker_tenant_session
     from app.core.storage import LocalFsDocumentStore
@@ -107,7 +132,9 @@ def extract_declaration(world, browser_storage):
     async def run():
         gate = DeclarationProcessingGate()
         # The same function the user check runs by hand; the scan has no text layer, so its page is read slowly.
-        processed = await process_queued_imports(organization_id, store=LocalFsDocumentStore(browser_storage), gate=gate)
+        processed = await process_queued_imports(
+            organization_id, store=LocalFsDocumentStore(browser_storage), gate=gate, core_answer=core_answer,
+        )
         assert gate.released_in_time, 'the lease was not renewed while the page was being read'
         assert [result.code for result in processed.results] == ['PROCESSED', 'IDLE']
         world.data['offline_run'] = processed
@@ -157,6 +184,66 @@ def declaration_cost_view(browser_world):
     b.run(run())
 
 
+@then(parsers.parse('the review shows "{notice}" in full above the budget at 1280 and 360 pixels'))
+def missing_shares(browser_world, notice):
+    b = browser_world
+
+    async def run():
+        hints = b.page.get_by_role("region", name="Hinweise zum Import", exact=True)
+        line = hints.get_by_role("listitem").filter(has_text=notice)
+        budget = b.page.get_by_role("region", name="Verbrauch je Importlauf", exact=True)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({"width": width, "height": 800})
+            await expect(line).to_be_in_viewport(ratio=1, timeout=30_000)
+            await expect(budget).to_be_visible()
+            assert (await line.bounding_box())["y"] < (await budget.bounding_box())["y"]
+            assert await line.evaluate("""el => {
+                const main = el.closest('main');
+                return el.scrollWidth <= el.clientWidth && main.scrollWidth <= main.clientWidth + 1;
+            }""")
+            await _fits_the_width(b.page)
+
+    b.run(run())
+
+
+@then("the review shows the three units with their locations, kinds and shares and no missing-units notice")
+def complete_units(browser_world):
+    b = browser_world
+
+    async def run():
+        for title, kind, share in [
+            ("Einheit 1 · Erdgeschoss", "Wohnung", "450 / 1.000"),
+            ("Einheit 2 · Obergeschoss", "Wohnung", "450 / 1.000"),
+            ("Einheit G1 · Garage / Hof", "Stellplatz", "100 / 1.000"),
+        ]:
+            heading = b.page.get_by_role("heading", name=title, exact=True)
+            card = b.page.locator("article.declaration-candidate", has=heading)
+            await expect(card).to_have_count(1, timeout=30_000)
+            for label, value in (("Nutzungsart", kind), ("Miteigentumsanteil", share)):
+                await expect(_proposed(card, label)).to_have_text(value)
+                await expect(_proposed(card, label)).to_be_visible()
+        await expect(b.page.get_by_text(re.compile("Es fehlen Einheiten|Es wurden keine Einheiten erkannt"))).to_have_count(0)
+
+    b.run(run())
+
+
+@then("apartment 2 has one location with both passages and no conflict")
+def equivalent_locations(browser_world):
+    b = browser_world
+
+    async def run():
+        heading = b.page.get_by_role("heading", name="Einheit 2 · Obergeschoss", exact=True)
+        card = b.page.locator("article.declaration-candidate", has=heading)
+        await expect(_proposed(card, "Lage")).to_have_text("Obergeschoss")
+        sources = card.get_by_role("region", name="Belege")
+        # The stand-in answer cites one passage of the page for each spelling; each stands once among the sources.
+        for quote in ("Obergeschoss", "2 Wohnung / Obergeschoß"):
+            await expect(sources.get_by_text(quote, exact=True)).to_be_visible()
+        await expect(card.locator(".declaration-issues")).to_have_count(0)
+
+    b.run(run())
+
+
 async def _expect_approval_ready(page, import_id):
     prepare = page.get_by_role('button', name='Übernahme vorbereiten', exact=True)
     try:
@@ -192,7 +279,7 @@ async def _expect_approval_ready(page, import_id):
         except Exception as diagnostic_error:
             state['candidates_error'] = type(diagnostic_error).__name__
         try:
-            state['visible_pending_count'] = await page.locator('[aria-label="Prüfstatus: PENDING"]:visible').count()
+            state['visible_pending_count'] = await page.locator('[aria-label="Prüfstatus: Offen"]:visible').count()
             state['review_errors'] = await page.locator('.declaration-review-page [role="alert"]:visible').all_text_contents()
         except Exception as diagnostic_error:
             state['visible_review_error'] = type(diagnostic_error).__name__
@@ -201,12 +288,68 @@ async def _expect_approval_ready(page, import_id):
     return prepare
 
 
+@then("the approval names apartment 2 and its heading leads to the right card")
+def cited_apartment(browser_world):
+    b = browser_world
+
+    async def run():
+        title = "Einheit 2 · Obergeschoss"
+        await expect(b.page.get_by_role("heading", name="Teilungserklärung prüfen", exact=True)).to_be_visible(timeout=30_000)
+        approval = b.page.get_by_role("region", name="Übernahme", exact=True)
+        heading = b.page.get_by_role("heading", name=title, exact=True)
+        line = approval.get_by_role("listitem")
+        await expect(line).to_have_text(f"{title}: Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.")
+        await expect(approval.get_by_role("button", name="Übernahme vorbereiten")).to_be_disabled()
+        for width, action in [(1280, "Enter"), (360, "Space")]:
+            await b.page.set_viewport_size({"width": width, "height": 800})
+            await line.get_by_role("button", name=title, exact=True).focus()
+            await b.page.keyboard.press(action)
+            await expect(heading).to_be_focused()
+            await expect(heading).to_be_in_viewport(ratio=1)
+            assert await heading.evaluate("""el => {
+                const box = el.getBoundingClientRect();
+                const main = el.closest('main');
+                return box.top >= main.getBoundingClientRect().top && main.scrollWidth <= main.clientWidth + 1;
+            }""")
+            await _fits_the_width(b.page)
+        card = b.page.locator("article.declaration-candidate", has=heading)
+        await expect(card).to_contain_text("Bitte vergleichen Sie den Wert mit der Seite")
+
+    b.run(run())
+
+
+@then("the approval asks for confirmation of the MEA denominator")
+def pending_scale(browser_world):
+    b = browser_world
+
+    async def run():
+        await expect(b.page.get_by_role("heading", name="Teilungserklärung prüfen", exact=True)).to_be_visible(timeout=30_000)
+        approval = b.page.get_by_role("region", name="Übernahme", exact=True)
+        await expect(approval.get_by_role("button", name="Übernahme vorbereiten")).to_be_disabled()
+        line = approval.get_by_role("listitem").filter(has_text="MEA-Skala bestätigen")
+        await expect(line.get_by_role("button", name="MEA-Nenner", exact=True)).to_be_visible()
+        await expect(line).to_contain_text("Bitte akzeptieren oder korrigieren Sie den Vorschlag „MEA-Nenner“")
+        await b.page.set_viewport_size({"width": 360, "height": 800})
+        await _fits_the_width(b.page)
+
+    b.run(run())
+
+
+@then("the existing property has a confirmed MEA denominator of 1000")
+def confirmed_scale(world):
+    assert world.data["declaration_property"] == world.data["declaration_target"]
+    result = world.act("GET", f"/api/properties/{world.data['declaration_target']}")
+    assert result.status_code == 200, world.describe_response()
+    prop = result.json()
+    assert (prop["mea_scale_status"], prop["mea_denominator"]) == ("CONFIRMED", 1000)
+
+
 @when("the manager reviews and confirms the declaration in the browser")
 def review_declaration(browser_world):
     b = browser_world
     async def run():
         await expect(b.page.get_by_role('heading',name='Teilungserklärung prüfen',exact=True)).to_be_visible(timeout=20_000)
-        pending = b.page.locator('article.declaration-candidate').filter(has=b.page.locator('[aria-label="Prüfstatus: PENDING"]'))
+        pending = b.page.locator('article.declaration-candidate').filter(has=b.page.locator('[aria-label="Prüfstatus: Offen"]'))
         await expect(pending.first).to_be_visible()
         while await pending.count():
             count = await pending.count()
@@ -214,8 +357,12 @@ def review_declaration(browser_world):
             await expect(pending).to_have_count(count-1)
         prepare = await _expect_approval_ready(b.page, b.world.data['declaration_import'])
         await prepare.click()
-        await b.page.get_by_label('Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten').check()
-        await b.page.get_by_label('Begründung',exact=True).fill('Fiktive Teilungserklärung geprüft und für die Abnahme übernommen.')
+        audience = b.page.get_by_label('Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten')
+        if b.world.data.get("declaration_target"):
+            await expect(audience).to_have_count(0)
+        else:
+            await audience.check()
+            await b.page.get_by_label('Begründung',exact=True).fill('Fiktive Teilungserklärung geprüft und für die Abnahme übernommen.')
         async with b.page.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/approve')) as approved:
             await b.page.get_by_role('button',name='Endgültig übernehmen',exact=True).click()
         result=await approved.value
@@ -231,6 +378,9 @@ def declaration_result(browser_world, tmp_path):
     response=b.world.act('GET',f"/api/units?property_id={b.world.data['declaration_property']}")
     assert response.status_code==200, b.world.describe_response()
     units=response.json()
+    assert {u['number']: (u['location'], u['usage_type']) for u in units} == {
+        '1': ('Erdgeschoss', 'WOHNUNG'), '2': ('Obergeschoss', 'WOHNUNG'), 'G1': ('Garage / Hof', 'STELLPLATZ'),
+    }
     assert {u['number']:int(__import__('decimal').Decimal(u['mea'])) for u in units} == {'1':450,'2':450,'G1':100}
     assert sum(__import__('decimal').Decimal(u['mea']) for u in units)==1000
     async def run():

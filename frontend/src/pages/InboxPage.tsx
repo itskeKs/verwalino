@@ -1,10 +1,15 @@
-import { formatDateTime } from "../lib/format";
+import { headerRow } from "../lib/utils";
+import { ListState } from "../components/ui/list-state";
+import { FileField } from "../components/ui/file-field";
+import { countOf, formatDateTime } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from '../lib/uploads';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { fileDigest, intakeApi, intakeMime, type IntakeCreate, type IntakeHeader } from '../api/intake';
+import './IntakeJourney.css';
 import { SearchChoice } from '../components/SearchChoice';
+import { BreakableText } from "../components/ui/BreakableText";
 
 function NewIntake() {
   const maxUploadBytes = useUploadLimit();
@@ -49,31 +54,31 @@ function NewIntake() {
           received.current.add(item.client_item_key);
         } catch { failed.push(item.filename); }
       }
-      if (failed.length) setError(`Für ${failed.length} Datei(en) fehlt die Empfangsbestätigung: ${failed.join(', ')}. Wiederholen Sie die Übertragung oder öffnen Sie den Stapel.`);
+      if (failed.length) setError(`Für ${countOf(failed.length, 'Datei', 'Dateien')} fehlt die Empfangsbestätigung: ${failed.join(', ')}. Wiederholen Sie die Übertragung oder öffnen Sie den Stapel.`);
       else navigate(`/posteingang/${current.id}`);
     } catch {
       setError('Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Auswahl bleibt erhalten.');
     } finally { setBusy(false); setProgress(''); }
   }
 
-  return <section className="card min-w-0 space-y-3" aria-label="Neuer Eingang">
+  return <section className="card min-w-0 grid gap-4" aria-label="Neuer Eingang">
     <h2>Dateien einreichen</h2>
     <p>Bis zu 100 Dateien, jeweils höchstens {formatUploadLimit(maxUploadBytes)}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.</p>
-    <fieldset disabled={busy || submitted} className="min-w-0 space-y-3">
-      <label className="block">Dateien auswählen
-        <input className="block max-w-full" type="file" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
-      </label>
+    <fieldset disabled={busy || submitted} className="min-w-0 grid gap-4">
+      <FileField caption="Dokumente" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />
+      {scope && <p><BreakableText>{scope.label}</BreakableText></p>}
     </fieldset>
     <p className="text-sm text-muted-foreground">Der Hinweis ordnet keine Kosten zu und erteilt keine Freigabe. Der Eingang bleibt Ihnen mit Ihren aktuellen Rechten zugeordnet.</p>
-    {files.length > 0 && <p>{files.length} Datei(en) ausgewählt</p>}
-    {progress && <p role="status" className="break-words">{progress}</p>}
-    {error && <p role="alert" className="error-text break-words">{error}</p>}
-    {batch && <p><Link to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
-    <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
-      {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
-    </button>
+    {progress && <p role="status"><BreakableText>{progress}</BreakableText></p>}
+    {error && <p role="alert" className="error-text"><BreakableText>{error}</BreakableText></p>}
+    {batch && <p><Link className="link" to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}
+    <div className="actions">
+      <button className="btn btn--primary" disabled={busy || !files.length} onClick={() => void submit()}>
+        {busy ? 'Übertragung läuft…' : submitted ? 'Denselben Auftrag wiederholen' : 'Stapel einreichen'}
+      </button>
+    </div>
   </section>;
 }
 
@@ -101,19 +106,18 @@ export function InboxPage() {
     catch { setError('Weitere Eingänge konnten nicht geladen werden.'); }
     finally { setBusy(false); }
   }
-  return <div className="min-w-0 space-y-5">
-    <header><h1>Posteingang</h1><p>Eigene Dokumentenstapel einreichen und ihren Verarbeitungsstand wieder aufrufen.</p></header>
+  return <div className="intake-journey min-w-0 grid gap-6">
+    <header className="grid gap-2"><h1>Posteingang</h1><p>Eigene Dokumentenstapel einreichen und ihren Verarbeitungsstand wieder aufrufen.</p></header>
     <Link className="btn" to="/klaerungsfaelle">Klärungsfälle öffnen</Link>
     {canWrite && <NewIntake />}
-    <section className="space-y-3" aria-label="Gespeicherte Eingänge">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2>Ihre Eingänge</h2><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Liste aktualisieren</button></div>
-      {error && <p role="alert" className="error-text">{error}</p>}
-      {!busy && !error && !rows.length && <p>Noch keine zugänglichen Eingänge vorhanden.</p>}
-      {rows.map(row => <article className="card flex flex-wrap items-center justify-between gap-3" key={row.id}>
-        <div><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p></div>
+    <section className="grid gap-4" aria-label="Gespeicherte Eingänge">
+      <div className={headerRow}><h2>Ihre Eingänge</h2><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Liste aktualisieren</button></div>
+      <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)}
+        empty={!rows.length ? "Keine zugänglichen Eingänge vorhanden." : null} />
+      {rows.map(row => <article className="card actions justify-between" key={row.id}>
+        <div className="min-w-0 grid gap-2"><h3>{countOf(row.item_count, 'Datei', 'Dateien')}</h3><p>{formatDateTime(row.created_at)}</p></div>
         <Link className="btn" to={`/posteingang/${row.id}`}>Stapel öffnen</Link>
       </article>)}
-      {busy && <p role="status">Lade Eingänge…</p>}
       {cursor && <button className="btn" disabled={busy} onClick={() => void more()}>Weitere Eingänge</button>}
     </section>
   </div>;

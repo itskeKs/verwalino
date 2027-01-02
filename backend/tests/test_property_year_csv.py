@@ -231,7 +231,7 @@ async def test_export_rechecked_after_rendering(migrator_session, scope_seed, mo
 
     async def changed_authority(self, scope_id, capability):
         if rendered and capability == ScopeCapability.EXPORT:
-            raise HTTPException(404, 'Export revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original_require(self, scope_id, capability)
 
     # Patch the standard writer, not a private implementation helper.
@@ -445,7 +445,7 @@ async def test_anlage_v_csv_rechecks_all_export_guards_after_rendering(migrator_
 
     async def require(self, scope_id, capability):
         if rendered and guard == 'scope' and capability == ScopeCapability.EXPORT:
-            raise HTTPException(404, 'Export revoked during rendering')
+            raise HTTPException(404, 'Im Test abgelehnt.')
         return await original_require(self, scope_id, capability)
 
     monkeypatch.setattr(reports.csv, 'writer', writer)
@@ -468,5 +468,5 @@ async def test_unmapped_anlage_v_csv_text_is_formula_safe_and_negative_money_sta
     report.expenses[0].category_name = '@SUM(A1)'
     data = list(csv.reader(io.StringIO(_render_anlage_v_csv(map_property_year(report)).decode('utf-8-sig')), delimiter=';'))
     assert all(row[0] == "'  =1+1" for row in data[1:])
-    assert any(row[4] == "'=UNKNOWN (=UNKNOWN)" and row[-1] == '-0,01' for row in data)
+    assert any(row[4] == "Unbekannter Zahlungstyp (=UNKNOWN)" and row[-1] == '-0,01' for row in data)
     assert any(row[4] == "'@SUM(A1) (NEW)" and row[-1] == '-12,34' for row in data)

@@ -29,7 +29,7 @@ it('rejects files above the metadata cap before creating an intake batch', async
   page();
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/meta', expect.anything()));
   expect(await screen.findByText(`Bis zu 100 Dateien, jeweils höchstens ${formattedLimit}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.`)).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: [
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: [
     Object.defineProperty(new File(['%PDF-'], 'gross.pdf', { type: 'application/pdf' }), 'size', { value: metadata.max_upload_bytes + 1 }),
   ] } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
@@ -48,7 +48,7 @@ it('replays uncertain batch creation with its exact key before separate file req
     return json({ items: [], next_cursor: null });
   }));
   page();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: [new File(['one'], 'one.pdf', { type: 'application/pdf' }), new File(['two'], 'two.pdf', { type: 'application/pdf' })] } });
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: [new File(['one'], 'one.pdf', { type: 'application/pdf' }), new File(['two'], 'two.pdf', { type: 'application/pdf' })] } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
   await screen.findByText(/Keine bestätigte Antwort erhalten/);
   fireEvent.click(screen.getByRole('button', { name: 'Denselben Auftrag wiederholen' }));
@@ -64,7 +64,7 @@ it('replays uncertain batch creation with its exact key before separate file req
 it('rejects an oversized manifest before creating a batch', async () => {
   const fetch = vi.fn(async () => json({ items: [], next_cursor: null })); vi.stubGlobal('fetch', fetch);
   page();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: Array.from({ length: 101 }, () => new File(['x'], 'x.pdf', { type: 'application/pdf' })) } });
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: Array.from({ length: 101 }, () => new File(['x'], 'x.pdf', { type: 'application/pdf' })) } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
   await screen.findByRole('alert');
   expect(fetch.mock.calls.every(call => (call as unknown[])[1] === undefined || ((call as unknown[])[1] as RequestInit).method !== 'POST')).toBe(true);
@@ -118,7 +118,7 @@ it('suppresses cached download links when fresh status is unavailable', async ()
   await screen.findByRole('link', { name: 'Original herunterladen' }); offline = true;
   fireEvent.click(screen.getByRole('button', { name: 'Stand aktualisieren' }));
   await screen.findByRole('alert');
-  expect(screen.getByText('invoice.pdf')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'invoice.pdf' })).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Original herunterladen' })).not.toBeInTheDocument();
 });
 
@@ -136,7 +136,7 @@ it.each([
 ])('explains the extraction code %s in German from the one map of reasons', async (code, expected) => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [extracting(code)] }))); page('/posteingang/batch-1');
   expect(await screen.findByText(expected)).toBeInTheDocument();
-  expect(screen.getByText(/^Auswertung · 1 Beleg\(e\)/)).toBeInTheDocument();
+  expect(screen.getByText(/^Auswertung · 1 Beleg, /)).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(new RegExp(code));
 });
 
@@ -165,7 +165,8 @@ it('counts a document that waits for the organizations setup as received and kee
   const counts = { waiting: 0, received: 1, processing: 0, review: 0, confirmed: 0, failed: 6 };
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, item_count: 7, counts, items: [received, ...waiting, failed, blocked] })));
   page('/posteingang/batch-1');
-  await screen.findByRole('heading', { name: 'Dokumentenstapel' });
+  // The page heading is there before the batch; the counts come with it.
+  await screen.findByRole('region', { name: 'Verarbeitungsstand' });
   expect(tile('Empfangen')).toHaveTextContent('5');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('2');
   expect(screen.getAllByText('Empfangen').filter(element => element.className.includes('badge'))).toHaveLength(5);
@@ -178,7 +179,7 @@ it('does not poll for a document that waits for the setup of the organization', 
   vi.stubGlobal('fetch', fetch);
   try {
     page('/posteingang/batch-1');
-    await screen.findByRole('heading', { name: 'Dokumentenstapel' });
+    await screen.findByRole('region', { name: 'Verarbeitungsstand' });
     expect(tile('Empfangen')).toHaveTextContent('1');
     const loads = fetch.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
@@ -194,10 +195,54 @@ it('says that a multipage upload waits for the division, that nothing was sent a
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, counts, items: [waiting] }))); page('/posteingang/batch-1');
   expect(await screen.findByText(/^Das Original hat mehr als eine Seite und wird erst ausgewertet, wenn Sie bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();
   expect(screen.getByText(/Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).toBeInTheDocument();
-  expect(screen.getByText('Aufteilung ausstehend · 3 Beleg(e), 0 zur Sichtung')).toBeInTheDocument();
+  expect(screen.getByText('Aufteilung ausstehend · 3 Belege, 0 zur Sichtung')).toBeInTheDocument();
   expect(tile('Zur Sichtung')).toHaveTextContent('1');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('0');
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveAttribute('href', '/posteingang/belege/ref-1');
   expect(screen.queryByText(/Grund für die Wiederholung/)).not.toBeInTheDocument();
   expect(screen.getByText(/ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();
+});
+
+
+it('identifies batches by their arrival and file count without displaying the internal id', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/batch-1?') ? json(state) : json({ items: [header], next_cursor: null })));
+  page();
+  const link = await screen.findByRole('link', { name: 'Stapel öffnen' });
+  expect(link.closest('article')).toHaveTextContent('1 Datei');
+  expect(document.body).not.toHaveTextContent(header.id);
+  fireEvent.click(link);
+  expect(await screen.findByText(/Eingang vom .* · 1 Datei$/)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(header.id);
+});
+
+
+it('wraps a long original filename on the missing-file selection label', async () => {
+  const filename = `${'Versicherungsrechnung'.repeat(10)}.pdf`;
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [{ ...item, filename, can_upload: true }] })));
+  page('/posteingang/batch-1');
+  const input = await screen.findByLabelText(`Fehlende Datei erneut auswählen: ${filename}`);
+  expect(input.closest('label')).toHaveClass('intake-filename');
+});
+
+it('shows the download and the retry request of a failed file in one action group below its inputs', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [{ ...item, can_export: true }] })));
+  page('/posteingang/batch-1');
+  const download = await screen.findByRole('link', { name: 'Original herunterladen' });
+  const retry = screen.getByRole('button', { name: 'Prüfung erneut anfordern' });
+  expect(download.parentElement).toBe(retry.parentElement);
+  expect(download.parentElement).toHaveClass('actions');
+  expect(download.parentElement!.parentElement).toBe(screen.getByLabelText('Grund für die Wiederholung').closest('fieldset'));
+});
+
+it('puts the link to the documents of a file and its download in one action group, below the arrow link back to the inbox', async () => {
+  const reviewed = { ...item, status: 'review', stage: 'split', document_ref_id: 'ref-1', logical_counts: { total: 1, processing: 0, review: 1, failed: 0 },
+    error_code: null, can_retry: false, can_export: true };
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, counts: { ...state.counts, review: 1, failed: 0 }, items: [reviewed] })));
+  page('/posteingang/batch-1');
+  const review = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
+  const download = screen.getByRole('link', { name: 'Original herunterladen' });
+  expect(review.parentElement).toBe(download.parentElement);
+  expect(review.parentElement).toHaveClass('actions');
+  expect(screen.getByRole('link', { name: '← Zum Posteingang' })).toHaveAttribute('href', '/posteingang');
 });

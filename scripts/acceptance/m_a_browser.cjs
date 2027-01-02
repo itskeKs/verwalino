@@ -1,6 +1,7 @@
 /* Bounded local synthetic M-A browser journey. See m-a-repaired-baseline.md.
  * Requires an existing Playwright package/browser; never installs dependencies.
  */
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -28,8 +29,8 @@ async function login(context, email) {
 async function createRun(fixture, amount) {
   await page.goto(base + '/abrechnungen');
   await page.getByRole('button', { name: '+ Neue Abrechnung', exact: true }).click();
-  await page.getByLabel(/^Objekt \*/).selectOption(fixture.prop_b);
-  await page.getByLabel(/^Mietvertrag \*/).selectOption(fixture.lease_d);
+  await choose(page.getByLabel(/^Objekt \*/), fixture.prop_b);
+  await choose(page.getByLabel(/^Mietvertrag \*/), fixture.lease_d);
   await page.getByLabel('Abrechnungszeitraum von *', { exact: true }).fill('2025-01-01');
   await page.getByLabel('Abrechnungszeitraum bis *', { exact: true }).fill('2025-12-31');
   if (amount !== null) await page.getByLabel('Vorauszahlungssumme', { exact: true }).fill(amount);
@@ -69,7 +70,10 @@ async function viewportChecks(url) {
     console.log(JSON.stringify({ status: 'passed', viewport }));
     return;
   }
-  page.on('dialog', dialog => dialog.accept());
+  async function finalizeStatement() {
+    await page.getByRole('button', { name: 'Finalisieren', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Finalisieren', exact: true }).click();
+  }
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('console', msg => { if (['warning', 'error'].includes(msg.type())) report.console.push(msg.text().slice(0, 500)); });
   const categories = await (await context.request.get(base + '/api/cost-categories')).json();
@@ -95,8 +99,8 @@ async function viewportChecks(url) {
     assert.equal(sha(bytes), sha(await fs.readFile(path.join(output, filename))));
     assert.equal(sha(bytes), document.content_sha256);
     await page.getByRole('button', { name: 'Kostenposition erstellen', exact: true }).click();
-    await page.getByLabel(/^Objekt \*/).selectOption(fixture.prop_b);
-    await page.getByLabel(/^Kategorie \*/).selectOption(category.id);
+    await choose(page.getByLabel(/^Objekt \*/), fixture.prop_b);
+    await choose(page.getByLabel(/^Kategorie \*/), category.id);
     await page.getByLabel('Rechnungsdatum *', { exact: true }).fill('2025-06-01');
     await page.getByLabel('Leistungszeitraum von *', { exact: true }).fill('2025-01-01');
     await page.getByLabel('Leistungszeitraum bis *', { exact: true }).fill('2025-12-31');
@@ -113,7 +117,7 @@ async function viewportChecks(url) {
       const interrupted = await responseAfter('/api/cost-entries', () => page.getByRole('button', { name: 'Entwurf erstellen', exact: true }).click());
       assert.equal(interrupted.status(), 503);
       await page.getByText('Synthetic response interruption; retry the saved draft', { exact: true }).waitFor();
-      assert.equal(await page.getByLabel(/^Objekt \*/).inputValue(), fixture.prop_b);
+      assert.equal(await carrier(page.getByLabel(/^Objekt \*/)).inputValue(), fixture.prop_b);
       await shot('retry-retains-input');
     }
     const created = await responseAfter('/api/cost-entries', () => page.getByRole('button', { name: 'Entwurf erstellen', exact: true }).click());
@@ -148,14 +152,14 @@ async function viewportChecks(url) {
   const unknownRun = await createRun(fixture, null);
   for (const action of ['compute', 'preview', 'finalize']) {
     const label = { compute: 'Berechnen', preview: 'Vorschau', finalize: 'Finalisieren' }[action];
-    const blocked = await responseAfter('/api/settlements/' + unknownRun + '/' + action, () => page.getByRole('button', { name: label, exact: true }).click());
+    const blocked = await responseAfter('/api/settlements/' + unknownRun + '/' + action, action === 'finalize' ? finalizeStatement : () => page.getByRole('button', { name: label, exact: true }).click());
     assert.equal(blocked.status(), 422); assert.equal((await blocked.json()).detail.code, 'financial_inputs_incomplete');
   }
   await shot('unknown-blocked');
   const finals = [];
   for (const amount of ['0.00', '1200.00']) {
     const runId = await createRun(fixture, amount);
-    const before = await responseAfter('/api/settlements/' + runId + '/finalize', () => page.getByRole('button', { name: 'Finalisieren', exact: true }).click());
+    const before = await responseAfter('/api/settlements/' + runId + '/finalize', finalizeStatement);
     assert.equal(before.status(), 422);
     await page.getByLabel('Grundlage der Prüfung').fill('Synthetic complete bank records for 2025 checked; explicit amount ' + amount);
     await page.getByRole('checkbox').check();
@@ -165,7 +169,7 @@ async function viewportChecks(url) {
     assert.equal(computed.status(), 200, await computed.text());
     const draftPdf = await context.request.get(base + '/api/settlements/' + runId + '/pdf');
     assert.equal(draftPdf.status(), 409);
-    const finalized = await responseAfter('/api/settlements/' + runId + '/finalize', () => page.getByRole('button', { name: 'Finalisieren', exact: true }).click());
+    const finalized = await responseAfter('/api/settlements/' + runId + '/finalize', finalizeStatement);
     assert.equal(finalized.status(), 200, await finalized.text());
     const result = await finalized.json();
     assert.equal(result.total_cost, '2033.00'); // seed 1200 + 119 + 119 + 119 + 476

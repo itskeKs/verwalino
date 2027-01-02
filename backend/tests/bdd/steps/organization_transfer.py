@@ -43,6 +43,46 @@ def export_organization(world, rent_world, export_client):
     world.data["export_document_id"] = answer.json()["id"]
 
 
+@given("a separate organization has a finalized 2025 Jahresabrechnung with a reserve withdrawal on a corrected Kostenbeleg and a booked reserve payout")
+def export_organization_with_reserve_history(world, rent_world, export_client, seed_data):
+    from tests.test_reserve_ledger import add_entry, correct_cost, finalize_declared, ledger_of, reserve_payout
+    from tests.test_reserve_ledger_restore import cost_world
+
+    world.actor = export_client
+    world.data["export_source"] = rent_world
+    seed = {**seed_data, "org_a_id": rent_world["org"], "user_a_admin_id": rent_world["admin"]}
+    w = world.run(cost_world(export_client, seed))
+    withdrawal = world.run(add_entry(export_client, w, w["run"], "WITHDRAWAL", "100.00"))
+    payout = world.run(reserve_payout(export_client, w, "300.00"))
+    world.run(finalize_declared(export_client, w, w["run"]))
+    world.run(correct_cost(export_client, w["cost"], gross_amount="500.00"))
+    ledger = world.run(ledger_of(export_client, w["run"]))
+    assert ledger["frozen"] and ledger["closing_balance"] == "-400.00"
+    assert any(row.get("id") == withdrawal for row in ledger["entries"])
+    assert any(row.get("payment_id") == payout for row in ledger["entries"])
+    world.data["reserve_run"] = w["run"]
+    world.data["reserve_ledger"] = ledger
+
+
+@then("the imported reserve ledger shows the same movements and Endbestand")
+def imported_reserve_ledger(world):
+    from app.services.organization_import_service import remap
+    from tests.test_reserve_ledger import ledger_of
+
+    ids = world.data["import_result"]["id_map"]
+    run = ids["settlement_run"][world.data["reserve_run"]]
+
+    async def read_ledger():
+        async with api_client(world.data["import_target"]) as target:
+            return await ledger_of(target, run)
+
+    before = world.data["reserve_ledger"]
+    after = world.run(read_ledger())
+    identities = {old: new for mapping in ids.values() for old, new in mapping.items()}
+    assert after["frozen"] and after["closing_balance"] == before["closing_balance"]
+    assert after["entries"] == remap(before["entries"], identities)
+
+
 @given("a separate organization has a booked payment and its Storno for export")
 def export_organization_with_storno(world, rent_world, export_client):
     world.actor = export_client
@@ -572,7 +612,7 @@ def imported_form_tasks(world):
         'Heizung warten lassen', '2027-01-15', True, None)
 
 
-@then("the imported owner contact shows its data domain labelled after the contact's imported identifier")
+@then("the imported owner contact shows its data domain under the contact's name")
 def imported_person_data_domain(world):
     mapping = world.data['import_result']['id_map']
     contact = mapping['person'][world.data['contact']]
@@ -582,7 +622,7 @@ def imported_person_data_domain(world):
     answer = world.run(domains())
     assert answer.status_code == 200, answer.text
     assert [(row['id'], row['label']) for row in answer.json()['items']] == [
-        (mapping['person_data_domain'][world.data['contact_domain']], f'Contact {contact}')]
+        (mapping['person_data_domain'][world.data['contact_domain']], 'Synthetic Owner contact')]
 
 
 @then("the imported contact shows its data domain and its grant with the archived reasons and rights")
@@ -592,7 +632,7 @@ def imported_contact_setup(world):
     contact = mapping['person'][world.data['contact']]
     domains, grants = world.run(listed(world.data['import_target'], contact))
     assert [(row['id'], row['reason_code'], row['label']) for row in domains] == [
-        (mapping['person_data_domain'][world.data['contact_domain']], 'TEAM_ACCESS', f'Contact {contact}')]
+        (mapping['person_data_domain'][world.data['contact_domain']], 'TEAM_ACCESS', 'Anna Berg')]
     assert [(row['id'], row['user_id'], row['capabilities'], row['reason_code'], row['expires_at'], row['revoked_at'])
             for row in grants] == [(mapping['person_data_grant'][world.data['contact_grant']],
                                     str(world.data['import_target']['admin']), ['export', 'read'], 'TEAM_ACCESS', None, None)]
@@ -973,7 +1013,7 @@ def browser_import_refusal(world, browser_world, empty_import_organization, tmp_
         await page.get_by_label('Passwort', exact=True).fill(password)
         await page.get_by_role('button', name='Anmelden', exact=True).click()
         await answer_second_factor(page)
-        await expect(page.get_by_role('link', name='Objekte', exact=True)).to_be_visible()
+        await expect(page.get_by_role('link', name='Bestand', exact=True)).to_be_visible()
         await browser_world.visit('/users')
         await page.get_by_label('Exportarchiv', exact=True).set_input_files({
             'name': 'synthetic-organization.tar.gz', 'mimeType': 'application/gzip', 'buffer': archive})
@@ -1236,7 +1276,7 @@ def browser_lifecycle(browser_world, browser_deletion_organization, tmp_path, co
         await dialog.get_by_label('Organisationsname zur Bestätigung').fill(name)
         await dialog.get_by_role('button', name='Löschung bestätigen', exact=True).click()
         await expect(dialog).not_to_be_visible()
-        banner = page.get_by_role('status').filter(has_text='schreibgeschützt')
+        banner = page.get_by_role('note').filter(has_text='schreibgeschützt')
         await expect(banner).to_be_visible()
         await page.screenshot(path=screenshots / 'organization-cooling-off-360.png', full_page=True)
         await page.get_by_role('button', name='Löschung widerrufen', exact=True).click()
@@ -1246,7 +1286,7 @@ def browser_lifecycle(browser_world, browser_deletion_organization, tmp_path, co
         await expect(banner).to_be_hidden()
         outcome = page.get_by_role('status').filter(has_text='Die Löschung Ihrer Organisation wurde widerrufen.')
         await expect(outcome).to_be_visible()
-        await outcome.get_by_role('button', name='Hinweis schließen', exact=True).click()
+        await outcome.get_by_role('button', name='Schließen', exact=True).click()
         await expect(outcome).to_be_hidden()
         await page.screenshot(path=screenshots / 'organization-export-360.png', full_page=True)
     browser_world.run(operate())

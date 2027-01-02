@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, capture_amount_form as capture, field
+from tests.bdd.steps.browser_common import choose, button, capture_amount_form as capture, field, fill_date
 from tests.bdd.steps.browser_scope_forms import unique
 from tests.bdd.steps.browser_setup import create, create_scope, rental
 from tests.bdd.steps.records import create_person
@@ -56,14 +56,14 @@ def calculate_plan(browser_world, plan, width):
         await b.visit(f"/wirtschaftsplaene/{plan['id']}")
         for number, (category, amount) in enumerate(zip(plan["categories"], ("4.000,00", "3.000,00")), start=1):
             await button(page, "+ Position").click()
-            await page.get_by_role("combobox", name=f"Kategorie {number}", exact=True).select_option(category["code"])
+            await choose(page.get_by_role("combobox", name=f"Kategorie {number}", exact=True), category["code"])
             await field(page, f"{category['label']} – Jahresbetrag").fill(amount)
         await field(page, "Rücklagenzuführung (Jahr)").fill("6.000,00")
         await field(page, "Grundlage der Prüfung").fill("Synthetic fixture: complete period records checked")
         await page.get_by_role("checkbox").check()
         try:
             await button(page, "Datengrundlage speichern").click()
-            await expect(page.get_by_role("status")).to_contain_text("Prüfung gespeichert.")
+            await expect(page.get_by_role("region", name="Datengrundlage bestätigen").get_by_role("status")).to_contain_text("Prüfung gespeichert.")
             await button(page, "Berechnen").click()
             await expect(page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True)).to_be_visible()
         finally:
@@ -81,7 +81,8 @@ def plan_hausgeld(browser_world, world, plan):
         await expect(heading).to_be_visible()
         table = heading.locator("..").locator("table")
         for amount in ("7.800,00 €", "5.200,00 €"):
-            await expect(table.get_by_role("cell", name=amount, exact=True)).to_be_visible()
+            # A stacked cell at phone width starts its accessible name with its column heading.
+            await expect(table.get_by_role("cell", name=re.compile(rf"(?:^|\s){re.escape(amount)}$"))).to_be_visible()
         await expect(field(b.page, "Rücklagenzuführung (Jahr)")).to_have_value("6.000,00")
 
     b.run(check())
@@ -120,8 +121,10 @@ def create_cost_from_receipt(browser_world, receipt, width):
         await button(page, "Kostenposition erstellen").click()
         await b.select("Objekt *", b.world.data["property"]["id"])
         await b.select("Kategorie *", receipt["category"]["id"])
-        for label, value in (("Rechnungsdatum *", "2026-03-01"), ("Leistungszeitraum von *", "2026-01-01"),
-                             ("Leistungszeitraum bis *", "2026-12-31"), ("Bruttobetrag *", "238,00"), ("USt-Satz (%)", "19")):
+        await fill_date(field(page, "Rechnungsdatum *"), "2026-03-01")
+        await fill_date(field(page, "Leistungszeitraum von *"), "2026-01-01")
+        await fill_date(field(page, "Leistungszeitraum bis *"), "2026-12-31")
+        for label, value in (("Bruttobetrag *", "238,00"), ("USt-Satz (%)", "19")):
             await field(page, label).fill(value)
         await b.scope()
         await button(page, "Entwurf erstellen").click()

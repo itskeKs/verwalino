@@ -1,3 +1,5 @@
+import type { EconomicPlan } from "../api/types";
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -14,17 +16,19 @@ const proposal = { source_year: 2026, plan_year: 2027, period_start: "2026-01-01
 let auth: AuthContextValue;
 let get: ReturnType<typeof vi.spyOn>;
 let post: ReturnType<typeof vi.spyOn>;
+// The client as it is, for a call that gets its answer from a faked `fetch`.
+const { post: send } = api;
 beforeEach(() => {
   auth = { session: { organization_id: "org", user_id: "writer", role: "CLERK" } as AuthContextValue["session"], loading: false, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
   get = vi.spyOn(api, "get").mockResolvedValue({ requires_accounting_scope: false });
   post = vi.spyOn(api, "post").mockImplementation(async path => path.endsWith("/preview") ? proposal : { id: "new" });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-function app(props = properties) { return <AuthCtx.Provider value={auth}><MemoryRouter><Routes><Route path="/" element={<PreviousPlan properties={props} />} /><Route path="/wirtschaftsplaene/:id" element={<h1>Neuer Detailplan</h1>} /></Routes></MemoryRouter></AuthCtx.Provider>; }
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+function app(props = properties, plans: EconomicPlan[] = []) { return <AuthCtx.Provider value={auth}><MemoryRouter><Routes><Route path="/" element={<PreviousPlan properties={props} plans={plans} />} /><Route path="/wirtschaftsplaene/:id" element={<h1>Neuer Detailplan</h1>} /></Routes></MemoryRouter></AuthCtx.Provider>; }
 async function open() { fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" })); await screen.findByText(/Nur ein Vorschlag/); }
 async function select() {
   await open();
-  fireEvent.change(screen.getByLabelText("Objekt für Vorjahresplan"), { target: { value: "p" } });
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
   fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2027" } });
 }
 async function preview() { await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7.000,00"); }
@@ -37,15 +41,15 @@ it("starts closed without requests and hides the flow for readers", () => {
 });
 it("uses separate read/prepare WEG scope groups and explicit preview", async () => {
   render(app()); await select(); expect(post).not.toHaveBeenCalled();
-  expect(screen.queryByRole("option", { name: "Miet Haus" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { hidden: true, name: "Miet Haus" })).not.toBeInTheDocument();
   const read = within(screen.getByRole("group", { name: "Vorjahres-Ist (Lesekreis)" })).getByLabelText("scope-read");
   const prepare = within(screen.getByRole("group", { name: "Neuer Plan (Vorbereitungskreis)" })).getByLabelText("scope-prepare");
   expect(read).toHaveAttribute("data-property", "p"); expect(prepare).toHaveAttribute("data-kind", "WEG");
-  fireEvent.change(read, { target: { value: "prior" } }); fireEvent.change(prepare, { target: { value: "future" } });
+  chooseOption(read, "prior"); chooseOption(prepare, "future");
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
   await screen.findByDisplayValue("7.000,00");
   expect(post.mock.calls[0][1]).toEqual({ property_id: "p", plan_year: 2027, source_accounting_scope_id: "prior", accounting_scope_id: "future" });
-  expect(screen.getByText(/01\.01\.2026/)).toBeInTheDocument(); expect(screen.getByText("MEA")).toBeInTheDocument();
+  expect(screen.getByText(/01\.01\.2026/)).toBeInTheDocument(); expect(screen.getByText("Miteigentumsanteile")).toBeInTheDocument();
   expect(screen.getByText(/Kosten und Rücklage: 13\.000,00 €/)).toBeInTheDocument();
 });
 it("edits only amounts and reserve, confirms once and navigates to the returned ID", async () => {
@@ -79,11 +83,21 @@ it.each(["2027.5", "1", "9999", ""])("blocks noninteger/out of range year %s", a
   render(app()); await select(); fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value } });
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
 });
+it("names the rule of the Zieljahr only once a year was typed that breaks it", async () => {
+  render(app()); await open();
+  const rule = "Bitte geben Sie das Zieljahr als ganze Zahl von 2 bis 9998 an.";
+  expect(screen.queryByText(rule)).not.toBeInTheDocument();
+  expect(screen.getByText(/Der neue Plan beginnt im Zieljahr/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "9999" } });
+  expect(screen.getByText(rule)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "" } });
+  expect(screen.queryByText(rule)).not.toBeInTheDocument();
+});
 it.each(["year", "property", "read", "prepare", "validity", "props"])("invalidates proposal on %s changes", async change => {
   const view = render(app()); await preview();
   if (change === "year") fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2028" } });
-  if (change === "property") fireEvent.change(screen.getByLabelText("Objekt für Vorjahresplan"), { target: { value: "m" } });
-  if (change === "read" || change === "prepare") fireEvent.change(screen.getByLabelText(`scope-${change}`), { target: { value: "future" } });
+  if (change === "property") chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "m");
+  if (change === "read" || change === "prepare") chooseOption(screen.getByLabelText(`scope-${change}`), "future");
   if (change === "validity") fireEvent.click(screen.getByText("invalidate-read"));
   if (change === "props") view.rerender(app(properties.filter(p => p.id !== "p")));
   expect(screen.queryByDisplayValue("7.000,00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
@@ -98,15 +112,23 @@ it.each([new ApiError(500, "Serverfehler"), new TypeError("Failed to fetch")])("
   expect(await screen.findByRole("alert")).toHaveTextContent(/Planliste prüfen/);
   expect(screen.getByLabelText("Zieljahr")).toBeDisabled(); expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled(); expect(post).toHaveBeenCalledTimes(2);
 });
+it.each([["an accepted answer that cannot be read", 200, "OK"], ["a server failure without a message", 502, "Bad Gateway"]])(
+  "never asks to try again after %s", async (_, status, statusText) => {
+    render(app()); await preview();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+    post.mockImplementationOnce(send); create();
+    expect((await screen.findByRole("alert")).textContent).toBe("Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die Planliste prüfen. Dieser Auftrag wird nicht wiederholt.");
+    expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
+  });
 it("blocks unknown policy and requires both scopes under scoped policy", async () => {
   get.mockRejectedValueOnce(new ApiError(403, "Policy nicht zugänglich")); render(app()); await select();
   expect(await screen.findByRole("alert")).toHaveTextContent("Policy nicht zugänglich");
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
   get.mockResolvedValueOnce({ requires_accounting_scope: true }); fireEvent.click(screen.getByText("Berechtigung erneut prüfen"));
   await act(async () => {}); expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("scope-read"), { target: { value: "prior" } });
+  chooseOption(screen.getByLabelText("scope-read"), "prior");
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("scope-prepare"), { target: { value: "future" } });
+  chooseOption(screen.getByLabelText("scope-prepare"), "future");
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeEnabled();
 });
 it.each(["year", "unmount", "session"])("ignores late preview after %s", async change => {
@@ -122,7 +144,9 @@ it.each(["year", "unmount", "session"])("ignores late preview after %s", async c
 it.each([403, 422])("shows preview rejection %s without creating anything", async status => {
   render(app()); await select(); post.mockRejectedValueOnce(new ApiError(status, "Kein Zugriff oder ungültige Quelle"));
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(`HTTP ${status}`);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Kein Zugriff oder ungültige Quelle");
+  expect(alert).not.toHaveTextContent("HTTP");
   expect(screen.queryByRole("button", { name: "Plan aus Vorjahr anlegen" })).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
 });
 it.each(["", "-0.01", "6000.001", "Infinity", "6.000"])("blocks invalid reserve %s", async value => {
@@ -165,4 +189,57 @@ it("accepts prior actuals for an April property period", async () => {
   render(app()); await preview();
   expect(screen.getByDisplayValue("7.000,00")).toBeVisible();
   expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeEnabled();
+});
+it("names no legacy context and shows the scope hint only for a chosen property", async () => {
+  const hint = "Für dieses Objekt ist kein Abrechnungskreis nötig. Ob Sie den Plan anlegen dürfen, wird beim Prüfen festgestellt.";
+  const view = render(app()); await open();
+  expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(view.container).not.toHaveTextContent(/Legacy/);
+});
+it("puts every button of the card into a row of actions and announces the policy check", async () => {
+  get.mockReturnValueOnce(new Promise(() => {}));
+  render(app()); fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Berechtigungskontext wird geprüft…");
+  for (const name of ["Plan aus Vorjahres-Ist", "Vorjahres-Ist prüfen"]) expect(screen.getByRole("button", { name }).parentElement).toHaveClass("actions");
+});
+it("keeps the retry of the policy check and the adoption in rows of actions", async () => {
+  get.mockRejectedValueOnce(new ApiError(503, "Nicht erreichbar")); render(app()); await open();
+  expect((await screen.findByRole("button", { name: "Berechtigung erneut prüfen" })).parentElement).toHaveClass("actions");
+  get.mockResolvedValueOnce({ requires_accounting_scope: false }); fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
+  await act(async () => {});
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2027" } });
+  fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7.000,00");
+  expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" }).parentElement).toHaveClass("actions");
+});
+it("says in German that the server could not be reached", async () => {
+  get.mockRestore(); post.mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ requires_accounting_scope: false }), { status: 200 }))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch")));
+  render(app()); await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(alert).not.toHaveTextContent("Failed to fetch");
+  vi.unstubAllGlobals();
+});
+
+it("matches the preparation scope and leap-year end when the plan list refreshes", async () => {
+  post.mockResolvedValueOnce({ ...proposal, period_start: "2026-03-01", period_end: "2027-02-28" });
+  const view = render(app());
+  await select();
+  chooseOption(screen.getByLabelText("scope-read"), "prior");
+  chooseOption(screen.getByLabelText("scope-prepare"), "future");
+  fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
+  await screen.findByDisplayValue("7.000,00");
+  const plan = { id: "target", property_id: "p", plan_year: 2027, status: "draft",
+    period_start: "2027-03-01", period_end: "2028-02-29", accounting_scope_id: "future" } as EconomicPlan;
+  const other = { ...plan, id: "source", accounting_scope_id: "prior" };
+  view.rerender(app(properties, [other]));
+  expect(screen.queryByText(/gibt es bereits/)).toBeNull();
+  view.rerender(app(properties, [other, plan]));
+  expect(screen.getByText(/Für den Zeitraum 01.03.2027 bis 29.02.2028 gibt es bereits einen Wirtschaftsplan:/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Wirtschaftsplan 2027 (Entwurf)" })).toHaveAttribute("href", "/wirtschaftsplaene/target");
+  expect(post).toHaveBeenCalledTimes(1);
 });

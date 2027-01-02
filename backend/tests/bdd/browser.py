@@ -152,7 +152,7 @@ class BrowserSession:
             if second_factor_secret:
                 await page.get_by_label("6-stelliger Code", exact=True).fill(totp_code(second_factor_secret))
                 await page.get_by_role("button", name="Anmelden", exact=True).click()
-            await expect(page.get_by_role("link", name="Objekte", exact=True)).to_be_visible()
+            await expect(page.get_by_role("link", name="Bestand", exact=True)).to_be_visible()
             self.auth = await context.storage_state()
         finally:
             await context.close()
@@ -234,13 +234,16 @@ class BrowserWorld:
         await self.page.goto(path)
 
     async def select(self, label, value, scope=None):
+        from tests.bdd.steps.browser_common import choose, native
+
         field = (scope or self.page).get_by_role("combobox", name=label, exact=True)
+        carrier = await native(field)
         try:
-            await field.locator(f'option[value="{value}"]').wait_for(state="attached")
+            await carrier.locator(f'option[value="{value}"]').wait_for(state="attached")
         except PlaywrightTimeoutError as error:
-            error.add_note(f"Options for {label}: {await field.locator('option').all_text_contents()}\nAlerts: {await self.page.get_by_role('alert').all_text_contents()}")
+            error.add_note(f"Options for {label}: {await carrier.locator('option').all_text_contents()}\nAlerts: {await self.page.get_by_role('alert').all_text_contents()}")
             raise
-        await field.select_option(value)
+        await choose(field, value)
 
     async def scope(self, scope=None, scope_id=None, label="Abrechnungskreis"):
         target = scope or self.page
@@ -248,7 +251,9 @@ class BrowserWorld:
         await self.select(label, scope_id or self.world.data["scope"]["id"], target)
 
     async def row(self, label, value):
-        row = self.page.get_by_role("row").filter(has=self.page.get_by_role("cell", name=label, exact=True))
+        key = self.page.get_by_role("rowheader", name=label, exact=True).or_(
+            self.page.get_by_role("cell", name=label, exact=True))
+        row = self.page.get_by_role("row").filter(has=key)
         await expect(row).to_contain_text(value)
 
 

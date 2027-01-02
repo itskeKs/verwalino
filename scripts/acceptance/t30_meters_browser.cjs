@@ -4,6 +4,7 @@
  * Fixed readings: 100.0000 -> 250.1250 = 150.1250; 0 -> 12.5000.
  */
 'use strict';
+const { choose } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -70,12 +71,12 @@ async function uiResponse(page, method, pathname, action) {
   await field(page, 'E-Mail').fill('test@example.de');
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword');
   await button(page, 'Anmelden').click();
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   phase = 'authenticated';
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
-  await field(page, 'Verwaltungsart *').selectOption('MIET');
+  await choose(field(page, 'Verwaltungsart *'), 'MIET');
   await field(page, 'Straße').fill('Synthetischer Zählerweg 30');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');

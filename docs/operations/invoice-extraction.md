@@ -235,7 +235,8 @@ the opt-in are unchanged. A failure of one invoice, one organization or the decl
 and place only (`INVOICE_ERROR`, `INVOICE_DISCOVERY_FAILED`, `UNEXPECTED`) and ends neither the round nor the loop, and
 a round without a ready declaration schema claims no invoice. SIGTERM cancels the loop, as for the invoice worker: a
 request that is out is settled at its reservation (`WORKER_CANCELLED`), and the claimed invoice or import keeps its
-lease and is read again once it has expired. The worker keeps its 768 MiB: it runs one task at a time, and an invoice
+lease and is read again once it has expired; the lease is extended before every paid request to twice the request
+time limit plus 60 seconds (1260 seconds with the default of 600, at most 3600). The worker keeps its 768 MiB: it runs one task at a time, and an invoice
 is bounded to 10 pages rendered one at a time.
 
 **The inbox's model stage runs in the same loop** (issue #501, owner decision of 2026-11-22). After the invoice step the

@@ -9,6 +9,7 @@
  * Authored without executing commands, DB, server or browser. Parent owns run.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -25,6 +26,13 @@ const field = (scope, name) => ['Objekt für Mietkennzahlen', 'Mietmonat', 'Abre
   ? scope.getByRole('combobox', { name, exact: true })
   : scope.getByLabel(name, { exact: true });
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+// „Buchen“ asks in the app dialog, not in a browser dialog: its title names the question, its button gives the answer.
+async function bookInApp(page) {
+  await button(page, 'Buchen').click();
+  const dialog = page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Buchen', exact: true }).click();
+}
 const isApi = (method, pathname) => response => response.request().method() === method
   && new URL(response.url()).pathname === pathname;
 const sorted = values => {
@@ -48,14 +56,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(scope, name, label) {
   const select = scope.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(scope, name, id) {
   const select = scope.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -174,7 +181,7 @@ let browser;
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword');
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN'); authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Kennzahlenweg 52'],
@@ -262,8 +269,8 @@ let browser;
   assert.deepEqual([...grantPayload.capabilities].sort(), ['confirm', 'export', 'prepare', 'read']);
   async function selectScope(container = page) {
     await field(container, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(container, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(container, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(container, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(container, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   await page.goto(`${base}/bankkonten`); await button(page, '+ Neues Bankkonto').click();
   await selectLabel(page, 'Objekt *', propertyName); await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
@@ -283,8 +290,8 @@ let browser;
     await selectId(page, 'Bankkonto *', bank.id); await selectLabel(page, 'Zahlungstyp *', label);
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount); await field(page, 'Wertstellungsdatum *').fill(date);
-    await selectId(page, 'Mieter', tenant.id); await selectId(page, 'Mietvertrag', lease.id);
-    await field(page, 'Periode Jahr').fill('2026'); await field(page, 'Periode Monat').fill('10');
+    await selectId(page, 'Mieter *', tenant.id); await selectId(page, 'Mietvertrag', lease.id);
+    await field(page, 'Periode Jahr').fill('2026'); await selectLabel(page, 'Periode Monat', 'Oktober');
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {
       for (const [key, expected] of Object.entries({ bank_account_id: bank.id, property_id: property.id,
@@ -295,13 +302,8 @@ let browser;
     }
     assert.equal(payload.period_year, 2026); assert.equal(payload.period_month, 10); checkPayment(draft, 'draft');
     await page.waitForURL(`${base}/zahlungen/${draft.id}`); await button(page, 'Buchen').waitFor();
-    let accepted = false;
-    page.once('dialog', async dialog => {
-      assert.equal(dialog.type(), 'confirm'); assert.match(dialog.message(), /^Zahlung buchen\?/);
-      accepted = true; await dialog.accept();
-    });
-    const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`, () => button(page, 'Buchen').click(), 200);
-    assert.equal(accepted, true); assert.equal(booked.id, draft.id); assert.ok(booked.booked_at);
+    const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`, () => bookInApp(page), 200);
+    assert.equal(booked.id, draft.id); assert.ok(booked.booked_at);
     checkPayment(booked, 'booked'); payments.push(booked);
   }
   async function readDetail(pathname, uiPath) {
@@ -344,7 +346,7 @@ let browser;
   async function configureDashboard(month) {
     const ui = kpis(); await ui.waitFor();
     await selectId(ui, 'Objekt für Mietkennzahlen', property.id);
-    await field(ui, 'Mietjahr').fill('2026'); await field(ui, 'Mietmonat').selectOption(String(month));
+    await field(ui, 'Mietjahr').fill('2026'); await choose(field(ui, 'Mietmonat'), String(month));
     const scopeResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return isApi('GET', '/api/accounting-scopes/page')(response)
@@ -353,14 +355,15 @@ let browser;
     });
     await field(ui, 'Abrechnungskreis suchen').fill(scopeName);
     await successfulJson(await scopeResponse);
-    await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(ui, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function loadKpis(month, received, arrears) {
-    const ui = kpis(); assert.equal(await field(ui, 'Mietmonat').inputValue(), String(month));
+    const ui = kpis();
+    const changingMonth = await carrier(field(ui, 'Mietmonat')).inputValue() !== String(month);
     assert.equal(await field(ui, 'Mietjahr').inputValue(), '2026');
-    assert.equal(await field(ui, 'Objekt für Mietkennzahlen').inputValue(), property.id);
-    assert.equal(await field(ui, 'Abrechnungskreis').inputValue(), scope.id);
+    assert.equal(await carrier(field(ui, 'Objekt für Mietkennzahlen')).inputValue(), property.id);
+    assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
     assert.equal(pendingWrite, null); assert.equal(kpiPermit, null);
     const query = Object.entries({ property_id: property.id, year: '2026', month: String(month), accounting_scope_id: scope.id }).sort();
     const permit = { query, seen: false }; kpiPermit = permit;
@@ -370,7 +373,7 @@ let browser;
         const url = new URL(response.url());
         return isApi('GET', '/api/reports/dashboard-kpis')(response)
           && JSON.stringify([...url.searchParams].sort()) === JSON.stringify(query);
-      }), button(ui, 'Mietkennzahlen laden').click()]);
+      }), changingMonth ? choose(field(ui, 'Mietmonat'), String(month)) : button(ui, 'Mietkennzahlen laden').click()]);
       assert.equal(permit.seen, true); value = await successfulJson(response);
     } finally { kpiPermit = null; }
     const end = month === 10 ? '2026-10-31' : '2026-11-30';
@@ -400,13 +403,8 @@ let browser;
   await configureDashboard(10);
   const october = await loadKpis(10, '800.00', '50.00');
   const countBeforeMonthChange = kpiRequests.length;
-  await field(kpis(), 'Mietmonat').selectOption('11');
-  await eventually(async () => assert.equal(await kpis().getByRole('group', { name: 'Ist-Miete', exact: true }).count(), 0,
-    'Month changes must clear stale KPI cards before explicit load'));
-  assert.equal(kpiRequests.length, countBeforeMonthChange, 'Month selection alone must not issue a report');
   await loadKpis(11, '0.00', '900.00');
-  await field(kpis(), 'Mietmonat').selectOption('10');
-  await eventually(async () => assert.equal(await kpis().getByRole('group', { name: 'Ist-Miete', exact: true }).count(), 0));
+  assert.equal(kpiRequests.length, countBeforeMonthChange + 1);
   assert.deepEqual(await loadKpis(10, '800.00', '50.00'), october);
   await page.reload(); // Real document reload, select the property/scope again.
   await configureDashboard(10);

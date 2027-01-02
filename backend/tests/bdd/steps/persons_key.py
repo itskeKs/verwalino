@@ -1,5 +1,6 @@
 from decimal import Decimal
 from pytest_bdd import given, when, then, parsers
+from tests.bdd.steps.browser_common import expect_date, fill_date
 from tests.persons_key_support import persons_property, persons_run, ANNA_HOUSEHOLD, BERND_HOUSEHOLD
 from tests.financial_coverage_helpers import attest_fixture
 
@@ -128,11 +129,11 @@ def persons_edit(world, browser_world, width):
         await expect(page.get_by_role('heading', name='Einheit 2', exact=True)).to_be_visible()
         await page.get_by_role('button', name='Haushalt bearbeiten').click()
         await page.get_by_role('button', name='Leerstand hinzufügen').click()
-        await expect(page.get_by_label('Personen im Leerstand ab', exact=True)).to_have_value('')
-        await page.get_by_label('Personen im Leerstand ab', exact=True).fill('2026-01-01')
+        await expect_date(page.get_by_label('Personen im Leerstand ab', exact=True), '')
+        await fill_date(page.get_by_label('Personen im Leerstand ab', exact=True), '2026-01-01')
         await expect(page.get_by_label('Personenzahl Leerstand', exact=True)).to_have_value('1')
         await page.get_by_role('button', name='Belegung hinzufügen').click()
-        await page.get_by_label('Personen im Haushalt ab', exact=True).fill('2026-03-01')
+        await fill_date(page.get_by_label('Personen im Haushalt ab', exact=True), '2026-03-01')
         await page.get_by_label('Personenzahl Belegung', exact=True).fill('1')
         await page.get_by_role('button', name='Haushalt speichern').click()
         await expect(page.get_by_role('status').filter(has_text='Haushalt gespeichert.')).to_be_visible()

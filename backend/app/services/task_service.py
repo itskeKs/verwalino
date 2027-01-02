@@ -20,7 +20,7 @@ class TaskService:
     async def _parent(self, repo, entity_id):
         row = await repo(self.db, self.org_id).get_by_id(entity_id)
         if row is None:
-            raise HTTPException(404, 'Task parent not accessible')
+            raise HTTPException(404, 'Objekt, Einheit oder Mietvertrag nicht gefunden oder nicht zugänglich.')
         return row
 
     async def parents(self, links, capability='read'):
@@ -34,19 +34,19 @@ class TaskService:
         if lease:
             lease_unit = await self._parent(UnitRepository, lease.unit_id)
             if unit and unit.id != lease_unit.id:
-                raise HTTPException(422, 'Lease and unit do not match')
+                raise HTTPException(422, 'Der Mietvertrag gehört nicht zu dieser Einheit.')
             unit = lease_unit
             allowed = await self.db.scalar(text(
                 "SELECT property_history_row_access(l.organization_id,'lease_agreement',to_jsonb(l),:cap) "
                 "FROM lease_agreement l WHERE l.organization_id=:org AND l.id=:id"),
                 {'cap': capability, 'org': self.org_id, 'id': lease.id})
             if not allowed:
-                raise HTTPException(404, 'Task lease not accessible')
+                raise HTTPException(404, 'Mietvertrag nicht gefunden oder nicht zugänglich.')
         if unit:
             if property_id and property_id != unit.property_id:
                 # Resolve supplied IDs first: foreign parents remain 404, not 422.
                 await self._parent(PropertyRepository, property_id)
-                raise HTTPException(422, 'Task unit and property do not match')
+                raise HTTPException(422, 'Die Einheit oder der Mietvertrag gehört nicht zu diesem Objekt.')
             property_id = unit.property_id
             unit_id = unit.id
         if property_id:
@@ -59,12 +59,12 @@ class TaskService:
         member = await MembershipRepository(self.db, self.org_id).get_by_user_id(user_id)
         if not user or not user.is_active or not member or member.role not in {
                 'OWNER_ADMIN', 'CLERK', 'READ_ONLY'}:
-            raise HTTPException(404, 'Task assignee not accessible')
+            raise HTTPException(404, 'Zuständige Person nicht gefunden oder nicht zugänglich. Bitte wählen Sie ein aktives Teammitglied.')
 
     async def get(self, task_id, *, write=False):
         row = await (self.repo.get_by_id_for_update(task_id) if write else self.repo.get_by_id(task_id))
         if row is None:
-            raise HTTPException(404, 'Task not found')
+            raise HTTPException(404, 'Aufgabe nicht gefunden.')
         await self.parents(self.links(row), 'prepare' if write else 'read')
         return row
 

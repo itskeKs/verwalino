@@ -1,20 +1,28 @@
+import { ExistingPlanNotice } from "../components/ExistingPlanNotice";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import { managementLabel, economicPlanStatusLabels as STATUS_LABELS } from "../lib/domainLabels";
+import { DateField } from "../components/ui/date-field";
+import { Select } from "../components/ui/select";
 /**
  * Wirtschaftsplan list + create (M4). WEG/Misch properties only.
  */
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
-import { Input } from "../components/ui/input";
+import { inputClassName } from "../components/ui/input";
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listEconomicPlans, listProperties, createEconomicPlan } from "../api/endpoints";
 import type { EconomicPlan, EconomicPlanCreate, Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
 import { PreviousPlan } from "../components/PreviousPlan";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { useAuth } from "../auth/useAuth";
 
-const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 const DRAFT_KEY = "economic-plan-form-draft";
 
@@ -50,6 +58,7 @@ export function EconomicPlansPage() {
   const navigate = useNavigate();
   const [plans, setPlans] = useState<EconomicPlan[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -81,14 +90,14 @@ export function EconomicPlansPage() {
 
   const reload = useCallback(() => {
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     Promise.all([listEconomicPlans(), listProperties()])
       .then(([pl, pr]) => {
         setPlans(pl);
         setProperties(pr);
       })
       .catch((err) =>
-        setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)),
+        setLoadError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)),
       )
       .finally(() => setLoading(false));
   }, []);
@@ -96,7 +105,7 @@ export function EconomicPlansPage() {
   useEffect(() => reload(), [reload]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -112,37 +121,37 @@ export function EconomicPlansPage() {
       setShowForm(false);
       navigate(`/wirtschaftsplaene/${created.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
-        <h1 style={{ margin: 0 }}>Wirtschaftspläne</h1>
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
+        <h1>Wirtschaftspläne</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>
           + Neuer Wirtschaftsplan
         </button>
       </div>
 
-      <PreviousPlan properties={wegProps} />
+      <PreviousPlan properties={wegProps} plans={plans} />
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neuen Wirtschaftsplan anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
               WEG-Objekt *
-              <select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
-                <option value="">-- Objekt wählen --</option>
+              <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
+                <option value="">Objekt wählen</option>
                 {wegProps.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>
+                  <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Wirtschaftsjahr *
@@ -155,11 +164,11 @@ export function EconomicPlansPage() {
               onSelect={period => setForm(current => ({ ...current, plan_year: period.year, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
               Zeitraum von *
-              <Input type="date" required value={form.period_start} onChange={event => setForm({ ...form, period_start: event.target.value })} />
+              <DateField className={inputClassName} required value={form.period_start} onChange={event => setForm({ ...form, period_start: event.target.value })} />
             </label>
             <label>
               Zeitraum bis *
-              <Input type="date" required value={form.period_end} onChange={event => setForm({ ...form, period_end: event.target.value })} />
+              <DateField className={inputClassName} required value={form.period_end} onChange={event => setForm({ ...form, period_end: event.target.value })} />
             </label>
             <label>
               Rücklagenzuführung (Jahr)
@@ -172,7 +181,9 @@ export function EconomicPlansPage() {
                 onChange={(e) => setForm({ ...form, monthly_due_day: e.target.value ? Number(e.target.value) : null })} />
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
-            <div className="form-actions">
+            <ExistingPlanNotice plans={plans} propertyId={form.property_id} scopeId={form.accounting_scope_id}
+              start={form.period_start} end={form.period_end} />
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
@@ -180,29 +191,27 @@ export function EconomicPlansPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade…</p>
-      ) : plans.length === 0 ? (
-        <p className="empty-hint">Keine Wirtschaftspläne vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
+      <ListState flush loading={loading} error={loadError} retry={reload} empty={null} />
+      {!loading && !loadError && (
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <ListState flush loading={false} error={null} empty={plans.length === 0 ? "Keine Wirtschaftspläne vorhanden." : null} />
+          {plans.length > 0 && <DataTable wide>
             <thead>
-              <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
+              <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th className="numeric">Rücklage</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {plans.map((p) => (
                 <tr key={p.id}>
                   <td>{p.plan_year}</td>
-                  <td>{propName(p.property_id)}</td>
+                  <td><BreakableText>{propName(p.property_id)}</BreakableText></td>
                   <td>{formatDate(p.period_start)} bis {formatDate(p.period_end)}</td>
-                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
-                  <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? p.status}</span></td>
+                  <td className="numeric">{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
+                  <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? "Unbekannter Status"}</span></td>
                   <td><Link to={`/wirtschaftsplaene/${p.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>}
         </div>
       )}
     </div>

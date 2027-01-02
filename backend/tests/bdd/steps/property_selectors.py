@@ -1,4 +1,4 @@
-"""Native selector geometry and keyboard use with real long property names."""
+"""Selector geometry and keyboard use with real long property names."""
 
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
+from tests.bdd.steps.browser_common import choose, expect_date, fill_date, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_bank_account, create_person, create_property
 
@@ -19,8 +20,8 @@ SCREENS = {
     'Costs': ('/kosten', 'Objektfilter'),
     'CostForm': ('/kosten', 'Objekt *'),
     'Levies': ('/sonderumlagen', 'WEG-Objekt *'),
-    'Meetings': ('/versammlungen', None),
-    'Resolutions': ('/beschluss-sammlung', None),
+    'Meetings': ('/versammlungen', 'Objektfilter'),
+    'Resolutions': ('/beschluss-sammlung', 'Objektfilter'),
     'Payments': ('/zahlungen', 'Bankkontofilter'),
     'Person': (None, 'Objekt *'),
 }
@@ -34,7 +35,7 @@ HEADINGS = {
 
 def property_selector(page, screen):
     label = SCREENS[screen][1]
-    return page.get_by_role('combobox', name=label, exact=True) if label else page.get_by_role('main').locator('select').first
+    return page.get_by_role('combobox', name=label, exact=True)
 
 
 @given('properties with a long and a short name are available')
@@ -90,8 +91,9 @@ def open_selector_page(browser_world, property_selector_records, screen, width):
             }
         world.data['selector_costs'] = property_selector_records['costs']
     if screen == 'CostForm':
-        longest = max(categories.json(), key=lambda item: len(item['code'] + ' ' + item['label']))
-        category_label = f'{longest["code"]} {longest["label"]}'
+        # The form lists a category by its label alone (`categoryLabel` in lib/domainLabels.ts).
+        longest = max(categories.json(), key=lambda item: len(item['label']))
+        category_label = longest['label']
 
     async def open_page():
         await browser_world.page.set_viewport_size({'width': width, 'height': 900})
@@ -100,9 +102,9 @@ def open_selector_page(browser_world, property_selector_records, screen, width):
         if screen == 'CostForm':
             await browser_world.page.get_by_role('button', name='+ Neue Kostenposition', exact=True).click()
             category = browser_world.page.get_by_role('combobox', name='Kategorie *', exact=True)
-            await expect(category.locator(f'option[value="{longest["id"]}"]')).to_have_text(category_label)
+            await expect((await native(category)).locator(f'option[value="{longest["id"]}"]')).to_have_text(category_label)
         selector = property_selector(browser_world.page, screen)
-        option = selector.locator(f'option[value="{world.data["selector_properties"][0].id}"]')
+        option = (await native(selector)).locator(f'option[value="{world.data["selector_properties"][0].id}"]')
         await expect(option).to_have_text(world.data['selector_labels'][0])
         await expect(selector).to_be_enabled()
 
@@ -110,7 +112,7 @@ def open_selector_page(browser_world, property_selector_records, screen, width):
     browser_world.run(open_page())
 
 
-@then('the property selector and surrounding controls fit before and after keyboard selection')
+@then('the property selector and surrounding controls fit before and after exact selection')
 def selectors_fit(browser_world):
     browser_world.run(check_selector(browser_world))
 
@@ -131,17 +133,13 @@ async def check_selector(browser):
             await page.keyboard.press('Tab')
         await expect(selector).to_be_focused()
         if record:
-            option = selector.locator(f'option[value="{record.id}"]')
+            option = (await native(selector)).locator(f'option[value="{record.id}"]')
             await expect(option).to_have_text(label)
-            # Native typeahead works across macOS and Linux Chromium keyboard conventions.
-            # Leaving and returning clears the previous selection's typeahead buffer.
-            await page.keyboard.press('Shift+Tab')
-            await page.keyboard.press('Tab')
-            await expect(selector).to_be_focused()
-            await page.keyboard.type(label)
-            await expect(selector).to_have_value(record.id)
+            # Tab checks focus. Match the exact ID even when several labels start with WEG.
+            await choose(selector, record.id)
+            await expect(await native(selector)).to_have_value(record.id)
         else:
-            await expect(selector).to_have_value('')
+            await expect(await native(selector)).to_have_value('')
         await expect(selector).to_be_enabled()
         if screen in ('Costs', 'CostForm'):
             await expect(main.get_by_role('button', name='CSV herunterladen', exact=True)).to_be_enabled()
@@ -156,7 +154,7 @@ async def check_selector(browser):
         await expect(page.locator('vite-error-overlay')).to_have_count(0)
         geometry = await main.evaluate('''main => {
             const bounds = main.getBoundingClientRect();
-            const outside = [...main.querySelectorAll('input, select, textarea, button, label')]
+            const outside = [...main.querySelectorAll('input, textarea, button, label')]
                 .filter(element => element.getClientRects().length)
                 .filter(element => {
                     const rect = element.getBoundingClientRect();
@@ -168,11 +166,10 @@ async def check_selector(browser):
             const rect = element.getBoundingClientRect();
             const panel = element.closest('.card, main').getBoundingClientRect();
             const style = getComputedStyle(element);
-            // The form-grid shadow extends 3 px; native outlines need 2 px.
-            const halo = style.boxShadow !== 'none' ? 3 : 2;
+            const halo = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
             return {left: rect.left - halo, right: rect.right + halo,
                 panelLeft: panel.left, panelRight: panel.right,
-                visible: style.boxShadow !== 'none' || style.outlineStyle !== 'none'};
+                visible: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 3};
         }''')
         measurements.append(f'{screen} {page.viewport_size["width"]} {state}: {geometry}; focus={focus}')
         if geometry['scroll'] > geometry['client'] or geometry['outside']:
@@ -232,28 +229,30 @@ async def check_task_dialog(browser):
     note = dialog.get_by_role('textbox', name='Notiz', exact=True)
     due = dialog.get_by_label('Fällig am', exact=True)
     assigned = dialog.get_by_role('combobox', name='Zuständig', exact=True)
-    initial_assignee = await assigned.input_value()
+    assigned_carrier = await native(assigned)
+    initial_assignee = await assigned_carrier.input_value()
     assert initial_assignee
-    for control, value in ((title, values['title']), (note, values['note']), (due, values['due_date'])):
+    for control, value in ((title, values['title']), (note, values['note'])):
         await expect(control).to_have_value(value if mode == 'Edit' else '')
         await control.fill(value)
+    await expect_date(due, values['due_date'] if mode == 'Edit' else '')
+    await fill_date(due, values['due_date'])
     failures = []
     properties = browser.world.data['selector_properties']
     for state, home in [('empty', None), ('long', properties[0]), ('short', properties[1])]:
         await tab_to_task_control(page, selector)
         if home:
-            await expect(selector.locator(f'option[value="{home.id}"]')).to_have_text(home.name)
-            await page.keyboard.press('Shift+Tab')
-            await page.keyboard.press('Tab')
-            await page.keyboard.type(home.name)
-        await expect(selector).to_have_value(home.id if home else '')
+            await expect((await native(selector)).locator(f'option[value="{home.id}"]')).to_have_text(home.name)
+            await choose(selector, home.id)
+        await expect(await native(selector)).to_have_value(home.id if home else '')
         await expect(selector).to_be_focused()
         for control, value in ((title, values['title']), (note, values['note']),
-                               (due, values['due_date']), (assigned, initial_assignee)):
+                               (assigned_carrier, initial_assignee)):
             await expect(control).to_have_value(value)
+        await expect_date(due, values['due_date'])
         bounds = await dialog.evaluate('''dialog => {
             const panel = dialog.getBoundingClientRect();
-            const select = dialog.querySelector('select[aria-label="Objekt"]');
+            const select = dialog.querySelector('[role=combobox][aria-label="Objekt"]');
             const rect = select.getBoundingClientRect();
             const style = getComputedStyle(select);
             const halo = style.boxShadow !== 'none' ? 3 :
@@ -263,7 +262,7 @@ async def check_task_dialog(browser):
                 selectorLeft: rect.left, selectorRight: rect.right, selectorWidth: rect.width,
                 focusVisible: style.boxShadow !== 'none' || style.outlineStyle !== 'none',
                 focusFits: rect.left - halo >= panel.left && rect.right + halo <= panel.right,
-                outside: [...dialog.querySelectorAll('input, select, textarea, label, button, p')]
+                outside: [...dialog.querySelectorAll('input, textarea, label, button, p')]
                     .filter(element => element.getClientRects().length)
                     .filter(element => {
                         const r = element.getBoundingClientRect();
@@ -289,16 +288,17 @@ async def check_task_dialog(browser):
         await page.get_by_role('button', name='Aufgabe anlegen', exact=True).click()
     else:
         await row.get_by_role('button', name='Bearbeiten', exact=True).click()
-    await expect(selector).to_have_value('')
-    for control, value in ((title, values['title']), (note, values['note']), (due, values['due_date'])):
+    await expect(await native(selector)).to_have_value('')
+    for control, value in ((title, values['title']), (note, values['note'])):
         await expect(control).to_have_value(value if mode == 'Edit' else '')
+    await expect_date(due, values['due_date'] if mode == 'Edit' else '')
     saved_title = values['title'] + ' saved'
     await title.fill(saved_title)
     await note.fill(values['note'])
-    await due.fill(values['due_date'])
+    await fill_date(due, values['due_date'])
     await tab_to_task_control(page, selector)
-    await page.keyboard.type(properties[0].name)
-    await expect(selector).to_have_value(properties[0].id)
+    await choose(selector, properties[0].id)
+    await expect(await native(selector)).to_have_value(properties[0].id)
     await tab_to_task_control(page, dialog.get_by_role('button', name='Speichern', exact=True))
     await page.keyboard.press('Enter')
     await expect(dialog).to_have_count(0)
@@ -306,9 +306,10 @@ async def check_task_dialog(browser):
     await expect(saved).to_be_visible()
     await page.reload()
     await saved.get_by_role('button', name='Bearbeiten', exact=True).click()
-    for control, value in ((title, saved_title), (note, values['note']), (due, values['due_date']),
-                           (assigned, initial_assignee), (selector, properties[0].id)):
+    for control, value in ((title, saved_title), (note, values['note']),
+                           (assigned_carrier, initial_assignee), (await native(selector), properties[0].id)):
         await expect(control).to_have_value(value)
+    await expect_date(due, values['due_date'])
     await dialog.get_by_role('button', name='Abbrechen', exact=True).click()
     await expect(dialog).to_have_count(0)
     assert not failures, '\n'.join(failures)
@@ -330,7 +331,7 @@ def property_form_columns(browser_world):
         page = browser_world.page
         form = page.locator('form.form-grid')
         bounds = await form.evaluate('''form => {
-            const controls = [...form.querySelectorAll('input, select')].map(element => element.getBoundingClientRect());
+            const controls = [...form.querySelectorAll('input, [role=combobox]')].map(element => element.getBoundingClientRect());
             const rect = form.getBoundingClientRect();
             return {fits: controls.every(control => control.left >= rect.left && control.right <= rect.right + 0.5),
                 sameRow: Math.abs(controls[0].top - controls[1].top) < 1,

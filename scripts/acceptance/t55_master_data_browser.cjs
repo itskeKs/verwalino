@@ -7,6 +7,7 @@
  * Author verification: node --check only. Browser always closes in finally.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -42,11 +43,11 @@ async function json(response, status = 200) {
   return response.json();
 }
 async function selectId(scope, name, id) {
-  // PropertySelector wraps a search box and native select: getByLabel is ambiguous.
+  // PropertySelector wraps a search box and shared select: getByLabel is ambiguous.
   const select = scope.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: observed option ${id} required`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function freshBankReload(page) {
   // Ignore stale responses from requests initiated before the replacement document.
@@ -154,7 +155,7 @@ let browser;
     const principal = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200,
       bodyIs({ email: 'test@example.de', password }));
     assert.equal(principal.role, 'OWNER_ADMIN'); assert.ok(principal.user_id); authPhase = 'authenticated';
-    await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
     await page.goto(`${base}/objekte`); await button(page, '+ Neues Objekt').click();
     for (const [name, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Stammdatenweg 55'],
       ['PLZ', '12345'], ['Stadt', 'Teststadt'], ['Baujahr', '1984'], ['Gesamtfläche (m²)', '1234.56']]) {

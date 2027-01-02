@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
-from tests.bdd.steps.browser_common import capture_amount_form
+from tests.weg_statement import statement_block
+from tests.bdd.steps.browser_common import capture_amount_form, choose, confirm_in_app, native, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -46,10 +47,8 @@ def split_reserve_receipts(world, split_reserve):
 def split_reserve_owner_amounts(split_reserve):
     w = split_reserve
     for key, amount in [('owner_a', '3600.00'), ('owner_b', '2400.00')]:
-        line = next(row for row in w['result']['lines'] if row['line_type'] == 'RESERVE_CONTRIBUTION'
-                    and row['addressee_owner_profile_id'] == w[key])
-        assert line['amount'] == amount
-        owner = next(row for row in w['result']['owner_results'] if row['owner_profile_id'] == w[key])
+        owner = statement_block(w['result'], w[key])
+        assert owner['subtotal_reserve'] == amount
         assert owner['payment_amount'] == '0.00'
 
 
@@ -57,6 +56,65 @@ def split_reserve_owner_amounts(split_reserve):
 def split_reserve_total(world, split_reserve):
     ledger = world.act('GET', f"/api/weg-settlements/{split_reserve['run']}/reserve-ledger").json()
     assert ledger['contributions_total'] == ledger['closing_balance'] == '6000.00'
+
+
+@given('Anna paid 4200 euros Hausgeld and 3600 euros reserve on 1 February')
+def split_reserve_february(world, split_reserve):
+    from tests.test_reserve_ledger import payment
+    world.run(payment(world.actor, split_reserve, '4200.00', kind='HAUSGELD_VORSCHUSS'))
+    world.run(payment(world.actor, split_reserve, '3600.00'))
+
+
+def open_asset_report(world, w, start, end):
+    w['report'] = create(world, '/api/weg-settlements/asset-reports', {'property_id': w['property'],
+        'accounting_scope_id': w['scope'], 'period_start': start, 'period_end': end})['id']
+
+
+def asset_report_ledger(world, w):
+    response = world.act('GET', f"/api/weg-settlements/{w['report']}/reserve-ledger")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def finalize_asset_report(world, w, **typed):
+    from tests.test_reserve_ledger import asset_report_values
+    values = asset_report_values(w) | typed
+    world.run(attest_fixture(world.actor, 'settlement', w['report'], values))
+    response = world.act('POST', f"/api/weg-settlements/asset-reports/{w['report']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@when('I open the asset report of January to June')
+def first_half_report(world, split_reserve):
+    open_asset_report(world, split_reserve, '2025-01-01', '2025-06-30')
+
+
+@then('it takes 1938.46 euros out of the reserve and closes at 3600 euros')
+def first_half_takes_the_split(world, split_reserve):
+    ledger = asset_report_ledger(world, split_reserve)
+    assert [row['amount'] for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE'] == ['-1938.46']
+    assert ledger['closing_balance'] == '3600.00'
+
+
+@when('I finalize it and open the asset report of July to December')
+def second_half_report(world, split_reserve):
+    finalize_asset_report(world, split_reserve)
+    open_asset_report(world, split_reserve, '2025-07-01', '2025-12-31')
+
+
+@then('that report opens and closes at 3600 euros')
+def second_half_keeps_the_balance(world, split_reserve):
+    ledger = asset_report_ledger(world, split_reserve)
+    assert ledger['opening_balance'] == ledger['closing_balance'] == '3600.00'
+
+
+@then('it can be finalized with the shown opening typed in')
+def second_half_takes_the_shown_opening(world, split_reserve):
+    finalize_asset_report(world, split_reserve, reserve_opening_balance='3600.00',
+                          reserve_override_reason='Anfangsbestand laut Bericht')
+    ledger = asset_report_ledger(world, split_reserve)
+    assert ledger['frozen'] and ledger['opening_balance'] == ledger['closing_balance'] == '3600.00'
 
 
 def privacy_export(world):
@@ -317,7 +375,7 @@ def opening_correction_viewport(world, reserve_scenario, browser_world, tmp_path
                 await browser_world.visit(route)
                 assert page.url.endswith(route) and await page.title()
                 await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-                await page.get_by_label('Art', exact=True).select_option('OPENING')
+                await choose(page.get_by_label('Art', exact=True), 'OPENING')
                 amount = page.get_by_role('dialog').locator('input')
                 await expect(amount).to_have_value('5.000,00')
                 await amount.fill('5500,00')
@@ -340,7 +398,7 @@ def opening_correction_viewport(world, reserve_scenario, browser_world, tmp_path
                 assert await page.locator('vite-error-overlay').count() == 0
                 await page.get_by_role('button', name='Abbrechen', exact=True).click()
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('WITHDRAWAL')
+        await choose(page.get_by_label('Art', exact=True), 'WITHDRAWAL')
         await page.get_by_label('Betrag *', exact=True).fill('1200,00')
         await page.get_by_label('Begründung *').fill('Belegte Entnahmekorrektur anhand vollständiger Bankunterlagen geprüft')
         await page.get_by_role('button', name='Speichern', exact=True).click()
@@ -449,7 +507,7 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
             await page.get_by_label('Grundlage der Prüfung', exact=True).fill('Vollständige synthetische Jahresunterlagen geprüft')
             await page.get_by_role('checkbox').check()
             await page.get_by_role('button', name='Datengrundlage speichern', exact=True).click()
-            await expect(page.get_by_role('status')).to_contain_text('Prüfung gespeichert')
+            await expect(page.get_by_role('region', name='Datengrundlage bestätigen').get_by_role('status')).to_contain_text('Prüfung gespeichert')
             await expect(current).to_contain_text('5.200,00' if balance == '5200.00' else '5.500,00' if balance == '5500.00' else '5.000,00')
             await page.get_by_label(label, exact=True).scroll_into_view_if_needed()
             await capture(f'round10-{prefix}-opening-after-{width}.png')
@@ -465,10 +523,10 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
         await expect(release).to_be_visible()
         await release.scroll_into_view_if_needed()
         await capture(f'round10-release-after-{width}.png')
-        page.once('dialog', lambda dialog: dialog.accept())
         await release.click()
+        await confirm_in_app(page, 'Zuordnung lösen')
         await expect(page).to_have_url(f"{browser_world.session.base_url}/bankkonten/{w['bank_giro']}/umsaetze")
-        new_status = page.get_by_role('cell', name='Neu', exact=True)
+        new_status = value_cell(page, 'Neu')
         await expect(new_status).to_be_visible()
         await new_status.scroll_into_view_if_needed()
         await expect(new_status).to_be_in_viewport()
@@ -542,7 +600,7 @@ def draft_reserve_wording(world, reserve_scenario, browser_world, tmp_path):
         page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
         await browser_world.visit(f"/weg-abrechnungen/{w['run']}")
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('OPENING')
+        await choose(page.get_by_label('Art', exact=True), 'OPENING')
         for width in (1280, 360):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await page.screenshot(path=str(tmp_path / f'round13c-opening-{width}.png'), animations='disabled')
@@ -856,19 +914,20 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await browser_world.visit(f"/weg-abrechnungen/{w['run']}")
             await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-            await page.get_by_label('Art', exact=True).select_option('WITHDRAWAL')
+            await choose(page.get_by_label('Art', exact=True), 'WITHDRAWAL')
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('required', '')
+            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('aria-required', 'true')
+            await expect(await native(page.get_by_label('Beschluss-Sammlung *', exact=True))).to_have_attribute('required', '')
             await page.get_by_label('Betrag *', exact=True).fill('-1.200,00')
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Begründung *', exact=True).fill('Belegte Entnahmekorrektur für die Gartenreparatur')
             await capture('correction', width)
             await page.get_by_role('button', name='Abbrechen', exact=True).click()
             await browser_world.visit('/zahlungen')
             await page.get_by_role('button', name='+ Neue Zahlung', exact=True).click()
-            await page.get_by_label('Bankkonto *', exact=True).select_option(w['bank_giro'])
-            await page.get_by_label('Zahlungstyp *', exact=True).select_option('RUECKLAGENENTNAHME')
+            await choose(page.get_by_label('Bankkonto *', exact=True), w['bank_giro'])
+            await choose(page.get_by_label('Zahlungstyp *', exact=True), 'RUECKLAGENENTNAHME')
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
             await page.get_by_label('Betrag *', exact=True).fill('1200.00')
             await page.get_by_role('button', name='Anlegen', exact=True).click()
@@ -876,9 +935,10 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await expect(refusal).to_contain_text('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.')
             await refusal.scroll_into_view_if_needed()
             await capture('round13c-payout-refusal', width)
-            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('required', '')
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('aria-required', 'true')
+            await expect(await native(page.get_by_label('Beschluss-Sammlung *', exact=True))).to_have_attribute('required', '')
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).scroll_into_view_if_needed()
             await capture('payment-capture', width)
             await browser_world.visit(f'/zahlungen/{payout}')
@@ -886,15 +946,16 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await expect(page.get_by_role('button', name='Entwurf verwerfen', exact=True)).to_have_count(0)
             await page.get_by_role('button', name='Bearbeiten', exact=True).click()
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).scroll_into_view_if_needed()
             await capture('imported-payment-edit', width)
             await page.get_by_role('button', name='Abbrechen', exact=True).click()
             await browser_world.visit(f"/bankkonten/{w['bank_giro']}/umsaetze")
+            await page.get_by_role('button', name='Umsatz prüfen', exact=False).first.click()
             await page.get_by_role('button', name='Aufteilen', exact=True).click()
-            await page.get_by_label('Zuordnen als', exact=True).select_option('payment')
-            await page.get_by_label('Zahlungstyp', exact=True).select_option('RUECKLAGENENTNAHME')
+            await choose(page.get_by_label('Zuordnen als', exact=True), 'payment')
+            await choose(page.get_by_label('Zahlungstyp', exact=True), 'RUECKLAGENENTNAHME')
             await page.get_by_label('Betrag (EUR)', exact=True).fill('100,00')
             await expect(page.get_by_role('button', name='Als Entwurf übernehmen', exact=True)).to_be_enabled()
             await capture('bank-payout-draft', width)
@@ -906,12 +967,12 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         await browser_world.visit(f'/zahlungen/{payout}')
         await page.get_by_role('button', name='Bearbeiten', exact=True).click()
         await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-        await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-        await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+        await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+        await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
         await page.get_by_role('button', name='Speichern', exact=True).click()
         await expect(page.get_by_role('button', name='Buchen', exact=True)).to_be_visible()
-        page.once('dialog', lambda dialog: dialog.accept())
         await page.get_by_role('button', name='Buchen', exact=True).click()
+        await confirm_in_app(page, 'Buchen')
         await expect(page.get_by_role('button', name='Buchen', exact=True)).to_have_count(0)
         await expect(page.get_by_role('link', name=cost['document_number'], exact=True)).to_have_attribute('href', f"/kosten/{cost['id']}")
         await expect(page.get_by_role('link', name=f"Beschluss Nr. {register['sequence_number']} · {resolution['wording']}", exact=True)).to_have_attribute(
@@ -929,7 +990,7 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         assert await page.locator('[data-reserve-evidence]').evaluate_all("""groups => groups.every(group => {
           const box = group.getBoundingClientRect();
           return box.left >= 0 && box.right <= window.innerWidth && group.scrollWidth <= group.clientWidth
-            && [...group.querySelectorAll('p, label, select')].every(element => {
+            && [...group.querySelectorAll('p, label, [role=combobox]')].every(element => {
               const rect = element.getBoundingClientRect();
               return rect.left >= box.left && rect.right <= box.right;
             });
@@ -1109,13 +1170,13 @@ def unit_correction_form(world, reserve_scenario, browser_world, tmp_path):
                 assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 await page.screenshot(path=str(directory / f'round13b-{kind}-after-{width}.png'))
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('CONTRIBUTION')
+        await choose(page.get_by_label('Art', exact=True), 'CONTRIBUTION')
         for width in (1280, 360):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await page.screenshot(path=str(directory / f'round13b-contribution-after-{width}.png'))
         unit = page.get_by_role('combobox', name='Einheit *', exact=True)
         await expect(unit).to_be_visible()
-        await unit.select_option(w['u1'])
+        await choose(unit, w['u1'])
         await expect(page.get_by_text('Noch zuordenbar:', exact=False)).to_contain_text('500,00')
         await expect(page.get_by_text('Allgemeine Zuführungskorrektur', exact=True)).to_have_count(0)
         await page.get_by_label('Betrag *', exact=True).fill('500,01')
@@ -1133,7 +1194,7 @@ def unit_correction_form(world, reserve_scenario, browser_world, tmp_path):
         await expect(page.get_by_text('Einheit: Wohnung 1 · Vorderhaus Südflügel · Aufgang Änne', exact=True).last).to_be_visible()
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
         await expect(page.get_by_role('combobox', name='Einheit *', exact=True)).to_be_visible()
-        await page.get_by_role('combobox', name='Einheit *', exact=True).select_option(w['u1'])
+        await choose(page.get_by_role('combobox', name='Einheit *', exact=True), w['u1'])
         await expect(page.get_by_text('Noch zuordenbar:', exact=False)).to_contain_text('200,00')
     browser_world.run(inspect())
 
@@ -1247,7 +1308,7 @@ def correction_reason_privacy_hint(world, reserve_scenario, browser_world, tmp_p
                     await panel.get_by_role('button', name=action, exact=True).click()
                     dialog = page.get_by_role('dialog')
                     if name == 'create':
-                        await dialog.get_by_label('Art', exact=True).select_option('CONTRIBUTION')
+                        await choose(dialog.get_by_label('Art', exact=True), 'CONTRIBUTION')
                     reason = dialog.get_by_role('textbox', name='Begründung *', exact=True)
                     await reason.scroll_into_view_if_needed()
                     await reason.fill('Hausgeld anhand der Bankunterlagen abgeglichen')
@@ -1397,3 +1458,50 @@ def reversed_by_counter_entries(world, reserve_scenario):
     for component, amount, counter in (('ADJUSTMENT', '50.00', w['counters'][0]), ('WITHDRAWAL', '-100.00', w['counters'][1])):
         assert (rows[counter]['component'], rows[counter]['amount'], rows[counter]['reverses_entry_id']) == (
             component, amount, w['entries'][component])
+
+@given('a finalized annual statement closing at zero and a correction draft with a confirmed receipt of 1000 euros',
+       target_fixture='lowered_receipt_draft')
+def lowered_receipt_draft(world, seed_data):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import (
+        finalized_2025, open_plain_correction_draft, kostenbeleg_and_beschluss, draft_closing)
+    w = finalized_2025(world, seed_data, 11000, 1000, 12000)
+    open_plain_correction_draft(world, w)
+    kostenbeleg_and_beschluss(world, w, 1000)
+    draft_closing(world, w, 0)
+    return w
+
+
+@when('I record withdrawal corrections of 500 and 400 euros with a positive adjustment of 400 euros between them')
+def record_out_of_order_corrections(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import record
+    w = lowered_receipt_draft
+    for component, amount in (('WITHDRAWAL', 500), ('ADJUSTMENT', 400), ('WITHDRAWAL', 400)):
+        record(world, w, component, amount)
+
+
+@when('I correct and confirm the receipt at 100 euros')
+def lower_receipt(world, lowered_receipt_draft):
+    w = lowered_receipt_draft
+    response = world.act('POST', f"/api/cost-entries/{w['evidence']['cost_entry_id']}/correction",
+                         json={'gross_amount': '100.00'})
+    assert response.status_code == 201, world.describe_response()
+    assert world.act('POST', f"/api/cost-entries/{response.json()['id']}/confirm").status_code == 200
+
+
+@then('the correction draft closes at minus 500 euros')
+def lowered_receipt_closing(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import draft_closing
+    draft_closing(world, lowered_receipt_draft, -500)
+
+
+@when('I take back the positive adjustment of 400 euros with a reason')
+def take_back_positive_adjustment(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import take_back
+    take_back(world, lowered_receipt_draft, 'ADJUSTMENT', 400)
+
+
+@then('the take-back is refused because the remaining amount for the receipt is 0,00 €')
+def lowered_receipt_refusal(world):
+    assert world.response.status_code == 422, world.describe_response()
+    assert world.response.json()['detail'] == {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+        'message': 'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.'}

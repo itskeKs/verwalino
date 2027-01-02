@@ -6,11 +6,15 @@
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { refusalMessage } from "../api/client";
 import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Notice } from "../components/ui/notice";
+
+// The sentence of the server's own refusal, shown for a failure that cannot be named.
+const LOGIN_FAILED = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.";
 
 export function LoginPage({ signupEnabled = false, mailAvailable = false }: { signupEnabled?: boolean; mailAvailable?: boolean }) {
   const { login, completeSecondFactor, reloadSession, sessionEnded } = useAuth();
@@ -38,11 +42,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
         setRecoveryCodesRemaining(null);
       }
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError("Anmeldung fehlgeschlagen");
-      }
+      setError(refusalMessage(err, LOGIN_FAILED));
     } finally {
       setLoading(false);
     }
@@ -60,11 +60,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       setRecoveryCodesRemaining(answer.recovery_codes_remaining ?? null);
     } catch (err) {
       // A wrong code or recovery code is refused exactly like a wrong password.
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError("Anmeldung fehlgeschlagen");
-      }
+      setError(refusalMessage(err, LOGIN_FAILED));
     } finally {
       setLoading(false);
     }
@@ -97,11 +93,13 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       <PublicAuthLayout title={useRecovery ? "Wiederherstellungscode eingeben" : "Code aus der Authenticator-App"} description={`Für ${email} ist ein zweiter Faktor eingerichtet.`}>
         <form onSubmit={handleSecondFactor} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
           {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
-          <fieldset disabled={loading} className="min-w-0 space-y-5">
+          <fieldset disabled={loading} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
             {!useRecovery ? (
-              <div className="public-auth-field">
-                <Label htmlFor="login-second-factor-code">6-stelliger Code</Label>
-                <Input id="login-second-factor-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
+              <div className="grid gap-2 [&>*]:!my-0">
+                <div className="public-auth-field">
+                  <Label htmlFor="login-second-factor-code">6-stelliger Code</Label>
+                  <Input id="login-second-factor-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
+                </div>
                 <p className="text-sm text-muted-foreground">Öffnen Sie Ihre Authenticator-App und geben Sie den aktuellen Code für verwalino ein.</p>
               </div>
             ) : (
@@ -110,12 +108,14 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
                 <Input id="login-recovery-code" autoComplete="off" value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value)} required autoFocus />
               </div>
             )}
-            <button type="button" className="link public-auth-recovery" onClick={() => { setUseRecovery(value => !value); setError(null); }}>
-              {useRecovery ? "Zum Authenticator-Code" : "Authenticator-App nicht zur Hand?"}
-            </button>
-            <Button type="submit" size="lg" className="w-full" disabled={loading}>
-              {loading ? "Anmeldung läuft …" : "Anmelden"}
-            </Button>
+            <div className="actions">
+              <button type="button" className="link public-auth-recovery" onClick={() => { setUseRecovery(value => !value); setError(null); }}>
+                {useRecovery ? "Zum Authenticator-Code" : "Authenticator-App nicht zur Hand?"}
+              </button>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
+                {loading ? "Anmeldung läuft …" : "Anmelden"}
+              </Button>
+            </div>
           </fieldset>
         </form>
         {/* Only an account that has a factor and whose password was accepted reaches this step. */}
@@ -127,10 +127,10 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
 
   return (
     <PublicAuthLayout title="Anmelden" description="Melden Sie sich mit Ihrem Benutzerkonto an.">
-      {sessionEnded && <p role="status" className="public-auth-message public-auth-message--status">Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</p>}
+      {sessionEnded && <Notice tone="info" live>Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</Notice>}
       <form onSubmit={handleSubmit} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
         {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
-        <fieldset disabled={loading} className="min-w-0 space-y-5">
+        <fieldset disabled={loading} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
           <div className="public-auth-field">
             <Label htmlFor="login-email">E-Mail</Label>
             <Input id="login-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" autoFocus />

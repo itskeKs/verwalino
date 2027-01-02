@@ -47,10 +47,12 @@ ISSUE_BODY_TICKED = ISSUE_BODY.replace("- [ ] the first box", "- [x] the first b
     "- [ ] the second box", "- [x] the second box")
 
 PASSED = [
-    {"__typename": "CheckRun", "name": "Backend shard 1/8", "status": "COMPLETED", "conclusion": "SUCCESS"},
-    {"__typename": "CheckRun", "name": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
+    {"__typename": "CheckRun", "name": "Backend shard 1/8", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    {"__typename": "CheckRun", "name": "Website", "workflowName": "Website", "status": "COMPLETED", "conclusion": "SKIPPED"},
     {"__typename": "StatusContext", "context": "legacy/status", "state": "SUCCESS"},
+    {"__typename": "CheckRun", "name": "Full run", "workflowName": "Tests on PR", "status": "COMPLETED", "conclusion": "SUCCESS"},
 ]
+UNMARKED, MARKER = PASSED[:-1], PASSED[-1]
 RUNNING = [dict(PASSED[0], status="IN_PROGRESS", conclusion=None), PASSED[1]]
 FAILED = [PASSED[0], dict(PASSED[1], name="Frontend", conclusion="FAILURE")]
 
@@ -160,11 +162,13 @@ elif (area, verb) == ("pr", "comment"):
     path = value("--body-file")
     state.setdefault("comments", []).append(pathlib.Path(path).read_text())
 elif (area, verb) == ("pr", "merge"):
-    for forbidden in ("--squash", "--rebase", "--admin", "--auto", "--disable-auto"):
+    for forbidden in ("--squash", "--rebase", "--auto", "--disable-auto"):
         if forbidden in args:
             fail("fake gh: %s must never be used" % forbidden, 97)
     if "--merge" not in args or "--delete-branch" not in args:
         fail("fake gh: the merge needs --merge and --delete-branch", 97)
+    if "--admin" not in args:
+        fail("fake gh: the base branch policy prohibits the merge", 1)
     pr = state["prs"][number]
     refs = subprocess.run(["git", "--git-dir", str(ORIGIN), "for-each-ref", "--format=%(refname) %(objectname)"],
                           capture_output=True, text=True).stdout
@@ -812,6 +816,39 @@ class RefusalTests(MergePrCase):
         self.change_github(rollups=[[]])
         self.assertRefused(self.merge(), "within 1s", "no checks")
 
+    def test_green_checks_whose_full_run_marker_was_skipped_are_refused_at_once(self):
+        self.change_github(rollups=[UNMARKED + [dict(MARKER, conclusion="SKIPPED")]])
+        self.assertRefused(self.merge(), "Full run: SKIPPED", "close and reopen")
+        self.assertEqual(self.github()["rollup_calls"], 1)
+
+    def test_green_checks_without_a_full_run_marker_are_never_enough(self):
+        self.install_script(CI_WAIT_SECONDS="1")
+        self.change_github(rollups=[UNMARKED])
+        self.assertRefused(self.merge(), "within 1s", "Full run")
+
+    def test_a_full_run_marker_of_another_workflow_does_not_count(self):
+        self.install_script(CI_WAIT_SECONDS="1")
+        for other in (dict(MARKER, workflowName="Website"), {k: v for k, v in MARKER.items() if k != "workflowName"},
+                      {"__typename": "StatusContext", "context": "Full run", "state": "SUCCESS"}):
+            with self.subTest(other=other):
+                self.change_github(rollups=[UNMARKED + [other]], rollup_calls=0)
+                self.assertRefused(self.merge(), "within 1s", "Full run")
+
+    def test_a_full_run_marker_does_not_outweigh_a_check_that_failed(self):
+        self.change_github(rollups=[PASSED + [FAILED[1]]])
+        self.assertRefused(self.merge(), "Frontend", "FAILURE")
+
+    def test_a_fresh_full_run_replaces_the_marker_an_earlier_run_skipped(self):
+        self.change_github(rollups=[[dict(MARKER, conclusion="SKIPPED"), *PASSED]])
+        self.assertMerged(self.merge())
+
+    def test_the_marker_constants_are_the_names_in_the_workflow(self):
+        workflow = (ROOT / ".github/workflows/tests-on-pr.yaml").read_text()
+        constants = dict(re.findall(r'(?m)^(FULL_RUN|CI_WORKFLOW)="(.*)"$', SCRIPT.read_text()))
+        self.assertEqual(set(constants), {"FULL_RUN", "CI_WORKFLOW"})
+        self.assertRegex(workflow, rf"(?m)^name: {re.escape(constants['CI_WORKFLOW'])}$")
+        self.assertRegex(workflow, rf"(?m)^  full-run:\n    name: {re.escape(constants['FULL_RUN'])}$")
+
     def test_refuses_when_the_head_moves_while_the_checks_run(self):
         self.change_github(rollups=[RUNNING, PASSED], events=[{"on_rollup_call": 2, "do": "push", "branch": "feat/thing"}])
         self.assertRefused(self.merge(), "moved")
@@ -931,14 +968,16 @@ class SurfaceTests(MergePrCase):
         text = SCRIPT.read_text()
         for name in CONSTANTS:
             self.assertEqual(len(re.findall(rf"(?m)^{name}=", text)), 1, name)
-        for forbidden in ("--squash", "--rebase", "--admin", "--no-verify", "--auto", "worktree prune", "rm -rf"):
+        for forbidden in ("--squash", "--rebase", "--no-verify", "--auto", "worktree prune", "rm -rf"):
             self.assertNotIn(forbidden, text)
+        # --admin passes the owner-only ruleset of the base branch; only the one merge carries it.
+        self.assertEqual(len(re.findall(r"(?m)^[^#\n]*--admin", text)), 1)
         # The one --force is git's own manager removing the script's temporary worktree; no push is ever forced.
         self.assertEqual(re.findall(r"--force\b[^\n]*", text), ['--force "$scratch/tree" >/dev/null 2>&1 || true'])
         self.assertNotRegex(text, r"push[^\n]*(--force|--mirror|--delete| -f |\+refs)")
         # The merge is one command and always a merge commit, pinned to the commit that was checked.
         self.assertEqual(len(re.findall(r"gh pr merge ", text)), 1)
-        self.assertIn('--merge --delete-branch --match-head-commit "$TARGET_SHA"', text)
+        self.assertIn('--merge --admin --delete-branch --match-head-commit "$TARGET_SHA"', text)
         self.assertEqual(len(re.findall(r'(?m)^\s+git -C "\$SCRATCH/tree" push ', text)), 1)
         self.assertEqual(len(re.findall(r"(?m)^\s+git [^\n]*\bpush\b", text)), 1)
         self.assertRegex(text, r"(?m)^MERGE_LOCK=/tmp/hausverwaltung-merge\.lock$")

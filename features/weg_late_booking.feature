@@ -4,6 +4,7 @@ Feature: The statement names a payment it credits for a year that was already cl
   finalized credits the payment once and says so, naming the payment, its value date and the year that was already closed, so
   that both years together show what the bank shows.
 
+  @engine_m4_19
   Scenario: A payment booked after its year was finalized is credited once by this year's statement, which names it and the closed year
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year but November and the annual settlement of last year is finalized
@@ -17,6 +18,7 @@ Feature: The statement names a payment it credits for a year that was already cl
     And the finalized annual settlement of last year keeps its digest, figures and PDF
 
   @browser
+  @engine_m4_19
   Scenario: The statement page names the late payment at desktop width and on a 360 pixel phone
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year but November and the annual settlement of last year is finalized

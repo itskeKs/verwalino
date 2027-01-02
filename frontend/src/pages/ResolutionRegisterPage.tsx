@@ -1,3 +1,8 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { Select } from "../components/ui/select";
 /**
  * Resolution register page -- Beschluss-Sammlung (read-only per GoBD/§24 VII).
  *
@@ -18,7 +23,8 @@ import {
 } from "../api/endpoints";
 import type { RegisterEntry, Property } from "../api/types";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 
 export function ResolutionRegisterPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -52,7 +58,7 @@ export function ResolutionRegisterPage() {
           if (err instanceof ApiError && err.status === 401) {
             setError("Nicht authentifiziert. Bitte erneut anmelden.");
           } else {
-            setError(String(err));
+            setError(errorMessage(err));
           }
         })
         .finally(() => setLoading(false));
@@ -66,7 +72,7 @@ export function ResolutionRegisterPage() {
           if (err instanceof ApiError && err.status === 401) {
             setError("Nicht authentifiziert. Bitte erneut anmelden.");
           } else {
-            setError(String(err));
+            setError(errorMessage(err));
           }
         })
         .finally(() => setLoading(false));
@@ -129,10 +135,8 @@ export function ResolutionRegisterPage() {
         setAnnotationError(
           "Fehler: Dieser Eintrag kann nicht mehr geändert werden.",
         );
-      } else if (err instanceof ApiError) {
-        setAnnotationError(err.message);
       } else {
-        setAnnotationError(String(err));
+        setAnnotationError(errorMessage(err));
       }
     } finally {
       setAnnotationSaving(false);
@@ -145,18 +149,9 @@ export function ResolutionRegisterPage() {
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Beschluss-Sammlung</h1>
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
+        <h1>Beschluss-Sammlung</h1>
         {propertyFilter && entries.length > 0 && (
           <button className="btn btn--primary" onClick={handleDownloadPdf}>
             Beschluss-Sammlung PDF
@@ -165,85 +160,53 @@ export function ResolutionRegisterPage() {
       </div>
 
       {/* Property filter */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
-        <select
+      <div className="actions">
+        <Select
+          aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
-          <option value="">-- WEG-Objekt wählen --</option>
+          <option value="">WEG-Objekt wählen</option>
           {wegProperties.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {/* GoBD/§24 VII notice */}
-      <div
-        className="card"
-        style={{
-          marginBottom: "1rem",
-          background: "#fff8e1",
-          borderColor: "#ffcc02",
-          fontSize: "0.85rem",
-        }}
-      >
-        <strong>Hinweis (§ 24 VII WEG):</strong> Die Beschluss-Sammlung ist
+      <Notice tone="warning">
+        <strong>Hinweis (§ 24 Abs. 7 WEG):</strong> Die Beschluss-Sammlung ist
         unveränderbar. Einträge können nicht gelöscht oder inhaltlich
         geändert werden. Nur ein Anfechtungs- oder Aufhebungsvermerk kann
         nachgetragen werden.
-      </div>
+      </Notice>
 
-      {error && <p className="error-text">{error}</p>}
       {annotationError && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
+        <Notice tone="error">
           <strong>Fehler:</strong> {annotationError}
-        </div>
+        </Notice>
       )}
 
-      {!propertyFilter ? (
-        <p className="empty-hint">
-          Bitte wählen Sie ein WEG-Objekt, um dessen Beschluss-Sammlung
-          anzuzeigen.
-        </p>
-      ) : loading ? (
-        <p>Lade…</p>
-      ) : entries.length === 0 ? (
-        <p className="empty-hint">
-          Keine Einträge in der Beschluss-Sammlung für{" "}
-          {getPropertyName(propertyFilter)}.
-        </p>
-      ) : (
-        <div className="card">
+      <ListState flush loading={loading} error={error} retry={reload}
+        empty={!propertyFilter ? "Bitte wählen Sie ein WEG-Objekt, um dessen Beschluss-Sammlung anzuzeigen." : null} />
+      {propertyFilter && !loading && !error && (
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>
-            Beschluss-Sammlung: {getPropertyName(propertyFilter)}
+            Beschluss-Sammlung: <BreakableText>{getPropertyName(propertyFilter)}</BreakableText>
           </h2>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <ListState flush loading={false} error={null} empty={entries.length === 0 ? "Keine Einträge in der Beschluss-Sammlung vorhanden." : null} />
+          {entries.length > 0 && <DataTable wide>
               <thead>
                 <tr>
-                  <th style={{ width: "50px" }}>Nr.</th>
-                  <th style={{ width: "120px" }}>Datum der Versammlung</th>
-                  <th style={{ width: "100px" }}>Eingetragen am</th>
-                  <th style={{ width: "120px" }}>Ort</th>
+                  <th>Nr.</th>
+                  <th>Datum der Versammlung</th>
+                  <th>Eingetragen am</th>
+                  <th>Ort</th>
                   <th>Beschlusswortlaut</th>
-                  <th style={{ width: "220px" }}>
+                  <th>
                     Anfechtungs-/Aufhebungsvermerk
                   </th>
                 </tr>
@@ -251,45 +214,28 @@ export function ResolutionRegisterPage() {
               <tbody>
                 {entries.map((entry) => (
                   <tr key={entry.id} id={`beschluss-${entry.id}`}>
-                    <td
-                      style={{
-                        fontFamily: "var(--mono)",
-                        fontWeight: 600,
-                      }}
-                    >
+                    <td>
                       {entry.sequence_number}
                     </td>
                     <td>{formatDate(entry.resolution_date)}</td>
                     <td>{formatDate(entry.entry_date)}</td>
-                    <td>{entry.location || "—"}</td>
-                    <td style={{ whiteSpace: "pre-wrap" }}>
-                      {entry.wording}
-                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
+                    <td><BreakableText>{entry.location || "—"}</BreakableText></td>
+                    <td>
+                      <div className="whitespace-pre-wrap"><BreakableText>{entry.wording}</BreakableText></div>
+                      {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}><span>Sonderumlage <span className="amount">{formatMoney(centsFromDecimal(levy.amount))}</span>, fällig {formatDate(levy.due_date)}</span></Link></p>)}
                     </td>
                     <td>
                       {editingEntryId === entry.id ? (
-                        <div>
+                        <div className="grid gap-2 [&>*]:!my-0">
                           <textarea
                             rows={3}
-                            style={{
-                              width: "100%",
-                              padding: "0.3rem",
-                              fontFamily: "var(--sans)",
-                              fontSize: "0.85rem",
-                            }}
                             value={annotationDraft}
                             onChange={(e) =>
                               setAnnotationDraft(e.target.value)
                             }
                             placeholder="Vermerk eingeben oder leer lassen zum Entfernen"
                           />
-                          <div
-                            style={{
-                              display: "flex",
-                              gap: "0.25rem",
-                              marginTop: "0.25rem",
-                            }}
-                          >
+                          <div className="actions">
                             <button
                               className="btn btn--small btn--primary"
                               onClick={saveAnnotation}
@@ -308,37 +254,18 @@ export function ResolutionRegisterPage() {
                           </div>
                         </div>
                       ) : (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: "0.25rem",
-                          }}
-                        >
+                        <div className="grid gap-2 [&>*]:!my-0">
                           {entry.challenge_annotation ? (
-                            <span
-                              style={{
-                                color: "#b71c1c",
-                                fontWeight: 500,
-                                fontSize: "0.85rem",
-                              }}
-                            >
-                              {entry.challenge_annotation}
+                            <span className="text-sm font-medium text-destructive">
+                              <BreakableText>{entry.challenge_annotation}</BreakableText>
                             </span>
                           ) : (
-                            <span
-                              style={{
-                                color: "var(--text-muted)",
-                                fontSize: "0.8rem",
-                                fontStyle: "italic",
-                              }}
-                            >
+                            <span className="text-sm text-muted-foreground italic">
                               Kein Vermerk
                             </span>
                           )}
                           <button
-                            className="btn btn--small"
-                            style={{ alignSelf: "flex-start" }}
+                            className="btn btn--small justify-self-start"
                             onClick={() => startAnnotationEdit(entry)}
                           >
                             {entry.challenge_annotation
@@ -351,8 +278,7 @@ export function ResolutionRegisterPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>}
         </div>
       )}
     </div>

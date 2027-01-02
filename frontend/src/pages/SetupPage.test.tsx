@@ -111,6 +111,14 @@ describe("SetupPage", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it("says that the server cannot be reached when the setup request is lost, and keeps the form", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({ required: true })).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    open(); await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Einrichtung abschließen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("Erika Mustermann");
+  });
+
   it("explains a password mismatch before submitting", async () => {
     open(); await fill("Another-password-123");
     await userEvent.click(screen.getByRole("button", { name: "Einrichtung abschließen" }));
@@ -139,5 +147,17 @@ describe("SetupPage", () => {
     expect(screen.queryByLabelText("Einrichtungs-Token")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     expect(await screen.findByLabelText("Einrichtungs-Token")).toBeInTheDocument();
+  });
+});
+
+describe("a repeated refusal of the same text", () => {
+  it("is a new message that takes the focus again, so that it comes into view", async () => {
+    open(); await fill("Another-password-123");
+    const button = screen.getByRole("button", { name: "Einrichtung abschließen" });
+    await userEvent.click(button);
+    const first = await screen.findByRole("alert");
+    await userEvent.click(button);
+    expect(screen.getByRole("alert")).not.toBe(first);
+    expect(screen.getByRole("alert")).toHaveFocus();
   });
 });

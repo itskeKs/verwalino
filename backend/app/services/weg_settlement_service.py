@@ -36,8 +36,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
+from app.engine.payment_blocks import block_soll, reserve_paid_by_block
+from app.engine.unit_account import Block, block_of, holders_on
 from app.engine.payment_record import PaymentRecord
-from app.engine.reserve_ledger import opening_note, planned_reserve_per_owner, planned_reserve_per_unit
+from app.engine.reserve_ledger import money, opening_note, planned_reserve_per_owner, planned_reserve_per_unit
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -63,6 +65,8 @@ from app.engine.types import (
     UnitPlanInput,
     VermoegensberichtInput,
     WegCostPositionInput,
+    BlockResult,
+    WegBlockInput,
     WegResult,
     WegSettlementInput,
 )
@@ -72,6 +76,7 @@ from app.engine.weg import (
     WegValidationError, compute_weg_jahresabrechnung,
 )
 from app.models.audit_event import AuditEvent
+from app.models.cost_category import category_display_label
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
 from app.services.financial_input_policy import FinancialInputPolicy, incomplete
@@ -95,7 +100,7 @@ from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPerio
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.19.0"
+ENGINE_VERSION = "m4.19.1"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -204,6 +209,14 @@ def _levy_owner_refusal(exc: WegLevyOwnerError) -> dict:
 
 def _german_amount(amount: Decimal) -> str:
     return f'{amount:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
+
+
+def _engine_refusal(exc: ValueError, inp: WegSettlementInput) -> str:
+    """A refusal of the engine with the category labels as a user reads them, whichever spelling its input carries."""
+    refusal = f"WEG-Berechnung nicht möglich: {exc}"
+    for label in {position.label for position in inp.cost_positions}:
+        refusal = refusal.replace(f'„{label}“', f'„{category_display_label(label)}“')
+    return refusal
 
 
 def _cost_cap_refusal(exc: WegCostCapError) -> dict:
@@ -326,7 +339,7 @@ class WegSettlementService:
     async def delete_restriction(self, run_id: uuid.UUID) -> dict[str, str] | None:
         code = await self._runs.weg_delete_reason(run_id)
         if code == 'NOT_FOUND':
-            raise HTTPException(404, 'WEG settlement run not found')
+            raise HTTPException(404, 'Abrechnung oder Vermögensbericht nicht gefunden.')
         if code is None:
             return None
         message = DELETE_MESSAGES[code]
@@ -349,7 +362,7 @@ class WegSettlementService:
         if run is None or run.run_type not in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT') or (
             asset_report and run.run_type != 'VERMOEGENSBERICHT'
         ):
-            raise HTTPException(404, 'WEG settlement run not found')
+            raise HTTPException(404, 'Abrechnung oder Vermögensbericht nicht gefunden.')
         await scope.enter(run, capability=ScopeCapability.PREPARE)
         restriction = await self.delete_restriction(run_id)
         if restriction is not None:
@@ -371,10 +384,10 @@ class WegSettlementService:
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None or run.run_type != 'WEG_JAHRESABRECHNUNG':
-            raise HTTPException(404, 'WEG settlement not found')
+            raise HTTPException(404, 'WEG-Abrechnung nicht gefunden.')
         scope_id = await scope.enter(run, capability=ScopeCapability.PREPARE, computation=True)
         if run.status != 'draft' or run.superseded_by_id is not None:
-            raise HTTPException(409, 'Select a plan successor only for a current draft')
+            raise HTTPException(409, 'Einen Nachfolge-Wirtschaftsplan können Sie nur für einen aktuellen Entwurf auswählen.')
         return run, scope, scope_id
 
     async def _current_plan_successor(self, run, scope, scope_id, original_id):
@@ -388,21 +401,25 @@ class WegSettlementService:
             seen.add(target)
             plan = await self._plans.get_by_id(target)
             if plan is None:
-                raise HTTPException(404, 'Complete plan successor chain not accessible')
+                raise HTTPException(404, 'Der Wirtschaftsplan und seine Nachfolge-Wirtschaftspläne sind nicht '
+                                         'vollständig zugänglich.')
             plan_scope = await scope.enter(plan, computation=True)
             if plan_scope != scope_id:
-                raise HTTPException(409, 'Plan successor must retain accounting scope')
+                raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan und jeder Nachfolge-Wirtschaftsplan müssen zum '
+                                         'Abrechnungskreis der Abrechnung gehören.')
             context = tuple(getattr(plan, field) for field in context_fields)
             if (plan.status != 'finalized' or plan.property_id != run.property_id
                     or plan.management_mandate_id != run.management_mandate_id
                     or plan.period_start != run.period_start or plan.period_end != run.period_end
                     or original_context is not None and context != original_context):
-                raise HTTPException(409, 'Finalized same-context plan successor required')
+                raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan und jeder Nachfolge-Wirtschaftsplan müssen finalisiert sein, in Objekt, '
+                                         'Mandat und Zeitraum zur Abrechnung passen und in Wirtschaftsjahr und Fälligkeitstag '
+                                         'übereinstimmen.')
             original_context = context
             if plan.superseded_by_id is None:
                 return plan
             target = plan.superseded_by_id
-        raise HTTPException(409, 'Complete bounded plan successor chain required')
+        raise HTTPException(409, 'Die Kette der Nachfolge-Wirtschaftspläne lässt sich nicht bis zum aktuellen Wirtschaftsplan verfolgen.')
 
     async def plan_successor_preview(self, run_id):
         run, scope, scope_id = await self._plan_transition_run(run_id)
@@ -415,10 +432,11 @@ class WegSettlementService:
     async def select_plan_successor(self, run_id, expected_plan_id, successor_id, reason):
         run, scope, scope_id = await self._plan_transition_run(run_id)
         if run.economic_plan_id not in (expected_plan_id, successor_id):
-            raise HTTPException(409, 'Linked plan changed; review the current successor')
+            raise HTTPException(409, 'Der verknüpfte Wirtschaftsplan wurde inzwischen geändert. '
+                                     'Bitte prüfen Sie den aktuellen Nachfolge-Wirtschaftsplan.')
         plan = await self._current_plan_successor(run, scope, scope_id, expected_plan_id)
         if plan.id != successor_id or expected_plan_id == successor_id:
-            raise HTTPException(409, 'Select the reviewed current plan successor')
+            raise HTTPException(409, 'Bitte wählen Sie den geprüften aktuellen Nachfolge-Wirtschaftsplan.')
         if run.economic_plan_id == successor_id:
             # A lost reply must not erase a computation performed after selection.
             return run
@@ -455,12 +473,12 @@ class WegSettlementService:
         """
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, capability=ScopeCapability.PREPARE)
         if plan.property_id != property_id:
             raise HTTPException(
                 status_code=422,
-                detail="Economic plan belongs to a different property",
+                detail="Der Wirtschaftsplan gehört zu einem anderen Objekt. Bitte wählen Sie einen Wirtschaftsplan dieses Objekts.",
             )
 
         run = SettlementRun(
@@ -599,6 +617,9 @@ class WegSettlementService:
             engine_version=ENGINE_VERSION,
         )
         sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).prepare_new(run, accounting_scope_id)
+        if period_end < period_start:
+            raise HTTPException(422, {"code": "asset_report_period_reversed", "field": "period_end",
+                                      "message": "„Stichtag (bis)“ darf nicht vor „Zeitraum von“ liegen."})
         await ReserveLedgerService(self._session, self._org_id, self._user_id).require_period_creation(
             run, sphere.id if sphere is not None else None)
         run = await self._runs.create(run)
@@ -647,6 +668,9 @@ class WegSettlementService:
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", inputs)
         inp, result = await self._compute_report_engine(run, inputs)
+        # A plan change can move the displayed opening without changing the coverage source revision (#466).
+        if inputs.reserve_opening_balance is not None and money(inputs.reserve_opening_balance) != inp.reserve.opening_balance:
+            incomplete("coverage_stale", coverage["component"])
 
         payload = build_asset_report_payload(inp, result)
         payload["addressees"] = await document_addressees(self._session, self._org_id, run.property_id, run.period_end)
@@ -716,18 +740,18 @@ class WegSettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(run)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "WEG_JAHRESABRECHNUNG":
-            raise HTTPException(status_code=422, detail="Run is not a WEG-Jahresabrechnung")
+            raise HTTPException(status_code=422, detail="Dieser Vorgang ist keine WEG-Jahresabrechnung.")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Run is '{run.status}'; only draft runs can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return run
 
@@ -735,18 +759,18 @@ class WegSettlementService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)
         if run is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(run)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="Settlement run not found")
+            raise HTTPException(status_code=404, detail="Abrechnung nicht gefunden.")
         if run.run_type != "VERMOEGENSBERICHT":
-            raise HTTPException(status_code=422, detail="Run is not a Vermögensbericht")
+            raise HTTPException(status_code=422, detail="Dieser Vorgang ist kein Vermögensbericht.")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Run is '{run.status}'; only draft runs can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return run
 
@@ -771,7 +795,7 @@ class WegSettlementService:
                 status_code=422, detail=_owner_overlap_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
             ) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht möglich: {exc}")
+            raise HTTPException(status_code=422, detail=_engine_refusal(exc, inp))
         return inp, result
 
     async def _owner_name(self, run: SettlementRun, owner_id: uuid.UUID) -> str:
@@ -861,19 +885,17 @@ class WegSettlementService:
         These payments affect only account_balance/payment_amount; the Spitze
         remains the unit's costs plus planned reserve Soll minus its plan advance (#899).
         """
-        from app.services.payment_service import PaymentService
-
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
-            raise HTTPException(404, "Economic plan not found")
+            raise HTTPException(404, "Wirtschaftsplan nicht gefunden.")
         scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
         start = period_start if period_start is not None else plan.period_start
         end = period_end if period_end is not None else plan.period_end
         if not start.year <= period_year <= end.year:
-            raise HTTPException(422, "Reference year must belong to the settlement period")
+            raise HTTPException(422, "Das Bezugsjahr muss im Abrechnungszeitraum liegen.")
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
                                   economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id,
-                                  run_id=run_id, management_mandate_id=plan.management_mandate_id)
+                                  run_id=run_id, id=run_id, management_mandate_id=plan.management_mandate_id)
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         owner_ids = await coverage.owner_ids(subject)
@@ -882,15 +904,36 @@ class WegSettlementService:
             uuid.UUID(owner_id) for owner_id in owner_ids)
         if record is None:
             # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
-            shares = await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charge_totals(
-                plan, start, end)
+            reserves = ReserveLedgerService(self._session, self._org_id, self._user_id)
+            service = reserves.record_service()
+            lam, blocks = await reserves.record_amounts(
+                service, subject, scope_id, plan)
+            shares = await service.owner_plan_charge_totals(plan, start, end)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
-                plan.property_id, start, end, previous=previous, unit_owners=await coverage.unit_owners(subject),
+                plan.property_id, start, end, engine=ENGINE_VERSION, blocks=blocks, lam=lam,
+                previous=previous, unit_owners=await coverage.unit_owners(subject),
                 plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=plan.management_mandate_id, run_id=run_id)
         paid = record.paid_by_owner()
         return [ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id),
                                    paid_total=paid.get(uuid.UUID(owner_id), Decimal('0.00')))
                 for owner_id in sorted(owner_ids, key=str)]
+
+    async def block_owners(self, run, scope_id, holdings, numbers, blocks):
+        """Use current groups only at their actual start, otherwise read the frozen decision."""
+        owners = {}
+        for b in blocks:
+            rows = holdings[b.unit_id]
+            if block_of(rows, b.unit_id, b.since) == b:
+                owners[b] = tuple(sorted(holders_on(rows, b.since)))
+        missing = blocks - owners.keys()
+        if missing:
+            owners.update(await WegPaymentYearRepository(self._session, self._org_id).frozen_block_owners(
+                run.property_id, scope_id, run.management_mandate_id, missing))
+            for b in sorted(missing):
+                if not owners.get(b):
+                    raise HTTPException(422, {'code': 'weg_unit_owners_unknown', 'message':
+                        f'Für Einheit {numbers[b.unit_id]} sind die Eigentümer am {b.since:%d.%m.%Y} nicht bekannt.'})
+        return owners
 
     async def _load_weg_input(
         self, run: SettlementRun, extras: WegComputeExtras
@@ -901,13 +944,13 @@ class WegSettlementService:
             # [F4-1] M4: a WEG run requires a linked plan (the Soll source).
             raise HTTPException(
                 status_code=422,
-                detail="WEG-Jahresabrechnung requires a linked economic_plan (Soll-Quelle, [F4-1])",
+                detail="Für die WEG-Jahresabrechnung ist ein Wirtschaftsplan erforderlich.",
             )
 
         prop_repo = PropertyRepository(self._session, self._org_id)
         prop = await prop_repo.get_by_id(run.property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         units = await self._runs.units_for_property(run.property_id)
         ownership = await self._runs.ownership_for_property(run.property_id)
@@ -933,7 +976,7 @@ class WegSettlementService:
 
         plan = await self._plans.get_by_id(run.economic_plan_id)
         if plan is None:
-            raise HTTPException(404, "Economic plan not found")
+            raise HTTPException(404, "Wirtschaftsplan nicht gefunden.")
         reserves = ReserveLedgerService(self._session, self._org_id, self._user_id)
         # The reserve ledger is computed from the payment record (#1120): one record, which the ledger, the paid Hausgeld, the
         # levy figures and the frozen snapshot all read (#1062).
@@ -944,17 +987,11 @@ class WegSettlementService:
             raise HTTPException(422, {'code': 'RESERVE_ASSIGNMENT_REQUIRED', 'message': 'Bitte klären Sie alle Zahlungen ohne Planbezug vor der Berechnung.'})
         if ledger.get('unlinked_payment_ids'):
             raise HTTPException(422, {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED', 'message': 'Bitte verknüpfen Sie alle Rücklagenentnahmen mit Kostenbeleg und Beschluss.'})
-        paid_reserve = {}
-        for row in ledger['entries']:
-            if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id'):
-                oid = uuid.UUID(row['owner_profile_id'])
-                paid_reserve[oid] = paid_reserve.get(oid, Decimal('0.00')) + Decimal(row['amount'])
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         expected_owners = await coverage.owner_ids(run)
         # The Soll follows dated ownership: the Hausgeld ledger's month rule
         # (owner_plan_charge_totals) decides who owes which plan month (#402).
-        from app.services.payment_service import PaymentService
-        pay_svc = PaymentService(self._session, self._org_id, self._user_id)
+        pay_svc = reserves.record_service()
         shares = await pay_svc.owner_plan_charge_totals(plan, run.period_start, run.period_end)
         plan_advances = [
             OwnerAdvanceInput(owner_profile_id=owner_id, plan_advance_total=amount)
@@ -967,8 +1004,9 @@ class WegSettlementService:
         previous = await self._previous_assigned_month_statement(
             run.property_id, scope.id if scope is not None else None, run.period_start)
         if record is None:      # a frozen ledger: the record is read afresh
+            lam, blocks = await reserves.record_amounts(pay_svc, run, scope.id if scope is not None else None, plan)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
-                run.property_id, run.period_start, run.period_end, previous=previous,
+                run.property_id, run.period_start, run.period_end, previous=previous, engine=ENGINE_VERSION, blocks=blocks, lam=lam,
                 unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
                 scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id)
         # The payment amount reads booked ledger truth, never a manual declaration.
@@ -981,7 +1019,33 @@ class WegSettlementService:
         special_levies, levy_paid = await self._levy_inputs(run, reserves, record, expected_owners)
         plan_rows = await reserves.repo.plan_rows(plan)
 
+        inputs = await pay_svc.record_blocks(run.property_id, scope, plan, run.period_start, run.period_end)
+        statement_blocks = None
+        paid_reserve = {}
+        if inputs is None:
+            for row in ledger['entries']:
+                if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id'):
+                    oid = uuid.UUID(row['owner_profile_id'])
+                    paid_reserve[oid] = paid_reserve.get(oid, Decimal('0.00')) + Decimal(row['amount'])
+        else:
+            soll = block_soll(inputs.history, inputs.soll)
+            reserve_paid = reserve_paid_by_block(ledger['entries'], record.reserve_blocks)
+            recorded = frozenset(record.blocks) | frozenset(e.block for e in record.entries)
+            needed = set(recorded) | set(soll) | {b for b, amount in reserve_paid.items() if amount}
+            numbers = {u.id: u.number for u in units}
+            holdings = {u: [] for u in numbers}
+            for h in owner_inputs:
+                holdings[h.unit_id].append(h)
+            for unit, day in [(u, run.period_end) for u in numbers] + [(a.unit_id, a.due_date) for a in special_levies]:
+                if block := block_of(holdings[unit], unit, day):
+                    needed.add(block)
+            owners = await self.block_owners(run, scope.id if scope else None, holdings, numbers, needed)
+            statement_blocks = WegBlockInput(
+                hausgeld_soll=soll, paid=record.paid_by_block(), levy_paid=record.levy_by_block(),
+                reserve_paid=reserve_paid, record_blocks=recorded, owners=owners)
+
         return WegSettlementInput(
+            blocks=statement_blocks,
             period_start=run.period_start,
             period_end=run.period_end,
             property=PropertyInput(id=prop.id, name=prop.name, management_type=prop.management_type),
@@ -992,7 +1056,7 @@ class WegSettlementService:
             plan_reserve=self._plan_reserve_per_owner(plan_rows),
             plan_units=self._plan_units(shares, plan_rows),
             previous_period=(previous.period_start, previous.period_end) if previous else None,
-            payment_record=record.entries,
+            payment_record=record.entries, payment_record_blocks=tuple(record.blocks_payload()),
             reserve=ReserveInput(
                 opening_balance=Decimal(ledger['opening_balance']),
                 withdrawals_total=Decimal(ledger['withdrawals_total']),
@@ -1045,15 +1109,16 @@ class WegSettlementService:
             if category is None:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"Cost entry {entry.id} has no cost_category; cannot derive "
-                           f"owner cost_group for the WEG run (escalate).",
+                    detail=f"Die Kostenposition vom {entry.invoice_date:%d.%m.%Y} über {_german_amount(entry.gross_amount)} € "
+                           f"hat keine Kategorie. Bitte ordnen Sie ihr eine Kategorie zu und berechnen Sie die "
+                           f"Abrechnung erneut.",
                 )
             if category.reserve_relevant:
                 continue  # a reserve contribution stays outside the costs
             charge = frozen.of(entry.id)
             base = dict(
                 cost_entry_id=entry.id, category_id=entry.cost_category_id, category_code=category.code,
-                label=category.label, gross_amount=entry.gross_amount,
+                label=category.display_label, gross_amount=entry.gross_amount,
                 service_period_from=entry.service_period_from, service_period_to=entry.service_period_to,
                 # The owner sphere reads owner_distribution_key (m4 section 4.2).
                 owner_distribution_key=entry.owner_distribution_key or category.owner_distribution_key_default,
@@ -1075,7 +1140,7 @@ class WegSettlementService:
                 if declaration is None:
                     if entry.invoice_date <= end:
                         unknown.append({
-                            'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.label,
+                            'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.display_label,
                             'document_number': entry.document_number, 'invoice_date': entry.invoice_date.isoformat(),
                             'gross_amount': str(entry.gross_amount), 'remainder': str(abs(remainder))})
                 elif declaration.paid_on is not None and start <= declaration.paid_on <= end:
@@ -1148,10 +1213,12 @@ class WegSettlementService:
 
     async def _write_weg_lines(self, run: SettlementRun, result: WegResult, ledger: dict | None = None) -> None:
         sort = 0
-        for owner in sorted(result.owners, key=lambda o: str(o.owner_profile_id)):
+        for owner in result.blocks or sorted(result.owners, key=lambda o: str(o.owner_profile_id)):
+            blocked = isinstance(owner, BlockResult)
+            address = Block(owner.unit_id, owner.since) if blocked else owner.owner_profile_id
             # Per-cost-position lines for this owner.
             for ln in owner.cost_lines:
-                self._session.add(self._line(run, owner.owner_profile_id, ln.line_type, ln.label,
+                self._session.add(self._line(run, address, ln.line_type, ln.label,
                                              ln.amount, sort, cost_category_id=ln.category_id,
                                              cost_category_code=ln.category_code,
                                              distribution_key=ln.distribution_key,
@@ -1163,38 +1230,39 @@ class WegSettlementService:
                                              note=ln.note))
                 sort += 1
             # Subtotals (umlagefaehig / nicht / reserve) + cost total + plan + Spitze.
-            self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
+            self._session.add(self._line(run, address, "SUBTOTAL",
                                          "Summe umlagefähige Kosten", owner.subtotal_umlagefaehig,
                                          sort, note="umlagefähig + gemischt")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
+            self._session.add(self._line(run, address, "SUBTOTAL",
                                          "Summe nicht umlagefähige Kosten",
                                          owner.subtotal_nicht_umlagefaehig, sort,
                                          note="nicht umlagefähig")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "OWNER_COST_TOTAL",
-                                         "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
+            self._session.add(self._line(run, address, "OWNER_COST_TOTAL",
+                                         "Summe Ist-Kosten der Einheit" if blocked else "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
                                          sort, note="umlagefähig + nicht umlagefähig (ohne Rücklage)")); sort += 1
             if owner.plan_reserve_soll != 0:
-                self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_SOLL",
+                self._session.add(self._line(run, address, "RESERVE_SOLL",
                                              "Rücklagenzuführung laut Wirtschaftsplan (Soll)",
                                              owner.plan_reserve_soll, sort,
                                              note="Soll-Position laut Wirtschaftsplan")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
+            self._session.add(self._line(run, address, "PLAN_ADVANCE",
                                          "Soll-Vorschüsse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
-            # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
-            # on the key date, 0.00 for an owner who owns none then.
-            self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
+            # The key-date block receives the whole Spitze. Older statements show each owner's share.
+            self._session.add(self._line(run, address, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
+                                         note="Abrechnungsspitze der Einheit am Stichtag: Kosten + Rücklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll (WEMoG, vorläufig)" if blocked else
+                                              "Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
                                               "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorläufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
-                self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
-                                             "Zuführung Erhaltungsrücklage (Ihr Anteil)",
+                self._session.add(self._line(run, address, "RESERVE_CONTRIBUTION",
+                                             "Zuführung Erhaltungsrücklage der Einheit" if blocked else "Zuführung Erhaltungsrücklage (Ihr Anteil)",
                                              owner.subtotal_reserve, sort,
                                              note=owner.reserve_notice or "Vermögensbildung (keine Kostenumlage)")); sort += 1
             if owner.paid_advances is not None:
-                self._session.add(self._line(run, owner.owner_profile_id, "ADVANCE_PAYMENT",
+                self._session.add(self._line(run, address, "ADVANCE_PAYMENT",
                                              "(nachrichtlich) geleistete Vorschüsse",
                                              owner.paid_advances, sort,
                                              note="Zahlungsstand, nicht beschlussrelevant")); sort += 1
@@ -1224,15 +1292,18 @@ class WegSettlementService:
                                      note="Anfang + Zuführung − Entnahme ± Korrekturen + nachträgliche Buchungen")); sort += 1
         await self._session.flush()
 
-    def _line(self, run, owner_id, line_type, label, amount, sort_order, *,
+    def _line(self, run, address, line_type, label, amount, sort_order, *,
               cost_category_id=None, cost_category_code=None, distribution_key=None,
               total_amount=None, base_total=None, base_share=None, time_days=None,
               time_total=None, note=None) -> SettlementLine:
+        block = address if isinstance(address, Block) else None
         return SettlementLine(
             organization_id=self._org_id,
             settlement_run_id=run.id,
             line_type=line_type,
-            addressee_owner_profile_id=owner_id,
+            addressee_owner_profile_id=None if block else address,
+            addressee_unit_id=block.unit_id if block else None,
+            addressee_since=block.since if block else None,
             cost_category_id=cost_category_id,
             cost_category_code=cost_category_code,
             label=label,
@@ -1254,7 +1325,7 @@ class WegSettlementService:
         accounts = BankAccountRepository(self._session, self._org_id)
         for balance in inputs.bank_balances or ():
             if await accounts.get_by_id(balance.bank_account_id) is None:
-                raise HTTPException(404, "Bank account not found")
+                raise HTTPException(404, "Bankkonto nicht gefunden.")
 
     async def _compute_report_engine(
         self, run: SettlementRun, inputs: AssetReportInputs
@@ -1275,8 +1346,7 @@ class WegSettlementService:
             plans = [p for p in plans if p.id == run.economic_plan_id]
         plan_advances: tuple[OwnerAdvanceInput, ...] = ()
         if len(plans) == 1:
-            from app.services.payment_service import PaymentService
-            shares = await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charge_totals(
+            shares = await reserves.record_service().owner_plan_charge_totals(
                 plans[0], run.period_start, run.period_end)
             plan_advances = tuple(
                 OwnerAdvanceInput(owner_profile_id=owner_id, plan_advance_total=amount)

@@ -69,6 +69,29 @@ def review_rows(browser_world):
         page = browser_world.page
         proven = page.get_by_role("checkbox", name="Zahlung Legacy QA bank 2025-06-01 auswählen", exact=True)
         await expect(proven).to_be_visible()
+        cell = proven.locator("xpath=ancestor::td")
+        await proven.focus()
+        await page.keyboard.press("Tab")
+        await page.keyboard.press("Shift+Tab")
+        await expect(proven).to_be_focused()
+        await expect(cell.locator("label")).to_have_css("outline-style", "solid")
+        await expect(cell.locator("label")).to_have_css("outline-width", "3px")
+        box = await cell.bounding_box()
+        assert min(box["width"], box["height"]) >= 44
+        label = cell.locator("label")
+        surface = await label.bounding_box()
+        assert all(abs(surface[key] - box[key]) <= 1 for key in box)
+        await page.mouse.move(0, 0)
+        background = await label.evaluate("e => getComputedStyle(e).backgroundColor")
+        await cell.hover(position={"x": 4, "y": 4})
+        hover = await label.evaluate("e => getComputedStyle(e).backgroundColor")
+        assert hover != background
+        await page.mouse.down()
+        try:
+            assert await label.evaluate("e => getComputedStyle(e).backgroundColor") != hover
+        finally:
+            await page.mouse.up()
+        await expect(proven).to_be_checked()
         blocked = page.get_by_role("checkbox", name="Zahlung Legacy QA bank 2024-06-01 auswählen", exact=True)
         assert await blocked.is_disabled(), "a payment outside the scope period must not be selectable"
         await expect(page.get_by_text("Zeitraum, Mandat oder Zahlungstyp passen nicht zum Kreis", exact=True)).to_be_visible()
@@ -92,7 +115,7 @@ def apply_review(browser_world):
         assert await proven.is_checked(), "the lost reply must keep the selection"
         applied = await expect_reply_replay(page, state, path, "Auswahl verbindlich zuordnen")
         assert applied["items"], applied
-        await expect(page.get_by_text("1 Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.", exact=True)).to_be_visible()
+        await expect(page.get_by_text("1 Zahlung wurde zugeordnet. Die ursprüngliche Buchung bleibt erhalten.", exact=True)).to_be_visible()
     browser_world.run(run())
 
 

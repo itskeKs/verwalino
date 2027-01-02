@@ -29,7 +29,7 @@ async def property_period_run(session, org_id, run):
 
     prop = await PropertyRepository(session, org_id).get_by_id(run.property_id)
     if prop is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     start = period_for_date(prop.fiscal_year_start_month, run.period_start)[0]
     end = period_for_date(prop.fiscal_year_start_month, run.period_end)[1]
     return SimpleNamespace(property_id=run.property_id, period_start=start, period_end=end)
@@ -94,7 +94,7 @@ class HeatingInputService:
         meters = await MeterRepository(self.session,self.org_id).list_by_property(run.property_id)
         repository = MeterReadingRepository(self.session,self.org_id)
         rows = []
-        for unit in sorted(units,key=lambda u:str(u.id)):
+        for unit in units:
             matches = [m for m in meters if m.unit_id==unit.id and m.meter_type.strip().upper()==meter_type.strip().upper()]
             covers = build_unit_cover(unit.id,start,end,leases,owners)
             period_readings = await repository.list_boundary_readings(
@@ -157,7 +157,8 @@ class HeatingInputService:
         expected = {'HEIZUNG_ZENTRAL':'HEATING','WARMWASSER_ZENTRAL':'HOT_WATER'}
         if category is None or expected.get(category.code)!=config.kind or entry.tenant_apportionable=='NICHT_UMLAGEFAEHIG':
             raise HTTPException(422,'Heizkosten: Kostenquelle und getrennte Heiz-/Warmwasserart passen nicht zusammen')
-        candidates = await self._candidates(run,entry,units,config.meter_type,config.base_key,kind=config.kind)
+        candidates = await self._candidates(
+            run,entry,sorted(units,key=lambda u:str(u.id)),config.meter_type,config.base_key,kind=config.kind)
         identities = {(r['unit_id'],r['period_from'],r['period_to']) for r in candidates}
         overrides = {}
         for supplied in config.slices:

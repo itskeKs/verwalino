@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.engine.anlage_v import (
-    ANLAGE_V_LINES, DEFAULT_CATEGORY_MAPPING, CategoryMapping,
+    ANLAGE_V_LINES, DEFAULT_CATEGORY_MAPPING, INCOME_LABELS, CategoryMapping,
     build_category_mapping, map_property_year, offers_anlage_v,
 )
 from app.services.report_service import PropertyYearReport
@@ -21,7 +21,7 @@ def year_report(income=(), expenses=()):
     with localcontext() as context:
         context.prec = 100
         received = sum((Decimal(row['amount']) for row in income
-                        if row['payment_type'] not in {'KAUTION', 'HAUSGELD_VORSCHUSS', 'RUECKLAGENANTEIL', 'SONDERZAHLUNG'}), Decimal('0.00'))
+                        if row['payment_type'] not in {'KAUTION', 'HAUSGELD_VORSCHUSS', 'RUECKLAGENANTEIL', 'SONDERZAHLUNG', 'RUECKLAGENENTNAHME'}), Decimal('0.00'))
         spent = sum((Decimal(row['amount']) for row in expenses), Decimal('0.00'))
         return PropertyYearReport(property_id=uuid4(), property_name='Sonnenhof', year=2025,
             period_start=date(2025, 1, 1), period_end=date(2025, 12, 31), accounting_scope_id=None,
@@ -55,7 +55,7 @@ def test_unknown_categories_are_listed_with_original_labels_and_signed_amounts()
     row, = summary.unmapped
     assert (row.code, row.label, row.amount, row.section) == (
         'FUTURE_CATEGORY', 'Category FUTURE_CATEGORY', '-12.34', 'Werbungskosten')
-    assert '[§/fachlich]' in row.note
+    assert row.note == 'Keine eindeutige Zuordnung; Herkunft und Beleg gesondert prüfen.'
     assert summary.reconciliation[1].unmapped_total == '-12.34'
 
 
@@ -76,6 +76,45 @@ def test_income_types_do_not_turn_deposits_or_owner_funds_into_rent(code, line):
     assert summary.reconciliation[0].report_total == (
         '0.00' if code in {'KAUTION', 'HAUSGELD_VORSCHUSS', 'RUECKLAGENANTEIL', 'SONDERZAHLUNG'} else '10.01')
     assert summary.reconciliation[0].difference == '0.00'
+
+
+def test_an_unassigned_income_shows_its_german_name_and_no_code():
+    from app.services.payment_service import OWNER_TYPES, TENANT_TYPES
+
+    # Every payment type the database can hold (ck_payment_ck_payment_type).
+    types = sorted(TENANT_TYPES | OWNER_TYPES | {'NACHZAHLUNG', 'RUECKLAGENENTNAHME'})
+    assert INCOME_LABELS.keys() == set(types)
+    summary = map_property_year(year_report(income=[(code, '10.00') for code in types]))
+    labels = {row.code: row.label for row in summary.unmapped}
+    assert labels['KAUTION'] == 'Kaution (durchlaufend)'
+    assert all(label and '_' not in label and label != label.upper() for label in labels.values()), labels
+
+
+def test_the_income_names_are_the_ones_of_the_year_overview():
+    """The two tables stand on one page; the overview takes its names from the frontend."""
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[3] / 'frontend/src'
+    entry = re.compile(r'^  ([A-Z_]+): "([^"]+)",$', re.M)
+    names = dict(entry.findall((source / 'lib/paymentTypes.ts').read_text()))
+    page = (source / 'pages/ReportsPage.tsx').read_text().split('const REPORT_PAYMENT_TYPE_LABELS', 1)[1].split('};', 1)[0]
+    assert INCOME_LABELS == names | dict(entry.findall(page))
+
+
+def test_no_text_of_the_app_carries_a_review_marker():
+    """`[§/fachlich]` is a note for developers: it may stand in a comment or docstring, never in a string that is shown."""
+    import ast
+    from pathlib import Path
+
+    found = []
+    for path in sorted((Path(__file__).resolve().parents[2] / 'app').rglob('*.py')):
+        tree = ast.parse(path.read_text())
+        notes = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        found += [f'{path.name}:{node.lineno}' for node in ast.walk(tree)
+                  if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in notes
+                  and ('[§' in node.value or 'fachlich]' in node.value)]
+    assert found == []
 
 
 @pytest.mark.parametrize('code', ['ERHALTUNGSRUECKLAGE', 'SONDERUMLAGE'])
@@ -124,18 +163,18 @@ def test_inconsistent_report_totals_are_refused_instead_of_claiming_reconciliati
 def test_table_construction_refuses_one_category_assigned_to_two_lines():
     with pytest.raises(ValueError, match='Duplicate'):
         build_category_mapping([
-            CategoryMapping('KALTWASSER', 'water', '[§/fachlich] water'),
-            CategoryMapping('KALTWASSER', 'other', '[§/fachlich] other'),
+            CategoryMapping('KALTWASSER', 'water', 'Check water.'),
+            CategoryMapping('KALTWASSER', 'other', 'Check other.'),
         ])
 
 
 def test_table_construction_refuses_unknown_lines_and_missing_judgement_notes():
     with pytest.raises(ValueError, match='Unknown'):
-        build_category_mapping([CategoryMapping('NEW', 'missing', '[§/fachlich] check')])
+        build_category_mapping([CategoryMapping('NEW', 'missing', 'Check.')])
     with pytest.raises(ValueError, match='note'):
         build_category_mapping([CategoryMapping('NEW', 'other', '')])
     with pytest.raises(TypeError):
-        DEFAULT_CATEGORY_MAPPING['NEW'] = CategoryMapping('NEW', 'other', '[§/fachlich] check')
+        DEFAULT_CATEGORY_MAPPING['NEW'] = CategoryMapping('NEW', 'other', 'Check.')
 
 
 def test_import_rejects_a_duplicate_category_before_the_module_can_be_used():
@@ -147,7 +186,7 @@ def test_import_rejects_a_duplicate_category_before_the_module_can_be_used():
     source = Path('app/engine/anlage_v.py').read_text()
     marker = 'DEFAULT_CATEGORY_MAPPING = build_category_mapping('
     assert marker in source
-    source = source.replace(marker, marker + "[CategoryMapping('KALTWASSER', 'other', '[§/fachlich] duplicate')] + ", 1)
+    source = source.replace(marker, marker + "[CategoryMapping('KALTWASSER', 'other', 'Duplicate.')] + ", 1)
     result = subprocess.run([sys.executable, '-c', source], capture_output=True, text=True)
     assert result.returncode != 0
     assert 'Duplicate' in result.stderr

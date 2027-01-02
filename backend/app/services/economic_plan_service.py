@@ -140,7 +140,7 @@ class EconomicPlanService:
             "SELECT NULLIF(current_setting('app.current_scope_id',true),'')::uuid"))
         if selected is not None:
             if selected not in authorized_scopes:
-                raise HTTPException(409, "Unexpected selected accounting scope")
+                raise HTTPException(409, "Der ausgewählte Abrechnungskreis passt nicht zu diesem Vorgang.")
             # Deliberately local to this two-role, cross-year workflow. The
             # ordinary FinancialScopeService mismatch checks remain unchanged.
             await self._session.execute(text(
@@ -149,15 +149,16 @@ class EconomicPlanService:
     @staticmethod
     def _previous_scope(sphere, property_id, start, end) -> None:
         if sphere.property_id != property_id:
-            raise HTTPException(422, "Accounting scope belongs to another property")
+            raise HTTPException(422, "Der Abrechnungskreis gehört zu einem anderen Objekt.")
         if sphere.scope_type != "WEG" or not sphere.whole_property:
-            raise HTTPException(422, "Previous actuals require a whole-property WEG scope")
+            raise HTTPException(422, "Für das Vorjahres-Ist ist ein WEG-Abrechnungskreis für das gesamte Objekt erforderlich.")
         if start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to:
-            raise HTTPException(422, "Property period is outside accounting scope")
+            raise HTTPException(422, "Das Wirtschaftsjahr des Objekts liegt nicht vollständig im Zeitraum des Abrechnungskreises. "
+                "Bitte wählen Sie einen Abrechnungskreis, der das ganze Wirtschaftsjahr abdeckt.")
 
     async def _previous_admit(self, property_id, plan_year, source_scope_id, target_scope_id):
         if type(plan_year) is not int or not 2 <= plan_year <= 9998:
-            raise HTTPException(422, "Plan year must be an integer between 2 and 9998")
+            raise HTTPException(422, "Das Wirtschaftsjahr muss zwischen 2 und 9998 liegen.")
         auth = AuthContext(self._user_id, self._org_id, "live database role required", session_version=self._session_version)
         await require_live_principal(self._session, auth, writer=True)
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
@@ -165,12 +166,12 @@ class EconomicPlanService:
         selected = await self._session.scalar(text(
             "SELECT NULLIF(current_setting('app.current_scope_id',true),'')::uuid"))
         if selected is not None and selected not in {source_scope_id, target_scope_id}:
-            raise HTTPException(409, "Unexpected selected accounting scope")
+            raise HTTPException(409, "Der ausgewählte Abrechnungskreis passt nicht zu diesem Vorgang.")
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None:
-            raise HTTPException(404, "Property not found")
+            raise HTTPException(404, "Objekt nicht gefunden.")
         if prop.management_type not in {"WEG", "MISCH"}:
-            raise HTTPException(422, "Previous actuals require a WEG or mixed property")
+            raise HTTPException(422, "Das Vorjahres-Ist ist nur bei Objekten mit der Verwaltungsart WEG oder Mischobjekt verfügbar.")
         start, end = period_starting_in(prop.fiscal_year_start_month, plan_year - 1)
         target_start, target_end = period_starting_in(prop.fiscal_year_start_month, plan_year)
         authorization = AuthorizationService(self._session, auth)
@@ -202,7 +203,7 @@ class EconomicPlanService:
     @staticmethod
     def _previous_money(value: str) -> str:
         if not isinstance(value, str) or re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", value) is None:
-            raise HTTPException(422, "Amounts must be finite nonnegative NUMERIC(14,2) strings without subcents")
+            raise HTTPException(422, "Bitte geben Sie Beträge ab 0,00 € mit höchstens zwölf Stellen vor und zwei Stellen nach dem Komma an.")
         with localcontext() as arithmetic:
             arithmetic.prec = 42
             return format(Decimal(value), ".2f")
@@ -220,24 +221,30 @@ class EconomicPlanService:
         start, end = period_starting_in(prop.fiscal_year_start_month, plan_year - 1)
         rows = await self._plans.prior_year_sources(property_id, start, end)
         if not rows:
-            raise HTTPException(422, "No current confirmed prior-year cost sources")
+            raise HTTPException(422, "Für das Vorjahr gibt es keine bestätigten Kosten. Bitte bestätigen Sie zuerst die Kostenpositionen "
+                "oder legen Sie den Wirtschaftsplan ohne Vorjahres-Ist an.")
         categories, totals, codes, sources = {}, {}, {}, []
         with localcontext() as arithmetic:
             arithmetic.prec = max(42, 28 + len(str(len(rows) + 1)))
             for cost, category in rows:
                 if category is None or not category.is_active:
-                    raise HTTPException(422, "Prior-year category is unmapped or inactive")
+                    raise HTTPException(422, "Eine Kostenposition des Vorjahres hat keine oder eine inaktive Kategorie. "
+                        "Bitte ordnen Sie ihr eine aktive Kategorie zu.")
                 if cost.cost_category_plan_version != category.plan_version:
-                    raise HTTPException(422, "Prior-year category version is ambiguous")
+                    raise HTTPException(422, "Bei einer Kostenposition des Vorjahres ist die Fassung der Kategorie nicht eindeutig. "
+                        "Bitte prüfen Sie die Kategorie der Kostenposition.")
                 key = (category.id, category.plan_version)
                 if category.code in codes and codes[category.code] != key:
-                    raise HTTPException(422, "Multiple category versions share a prior-year code")
+                    raise HTTPException(422, "Im Vorjahr werden mehrere Fassungen derselben Kategorie verwendet. "
+                        "Bitte ordnen Sie die Kostenpositionen einheitlich zu.")
                 codes[category.code] = key
                 if category.cost_group not in {"UMLAGEFAEHIG", "NICHT_UMLAGEFAEHIG"}:
-                    raise HTTPException(422, "Unsupported prior-year cost group")
+                    raise HTTPException(422, "Das Vorjahr enthält Kosten einer Kategorie, die nicht eindeutig als umlagefähig oder nicht umlagefähig "
+                        "eingeordnet ist. Bitte legen Sie den Wirtschaftsplan ohne Vorjahres-Ist an.")
                 days = (cost.service_period_to - cost.service_period_from).days + 1
                 if days <= 0 or not cost.gross_amount.is_finite():
-                    raise HTTPException(422, "Invalid prior-year service period or gross amount")
+                    raise HTTPException(422, "Eine Kostenposition des Vorjahres hat einen ungültigen Leistungszeitraum oder Bruttobetrag. "
+                        "Bitte prüfen Sie die Kostenpositionen.")
                 overlap = (min(end, cost.service_period_to) - max(start, cost.service_period_from)).days + 1
                 amount = (cost.gross_amount * Decimal(overlap) / Decimal(days)).quantize(
                     Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -249,7 +256,8 @@ class EconomicPlanService:
             for key in sorted(categories, key=lambda k: (categories[k].sort_order, categories[k].code, str(k[0]), k[1])):
                 category, amount = categories[key], totals[key]
                 if amount < 0:
-                    raise HTTPException(422, "Negative net prior-year category or reserve proposal")
+                    raise HTTPException(422, "Für eine Kategorie oder die Rücklage ergibt sich aus dem Vorjahr ein negativer Betrag. "
+                        "Bitte prüfen Sie die Gutschriften des Vorjahres.")
                 if category.reserve_relevant:
                     reserve += amount
                 else:
@@ -271,7 +279,7 @@ class EconomicPlanService:
             "period_start": start.isoformat(), "period_end": end.isoformat(),
             "planned_costs": planned, "reserve_contribution_total": reserve_value, "source_digest": digest,
             "footnote": "Vorschlag aus aktuellen bestätigten Vorjahreskosten (volles WEG-Brutto), "
-                "nach Leistungszeitraum tageanteilig (inklusive Tage, je Kostenposition HALF_UP auf Cent). "
+                "nach Leistungszeitraum tageanteilig (inklusive Tage, je Kostenposition kaufmännisch auf Cent gerundet). "
                 "Rücklagen separat; nur Planwerte zur ausdrücklichen Bestätigung. MEA ist der Planverteilerschlüssel; "
                 "historische Verteilerschlüssel werden nicht übernommen. Keine Vollständigkeitsattestierung, "
                 "keine Berechnung, keine Festschreibung und kein Beschluss."}
@@ -292,16 +300,17 @@ class EconomicPlanService:
         preview, provenance, authorized = await self._previous_proposal(
             property_id, plan_year, source_accounting_scope_id, accounting_scope_id)
         if expected_source_digest != preview["source_digest"]:
-            raise HTTPException(409, "Prior-year source basis changed; preview again before adopting")
+            raise HTTPException(409, "Die Grundlage des Vorjahres-Ist hat sich seit der Prüfung geändert.")
         proposals = preview["planned_costs"]
         if len(planned_costs) != len(proposals):
-            raise HTTPException(422, "Adoption must retain every proposed category exactly once and in order")
+            raise HTTPException(422, "Bei der Übernahme müssen alle vorgeschlagenen Kategorien genau einmal und in derselben Reihenfolge "
+                "enthalten sein.")
         normalized = []
         for supplied, proposal in zip(planned_costs, proposals):
             if {k: v for k, v in supplied.items() if k != "planned_amount"} != {
                 k: v for k, v in proposal.items() if k != "planned_amount"
             }:
-                raise HTTPException(422, "Only proposed amounts may be edited; category metadata must match")
+                raise HTTPException(422, "Sie können nur die vorgeschlagenen Beträge ändern. Bitte prüfen Sie das Vorjahres-Ist erneut.")
             normalized.append({**proposal, "planned_amount": self._previous_money(supplied.get("planned_amount"))})
         reserve = self._previous_money(reserve_contribution_total)
         await self._previous_switch(authorized)
@@ -364,7 +373,7 @@ class EconomicPlanService:
         await scope.prepare_new(plan, accounting_scope_id)
         plan_year = period_start.year if explicit_period else plan_year
         if not 1 <= plan_year <= 9998:
-            raise HTTPException(422, "Plan year must be between 1 and 9998")
+            raise HTTPException(422, "Das Wirtschaftsjahr muss zwischen 1 und 9998 liegen.")
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(property_id)
         if prop is None and not explicit_period:
             raise HTTPException(422, "Abrechnungszeitraum angeben: Beginn und Ende")
@@ -381,7 +390,7 @@ class EconomicPlanService:
         if not explicit_period:
             # Defaults must also fit the admitted accounting scope.
             await scope.prepare_new(plan, accounting_scope_id)
-        if await self._plans.has_conflicting_period(plan):
+        if await self._plans.conflicting_plan(plan):
             raise HTTPException(409, {
                 "code": "plan_period_conflict",
                 "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
@@ -443,10 +452,20 @@ class EconomicPlanService:
     ) -> EconomicPlan:
         plan = await self._get_draft_or_404(plan_id)
         computation_basis = await begin_computation(self._session, self._org_id, plan, 'finalize')
-        if await self._plans.has_conflicting_period(plan):
+        if await self._plans.conflicting_plan(plan):
             raise HTTPException(409, {
                 "code": "plan_period_conflict",
                 "message": "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.",
+            })
+        existing = await self._plans.conflicting_plan(plan, same_bounds=True)
+        if existing is not None:
+            name = f"Wirtschaftsplan {existing.plan_year}"
+            raise HTTPException(409, {
+                "code": "plan_period_conflict",
+                "message": f"Für diesen Zeitraum ist bereits der {name} dieses Objekts finalisiert. "
+                           "Änderungen sind nur über eine Korrektur dieses Plans möglich.",
+                "existing_plan_id": str(existing.id),
+                "existing_plan_name": name,
             })
         inp, result = await self._compute_engine(plan, inputs)
 
@@ -489,19 +508,20 @@ class EconomicPlanService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         original = await self._plans.get_by_id(plan_id)
         if original is None:
-            raise HTTPException(404, "Financial original not found")
+            raise HTTPException(404, "Zu korrigierender Datensatz nicht gefunden.")
         await scope.enter(original, capability=ScopeCapability.APPROVE)
         await scope.lock_inputs()
         original = await self._plans.get_by_id_for_update(plan_id)
         if original is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if original.status != "finalized":
             raise HTTPException(
                 status_code=409,
-                detail="Only finalized plans are corrected via a new plan; edit a draft directly",
+                detail="Nur finalisierte Wirtschaftspläne können durch einen neuen Wirtschaftsplan korrigiert werden. "
+                       "Einen Entwurf können Sie direkt bearbeiten.",
             )
         if original.superseded_by_id is not None:
-            raise HTTPException(status_code=409, detail="This plan has already been superseded")
+            raise HTTPException(status_code=409, detail="Zu diesem Wirtschaftsplan gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.")
 
         lines = await self._lines.list_for_plan(original.id)
         new_plan = EconomicPlan(
@@ -585,16 +605,16 @@ class EconomicPlanService:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         plan = await self._plans.get_by_id(plan_id)
         if plan is None:
-            raise HTTPException(404, "Financial draft not found")
+            raise HTTPException(404, "Entwurf nicht gefunden.")
         await scope.enter(plan)
         await scope.lock_inputs()
         plan = await self._plans.get_by_id_for_update(plan_id)
         if plan is None:
-            raise HTTPException(status_code=404, detail="Economic plan not found")
+            raise HTTPException(status_code=404, detail="Wirtschaftsplan nicht gefunden.")
         if plan.status != "draft":
             raise HTTPException(
                 status_code=409,
-                detail=f"Plan is '{plan.status}'; only draft plans can be (re)computed/finalized",
+                detail="Nur Entwürfe können berechnet oder finalisiert werden. Bitte laden Sie die Seite neu.",
             )
         return plan
 
@@ -650,7 +670,7 @@ class EconomicPlanService:
         prop_repo = PropertyRepository(self._session, self._org_id)
         prop = await prop_repo.get_by_id(plan.property_id)
         if prop is None:
-            raise HTTPException(status_code=404, detail="Property not found")
+            raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
         units = await self._runs.units_for_property(plan.property_id)
         ownership = await self._runs.ownership_for_property(plan.property_id)

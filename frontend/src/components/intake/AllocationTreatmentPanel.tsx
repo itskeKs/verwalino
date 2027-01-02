@@ -1,10 +1,16 @@
+import { headerRow } from "../../lib/utils";
+import { ListState } from "../ui/list-state";
+import { apportionabilityLabel, categoryLabel, distributionLabel } from "../../lib/domainLabels";
+import { Select } from "../ui/select";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { AllocationAdoptionPanel } from './AllocationAdoptionPanel';
 import { ApiError } from '../../api/client';
 import { centsFromDecimal, formatMoney } from '../../lib/format';
 import { exactCents } from '../../api/allocationProposals';
+import { amountReader, type AmountReader } from '../../lib/germanAmount';
 import { allocationTreatmentsApi, distributionKeys, type TreatmentCommand, type TreatmentHistory, type TreatmentLine, type TreatmentPreview } from '../../api/allocationTreatments';
+import { BreakableText } from "../ui/BreakableText";
 
 type Line = { allocation_line_id: string; expense_intent: string; tax_intent: string; tenant_treatment: string; tenant_amount: string; tenant_distribution_key: string; owner_distribution_key: string; documentary_basis: string };
 type Draft = { preview: TreatmentPreview; expected: string | null; lines: Line[]; reason: string; acknowledged: boolean };
@@ -22,12 +28,16 @@ function fresh(preview: TreatmentPreview, history: TreatmentHistory): Draft {
   return { preview, expected: history.items[0]?.id ?? null, reason: '', acknowledged: false, lines: preview.snapshot.lines.map(line => ({ allocation_line_id: line.allocation_line_id,
     expense_intent: '', tax_intent: '', tenant_treatment: '', tenant_amount: '', tenant_distribution_key: '', owner_distribution_key: '', documentary_basis: '' })) };
 }
-function reviewed(draft: Draft): TreatmentCommand | null {
+// The tenant amount is a field of the line only while its treatment shows the input (full, partial, none).
+const hasAmount = (line: Line) => ['full', 'partial', 'none'].includes(line.tenant_treatment);
+function reviewed(draft: Draft, amounts: AmountReader): TreatmentCommand | null {
+  // Every typed amount is read before any other check, so a text that is no amount is named whichever line fails first.
+  const typed = draft.lines.map((line, index) => hasAmount(line) ? amounts.optional(`Exakter Mieterbetrag · Zeile ${index + 1}`, line.tenant_amount, '') : '');
   if (!draft.acknowledged || !draft.reason.trim()) return null;
   const lines: TreatmentLine[] = [];
-  for (const line of draft.lines) {
+  for (const [index, line] of draft.lines.entries()) {
     const basis = draft.preview.snapshot.lines.find(item => item.allocation_line_id === line.allocation_line_id);
-    const amount = exactCents(line.tenant_amount); const gross = basis ? exactCents(basis.gross_amount) : null;
+    const amount = exactCents(typed[index]); const gross = basis ? exactCents(basis.gross_amount) : null;
     if (!basis || !basis.category.is_active || gross === null || !(line.expense_intent in expenses) || !(line.tax_intent in taxes) || !(line.tenant_treatment in tenants) || !line.documentary_basis.trim()) return null;
     const key = distributionKeys.find(value => value === line.tenant_distribution_key) ?? null;
     if ((line.tenant_treatment === 'none' && amount !== 0n) || (line.tenant_treatment === 'full' && amount !== gross)
@@ -35,7 +45,7 @@ function reviewed(draft: Draft): TreatmentCommand | null {
       || (['full', 'partial'].includes(line.tenant_treatment) && !key)
       || (draft.preview.snapshot.scope_type === 'WEG' ? line.owner_distribution_key !== 'unresolved' && !distributionKeys.some(value => value === line.owner_distribution_key) : line.owner_distribution_key !== 'not_applicable')) return null;
     lines.push({ allocation_line_id: line.allocation_line_id, expense_intent: line.expense_intent as TreatmentLine['expense_intent'], tax_intent: line.tax_intent as TreatmentLine['tax_intent'],
-      tenant_treatment: line.tenant_treatment as TreatmentLine['tenant_treatment'], tenant_amount: line.tenant_treatment === 'unresolved' ? null : line.tenant_amount.trim().replace(',', '.'),
+      tenant_treatment: line.tenant_treatment as TreatmentLine['tenant_treatment'], tenant_amount: line.tenant_treatment === 'unresolved' ? null : typed[index],
       tenant_distribution_key: ['none', 'unresolved'].includes(line.tenant_treatment) ? null : key, owner_distribution_key: line.owner_distribution_key as TreatmentLine['owner_distribution_key'], documentary_basis: line.documentary_basis.trim() });
   }
   return { allocation_proposal_id: draft.preview.snapshot.allocation_proposal_id, preview_digest: draft.preview.snapshot_digest, reason: draft.reason.trim(), treatment_reviewed: true, lines };
@@ -86,7 +96,8 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
   async function save() {
     if (blocked || !draft || !authorized || (!pending.current && (!canReview || stale))) return;
     if (!pending.current) {
-      const body = reviewed(draft); if (!body) { setError('Bitte jede Behandlungsart, den exakten Mieterbetrag, Verteilungsschlüssel und Belegbezug ausdrücklich prüfen.'); return; }
+      const amounts = amountReader(); const body = reviewed(draft, amounts);
+      if (amounts.refusal || !body) { setError(amounts.refusal?.message ?? 'Bitte jede Behandlungsart, den exakten Mieterbetrag, Verteilungsschlüssel und Belegbezug ausdrücklich prüfen.'); return; }
       pending.current = { body, expected: draft.expected, key: crypto.randomUUID() };
     }
     const request = pending.current; setSending(true); setSubmitted(true); setError(null);
@@ -106,40 +117,42 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
   }
   function select(index: number, field: keyof Line, label: string, options: Record<string, string>) {
     const id = `treatment-${field}-${draft!.lines[index].allocation_line_id}`;
-    return <div><label htmlFor={id}>{label} · Zeile {index + 1}</label><select id={id} className={inputClass} value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></div>;
+    return <div className="select-caption-stack"><label htmlFor={id}>{label} · Zeile {index + 1}</label><Select id={id} className="w-full select-padded" value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</Select></div>;
   }
-  return <section className="min-w-0 space-y-4 border-t border-input pt-4" aria-label="Behandlung der Kosten prüfen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>
+  return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Behandlung der Kosten prüfen">
+    <div className={headerRow}><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>
     <p>Erfassen Sie Ihre Prüfung für jede Zeile der Kostenaufteilung. Ungeklärte Fragen dürfen ausdrücklich offen bleiben. Diese Angaben erzeugen keine Kostenübernahme oder Freigabe.</p>
-    {busy && <p role="status">Lade Behandlungsprüfungen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Keine lesbare Behandlungsprüfung vorhanden." : null} />
     {view && <>
-      {!view.history.items.length && <p>Noch keine lesbare Behandlungsprüfung.</p>}
-      {view.history.items.map((review, i) => <details className="min-w-0 space-y-2" key={review.id} open={i === 0}><summary className="cursor-pointer">Behandlungsprüfung · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary>
+      {view.history.items.map((review, i) => <details className="min-w-0" key={review.id} open={i === 0}><summary className="cursor-pointer">Behandlungsprüfung · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">
         {review.allocation_proposal_id !== allocationId && <p>Frühere Kostenaufteilung; keine automatische Übernahme.</p>}
-        <ol className="space-y-3">{review.lines.map(line => <li key={line.id} className="break-words"><p>{review.snapshot.lines.find(basis => basis.allocation_line_id === line.allocation_line_id)?.category.label} · {expenses[line.expense_intent]} · {taxes[line.tax_intent]}</p>
-          <p>Mieter: {tenants[line.tenant_treatment]} · {line.tenant_amount != null ? formatMoney(centsFromDecimal(line.tenant_amount)) : 'Betrag ungeklärt'} · Schlüssel: {line.tenant_distribution_key ?? 'keiner'}; Eigentümer: {line.owner_distribution_key === 'not_applicable' ? 'nicht anwendbar' : line.owner_distribution_key === 'unresolved' ? 'ungeklärt' : line.owner_distribution_key}</p>
-          <p>{line.documentary_basis}</p><ul>{line.markers.map(marker => <li key={marker}>{markers[marker] ?? 'Weitere Prüfung erforderlich'}</li>)}</ul>
-          {!line.markers.length && <p>Angaben vollständig; keine rechtliche oder finanzielle Freigabe.</p>}</li>)}</ol><p className="break-words">{review.reason}</p></details>)}
+        <ol className="grid gap-4">{review.lines.map(line => <li key={line.id}><p><BreakableText>{review.snapshot.lines.find(basis => basis.allocation_line_id === line.allocation_line_id)?.category.label ?? ''}</BreakableText> · {expenses[line.expense_intent]} · {taxes[line.tax_intent]}</p>
+          <p>Mieter: {tenants[line.tenant_treatment]} · {line.tenant_amount != null ? formatMoney(centsFromDecimal(line.tenant_amount)) : 'Betrag ungeklärt'} · Schlüssel: {line.tenant_distribution_key ? distributionLabel(line.tenant_distribution_key) : 'keiner'}; Eigentümer: {line.owner_distribution_key === 'not_applicable' ? 'nicht anwendbar' : line.owner_distribution_key === 'unresolved' ? 'ungeklärt' : distributionLabel(line.owner_distribution_key)}</p>
+          <p><BreakableText>{line.documentary_basis}</BreakableText></p><ul>{line.markers.map(marker => <li key={marker}>{markers[marker] ?? 'Weitere Prüfung erforderlich'}</li>)}</ul>
+          {!line.markers.length && <p>Angaben vollständig; keine rechtliche oder finanzielle Freigabe.</p>}</li>)}</ol><p><BreakableText>{review.reason}</BreakableText></p></div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Behandlungsprüfungen angezeigt.</p>}
       {!canReview && <p>Eine aktuelle, berechtigte Kostenaufteilung wird benötigt.</p>}
       {draft && authorized && (canReview || submitted) && <>
-        {stale && !submitted && <div><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div>}
+        {stale && !submitted && <div className="grid gap-2"><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><div className="actions"><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div></div>}
         <p>Eigentümer- und Mieterverteilung sind getrennte Sichtweisen. Der Eigentümerbetrag bleibt der volle Zeilenbetrag; er wird nicht um den Mieteranteil vermindert.</p>
-        <fieldset disabled={blocked || submitted || !canReview} className="space-y-4 min-w-0">
-          {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 space-y-3 rounded-md border border-input p-3"><h3>Behandlung · Zeile {index + 1}</h3>
-            <p className="break-words">{basis.category.code} · {basis.category.label} · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
-            <details className="break-words"><summary>Kostenart zur Prüfung</summary><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {basis.category.cost_group} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>
-              <p>Hinterlegte Vorgaben, nicht vorausgewählt: Mieter {basis.category.tenant_apportionability_default}; Eigentümerabrechnung {basis.category.owner_billing_relevant_default ? 'relevant' : 'nicht relevant'}; Schlüssel Eigentümer {basis.category.owner_distribution_key_default ?? 'keiner'}, Mieter {basis.category.tenant_distribution_key_default ?? 'keiner'}.</p></details>
+        <fieldset disabled={blocked || submitted || !canReview} className="grid gap-4 min-w-0">
+          {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 grid gap-4 rounded-md border border-border p-3"><h3>Behandlung · Zeile {index + 1}</h3>
+            <p><BreakableText>{categoryLabel(basis.category)}</BreakableText> · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
+            <details className="break-words"><summary>Kostenart zur Prüfung</summary><div className="grid min-w-0 gap-4"><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {apportionabilityLabel(basis.category.cost_group)} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>
+              <p>Hinterlegte Vorgaben, nicht vorausgewählt: Mieter {apportionabilityLabel(basis.category.tenant_apportionability_default)}; Eigentümerabrechnung {basis.category.owner_billing_relevant_default ? 'relevant' : 'nicht relevant'}; Schlüssel Eigentümer {basis.category.owner_distribution_key_default ? distributionLabel(basis.category.owner_distribution_key_default) : 'keiner'}, Mieter {basis.category.tenant_distribution_key_default ? distributionLabel(basis.category.tenant_distribution_key_default) : 'keiner'}.</p></div></details>
             {select(index, 'expense_intent', 'Aufwandsart', expenses)}{select(index, 'tax_intent', 'Steuerbehandlung', taxes)}{select(index, 'tenant_treatment', 'Mieteranteil', tenants)}
-            {line.tenant_treatment && line.tenant_treatment !== 'unresolved' && <div><label htmlFor={`treatment-amount-${line.allocation_line_id}`}>Exakter Mieterbetrag · Zeile {index + 1}</label><input id={`treatment-amount-${line.allocation_line_id}`} className={inputClass} maxLength={16} value={line.tenant_amount} onChange={event => edit(index, 'tenant_amount', event.target.value)} /><p>{line.tenant_treatment === 'none' ? 'Kein Mieteranteil: ausdrücklich 0,00 eingeben.' : line.tenant_treatment === 'full' ? `Vollständiger Anteil: exakt ${formatMoney(centsFromDecimal(basis.gross_amount))} eingeben.` : 'Teilbetrag mit gleichem Vorzeichen, kleiner als der volle Betrag.'}</p></div>}
-            {['full', 'partial'].includes(line.tenant_treatment) && select(index, 'tenant_distribution_key', 'Mieterverteilung', Object.fromEntries(distributionKeys.map(key => [key, key])))}
-            {select(index, 'owner_distribution_key', 'Eigentümerverteilung', draft.preview.snapshot.scope_type === 'WEG' ? { ...Object.fromEntries(distributionKeys.map(key => [key, key])), unresolved: 'Noch ungeklärt' } : { not_applicable: 'Für diesen Miet-Abrechnungskreis nicht anwendbar' })}
-            <label className="block" htmlFor={`treatment-basis-${line.allocation_line_id}`}>Belegbezug der Behandlung · Zeile {index + 1}</label><textarea id={`treatment-basis-${line.allocation_line_id}`} className={inputClass} maxLength={2000} value={line.documentary_basis} onChange={event => edit(index, 'documentary_basis', event.target.value)} />
+            {line.tenant_treatment && line.tenant_treatment !== 'unresolved' && <div className="grid gap-2"><div className="select-caption-stack"><label htmlFor={`treatment-amount-${line.allocation_line_id}`}>Exakter Mieterbetrag · Zeile {index + 1}</label><input id={`treatment-amount-${line.allocation_line_id}`} className={inputClass} maxLength={19} value={line.tenant_amount} onChange={event => edit(index, 'tenant_amount', event.target.value)} /></div><p>{line.tenant_treatment === 'none' ? 'Kein Mieteranteil: ausdrücklich 0,00 eingeben.' : line.tenant_treatment === 'full' ? `Vollständiger Anteil: exakt ${formatMoney(centsFromDecimal(basis.gross_amount))} eingeben.` : 'Teilbetrag mit gleichem Vorzeichen, kleiner als der volle Betrag.'}</p></div>}
+            {['full', 'partial'].includes(line.tenant_treatment) && select(index, 'tenant_distribution_key', 'Mieterverteilung', Object.fromEntries(distributionKeys.map(key => [key, distributionLabel(key)])))}
+            {select(index, 'owner_distribution_key', 'Eigentümerverteilung', draft.preview.snapshot.scope_type === 'WEG' ? { ...Object.fromEntries(distributionKeys.map(key => [key, distributionLabel(key)])), unresolved: 'Noch ungeklärt' } : { not_applicable: 'Für diesen Miet-Abrechnungskreis nicht anwendbar' })}
+            <div className="select-caption-stack"><label className="block" htmlFor={`treatment-basis-${line.allocation_line_id}`}>Belegbezug der Behandlung · Zeile {index + 1}</label><textarea id={`treatment-basis-${line.allocation_line_id}`} className={inputClass} maxLength={2000} value={line.documentary_basis} onChange={event => edit(index, 'documentary_basis', event.target.value)} /></div>
           </div>; })}
-          <label className="block" htmlFor="treatment-reason">Begründung der Behandlungsprüfung</label><textarea id="treatment-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Behandlung jeder Zeile anhand der Unterlagen geprüft; offene Fragen ausdrücklich erfasst.</label>
+          <div className="select-caption-stack"><label className="block" htmlFor="treatment-reason">Begründung der Behandlungsprüfung</label><textarea id="treatment-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Behandlung jeder Zeile anhand der Unterlagen geprüft; offene Fragen ausdrücklich erfasst.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Behandlungsprüfung erneut senden' : 'Behandlungsprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Behandlungsprüfung erneut senden' : 'Behandlungsprüfung speichern'}</button>
+        </div>
       </>}
     </>}
     <AllocationAdoptionPanel logicalId={logicalId} reviewId={view?.history.items[0]?.id ?? null} ready={ready} parentBusy={blocked} parentGeneration={parentGeneration + generation} />

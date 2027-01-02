@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -26,7 +27,7 @@ it("sends a restricted session back to the enrolment wizard after a reload", asy
     const path = typeof url === "string" ? url : url instanceof URL ? url.pathname : url.url;
     if (path === "/api/meta") return jsonResponse({ deployment_mode: "selfhost", version: "0.4.0", mail_available: false });
     if (path === "/api/setup") return jsonResponse({ required: false });
-    return jsonResponse({ detail: "Not authenticated" }, 401);
+    return jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401);
   }));
   const session = {
     user_id: "u1",
@@ -46,7 +47,7 @@ it("sends a restricted session back to the enrolment wizard after a reload", asy
 });
 
 it("lets a restricted session sign out from the enrolment wizard", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Not authenticated" }, 401)));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an." }, 401)));
   const logout = vi.fn().mockResolvedValue(undefined);
   const session = { user_id: "u1", organization_id: "o1", role: "OWNER_ADMIN", second_factor_enrolment_required: true };
   render(
@@ -84,14 +85,18 @@ function renderWizard(reloadSession = vi.fn()) {
   vi.spyOn(endpoints, "startSecondFactorEnrolment").mockResolvedValue({ secret: "SECRETKEY", otpauth_uri: "otpauth://totp/x" });
   vi.spyOn(endpoints, "confirmSecondFactorEnrolment").mockResolvedValue({ recovery_codes: ["AAAA-1111", "BBBB-2222"] });
   const logout = vi.fn();
+  // The text of every commit, also of one that the next commit replaces at once.
+  const committed: string[] = [];
   render(
-    <MemoryRouter initialEntries={["/zweiter-faktor"]}>
-      <AuthCtx.Provider value={{ loading: false, session: null, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession, logout }}>
-        <SecondFactorEnrolmentPage />
-      </AuthCtx.Provider>
-    </MemoryRouter>,
+    <Profiler id="wizard" onRender={() => committed.push(document.body.textContent ?? "")}>
+      <MemoryRouter initialEntries={["/zweiter-faktor"]}>
+        <AuthCtx.Provider value={{ loading: false, session: null, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession, logout }}>
+          <SecondFactorEnrolmentPage />
+        </AuthCtx.Provider>
+      </MemoryRouter>
+    </Profiler>,
   );
-  return { logout, reloadSession };
+  return { logout, reloadSession, committed };
 }
 
 it("prescribes the factor and offers Abmelden before and while the factor is set up", async () => {
@@ -106,7 +111,7 @@ it("prescribes the factor and offers Abmelden before and while the factor is set
 });
 
 it("shows the recovery codes under their own heading, without the set-up intro and without Abmelden", async () => {
-  renderWizard();
+  const { committed } = renderWizard();
   await userEvent.click(screen.getByRole("button", { name: "Zweiten Faktor einrichten" }));
   await userEvent.type(await screen.findByLabelText("Aktueller 6-stelliger Code"), "123456");
   await userEvent.click(screen.getByRole("button", { name: "Zweiten Faktor bestätigen" }));
@@ -116,6 +121,10 @@ it("shows the recovery codes under their own heading, without the set-up intro a
   expect(screen.queryByText(/Richten Sie ihn jetzt ein/)).not.toBeInTheDocument();
   // Signing out here would lose the codes, which are shown only once.
   expect(screen.queryByRole("button", { name: "Abmelden" })).not.toBeInTheDocument();
+  // Nor did any commit show the codes next to the set-up intro or Abmelden.
+  const withCodes = committed.filter(text => text.includes("AAAA-1111"));
+  expect(withCodes).not.toEqual([]);
+  expect(withCodes.filter(text => text.includes("Abmelden") || text.includes("Richten Sie ihn jetzt ein"))).toEqual([]);
 });
 
 it("no longer asks to set the factor up once Fertig is pressed", async () => {

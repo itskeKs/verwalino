@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { listSettlementPeriods } from "../api/endpoints";
 import type { LeaseRecord, SettlementPeriod } from "../api/types";
@@ -46,15 +47,15 @@ export function SettlementPeriodSelect({ propertyId, year, start, end, lease, ke
   if (!propertyId) return null;
   const selected = periods.find(p => p.period_start === start && p.period_end === end);
   return <>
-    <label>Abrechnungszeitraum
-      <select aria-label="Abrechnungszeitraum" value={selected?.period_start ?? ""} onChange={event => {
+    <label className="select-caption-stack">Abrechnungszeitraum
+      <Select aria-label="Abrechnungszeitraum" value={selected?.period_start ?? ""} onChange={event => {
         const period = periods.find(p => p.period_start === event.target.value);
         if (period) onSelect(period);
       }}>
         <option value="">Freier Zeitraum</option>
         {periods.map(p => <option key={p.year} value={p.period_start}>{p.label}{leaseStart
           ? ` · ${formatDate(p.period_start)} – ${formatDate(p.period_end)}` : ""}</option>)}
-      </select>
+      </Select>
     </label>
     {error && <p role="alert" className="error-text">{error}</p>}
   </>;

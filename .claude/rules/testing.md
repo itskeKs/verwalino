@@ -17,6 +17,11 @@ paths:
   `scripts/test_agent_rules.py` and run without the backend or database.
 - Red first: run new scenarios and tests without the change, see the intended
   failure, then implement it. Report that evidence in the PR.
+- A test that names a year sets the day of everything the product stamps in it: the Storno of a payment counts in the
+  year it was booked, and a row is kept from the year it was written. Use the `clock` fixture (`backend/tests/weg_record_clock.py`)
+  or an explicit `created_at`; a retention that must still run counts its evidence back from the year of the run, because
+  the database decides an erasure on its own day. `make test-clock TEST_DAY=<day>` runs the files where this went wrong on
+  another day (#1614), and CI runs them one and two years ahead; a file that gains such tests joins `CLOCK_TESTS` in the `Makefile`.
 - A new route needs a probe in `backend/tests/route_isolation/` or an entry with a reason in
   `EXEMPT` of `backend/tests/test_route_isolation_sweep.py`, which fails for every unclassified
   `METHOD /path`; a changed route keeps its probe truthful.

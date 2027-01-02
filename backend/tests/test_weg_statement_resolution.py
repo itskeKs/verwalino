@@ -128,6 +128,7 @@ async def _frozen(db, run):
     return tuple(statement), lines
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_accepted_resolution_is_linked_with_its_day_and_the_frozen_statement_is_unchanged(
         client_a_admin, seed_data, migrator_session):
@@ -162,6 +163,7 @@ async def test_the_accepted_resolution_is_linked_with_its_day_and_the_frozen_sta
     assert audit == [{'resolution_id': w['accepted'], 'resolution_date': '2026-04-20'}]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_link_is_written_once(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -179,6 +181,7 @@ async def test_the_link_is_written_once(client_a_admin, seed_data, migrator_sess
         WHERE entity_id=:run AND action='settlement.weg.resolution_linked' '''), {'run': w['run']})).scalar_one() == 1
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_rejected_resolution_cannot_be_linked(client_a_admin, seed_data):
     api = client_a_admin
@@ -190,6 +193,7 @@ async def test_a_rejected_resolution_cannot_be_linked(client_a_admin, seed_data)
     assert (await api.get(f"/api/weg-settlements/{w['run']}")).json()['resolution_id'] is None
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_resolution_of_another_property_or_an_unknown_statement_is_not_found(client_a_admin, seed_data):
     api = client_a_admin
@@ -207,6 +211,7 @@ async def test_a_resolution_of_another_property_or_an_unknown_statement_is_not_f
     assert (await api.get(f"/api/weg-settlements/{w['run']}")).json()['resolution_id'] is None
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_draft_statement_refuses_the_link(client_a_admin, seed_data):
     api = client_a_admin
@@ -220,6 +225,7 @@ async def test_a_draft_statement_refuses_the_link(client_a_admin, seed_data):
         422, {'detail': 'Ein Beschluss wird erst der finalisierten Jahresabrechnung zugeordnet.'})
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_resolution_of_a_meeting_not_yet_held_cannot_be_linked_so_its_day_cannot_move(client_a_admin, seed_data):
     # A planned meeting's date can still change: linking its resolution would freeze a day that may never happen.
@@ -238,6 +244,7 @@ async def test_a_resolution_of_a_meeting_not_yet_held_cannot_be_linked_so_its_da
     assert (linked.status_code, linked.json()['resolution_date']) == (200, '2027-05-27')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_resolution_entered_in_the_beschluss_sammlung_is_linked_before_its_meeting_is_held(client_a_admin, seed_data):
     # The entry freezes the day (ADR 0011), so the link may take it although the meeting is still planned.
@@ -252,6 +259,7 @@ async def test_a_resolution_entered_in_the_beschluss_sammlung_is_linked_before_i
     assert (linked.status_code, linked.json()['resolution_date']) == (200, '2027-04-20')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_day_of_the_resolution_is_its_beschluss_sammlung_date(client_a_admin, seed_data, migrator_session):
     # An entry may carry its own date (an imported Beschluss-Sammlung, an Umlaufbeschluss): it governs (owner decision).
@@ -268,6 +276,7 @@ async def test_the_day_of_the_resolution_is_its_beschluss_sammlung_date(client_a
     assert response.json()['resolution_date'] == '2026-05-04'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_link_is_frozen_and_only_a_valid_row_can_be_written(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -296,6 +305,7 @@ async def test_the_link_is_frozen_and_only_a_valid_row_can_be_written(client_a_a
         (uuid.UUID(w['accepted']), date(2026, 4, 20))]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_downgrade_refuses_to_discard_a_link(client_a_admin, seed_data, migrator_session):
     from tests.test_definer_function_acl import _run

@@ -1,3 +1,5 @@
+import { typeDateTime } from "../test/date";
+import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -32,8 +34,8 @@ it('shows source, cause, immutable evidence and advisory actions without a resol
   expect(screen.getByRole('link', { name: 'Original und Zuordnungsvorschläge prüfen' })).toHaveAttribute('href', '/posteingang/belege/ref-1?logical_document_id=logical-1&extraction_revision_id=extraction-1');
   expect(screen.getByText(/Automatisch aus Vorschlag/)).toBeInTheDocument();
   expect(screen.getByText(/hebt die fachliche Sperre nicht auf/)).toBeInTheDocument();
-  expect(screen.queryByRole('option', { name: /lösen|erledigen/i })).not.toBeInTheDocument();
-  expect(screen.getByRole('option', { name: 'Meinen Anspruch freigeben' })).toBeDisabled();
+  expect(screen.queryByRole('option', { hidden: true, name: /lösen|erledigen/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('option', { hidden: true, name: 'Meinen Anspruch freigeben' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Aktion speichern' })).toBeDisabled();
 });
 
@@ -44,8 +46,8 @@ it('preserves an uncertain frozen snooze across transient read failure and a new
     if (offline) return json({}, 503);
     return response(url, advanced ? { ...item, revision_id: 'event-2', revision_number: 2 } : item);
   }));
-  page(); fireEvent.change(await screen.findByLabelText('Aktion'), { target: { value: 'snooze' } });
-  fireEvent.change(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), { target: { value: '2099-01-01T12:00' } });
+  page(); chooseOption(await screen.findByLabelText('Aktion'), 'snooze');
+  typeDateTime(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), '2099-01-01', '12:00');
   fireEvent.change(screen.getByLabelText('Begründung der Aktion'), { target: { value: 'Rückmeldung zum Original abwarten' } });
   fireEvent.click(screen.getByRole('button', { name: 'Aktion speichern' })); await screen.findByText(/Keine bestätigte Antwort/);
   offline = true; fireEvent.click(screen.getByRole('button', { name: 'Fall aktualisieren' })); await screen.findByText(/Fall derzeit nicht verfügbar/);
@@ -99,8 +101,8 @@ it('does not infer current state from a historical successful receipt', async ()
 
 it('rejects a past local snooze before sending and offers only read access when paused', async () => {
   const fetch = vi.fn(async (url: string) => response(url)); vi.stubGlobal('fetch', fetch); page();
-  fireEvent.change(await screen.findByLabelText('Aktion'), { target: { value: 'snooze' } });
-  fireEvent.change(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), { target: { value: '2020-01-01T12:00' } });
+  chooseOption(await screen.findByLabelText('Aktion'), 'snooze');
+  typeDateTime(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), '2020-01-01', '12:00');
   fireEvent.change(screen.getByLabelText('Begründung der Aktion'), { target: { value: 'Wait' } });
   fireEvent.click(screen.getByRole('button', { name: 'Aktion speichern' })); await screen.findByText(/zukünftigen Zeitpunkt/);
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/events'))).toBe(false);
@@ -133,10 +135,24 @@ it('replaces queue pages, binds the filter and drops old entries after a failed 
   page('/klaerungsfaelle'); await screen.findByText('WEG Lindenstraße · WEG');
   fireEvent.click(screen.getByRole('button', { name: 'Nächste Fälle' })); await screen.findByText('MIET Gartenstraße · WEG');
   expect(screen.queryByText('WEG Lindenstraße · WEG')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Bearbeitungsstand'), { target: { value: 'snoozed' } }); await screen.findByText('WEG Lindenstraße · WEG');
+  chooseOption(screen.getByLabelText('Bearbeitungsstand'), 'snoozed'); await screen.findByText('WEG Lindenstraße · WEG');
   expect(urls.at(-1)).toContain('workflow_state=snoozed'); expect(urls.at(-1)).not.toContain('cursor=');
   offline = true; fireEvent.click(screen.getByRole('button', { name: 'Fälle aktualisieren' })); await screen.findByText(/Klärungsfälle derzeit nicht verfügbar/);
   expect(screen.queryByText('WEG Lindenstraße · WEG')).not.toBeInTheDocument();
+});
+
+it('counts linked proposals in the right number on the queue and on the case', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/exceptions?')
+    ? json({ items: [item, { ...item, id: 'case-2', dependency_count: 2 }], next_cursor: null }) : response(url)));
+  page('/klaerungsfaelle'); await screen.findAllByText('WEG Lindenstraße · WEG');
+  expect(screen.getByText(/1 verknüpfter Vorschlag$/)).toBeInTheDocument();
+  expect(screen.getByText(/2 verknüpfte Vorschläge$/)).toBeInTheDocument();
+  cleanup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url, { ...item, dependency_count: 3 })));
+  page(); await screen.findByText(/^3 verknüpfte Zuordnungsvorschläge\./);
+  cleanup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
+  page(); await screen.findByText(/^1 verknüpfter Zuordnungsvorschlag\./);
 });
 
 it('shows typed duplicate evidence, exact sources and the stored replacement direction', async () => {

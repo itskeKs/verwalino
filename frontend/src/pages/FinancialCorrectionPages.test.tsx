@@ -4,6 +4,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { WegSettlementDetailPage } from './WegSettlementDetailPage';
 import { AssetReportDetailPage } from './AssetReportDetailPage';
 
+vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }) }));
+
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const emptyLedger = { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00',
   closing_balance: '0.00', planned_contributions_total: null, overdrawn: false, frozen: false, booking_basis: 'CASH', entries: [] };

@@ -509,3 +509,94 @@ def test_a_typed_gap_and_an_older_refusal_at_once_name_one_year_the_earliest_pai
         _ledger([p], [y23, _booked(2024, "2026-05-01", "m4.19.0", {}, opening="1000.00", closing="1000.00"), *listers],
                 counted={p.id})
     assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2025)
+
+
+def test_block_split_and_pinned_rows():
+    from tests.weg_block_rows import Blocks, BC
+    w = Blocks()
+    w.pay(480)
+    name = w.pay(120, owner="c", kind="R")
+    x = w.fin()
+    assert x.ledger.block_split == {BC: 96}
+    assert "owner_profile_id" not in w.lines[-1]
+    w.reverse(name)
+    y = w.fin(2027)
+    assert y.ledger.block_pinned == {(y.entries[0].movement_id, BC): -96}
+    assert w.lines[-1]["amount"] == "96.00"
+
+
+@pytest.mark.asyncio
+async def test_older_database_ledger_keeps_its_original_projection(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from app.repositories import weg_payment_year_repo as repo
+    import re
+    from app.repositories.weg_payment_year_repo import _ledger_rows_sql, ledger_facts
+    # The projection at 44a253ad included the correction but omitted its movement.
+    # Thus only cash, planned and split rows reached their respective readers.
+    old = _ledger_rows_sql("m4.19.0")
+    assert all(f"'{key}'" not in old for key in ('movement_id', 'unit_id', 'since', 'row_period_end'))
+    p = _uuid.UUID(int=1)
+    common = dict(kind='LATE_CASH', component='CONTRIBUTION', owner_profile_id=str(_OWNER),
+                  date='2026-12-31', payment_id=None)
+    rows = [dict(common, correction=kind, amount='-10.00', movement_id=str(p))
+            for kind in ('PINNED', 'COUNTER', 'KEPT')]
+    rows.append(dict(common, correction='SPLIT_RESERVE', amount='-5.00'))
+    rows.append(dict(common, payment_id=str(p), amount='50.00'))
+    keys = re.findall(r"'([a-z_]+)', e->>", old)
+    projection = [{key: row.get(key) for key in keys} for row in rows]
+    row = SimpleNamespace(id=p, chain=p, period_start=_START, period_end=_END,
+                          finalized_at=None, inputs=None, scope_id=None, engine_version="m4.19.0",
+                          ledger_rows=json.dumps(projection))
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(all=lambda: [row])
+    reader = Mock(wraps=ledger_facts)
+    monkeypatch.setattr(repo, "ledger_facts", reader)
+    statement, = await repo.WegPaymentYearRepository(session, p).statements(p, None, None)
+    reader.assert_called_once_with(projection, _START, _END, blocked=False)
+    facts = statement.ledger
+    assert vars(facts) == vars(Ledger(lam={p: D('50')}, late=((_OWNER, date(2026, 12, 31), D('5')),),
+                                     late_listed=frozenset({p}), cash={p: D('50')}))
+
+
+def test_block_database_ledger_reads_counter_period_and_movement():
+    from app.repositories.weg_payment_year_repo import _ledger_rows_sql, ledger_facts
+    assert "'row_period_end'" in _ledger_rows_sql("m4.20.0")
+    p = _uuid.UUID(int=1)
+    row = dict(kind='LATE_CASH', component='CONTRIBUTION', owner_profile_id=str(_OWNER),
+               date='2026-12-31', correction='COUNTER', amount='10.00', movement_id=str(p), row_period_end='2027-12-31')
+    facts = ledger_facts([row], _START, _END, blocked=True)
+    assert facts.countered == frozenset({(_OWNER, date(2026, 12, 31), p, _END)})
+
+
+@pytest.mark.parametrize('listing', ['report', 'own_member'])
+def test_block_record_supplies_reserve_cash_for_ledger_only_movements(listing):
+    from app.engine.payment_record import build_payment_record
+    from tests.weg_block_rows import Blocks
+    w = Blocks()
+    name = w.pay(50, day='2026-12-01', month=(2026, 12))
+    p = w.rows[name]
+    p.booked_at = _at('2027-02-01')
+    report = _booked(2026, '2027-01-20', 'm4.19.0', {}, run_type='VERMOEGENSBERICHT')
+    others = [report] if listing == 'report' else []
+    members = [Ledger(cash={p.id: D('10')})] if listing == 'own_member' else []
+    record = build_payment_record([p], _START, _END, engine='m4.20.0', blocks=w.inputs(2027))
+    assert not record.entries and p.id not in record.counted
+    args = dict(start=_START, end=_END, entries=(), pinned=set(), in_full=set(), counters=(), kept=(),
+                holders={}, movements=[p], others=others, members=members, counted=set())
+    rows, _, _ = record_ledger(**args, lam=record.lam)
+    expected, _, _ = record_ledger(**args, lam={p.id: D('10')})
+    assert rows == expected
+    assert [(r['kind'], r['amount']) for r in rows] == [('LATE_CASH', '10.00')]
+
+
+def test_block_split_read_uses_the_statement_period():
+    from app.repositories.weg_payment_year_repo import ledger_facts
+    from tests.weg_block_rows import BC
+    row = dict(kind='LATE_CASH', component='CONTRIBUTION', correction='SPLIT_RESERVE',
+               unit_id=str(BC.unit_id), since=BC.since.isoformat(), amount='-10.00')
+    assert ledger_facts([dict(row, date=str(_END))], _START, _END).block_split == {BC: D(10)}
+    # §3.7 always dates block splits the statement's end; an earlier date is
+    # not a block split of the statement being read.
+    assert ledger_facts([dict(row, date='2026-12-31')], _START, _END).block_split == {}

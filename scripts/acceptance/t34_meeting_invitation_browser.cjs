@@ -13,6 +13,7 @@
  * reread using the same session to obtain bytes hidden by Chrome's PDF viewer.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -58,14 +59,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, label, optionLabel) {
   const select = page.getByRole('combobox', { name: label, exact: true });
-  await select.getByRole('option', { name: optionLabel, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: optionLabel });
+  await choose(select, { label: optionLabel });
 }
 async function selectObservedId(page, label, id) {
   const select = field(page, label);
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${label}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -158,7 +158,7 @@ function sortedRecords(records) {
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN'); // regular setup role, never a source-access bypass
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);

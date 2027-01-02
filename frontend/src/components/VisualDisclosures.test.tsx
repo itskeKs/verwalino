@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -25,8 +26,8 @@ function reads(url: string) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 async function prepare() {
-  await screen.findByRole('option', { name: 'Selected destination · WEG' });
-  fireEvent.change(screen.getByLabelText('Zielbereich der Freigabe'), { target: { value: 'scope' } });
+  await screen.findByRole('option', { hidden: true, name: 'Selected destination · WEG' });
+  chooseOption(screen.getByLabelText('Zielbereich der Freigabe'), 'scope');
   fireEvent.click(await screen.findByRole('link', { name: 'Genau diesen Auszug für den Zielbereich öffnen' }));
   fireEvent.change(screen.getByLabelText('Begründung der Offenlegung'), { target: { value: 'Visible content reviewed for chosen audience' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Inhalte dieses Auszugs/));
@@ -116,7 +117,7 @@ it.each([404, 409, 503])('handles an uncertain publication followed by target st
   await screen.findByText(/Freigabegrundlage nicht verfügbar/);
   if (status === 404) {
     expect(screen.queryByRole('button', { name: 'Dieselbe Freigabe erneut senden' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Zielbereich der Freigabe')).toHaveValue('');
+    expect(nativeSelect(screen.getByLabelText('Zielbereich der Freigabe'))).toHaveValue('');
     expect(screen.getByLabelText('Begründung der Offenlegung')).toHaveValue('');
   } else expect(screen.getByRole('button', { name: 'Dieselbe Freigabe erneut senden' })).toBeEnabled();
 });
@@ -138,4 +139,45 @@ it('refreshes the publisher status after a confirmed withdrawal below it', async
   await waitFor(() => expect(screen.queryByText(/Dieser Auszug ist derzeit freigegeben/)).not.toBeInTheDocument());
   await screen.findByRole('link', { name: 'Genau diesen Auszug für den Zielbereich öffnen' });
   expect(screen.queryByText(/bereits freigegeben/)).not.toBeInTheDocument();
+});
+
+it('shows only the error after a failed load and brings a failed reload into view', async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.stubGlobal('fetch', vi.fn(async () => json({}, 503)));
+    render(<VisualDisclosureList endpoint="/api/accounting-scopes/scope/visual-disclosures" />);
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Keine Freigaben auf dieser Ergebnisseite.')).not.toBeInTheDocument();
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Freigaben neu laden' }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+});
+
+it.each(['Weitere Freigaben', 'Widerruf bestätigen'])('brings the refusal after „%s“ into view', async press => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return json({}, 409);
+      return url.includes('cursor=') ? json({}, 503) : json({ items: [publication], next_cursor: 'next' });
+    }));
+    render(<VisualDisclosureList endpoint="/api/accounting-scopes/scope/visual-disclosures" />);
+    const withdraw = await screen.findByRole('button', { name: 'Freigabe widerrufen' });
+    if (press === 'Widerruf bestätigen') {
+      fireEvent.click(withdraw);
+      fireEvent.change(screen.getByLabelText('Grund des Widerrufs'), { target: { value: 'Withdraw this destination' } });
+      fireEvent.click(screen.getByLabelText('Weitere Abrufe dieser Freigabe ausdrücklich sperren.'));
+    }
+    fireEvent.click(screen.getByRole('button', { name: press }));
+    await screen.findByRole('alert');
+    expect(scroll).toHaveBeenCalledTimes(1);
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+});
+
+it('leaves the look of the link to the receipts to the shared rule of bare links', () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => reads(url)));
+  render(<MemoryRouter><VisualDisclosuresPage /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: 'Zu den Belegen' })).not.toHaveAttribute('class');
 });

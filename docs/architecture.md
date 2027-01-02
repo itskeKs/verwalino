@@ -365,7 +365,12 @@ knowledge providers from the phase of the request and never from message text, w
 the same test as `ProviderFailure.not_sent`) is finalized at zero, so repeated
 questions at an unreachable provider do not use up the limit; the ledger row still
 records the failed question as `PROVIDER_UNAVAILABLE`. A timeout and every failure
-after the request may have been written keep the reservation. Work crossing a month
+after the request may have been written keep the reservation. Missing usage is no
+excess: an unreachable provider, a late answer and every answer without readable
+usage end with 503 `QA_TEMPORARILY_UNAVAILABLE`. An answer that cannot be used but
+reported its usage, also one whose usage disagrees with the ledger, is shown as
+unverified. The Q&A budget refusal is kept for the limits and for whatever can be
+read above the reservation. Work crossing a month
 boundary is included. Abandoned reservations from earlier months with expired
 leases do not consume the new month's allowance. The cap is the organization's optional
 monthly limit (`require_organization_ai_budget` in `services/ai_settings_service.py`);
@@ -602,6 +607,13 @@ unchanged. The existing API-client error message includes the header ID for 5xx.
 Starlette's server-error handler restores the request context and adds the ID
 header after the request middleware unwinds. Unhandled exceptions still propagate
 to the server or test transport after Starlette produces the error response.
+
+The `detail` of a refusal is a German sentence, or an object whose `message` is one, written where the refusal is raised;
+there is no catalogue of texts (#643). A code without a sentence is sent only where the client words it
+(`financial_inputs_incomplete`). The list of a request validation (422) stays the framework's, because the client shows its
+own sentence for it, and a page that does not exist answers the framework's `Not Found` or `Method Not Allowed`.
+`backend/tests/test_copy_hygiene.py` reads the refusals in the source, `backend/tests/german_answers.py` the whole body of
+those the app sends to a backend test; an English one fails the test.
 
 Explicit diagnostics use `app.diagnostics.build_bundle`: six fixed tar members with
 allowlisted metadata, configuration shapes, RLS-visible numeric counts and scrubbed
@@ -875,8 +887,9 @@ SHA-256 digest of the token id, never the token, in the tenant table
 primary key `(organization_id, token_digest)`, composite key to the user, RLS,
 lifecycle guard). The revocation is in the database (design rule 3), so it survives
 a restart and holds for every application process. A cookie that names no session
-(missing, malformed, signed with another secret, expired) and a second sign-out of
-the same session answer 204 as well; if the revocation cannot be written the answer
+(missing, malformed, signed with another secret, future-dated or older than the 30-day
+ceiling) and a second sign-out of the same session answer 204 as well; if the
+revocation cannot be written the answer
 is an error and the cookie stays, so the user is never told that a session ended
 that did not. `get_current_user` reads "revoked?" in the statement that already
 reads the deletion state and the confirmed factor, a lookup by the table's primary
@@ -891,10 +904,15 @@ no expiry of its own, it verifies while its age is within the maximum age in for
 *at the request*, so an operator who raises the maximum age (7200 to 86400) would
 revive every revoked token whose row was already gone. Issue #976 therefore fixes a
 ceiling, `SESSION_MAX_AGE_CEILING_SECONDS` (30 days, `core/config.py`): the setting
-is refused above it at start-up, and `expires_at` is the token's issue plus the
-ceiling plus a fixed five-minute clock margin (`REVOCATION_RETENTION`,
-`core/security.py`), whatever maximum age was in force at the sign-out. The
-database keeps a sign-out for that long: one row of about 100 bytes, so an
+is refused above it at start-up. Issue #1365 uses two verification windows:
+`read_session_token` and `decode_session_token` verify tokens for authentication
+from issue through the configured maximum age, while `read_session_token_for_sign_out`
+verifies tokens from issue through the ceiling. Both windows include their upper
+boundary and require the same signature and claims. A sign-out can therefore revoke
+a session even during a temporary reduction of the configured maximum age.
+`expires_at` is the token's issue plus the ceiling plus a fixed five-minute clock
+margin (`REVOCATION_RETENTION`, `core/security.py`), whatever maximum age was in force
+at the sign-out. The database keeps a sign-out for that long: one row of about 100 bytes, so an
 organization with a thousand sign-outs a day holds about 30,000 rows. The cleanup
 is not part of the sign-out's transaction (the lifecycle guard trigger fires once
 per deleted row: 3.3 s for 100,000 expired rows). After the sign-out has committed
@@ -1275,8 +1293,9 @@ and cleanup: the count resets when the last lockout is strictly older than
 boundary history is retained. Each new lockout records its start time.
 
 Unknown email, wrong password and lockout all return the identical
-`401 {"detail":"Invalid credentials"}` body and headers, without `Retry-After`
-or a session cookie. The German login UI is unchanged. Every attempt runs one
+`401 {"detail":"Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."}`
+body and headers, without `Retry-After`
+or a session cookie. The login page shows that sentence. Every attempt runs one
 Argon2 verification outside database transactions. Unknown and locked identities
 use the dummy hash; an active lockout still skips the principal lookup. A WARNING
 records only scope, key kind, HMAC key hash and a server-generated request id
@@ -1459,8 +1478,8 @@ This section refines the SDD entities (§11/§13) with (a) tenant scoping, (b) t
 | **Tenant column** | `organization_id UUID NOT NULL` (FK → `organization.id`) on **every** tenant-scoped table. Exceptions only per Section 2.5. | I1 (organization isolation). |
 | **Monetary amounts (I4)** | **`NUMERIC(14,2)`** for EUR amounts — **never** `float`/`double`/`real`. Sign allowed (back payment/credit). | Exact decimal arithmetic; floating point is ruled out for money (rounding errors, not audit-proof). |
 | **Shares/keys** | MEA (Miteigentumsanteil, co-ownership share) and distribution shares as **`NUMERIC`** with sufficient scale (e.g., `NUMERIC(12,6)` for shares/numerator-denominator) — stored exactly, not rounded; rounding only at the final presentation (rule comes with M3). | Settlement reliability; rounding is a deliberate, documented operation, not a side effect of floating point. |
-| **Timestamps** | `created_at`, `updated_at` as `TIMESTAMPTZ` (UTC). | Traceability, time zone safety. |
-| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL that works out and compares a retention end reads it too since revision 0232 (#1209): `retention_base_until` takes the year of a retained row's `created_at` or `registered_at` as `(<stamp> AT TIME ZONE 'Europe/Berlin')::date` and, for a row without any date, the German day of today; `organization_deletion_preview` and `apply_person_privacy` compare with `(now() AT TIME ZONE 'Europe/Berlin')::date`; `organization_retention_plan` and the status of a person take their ends from `retention_base_until`. The answer of a person's privacy command (`DsgvoService._apply_privacy_command`, both the deletion request and the explicit anonymization) takes its reference day from the same transaction (`DsgvoRepository.transaction_day`), so it names the day `apply_person_privacy` decided on also across German midnight (#1363); the status preview reads `booking_date` of the moment. `backend/tests/test_booking_day_guard.py` reads every module of `backend/app/` and fails, naming file and line, for a `date.today()`; a `.date()`, `.year`, `.month` or `.day` of an instant read in UTC or stored as a timestamp (`datetime.now(...)`, a `*_at` column or attribute, `.astimezone(timezone.utc)`, a name or `datetime` parameter that holds one); a `.date()` of anything not moved to a zone first (the two bank-file parsers that read the day a document states are the one reasoned entry in `ALLOWED`); `CURRENT_DATE`, `current_timestamp::date`, `CAST(now() AS date)`, `extract(year FROM now())` or the same of a `*_at` column in SQL text; and `func.current_date()`, `func.date(...)`, `func.date_trunc(...)`, `cast(..., Date)` or `extract(...)` of a bare timestamp. The dunning notices read the reference day and year the same way (`DunningService`); a window that is no booking day, such as the monthly AI spend window of `organization_quota_usage` and `organization_ai_monthly_usage`, stays on UTC; `backend/tests/test_retention_german_time.py` checks the SQL functions under session time zones that bracket Berlin. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
+| **Timestamps** | `created_at`, `updated_at` as `TIMESTAMPTZ` (UTC). On `property` the database sets `updated_at` on every UPDATE (0256). | Traceability, time zone safety. |
+| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL that works out and compares a retention end reads it too since revision 0232 (#1209): `retention_base_until` takes the year of a retained row's `created_at` or `registered_at` as `(<stamp> AT TIME ZONE 'Europe/Berlin')::date` and, for a row without any date, the German day of today; `organization_deletion_preview` and `apply_person_privacy` compare with `(now() AT TIME ZONE 'Europe/Berlin')::date`; `organization_retention_plan` and the status of a person take their ends from `retention_base_until`. The answer of a person's privacy command (`DsgvoService._apply_privacy_command`, both the deletion request and the explicit anonymization) takes its reference day from the same transaction (`DsgvoRepository.transaction_day`), so it names the day `apply_person_privacy` decided on also across German midnight (#1363); the status preview reads `booking_date` of the moment. `backend/tests/test_booking_day_guard.py` reads every module of `backend/app/` and fails, naming file and line, for a `date.today()`; a `.date()`, `.year`, `.month` or `.day` of an instant read in UTC or stored as a timestamp (`datetime.now(...)`, a `*_at` column or attribute, `.astimezone(timezone.utc)`, a name or `datetime` parameter that holds one); a `.date()` of anything not moved to a zone first (the two bank-file parsers that read the day a document states are the one reasoned entry in `ALLOWED`); `CURRENT_DATE`, `current_timestamp::date`, `CAST(now() AS date)`, `extract(year FROM now())` or the same of a `*_at` column in SQL text; and `func.current_date()`, `func.date(...)`, `func.date_trunc(...)`, `cast(..., Date)` or `extract(...)` of a bare timestamp. The dunning notices read the reference day the same way (`DunningService`), and no due date is read from the clock: an item without a year is due on its value date ([bank and payments](operations/bank-and-payments.md#due-date-of-money-booked-without-a-year-1187)), and `backend/tests/test_dunning_no_clock_due_date.py` fails, naming file and line, for a year or a day of the clock in the dunning engine or in the services that count its items; a window that is no booking day, such as the monthly AI spend window of `organization_quota_usage` and `organization_ai_monthly_usage`, stays on UTC; `backend/tests/test_retention_german_time.py` checks the SQL functions under session time zones that bracket Berlin. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
 | **Temporal validity** | History tables: `valid_from DATE NOT NULL`, `valid_to DATE NULL` (NULL = open). | I3 (chronological integrity); pro rata periods. |
 | **Soft/append semantics** | No hard deletes on history- or voucher-bearing tables; status fields instead of deletion. | I2/I3 and GDPR blocking concept (Section 3.3). |
 | **Money precision note** | Consistently `Decimal`/decimal type on the application side; no implicit float conversions (see stack, Section 6). | I4 throughout from storage to computation. |
@@ -1710,9 +1729,13 @@ and commit before the success response. Global tasks are not a financial-scope c
 existing tasks remain editable if the assignee is later deactivated.
 
 The task UI adopts property/unit contexts without automatic
-saving; the dashboard reads open tasks with a local, inclusive
-seven-day limit. Due-task text and pagination wrap within the dashboard card on
-phones, and reload, completion and pagination use the shared button style.
+saving. The work overview at `/` (“Heute”) reads open tasks due through the Berlin
+calendar day seven days ahead, inclusive, overdue ones included, 50 per request. The task
+API returns no total and orders by creation, so the page pages (a search batch reads up
+to five pages) and labels its counts as counts of the loaded page; deadline-monitor
+entries are listed once, with the first page. Due-task text and the action bar wrap on
+phones. Completion, pagination and the retry button in the load error alert
+use the shared button style.
 The dashboard rent KPI form keeps long property choices inside the card at 360 px.
 Property details keep wide unit rows in their own horizontal scroll container;
 unit actions wrap and document upload fields fit the card at 360 px.
@@ -2029,6 +2052,10 @@ store by rename, so that no original passes through memory, and orders the rows 
 time linear in their number (#1333). Admission exposes only emptiness and
 supplied-ID collisions; it does not export or restore private provenance.
 Ordinary RLS and native original-registration validation remain authoritative.
+Reserve ledger entries follow statements, bindings and payments. The import names individual
+entries and reserve payouts under ADR 0016 and checks the restored end state before the completion event:
+every movement a finalized statement lists is there, a statement lists the movements that
+belong to it, and the money limits hold (#1506).
 
 Migration 0147 adds organization-deletion state and a single retention-plan
 function used by the aggregate preview and operator execution. Runtime callers
@@ -2036,6 +2063,8 @@ receive counts/deadlines; only operator maintenance can retrieve the complete
 retention-key list. [ADR-0012](adr/0012-gdpr-erasure-vs-gobd-retention.md) controls
 restriction versus anonymization. Immutable vouchers, originals and audit
 evidence plus required dependencies are retained, with hashes checked at erasure.
+Since revision 0250 (#1465), each pass raises both deadlines of every retained cost in
+`document_cost_link` to at least those of its source invoice, including extensions from replacements.
 The plan finds the retained entry of a child row by equality with the object of
 the child's primary key since revision 0233 (#296); up to 0232 it used JSON
 containment, which no index answers, so its time grew with the square of the
@@ -2067,10 +2096,52 @@ end of the resolution's year plus eight years and the end of their statement,
 and a computation receipt (`financial_computation_receipt`) to the later of the
 end of its recording year plus eight years and the end of the statement or plan
 it computed; the statement, resolution and meeting the link requires are kept at
-least as long. The ends of the link, its owners and the receipt do not depend
-on the day the plan is read; a statement, resolution or meeting still does when
-an undated retained row (an allocation correction, a scope payment
-reconciliation, a special levy allocation) depends on it.
+least as long. These initial deadlines are independent of the reading day.
+An undated dependency such as an allocation correction can still raise a
+statement, resolution or meeting based on the day the plan runs; since revision
+0247 the statement's lines, link, frozen recipients and computation receipts
+follow that raised end, and with them the profiles, units and users they require.
+Since revision 0246 (#1293) each dependency pass propagates five deadlines. Bank evidence follows the confirmed cost,
+asset report addressees follow the finalized report (the plan reads their IDs once before the loop), and frozen unit
+notice addressees follow the issued notice. Frozen Abrechnungsspitze recipients follow their statement independently.
+A buyer on the resolution date may have no statement line.
+
+The fifth edge preserves the 0147 baseline for every ownership row of the property. Only finalized WEG annual statements
+and economic plans that need live names raise that baseline. A frozen `snapshot_payload.display_names` block has
+`schema_version` equal to 1 and an object in `values`, even if empty. Otherwise the loop matches
+`settlement_line.addressee_owner_profile_id` or the `owner_profile_id` of an `OWNER_ADVANCE` plan line to ownership
+history on any unit of the same property and organization. The name lookup includes corrected rows and ignores dates.
+For a legacy Jahresabrechnung 2024 made on 15.03.2025, named owners' rows follow the statement from 31.12.2032 to
+31.12.2033. An unnamed seller of 2015 keeps 31.12.2028 when the 2020 statement rises to 31.12.2034.
+
+For those five edges the reader supplies the person deadline where applicable. The edge copies
+it, and the loop raises it only through the rows that reference a statement or plan and carry a person end of their own (the lines of
+a statement or plan, the payments that reference a statement), so the persons of the ownership rows named on legacy lines and of the
+recipients rise with a statement raised by a line, and the persons of the addressees of an asset report or a unit notice keep the
+person end of the report or notice. The loop is the one of revision 0147 and still ends with the first pass that changes no row:
+every change inserts a row once or raises a stored end to an end the plan already holds.
+`backend/tests/test_retention_edges_follow_reader.py` fails when a new edge is planned outside the loop without a reviewed reason, or
+an edge has no case that raises its reader after the edge was planned.
+
+Revision 0247 (#1446) also propagates a finalized reader's current `retention_until` back to its content and evidence
+on every pass. A WEG annual statement, tenant statement or Vermögensbericht keeps its own `settlement_line` rows
+through `settlement_run_id`. The WEG resolution link and its frozen recipient rows use the same key.
+A Wirtschaftsplan keeps its `economic_plan_line` rows through `economic_plan_id`. A computation receipt follows
+whichever of these two parent keys it carries. Its `actor_id` remains a required user reference through that deadline.
+Only rows already in the organization's plan can rise. These steps leave `person_until` and individual bindings
+unchanged so that extending one owner's line cannot extend another owner's personal deadline.
+A statement can also be raised by its own content: computed on 20.12.2025 and finalized on 10.01.2026, its lines end
+on 31.12.2034 and its computation receipt of 2025 follows them.
+
+Revision 0248 (#1451) extracts the IDs read from finalized snapshots once before the loop. It validates UUIDs
+and checks each target in the same organization. On every pass, a Storno named by a credit take-back or a
+nonzero refund take-back follows the latest statement that prints it. Only credits need the periods in
+`credited_by`. Nonzero late bookings retain the payment and the closing statement in `closed_by`.
+The Storno's foreign key carries its deadline to the original payment. Earlier statements propagate the
+extension backwards through their own snapshots, lines and evidence. Tenant vacancy shares with saved
+person-days keep both the cost and unit. Units can enter the plan here. Each pass counts only new rows
+or strictly later ends. No snapshot edge raises `person_until`. Rücklagenbuch labels remain optional.
+
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.

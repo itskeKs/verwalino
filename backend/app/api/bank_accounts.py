@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from app.core.iban import validate_iban
 from app.core.live_principal import get_live_member_db, get_live_writer_db
 from app.core.rbac import ScopeCapability
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,15 +36,25 @@ IBAN_BLANK = "Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das 
 
 
 def clean_iban(value: str | None, *, account_type: str | None = None) -> str | None:
-    """The IBAN as this API stores it: trimmed, never blank, and present where `bank_account_iban.iban_refusal` says the type needs one."""
+    """The IBAN as this API stores it: trimmed, never blank, checked, and present where `bank_account_iban.iban_refusal` says the type needs one."""
     if (refusal := bank_account_iban.iban_refusal(account_type, value)) is not None:
         raise HTTPException(422, {"code": refusal.code, "field": "iban", "message": refusal.message})
     cleaned = value.strip() if value is not None else None
     if cleaned:
+        try:
+            validate_iban(cleaned)
+        except ValueError as exc:
+            raise HTTPException(422, {"code": "bank_account_iban_invalid", "field": "iban", "message": str(exc)}) from exc
         return cleaned
     if value is None:
         return None
     raise HTTPException(422, {"code": "bank_account_iban_blank", "field": "iban", "message": IBAN_BLANK})
+
+
+def require_label(value: str) -> None:
+    if not value.strip():
+        raise HTTPException(422, {"code": "bank_account_label_missing", "field": "label",
+                                  "message": "Bitte geben Sie eine Bezeichnung ein."})
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +185,7 @@ async def get_bank_account(
     repo = BankAccountRepository(db, auth.organization_id)
     account = await repo.get_by_id(account_id)
     if account is None:
-        raise HTTPException(status_code=404, detail="Bank account not found")
+        raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
     return _to_out(account, scope_label=await repo.scope_label(account.id))
 
 
@@ -188,9 +199,10 @@ async def create_bank_account(
     if body.account_type not in valid_types:
         raise HTTPException(
             status_code=422,
-            detail=f"account_type must be one of {sorted(valid_types)}",
+            detail="Der Kontotyp ist ungültig. Bitte wählen Sie einen der angebotenen Kontotypen.",
         )
 
+    require_label(body.label)
     iban = clean_iban(body.iban, account_type=body.account_type)
     repo = BankAccountRepository(db, auth.organization_id)
     account = BankAccount(
@@ -220,11 +232,13 @@ async def update_bank_account(
     repo = BankAccountRepository(db, auth.organization_id)
     account = await repo.get_by_id_for_update(account_id)
     if account is None:
-        raise HTTPException(404, "Bank account not found")
+        raise HTTPException(404, "Bankkonto nicht gefunden.")
     await context.enter(account, capability=ScopeCapability.PREPARE)
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
-        raise HTTPException(404, "Bank source preparation access unavailable")
+        raise HTTPException(404, "Bankkonto nicht gefunden oder nicht zur Bearbeitung zugänglich.")
+    if "label" in updates:
+        require_label(updates["label"])
     # A request that names the IBAN is judged like create, with the type the account has (it cannot be edited); one that
     # does not name it leaves an account saved before the rule of #618 as it is.
     if "iban" in updates:
@@ -235,7 +249,7 @@ async def update_bank_account(
         await db.flush()
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) == "23514":
-            raise HTTPException(409, "Used bank account details cannot be rewritten; create a new account instead") from exc
+            raise HTTPException(409, "IBAN und BIC eines bereits verwendeten Bankkontos können nicht geändert werden. Bitte legen Sie stattdessen ein neues Bankkonto an.") from exc
         raise
     return _to_out(account, scope_label=await repo.scope_label(account.id))
 
@@ -250,7 +264,7 @@ async def list_bank_transactions(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     if await BankAccountRepository(db, auth.organization_id).get_by_id(account_id) is None:
-        raise HTTPException(status_code=404, detail="Bank account not found")
+        raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
     rows = await BankTransactionRepository(db, auth.organization_id).list_page_by_account(
         account_id, status=status, offset=offset, limit=limit,
     )

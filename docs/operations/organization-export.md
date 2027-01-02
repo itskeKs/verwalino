@@ -258,8 +258,9 @@ property form always sends an `Idempotency-Key`, and the server keeps a receipt
 of it (organization, acting user, key, request digest, property); the CSV import
 keeps one batch per applied import (its result names every property, unit and
 person it created) and one receipt per property it created. A property, unit or
-person that a receipt or a batch names is refused for deletion with 409 "An
-immutable creation or import receipt retains this record.", in the source and,
+person that a receipt or a batch names is refused for deletion with 409 "Ein
+unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält
+diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.", in the source and,
 since the receipts are restored, in the restored organization too. The actor of a
 restored receipt or batch is the account the import maps the archived actor to:
 the importing administrator's own account when the archived actor carried that
@@ -333,6 +334,9 @@ ancestry. The same or an older known schema is accepted; newer/unknown heads are
 from the archived meeting only through a valid resolution/meeting/property relationship
 within the exported organization. Missing or inconsistent sources refuse the whole
 import. Existing date snapshots and all other archived register fields remain unchanged.
+Archives from before migration 0253 (releases up to v0.6.0 among them) carry `design_theme`
+on their `user` rows; the import ignores that field of the retired design choice. In an
+archive of 0253 or newer it is an unknown column, which refuses the import.
 Version 1 and 2 are accepted. Hashes provide integrity, not issuer
 provenance. Gzip and PAX/GNU extension headers are refused before their
 payload is read; official v1/v2 exports do not use them.
@@ -549,6 +553,76 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
+**Reserve ledger (#1506).** The import checks the restored ledger against the limits on live writes.
+It retains amounts, components, dates, reasons, creation times, mapped
+actors, links and individual counter-entries. A failed check rolls back the import with
+`IMPORT_RESERVE_LEDGER_STATE` and the affected archive IDs.
+
+A finalized Jahresabrechnung or Vermögensbericht names its own movements in its frozen ledger.
+A standing statement must also list movements in the same period and Abrechnungskreis. A deleted
+correction draft can explain a later movement, including one omitted from a Vermögensbericht that
+copied the Jahresabrechnung. The check accounts for runs that belonged to separate scopes at the
+time. Any finalized statement of the property can document a payment assignment or funding link.
+Late cash for an earlier year must have been booked after finalization and before correction began.
+Even a replaced statement that lists an original must list all its counter-entries.
+An opening belongs only in the first ledger period and a deleted draft cannot excuse a missing opening.
+
+Export with access to **all Abrechnungskreise of the property**. For each property and settlement
+period, the import checks each original unit contribution against the most the period's
+hand-assigned Hausgeld movements could leave for unit contributions. For each finalized statement
+the net contributions listed in its frozen ledger must also fit that limit together.
+
+The import counts each payment, refund and Storno separately, with its sign. For each finalized
+plan covering the value date, including superseded plans, it takes the largest rounded share
+given by any unit's reserve-to-annual-advance ratio and subtracts the signed assignment, with a
+minimum of zero. Plan cells one cent apart can reflect a tie decided by IDs. The import allows
+that cent to move in either direction and includes reserves of units without an advance in the
+other units' maximum shares. Splitting the share and
+assignment separately can move one further cent for every two units with positive possible reserves
+after the first (none for one or two units). The largest result across covering plans counts.
+A movement without a covering plan adds nothing.
+
+The import does not reconstruct ownership. For example, with three units at the same ratio,
+€2,600 of Hausgeld, a €1,200 reserve share and €100 already assigned, the limit is €1,100.01.
+A later sale or a corrected ownership start can change the split across units.
+A draft can retain earlier corrections and add new ones under the revised split. The import
+preserves these entries even when their total exceeds €1,100.01. Finalization checks each unit
+against its current share of booked Hausgeld and refuses unsupported contributions.
+A counter-entry cannot exceed its original and the net must stay between zero and the original amount.
+
+A withdrawal or adjustment stands or is cancelled in full. The archive does not prove what the funding
+of a cost item was at the moment of each movement, so the import checks what holds in every order. A
+draw is a withdrawal, a payout or a negative adjustment. For each cost item, together with the items
+corrected into it:
+
+- Every single draw, also one taken back or reversed, fits the gross amount of its item (zero for an
+  unconfirmed item), on top of the standing draws on the items corrected into it less every positive
+  adjustment ever recorded.
+- If a draw on the item stands, all standing draws less every positive adjustment ever recorded fit the
+  gross amount.
+- Positive adjustments never exceed the draws recorded, and the final funding is not negative.
+
+Without a cancelled positive adjustment, funding stays within the largest gross amount of the chain (for
+merged items: their combined limits). A cancelled positive adjustment widens this by its amount, because
+the live ledger can have used its room for a later draw. No reserve history that the live funding rules
+of this release or of v0.6.0 accept is refused by this check. A hand-edited archive can use the same
+width: invented adjustments with their counter-entries raise the funding the import accepts for a cost
+item, while each single draw still has to fit its gross amount.
+
+**Known limits.** The checks use totals and individual amounts. Some indivisible amounts may
+require a different split to reach the same standing withdrawals, payouts and net funding.
+The checks of statement membership compare recorded times. If a request stalls between its start and its
+lock while an opposing request runs to its end, such an export can be refused; no amount is involved.
+
+Every frozen ledger line carrying a ledger entry ID must have that entry in the archive, including
+payment assignments on ordinary cash lines and negative late cash after a Storno. The import checks
+this reference by ID within the property. In the other direction, the import matches a correction by ID,
+component and amount, an assigned payment by ID, payment ID and amount, an assigned Storno by ID
+and payment ID, and a funding link by payment ID alone. The ledger shows a Storno with the negated
+reserve cash of its payment, whatever was assigned to the Storno by hand.
+It does not compare reasons, dates, cost references, payment status or payment amounts against
+snapshots, and a hand-edited archive can harm only the importing organization.
+
 **The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
 `entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit
 and before the payment (the composite key of the payment, so the unit must belong to the payment's property),
@@ -580,8 +654,9 @@ export of this application carries a refused row for a Laufendes Konto saved bef
 „Bankkonto bearbeiten“ no longer arises, because `PATCH /api/bank-accounts/{id}` applies the same rule (#1311) and refuses
 it, but a Laufendes Konto emptied before that change is in the same case.
 The administrator can add the IBAN in the source and export again, unless a payment, a bank transaction or a SEPA creditor
-or mandate already uses the account: the database then refuses a changed IBAN („Used bank account details cannot be
-rewritten; create a new account instead“), and the organization's archive stays refused.
+or mandate already uses the account: the database then refuses a changed IBAN („IBAN und BIC eines bereits
+verwendeten Bankkontos können nicht geändert werden. Bitte legen Sie stattdessen ein neues Bankkonto an.“), and the
+organization's archive stays refused.
 
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
@@ -659,7 +734,7 @@ the same way.
 
 What differs from the source in a restored domain and grant: the `label` (`Contact `
 and the contact's id, which is a new id when the installation still holds the source's
-contacts, see "Generated columns"), a domain's `created_at` (the restore stamps it
+contacts, see "Generated columns"; the pages show the contact's name instead), a domain's `created_at` (the restore stamps it
 again) and the names the accounts carry in the importing organization. The trigger also
 writes its own audit event (`person_data.domain_prepared`, `person_data.grant_prepared`)
 for the restore insert, naming the importing administrator as the actor of that act and
@@ -843,12 +918,34 @@ former-owner access path; only the operator can retrieve them during retention.
 | Link of a finalized WEG annual statement to its resolution, and the owners of the day of the resolution frozen with it | Retain unchanged to the later of the calendar-year end of the day of the resolution + eight years and the end of the statement (#1038); the statement, the resolution and its meeting are kept at least as long as required dependencies |
 | Receipts of the computations of a statement or plan | Retain unchanged to the later of the calendar-year end of the recording (German time) + eight years and the end of the statement or plan computed (#1038); the statement or plan is kept at least as long |
 | Required parent/profile/lease/ownership/property/bank dependencies | Preserve structural rows/FKs through the latest dependent deadline; only voucher ancestry binds a person's readable fields |
+| Rows that an edge without a foreign key reads: ownership rows of a finalized WEG annual statement or economic plan (legacy owner-name rendering), bank lines paid for a confirmed cost, owner profiles named by a finalized asset report, frozen as a recipient of an Abrechnungsspitze or frozen into an issued unit notice | Retain unchanged to the end of the record that reads them, as raised by its lines, its link to the resolution and the receipts and dispositions that require it (#1293). The original property-wide ownership deadline remains. Only legacy statements and plans without usable frozen display names raise it for profiles named on statement lines or plan advances, including corrected rows on any unit of that property regardless of dates. Frozen statement recipients follow the statement independently |
 | Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run (the German calendar day) is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
 | Persons without a binding or with every known binding expired | Preserve IDs/structural references; neutralize all ADR-0012 contact/address/bank fields and mark anonymized |
 | Users and organization label | Preserve account IDs for audit references; neutralize contacts/credentials, deactivate everyone and neutralize the organization label |
 | Mutable retained configuration text | Replace with `Gelöscht` or empty JSON; keep IDs/FKs, and replace assignment stable keys with `Gelöscht <row UUID>` to preserve uniqueness |
 | Other unretained mutable rows, drafts, notes | Delete in dependency order; any database guard failure rolls back the transaction |
 | Unreferenced document files and transient exports | Remove only after successful database commit; never remove retained URIs |
+
+Both the record and personal-data deadlines of every cost booked from an invoice original
+follow that original at least through its own deadlines (revision 0250, #1465). This covers
+the cost named on the invoice and every cost linked through its allocation. A replacement
+extends the original's deadlines to at least its own. For example, if an invoice dated
+10.03.2021 replaces one dated 15.05.2019 with two costs, the original and both costs
+stay through at least 31.12.2029.
+
+The statement or plan deadline in this table includes extensions from later records (#1446).
+For example, the lines, resolution link and frozen recipients of a 2024 Jahresabrechnung
+made and resolved in 2025 end on 31.12.2033. A payment against it on 10.01.2026
+extends all three to 31.12.2034. Tenant statement, Vermögensbericht and Wirtschaftsplan
+lines likewise follow their own finalized parent. Computation receipts follow their statement
+or plan, including the reference to the deactivated user who performed the computation.
+These extensions leave individual person deadlines unchanged.
+
+When checking the retained rows after erasure, include the payments and earlier statements
+needed for take-backs and late bookings, even across several years (#1451). Their bank lines
+and frozen owner names can therefore stay longer. A tenant statement also keeps the cost entry
+and unit used for each vacancy share with saved person-days. Optional Rücklagenbuch labels can
+fall back to the date and amount or an unavailable unit without extending the source deadline.
 
 `organization_retention_catalog()` derives coverage from every public table
 carrying `organization_id`, its primary key, runtime DELETE privileges, DELETE
@@ -1205,7 +1302,6 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `source_security_transition` | `assessment_digest`, `manifest_digest`, `previous_mode`, `reason`, `request_digest`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |
 | `unit` | `building_part`, `location`, `number`, `usage_type` | Required unit identity/location and usage classification. |
 | `user` | `display_name`, `email`, `password_hash` | Replaced by pseudonymous email/display name and unusable password sentinel; no original contact or credential survives. |
-| `user` | `design_theme` | Reset to the database default when the account is anonymized. |
 | `visual_disclosure_attestation` | `content_sha256`, `request_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `visual_disclosure_event` | `kind`, `request_digest` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
 | `visual_extract_artifact` | `content_sha256`, `reason`, `renderer_profile`, `request_digest`, `source_sha256`, `storage_backend`, `storage_uri`, `storage_version` | Retained source, scope or review evidence and its technical provenance. |
@@ -1308,3 +1404,5 @@ remain additional operator-only dependencies. Individual disclosures still
 require complete person, financial and source access; hidden payments cannot be
 mistaken for absent retention. Incidental reserve free-text scrubbing is separate
 from this binding rule.
+
+Revision 0251 (#1128 E1) includes the nullable unit/group address (`addressee_unit_id`, `addressee_since`) of a settlement line. The import maps the unit id with the other foreign keys and keeps the date. Frozen WEG statement blocks also carry unit and owner profile identities, which the export includes only with their referenced records and the import checks before remapping and rehashing the payload. Earlier owner-addressed lines retain their original meaning.

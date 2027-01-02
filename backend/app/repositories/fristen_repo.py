@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from app.models.cost_entry import CostEntry
 from app.repositories.cost_chain import countable
+from app.repositories.pagination import german_order
 from app.models.economic_plan import EconomicPlan
 from app.models.invoice_document import InvoiceDocument
 from app.models.lease_agreement import LeaseAgreement
@@ -24,6 +25,13 @@ from app.models.property import Property
 from app.models.settlement_run import SettlementRun
 from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, counting_allocation
 from app.models.unit import Unit
+
+
+class MonitorScopeRequired(HTTPException):
+    """The monitor over all properties is refused for classified financial data: only a scope can select the view."""
+
+    def __init__(self):
+        super().__init__(409, 'Der Fristenmonitor über alle Objekte ist für Finanzdaten mit Abrechnungskreis nicht verfügbar. Bitte wählen Sie einen Abrechnungskreis.')
 
 
 class FristenRepository:
@@ -40,13 +48,13 @@ class FristenRepository:
             SELECT 1 FROM property p WHERE p.organization_id=:org
               AND property_has_classified_finance(:org,p.id))"""), {'org': self._org_id})
         if classified:
-            raise HTTPException(409, 'The organization-wide deadline monitor is unavailable for classified financial data; a scoped view is required')
+            raise MonitorScopeRequired()
 
     async def list_properties(self, property_id=None) -> Sequence[Property]:
         stmt = (
             select(Property)
             .where(Property.organization_id == self._org_id)
-            .order_by(Property.name, Property.id)
+            .order_by(german_order(Property.name), Property.id)
         )
         if property_id is not None:
             stmt = stmt.where(Property.id == property_id)

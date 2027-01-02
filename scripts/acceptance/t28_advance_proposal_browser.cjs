@@ -8,6 +8,7 @@
  * Missing accessible labels/business prerequisites fail closed. Synthetic data remain.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -102,8 +103,7 @@ async function eventually(check) {
 }
 async function selectLabel(scope, label, optionLabel) {
   const select = field(scope, label);
-  await select.getByRole('option', { name: optionLabel, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: optionLabel });
+  await choose(select, { label: optionLabel });
 }
 
 (async () => {
@@ -162,12 +162,12 @@ async function selectLabel(scope, label, optionLabel) {
   const { json: principal } = await observe('POST', '/api/auth/login', () => button(page, 'Anmelden').click());
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   const management = field(page, 'Verwaltungsart *');
-  const managementOptions = await management.getByRole('option').evaluateAll(options =>
+  const managementOptions = await carrier(management).locator('option').evaluateAll(options =>
     options.map(option => ({ value: option.value, label: option.label })));
   const mietOptions = managementOptions.filter(option => option.value === 'MIET');
   assert.equal(mietOptions.length, 1, 'Known MIET option must have one live human label');
@@ -236,7 +236,7 @@ async function selectLabel(scope, label, optionLabel) {
   await page.goto(base + '/berechtigungen/teamrechte');
   await propertySelector('Objekt');
   await field(page, 'Bezeichnung').fill(scopeName);
-  const scopeTypes = await field(page, 'Verwaltungsart').getByRole('option').evaluateAll(options =>
+  const scopeTypes = await carrier(field(page, 'Verwaltungsart')).locator('option').evaluateAll(options =>
     options.map(option => ({ value: option.value, label: option.label })));
   const mietScopeTypes = scopeTypes.filter(option => option.value === 'MIET');
   assert.equal(mietScopeTypes.length, 1);
@@ -258,7 +258,7 @@ async function selectLabel(scope, label, optionLabel) {
   await field(form, 'Teammitglied suchen').fill('test@example.de');
   const memberSelect = field(form, 'Teammitglied');
   await eventually(async () => {
-    const options = await memberSelect.getByRole('option').evaluateAll(options =>
+    const options = await carrier(memberSelect).locator('option').evaluateAll(options =>
       options.map(option => ({ value: option.value, label: option.label })));
     const matches = options.filter(option => option.value === principal.user_id);
     assert.equal(matches.length, 1);
@@ -273,12 +273,12 @@ async function selectLabel(scope, label, optionLabel) {
   assert.equal(grant.user_id, principal.user_id);
   assert.deepEqual([...grant.capabilities].sort(), ['approve', 'confirm', 'prepare', 'read']);
 
-  // Native options are selected by their observed human labels, never by index
+  // Options are selected by their observed human labels, never by index
   // or a UUID fallback. IDs only establish identity of already observed records.
   async function selectObserved(label, id, humanText) {
     const control = field(page, label);
     await eventually(async () => {
-      const options = await control.getByRole('option').evaluateAll(items =>
+      const options = await carrier(control).locator('option').evaluateAll(items =>
         items.map(item => ({ value: item.value, label: item.label })));
       const matches = options.filter(item => item.value === id);
       assert.equal(matches.length, 1, `${label}: expected one observed record`);
@@ -289,8 +289,8 @@ async function selectLabel(scope, label, optionLabel) {
   }
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function exactCells(row, values) {
     await row.waitFor();
@@ -380,7 +380,7 @@ async function selectLabel(scope, label, optionLabel) {
   // This fixture is a valid, xref-backed PDF buffer uploaded through the real
   // human file control. No file is written and no PDF download is requested.
   await page.goto(base + '/belege');
-  await field(page, 'Belegdatei').setInputFiles({ name: filename,
+  await field(page, 'Belegdatei *').setInputFiles({ name: filename,
     mimeType: 'application/pdf', buffer: receiptPdf() });
   const { json: document } = await observe('POST', '/api/invoice-documents/upload',
     () => button(page, 'Hochladen').click(), 201);
@@ -392,7 +392,7 @@ async function selectLabel(scope, label, optionLabel) {
   await selectLabel(page, 'Objekt *', propertyName);
   const categoryControl = field(page, 'Kategorie *');
   await eventually(async () => {
-    const labels = await categoryControl.getByRole('option').allTextContents();
+    const labels = await carrier(categoryControl).locator('option').allTextContents();
     const matches = labels.map(label => label.trim()).filter(label => /\bGrundsteuer\b/.test(label));
     assert.equal(matches.length, 1, 'Prerequisite: one real tenant-apportionable Grundsteuer category');
     await selectLabel(page, 'Kategorie *', matches[0]);
@@ -405,7 +405,7 @@ async function selectLabel(scope, label, optionLabel) {
   await field(page, 'USt-Satz (%)').fill('0');
   await field(page, 'Belegnummer').fill(receiptNumber);
   await selectLabel(page, 'Umlagefähigkeit *', 'Voll umlagefähig');
-  assert.equal(await field(page, 'Umlagefähigkeit *').inputValue(), 'UMLAGEFAEHIG');
+  assert.equal(await carrier(field(page, 'Umlagefähigkeit *')).inputValue(), 'UMLAGEFAEHIG');
   await selectScope();
   const { response: costResponse, json: cost } = await observe('POST', '/api/cost-entries',
     () => button(page, 'Entwurf erstellen').click(), 201);
@@ -487,13 +487,12 @@ async function selectLabel(scope, label, optionLabel) {
   assert.deepEqual(computedReload.lines, computed.lines);
   await coverage('T28 erneute vollständige Prüfung nach Reload: ausschließlich bestätigte Jahres-Grundsteuer 1200 EUR, volles Mietjahr; tatsächliche Zahlungen ausdrücklich null, keine weiteren Eingaben.');
   const { json: finalized } = await observe('POST', `${runPath}/finalize`, async () => {
-    const dialogPromise = page.waitForEvent('dialog');
-    const clickPromise = button(page, 'Finalisieren').click();
-    const dialog = await dialogPromise;
-    assert.equal(dialog.type(), 'confirm');
-    assert.equal(dialog.message(), 'Abrechnung finalisieren? Nach der Finalisierung ist die Abrechnung unveraenderbar (GoBD). Aenderungen sind nur als Korrekturabrechnung moeglich.');
-    await dialog.accept();
-    await clickPromise;
+    await button(page, 'Finalisieren').click();
+    const dialog = page.getByRole('dialog');
+    const message = (await dialog.innerText()).replace(/\s+/g, ' ');
+    assert.ok(message.startsWith(`Abrechnung für ${personName}, `));
+    assert.ok(message.includes('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
+    await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click();
   });
   assertAnnual(finalized);
   assert.equal(finalized.status, 'finalized');

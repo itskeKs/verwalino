@@ -197,7 +197,7 @@ def test_usage_type_guidance_oracle_matches_unchanged_approval_contract():
 
     values = json.loads((Path(__file__).parent / 'fixtures/declaration_eval_cases.json').read_text())['fixed_core_contract']['usage_type_values']
     item = SimpleNamespace(organization_id=uuid4(), id=uuid4())
-    candidate = SimpleNamespace(stable_key='unit-create:unit:synthetic', subject_key='unit:synthetic')
+    candidate = SimpleNamespace(id=uuid4(), stable_key='unit-create:unit:synthetic', subject_key='unit:synthetic')
     for value in [*values, 'synthetic-unsupported-kind', 'wohnung']:
         fact = FactPayload(subject_key=candidate.subject_key, field='usage_type', raw_value='Synthetic source wording',
             normalized_value=TextValue(kind='TEXT', value=value), confidence=1,
@@ -209,3 +209,28 @@ def test_usage_type_guidance_oracle_matches_unchanged_approval_contract():
         else:
             with pytest.raises(ApprovalConflict, match='APPROVAL_SCHEMA_UNSUPPORTED'):
                 _build_unit(item, candidate, proposed, ())
+
+
+@pytest.mark.no_db
+def test_model_answers_separate_units_from_fixed_facts():
+    from app.declarations import schemas, prompts
+
+    evidence = [{"document_key": "a", "pdf_page": 1, "quote": "Garage G1"}]
+    unit = dict(number="G1", usage_type="STELLPLATZ", share="100/1000", confidence=1,
+                evidence=evidence, location=None, building_part=None, area=None, heated_area=None)
+    core = schemas.CoreExtractionOutput
+    assert core(facts=[], units=[unit]).units[0].number == "G1"
+    for field in ("number", "usage_type", "share"):
+        with pytest.raises(ValidationError):
+            core(facts=[], units=[{k: v for k, v in unit.items() if k != field}])
+    assert "garage or parking space is STELLPLATZ" in prompts.CORE_EXTRACTION_PROMPT
+    for model, extra in [(core, {"units": []}), (schemas.ReconciliationAnswer, {"rules": []}),
+                         (schemas.TargetedRecheckOutput, {})]:
+        with pytest.raises(ValidationError) as error:
+            model(facts=[dict(subject_key="unit:G1", field="number", raw_value="G1", confidence=1,
+                              normalized_value={"kind": "TEXT", "value": "G1"}, evidence=evidence)], **extra)
+        assert error.value.errors()[0]["type"] == "fact_core_field_unsupported"
+    schema = schemas.ReconciliationAnswer.model_json_schema()
+    assert set(schema["properties"]) == {"facts", "rules", "additional_facts", "unresolved_issues"}
+    assert not {"UnitRecord", "MeaFraction"} & schema["$defs"].keys()
+    assert '"MEA"' not in json.dumps(schema)

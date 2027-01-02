@@ -44,3 +44,11 @@ Feature: Dunning interest
     Given an unpaid rental agreement for 700 EUR rent and no advance payment
     When the manager opens that lease account without an accounting scope
     Then the account links to dunning history for notices without a lease assignment
+
+  Scenario: A covered Hausgeld refund bears interest only from the take-back
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And Anna pays 900 EUR on 1 March for 400 EUR March Hausgeld in 2026
+    And the organization enables automatic dunning interest
+    And Anna receives a 500 EUR refund without a period on 10 March and another 500 EUR against March on 10 September
+    When the manager creates Anna's March notice as of 1 October 2026
+    Then the notice claims 500 EUR with 1.96 EUR interest from 10 September only

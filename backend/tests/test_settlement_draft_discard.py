@@ -363,6 +363,7 @@ async def test_a_draft_in_an_abrechnungskreis_is_deleted_and_the_circle_and_its_
     assert sibling_scope != scope
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('delete_first', [True, False])
 @pytest.mark.parametrize('state', ['confirmed', 'calculated'])
 async def test_a_delete_and_a_finalize_at_once_leave_a_gone_draft_or_a_complete_statement(
@@ -432,6 +433,7 @@ async def test_foreign_and_read_only_users_cannot_delete_and_a_clerk_can(
     assert (await client_a_clerk.delete(f'/api/settlements/{clerk_run}')).status_code == 204
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('kind', ['asset report', 'WEG statement draft', 'correction of a finalized WEG statement'])
 async def test_the_statement_route_leaves_a_weg_run_alone(client_a_admin, migrator_session, seed_data, kind):
     """Not a tenant statement: 404, as for an unknown id, and the run with everything that hangs on it stays."""

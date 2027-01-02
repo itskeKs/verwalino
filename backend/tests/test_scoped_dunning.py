@@ -78,7 +78,7 @@ async def test_failed_creation_rolls_back_flushed_draft(creation_case, monkeypat
 
     async def refuse_after_flush(service, **values):
         await original(service, **values)
-        raise HTTPException(422, 'Synthetic late validation refusal')
+        raise HTTPException(422, 'Im Test abgelehnt.')
 
     monkeypatch.setattr(DunningService, method, refuse_after_flush)
     async with client(ids) as api:
@@ -251,7 +251,8 @@ async def test_unclassified_escalation_history_blocks_scoped_draft(migrator_sess
     async with client(ids) as api:
         response = await api.post('/api/dunning/tenant', json=tenant_body(ids))
         assert response.status_code == 409
-        assert 'history' in response.json()['detail']
+        assert response.json()['detail'] == (
+            'Die Mahnstufe kann nicht bestimmt werden, weil sich die bisherige Mahnhistorie nicht vollständig nach Abrechnungskreisen auswerten lässt.')
 
 
 async def test_scoped_draft_cancellation_retains_context_and_cannot_be_issued(migrator_session, scope_seed):
@@ -295,7 +296,8 @@ async def test_tenant_recipient_must_match_selected_lease(migrator_session, scop
     async with client(ids) as api:
         result = await api.post('/api/dunning/tenant', json={**tenant_body(ids), 'tenant_profile_id': str(ids['wrong_tenant'])})
         assert result.status_code == 422
-        assert 'recipient must match' in result.json()['detail']
+        assert result.json()['detail'] == (
+            'Der Mietvertrag gehört nicht zum ausgewählten Mieter. Bitte wählen Sie den passenden Mietvertrag.')
 
 
 async def test_owner_scope_requires_bound_finalized_plan(migrator_session, scope_seed):
@@ -306,7 +308,8 @@ async def test_owner_scope_requires_bound_finalized_plan(migrator_session, scope
     async with client(ids) as api:
         result = await api.post('/api/dunning/owner', json=body)
         assert result.status_code == 422
-        assert 'finalized economic plan' in result.json()['detail']
+        assert result.json()['detail'] == (
+            'Für eine Mahnung im Abrechnungskreis ist ein finalisierter Wirtschaftsplan oder eine im Zeitraum fällige Sonderumlage der Einheit erforderlich.')
     ids['plan'] = uuid.uuid4()
     await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,2025,'2025-01-01','2025-12-31','draft','fixture')"), ids)
     await mutate(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) VALUES (:org,:unit,:profile,'2025-01-01')"), ids)
@@ -328,7 +331,8 @@ async def test_lease_must_overlap_requested_period(migrator_session, scope_seed)
     await mutate(text("UPDATE lease_agreement SET valid_to='2025-01-01' WHERE id=:lease"), ids)
     async with client(ids) as api:
         response = await api.post('/api/dunning/tenant', json=tenant_body(ids))
-        assert response.status_code == 422 and 'overlap' in response.text
+        assert (response.status_code, response.json()['detail']) == (422, (
+            'Der Mietvertrag liegt außerhalb des gewählten Zeitraums. Bitte wählen Sie einen Zeitraum, der sich mit der Vertragslaufzeit überschneidet.'))
         assert (await api.get('/api/dunning')).json() == []
 
 
@@ -566,7 +570,7 @@ async def test_a_month_paid_across_two_scopes_has_no_arrears_and_no_notice(migra
     async with client(ids) as api:
         june = await tenant_notice(api, ids, '2025-06-01', '2025-06-30', '2025-07-15')
         assert june.status_code == 422, june.text
-        assert 'No overdue items' in june.json()['detail']
+        assert june.json()['detail'] == 'Auf dem Mietkonto des ausgewählten Mietvertrags gibt es zum Stichtag keine überfälligen Beträge außerhalb der Karenzzeit, die im gewählten Zeitraum fällig geworden sind.'
         assert (await api.get('/api/dunning')).json() == []
         # July has no payment at all: the notice demands 500.00 rent and 100.00 advance, as in every scope.
         july = await tenant_notice(api, ids, '2025-07-01', '2025-07-31', '2025-07-15')

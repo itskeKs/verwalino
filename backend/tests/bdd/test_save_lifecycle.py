@@ -8,7 +8,8 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
-from tests.bdd.steps.browser_common import button, field, german_date, list_until_visible
+from tests.bdd.steps.browser_bank import return_to_transactions, review_transaction
+from tests.bdd.steps.browser_common import button, choose, field, fill_date, german_date, list_until_visible, native, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
 
@@ -45,6 +46,17 @@ def save_named_pages(browser_world, width, request):
     positions = []
     directory = artifact_directory(request.node)
 
+    async def check_position(scroll):
+        if scroll is None:
+            confirmation = b.page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')
+            await expect(confirmation.locator('[tabindex="-1"]')).to_be_focused()
+            await expect(confirmation).to_be_in_viewport()
+            return
+        current = await b.page.evaluate('({page: window.scrollY, main: document.querySelector("main").scrollTop})')
+        for key, previous in scroll.items():
+            if previous > 100:
+                assert current[key] > 100, 'saved page jumped to the top'
+
     async def save(action, refresh_path, receipt, retained):
         release, requested, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
         pattern = re.compile(re.escape(refresh_path) + r"(?:\?.*)?$")
@@ -74,11 +86,14 @@ def save_named_pages(browser_world, width, request):
             await action.click()
             await asyncio.wait_for(requested.wait(), timeout=10)
             await expect(b.page.get_by_role('status').filter(has_text=receipt)).to_be_in_viewport()
+            # The hidden text of the confirmation's close button scrolls with the page: the window itself has nothing to scroll.
+            document = await b.page.evaluate('[document.scrollingElement.scrollHeight, window.innerHeight]')
+            assert document[0] <= document[1], f'{receipt} the document is {document[0]} px high in a window of {document[1]} px'
             assert await element.evaluate('(element) => element.isConnected'), 'saved page content was unmounted'
-            current = await b.page.evaluate('({page: window.scrollY, main: document.querySelector("main").scrollTop})')
-            for key in scroll:
-                if scroll[key] > 100:
-                    assert current[key] > 100, f'{receipt}: scroll jumped to the top'
+            # Bank assignments move focus to the result. Master data keeps its scroll position.
+            if refresh_path == BANK_LIST_PATH:
+                scroll = None
+            await check_position(scroll)
             results.append(receipt)
             positions.append(scroll)
         finally:
@@ -89,10 +104,7 @@ def save_named_pages(browser_world, width, request):
 
     async def capture(name):
         # Each caller has awaited the new visible value, so this checks the completed refresh too.
-        current = await b.page.evaluate('({page: window.scrollY, main: document.querySelector("main").scrollTop})')
-        for key, previous in positions[-1].items():
-            if previous > 100:
-                assert current[key] > 100, f'{name}: completed refresh jumped to the top'
+        await check_position(positions[-1])
         if directory:
             image = directory / f'after-{name}-{width}.png'
             await b.page.screenshot(path=str(image), full_page=True)
@@ -118,7 +130,7 @@ def save_named_pages(browser_world, width, request):
         await button(row, 'Bearbeiten').click()
         await field(page, 'Telefon').fill('030 123456789')
         await save(button(page, 'Speichern'), '/api/persons/page', 'Person gespeichert.', page.get_by_role('table', include_hidden=True))
-        await expect(row.get_by_role('cell', name='030 123456789', exact=True)).to_be_visible()
+        await expect(value_cell(row, '030 123456789')).to_be_visible()
         await capture('persons')
 
         await b.visit(f"/personen/{d['people'][0].id}")
@@ -129,11 +141,11 @@ def save_named_pages(browser_world, width, request):
 
         await b.visit(f'/objekte/{prop}/einheiten/{unit}')
         await button(page, 'Bearbeiten / beenden').first.click()
-        year = (await field(page, 'Vertragsbeginn *').input_value())[:4]
+        year = (await field(page, 'Vertragsbeginn *').input_value()).split('.')[-1]
         end = f'{year}-12-30'
-        await field(page, 'Vertragsende').fill(end)
+        await fill_date(field(page, 'Vertragsende'), end)
         await save(button(page, 'Speichern'), f'/api/units/{unit}', 'Mietvertrag gespeichert.', page.get_by_role('heading', name='Mietverträge', exact=True))
-        await expect(page.get_by_role('cell', name=german_date(end), exact=True)).to_be_visible()
+        await expect(value_cell(page, german_date(end))).to_be_visible()
         await capture('unit')
 
         await b.visit('/bankkonten')
@@ -142,16 +154,20 @@ def save_named_pages(browser_world, width, request):
         await field(page, 'Bezeichnung').fill('Mietkonto Gartenflügel')
         await save(button(page, 'Änderungen speichern'), '/api/bank-accounts', 'Bankkonto gespeichert.', page.get_by_role('table', include_hidden=True))
         await expect(row.get_by_text('Mietkonto Gartenflügel', exact=True)).to_be_visible()
+        # The focus goes back to the button of the row that was saved, not to the page heading.
+        await expect(button(row, 'Bankkonto bearbeiten')).to_be_focused()
         await capture('accounts')
 
         b.observe_bank_save(request.config, width)
         await b.visit(f"/bankkonten/{d['account']['id']}/umsaetze")
-        await field(page, 'Status').select_option('')
+        await choose(field(page, 'Status'), '')
         row = page.get_by_role('row').filter(has=page.get_by_text('Warmmiete Januar 2026', exact=True))
-        await save(button(row, 'Vorschlag übernehmen'), '/api/bank-transactions', 'Umsatz zugeordnet.', page.get_by_role('table', include_hidden=True))
+        dossier = await review_transaction(page, row)
+        await save(button(dossier, 'Vorschlag übernehmen'), '/api/bank-transactions', 'Umsatz zugeordnet.', page.get_by_role('table', include_hidden=True))
         await expect(row).to_contain_text('Zugeordnet')
-        await expect(button(row, 'Vorschlag übernehmen')).to_have_count(0)
         await capture('assignment')
+        dossier = await review_transaction(page, row)
+        await expect(button(dossier, 'Vorschlag übernehmen')).to_have_count(0)
     b.run(run())
     d['save_receipts'] = results
 
@@ -179,15 +195,24 @@ def assign_imported_statement(browser_world, width, request):
         await expect(page.get_by_role('status').filter(has_text='60 neue Umsätze importiert.')).to_be_visible()
         rows = page.get_by_role('row').filter(has_text='Langer Auszug')
         await expect(rows.nth(35)).to_be_visible()
-        purpose = await rows.nth(35).locator('td').nth(4).inner_text()
-        row = page.get_by_role('row').filter(has=page.get_by_role('cell', name=purpose, exact=True))
-        action = button(row, 'Aufteilen')
+        purpose = await rows.nth(35).get_by_role('cell').filter(has_text=re.compile('^Langer Auszug')).inner_text()
+        row = page.get_by_role('row').filter(has=value_cell(page, purpose))
+        action = row.get_by_role('button', name='Umsatz prüfen', exact=False)
         await action.scroll_into_view_if_needed()
         before = await page.locator('main').evaluate('(element) => element.scrollTop')
         assert before > 1000, 'the chosen receipt must be below the first viewport'
-        await action.click()
+        dossier = await review_transaction(page, row)
+        if width == 360:
+            await return_to_transactions(page)
+            await expect(action).to_be_focused()
+            after = await page.locator('main').evaluate('(element) => element.scrollTop')
+            assert abs(after - before) <= 2, f'statement position changed on return: {before} -> {after}'
+            dossier = await review_transaction(page, row)
+        else:
+            await expect(action).to_be_in_viewport()
+        await button(dossier, 'Aufteilen').click()
         dialog = page.get_by_role('dialog', name='Umsatz aufteilen', exact=True)
-        await expect(dialog.get_by_label('Mietvertrag', exact=True).first.locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
+        await expect((await native(dialog.get_by_role('combobox', name='Mietvertrag', exact=True).first)).locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
         while await dialog.get_by_role('button', name='Zeile entfernen', exact=True).count() > 1:
             await dialog.get_by_role('button', name='Zeile entfernen', exact=True).last.click()
         await b.select('Zahlungstyp', 'KALTMIETE', dialog)
@@ -195,9 +220,14 @@ def assign_imported_statement(browser_world, width, request):
         await b.select('Mietvertrag', d['leases'][0]['id'], dialog)
         await button(dialog, 'Zuordnung buchen').click()
         await expect(dialog).to_have_count(0)
+        await expect(field(page, 'Status')).to_be_visible()
+        await expect(page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')).to_be_visible()
         await expect(row).to_have_count(0)
-        after = await page.locator('main').evaluate('(element) => element.scrollTop')
-        assert abs(after - before) <= 2, f'statement position changed: {before} -> {after}'
+        confirmation = page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')
+        await expect(confirmation.locator('[tabindex="-1"]')).to_be_focused()
+        await expect(confirmation).to_contain_text('05.03.2026 · Synthetischer Absender · 700,00 €')
+        await expect(confirmation.get_by_role('link', name='Kaltmiete · 700,00 €')).to_be_visible()
+        await expect(await native(field(page, 'Status'))).to_have_value('NEU')
         assert '?import=1' in page.url
         if directory:
             image = directory / f'assignment-after-import-{width}.png'
@@ -208,7 +238,7 @@ def assign_imported_statement(browser_world, width, request):
     b.run(run())
 
 
-@then('the assignment is confirmed in the viewport at the retained statement position')
+@then('the assignment confirmation takes focus in the viewport under the same filter')
 def imported_assignment_visible(world):
     assert world.data['import_assignment_visible'] is True
 
@@ -278,7 +308,7 @@ def followup_editors(browser_world, width, request):
             if ready.is_set():
                 await asyncio.wait_for(completed.wait(), timeout=10)
             await page.unroute(pattern, denied_refresh)
-        await expect(page.get_by_text('ApiError: Zugriff auf Kontakte entzogen', exact=True)).to_be_visible()
+        await expect(page.get_by_text('Zugriff auf Kontakte entzogen', exact=True)).to_be_visible()
         results['private_editor_closed'] = await field(page, 'E-Mail').count() == 0
         await capture('persons-access-loss')
 
@@ -315,7 +345,7 @@ def followup_editors(browser_world, width, request):
         await field(page, 'Bank').fill('Neue Testbank')
         await button(page, 'Änderungen speichern').click()
         await expect(page.get_by_role('dialog', name='Bankkonto bearbeiten', exact=True)).to_have_count(0)
-        await expect(bank_row.get_by_role('cell', name='Neue Testbank', exact=True)).to_be_visible()
+        await expect(value_cell(bank_row, 'Neue Testbank')).to_be_visible()
         results['canonical_name_retained'] = await bank_row.get_by_text('Bestätigtes Konto Gartenflügel', exact=True).count() == 1
         await capture('accounts-followup')
     b.run(run())

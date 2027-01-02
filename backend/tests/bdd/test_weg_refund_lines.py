@@ -8,7 +8,7 @@ write the booking times themselves.
 By hand (Hausgeld 600,00 € a month): in the first scenario Anna paid 7.200,00 € last year (finalized) and 1.200,00 € at the start of this
 year; a refund of 100,00 € dated 20.12. of last year is booked now, after last year was finalized. This year's statement counts
 1.200,00 € - 100,00 € = 1.100,00 € and names it: „Hausgeld, Rückzahlung vom 20.12.<last year> (Abrechnung 01.01.<last year> bis
-31.12.<last year> bereits abgeschlossen): −100,00 €“; the two years together credit 7.200,00 € + 1.100,00 € = 8.300,00 € = 8.400,00 €
+31.12.<last year> bereits abgeschlossen): 100,00 €“ (the PDF: „−100,00 EUR“); the two years together credit 7.200,00 € + 1.100,00 € = 8.300,00 € = 8.400,00 €
 received - 100,00 € refunded. In the second one last year was refunded 100,00 € on 10.11. before it was finalized (7.100,00 €), and the
 refund is reversed now: this year counts 1.200,00 € + 100,00 € = 1.300,00 €, 7.100,00 € + 1.300,00 € = 8.400,00 €, and it says
 „Hausgeld, Rückzahlung vom 10.11.<last year>, storniert am <today>, wieder gutgeschrieben 100,00 €“ under „Zurückgenommene Rückzahlungen“.
@@ -35,8 +35,9 @@ pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 
 scenarios(FEATURE)
 
-# The texts of the owner decision on #651 (the PDF writes its amounts as „EUR“, the page as „€“; both keep the minus sign U+2212).
-LATE_REFUND = 'Hausgeld, Rückzahlung vom 20.12.{y} (Abrechnung 01.01.{y} bis 31.12.{y} bereits abgeschlossen): −{amount},00 {unit}'
+# The texts of the owner decision on #651. The PDF writes its amounts as „EUR“ and keeps the minus sign U+2212; the page writes „€“ and,
+# by the owner decision on #1401, the refund as its word and the unsigned amount: an amount with a direction never carries a minus.
+LATE_REFUND = 'Hausgeld, Rückzahlung vom 20.12.{y} (Abrechnung 01.01.{y} bis 31.12.{y} bereits abgeschlossen): {sign}{amount},00 {unit}'
 GIVEN_BACK = 'Hausgeld, Rückzahlung vom 10.11.{y}, storniert am {day}, wieder gutgeschrieben {amount},00 {unit}'
 REFUND_PARAGRAPH = ('Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene Abrechnung belastet hat und die danach '
                     'storniert wurde, erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die '
@@ -168,7 +169,7 @@ def statement_names_the_late_refund(world, refund_weg):
         'amount': '-100.00'}]
     assert 'takebacks' not in anna and 'refund_takebacks' not in anna
     text = _pdf_text(world, w)
-    assert text.count(LATE_REFUND.format(y=last, amount=100, unit='EUR')) == 1
+    assert text.count(LATE_REFUND.format(y=last, sign='\u2212', amount=100, unit='EUR')) == 1
     assert text.count('Nachträglich gebuchte Zahlungen') == 1 and text.count(LATE_PARAGRAPH) == 1
     assert 'Zurückgenommene Rückzahlungen' not in text and 'Zurückgenommene Gutschriften' not in text
     assert _frozen(world, w['last_run'])[2] == w['frozen'][2]
@@ -230,6 +231,6 @@ def statement_page(browser_world, refund_weg):
             await expect(region).to_contain_text(GIVEN_BACK.format(y=last, day=_day(w['storno_day']), amount=120, unit='€'))
             await expect(region).to_contain_text('Nachträglich gebuchte Zahlungen')
             await expect(region).to_contain_text(LATE_PARAGRAPH)
-            await expect(region).to_contain_text(LATE_REFUND.format(y=last, amount=100, unit='€'))
+            await expect(region).to_contain_text(LATE_REFUND.format(y=last, sign='', amount=100, unit='€'))
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     b.run(check())

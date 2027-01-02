@@ -60,13 +60,16 @@ from app.declarations.schemas import (
     FactPayload,
     PageTranscript,
     ReadingBlock,
+    ReconciliationAnswer,
     ReconciliationOutput,
     RuleExtractionOutput,
     RulePayload,
     TargetedRecheckOutput,
+    UnitRecord,
     core_subject_prefix,
     transcript_text,
 )
+from app.declarations.units import UnitReading, merge_units, resolve_unit_references, text_identity
 from app.declarations.validation import (
     ValidationIssue,
     validate_evidence_items,
@@ -112,6 +115,7 @@ class _Ledger:
     configured: Settings
     model: str | None = None
     price_provider: str = "openai"
+    extraction_output_limit: int | None = None
     initial_input_tokens: int = 0
     initial_output_tokens: int = 0
     initial_cost_usd: Decimal = Decimal("0")
@@ -121,7 +125,8 @@ class _Ledger:
 
     def output_allowance(self) -> int:
         remaining_output = self.max_output_tokens - self.output_tokens
-        return min(self.configured.declaration_provider_max_output_tokens_per_call, remaining_output)
+        limit = self.extraction_output_limit or self.configured.declaration_provider_max_output_tokens_per_call
+        return min(limit, remaining_output)
 
     def reserve(
         self,
@@ -361,6 +366,9 @@ class DeclarationPipeline:
             if not batches:
                 raise PipelineFailure("IMPORT_REQUIRES_DOCUMENT")
 
+            # Preflight and recheck rendering share a local deadline. Pause it for the model stages between them.
+            extraction_started = time.monotonic()
+            await self._prepare_extraction(ledger)
             inventories: list[DocumentInventoryOutput] = []
             cores: list[CoreExtractionOutput] = []
             rulesets: list[RuleExtractionOutput] = []
@@ -377,19 +385,23 @@ class DeclarationPipeline:
                 {_document_key(document): document.title or document.original_filename for _link, document in documents},
             )
             for batch in batches:
-                cores.append(await self._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput))
+                cores.append(_with_unit_reading(
+                    await self._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput), batch,
+                ))
             for batch in batches:
                 rulesets.append(await self._call("extract_rules", batch.as_documents(), ledger, RuleExtractionOutput))
             core = _merge_core(cores)
             rules = _merge_rules(rulesets)
             stage = "reconcile"
             await self._transition(lease, {"EXTRACTING"}, "RECONCILING", {"current_stage": "reconciling"})
-            reconciliation = await self._reconcile_bounded(inventory, core, rules, ledger)
+            answer = await self._reconcile_bounded(inventory, core, rules, ledger)
+            reconciliation, share_issues = _assemble_reconciliation(core, answer, imported.mode)
 
+            preflight_budget.exclude_wait(time.monotonic() - extraction_started)
             stage = "validate"
             declared_denominator = _declared_denominator(reconciliation)
             issues = [
-                *preflight_issues,
+                *preflight_issues, *share_issues,
                 *_validate_inventory_evidence(
                     inventory, page_counts, evidence_index=evidence_index
                 ),
@@ -433,10 +445,10 @@ class DeclarationPipeline:
                             )
                         )
                     else:
-                        reconciliation = _merge_recheck(reconciliation, rechecked)
+                        reconciliation, share_issues = _assemble_reconciliation(core, answer, imported.mode, rechecked)
                         declared_denominator = _declared_denominator(reconciliation)
                         issues = [
-                            *preflight_issues,
+                            *preflight_issues, *share_issues,
                             *_validate_inventory_evidence(
                                 inventory, page_counts, evidence_index=evidence_index
                             ),
@@ -712,11 +724,17 @@ class DeclarationPipeline:
     def _vision_render_issue(page: PageInput) -> ValidationIssue:
         return ValidationIssue(
             code="VISION_RENDER_UNAVAILABLE",
-            severity="BLOCKER",
+            severity="WARNING",
             message="Die ausgewählte PDF-Seite konnte nicht sicher für die Sichtprüfung gerendert werden.",
             document_key=page.document_key,
             pdf_page=page.pdf_page,
         )
+
+    async def _prepare_extraction(self, ledger: _Ledger) -> None:
+        """Resolve the extraction model's limit after reading and before the first reservation."""
+        prepare = getattr(self._provider, "prepare_extraction", None)
+        if prepare is not None:
+            ledger.extraction_output_limit = await prepare()
 
     def _page_batches(self, pages: Sequence[PageInput]):
         """Batch pages against the exact logical envelopes of all fixed passes."""
@@ -785,7 +803,7 @@ class DeclarationPipeline:
         await self._checkpoint(ledger)
         return output
 
-    async def _call_reconcile(self, inventory, core, rules, ledger: _Ledger) -> ReconciliationOutput:
+    async def _call_reconcile(self, inventory, core, rules, ledger: _Ledger) -> ReconciliationAnswer:
         source = _serialize_provider_request(
             "reconcile", inventory=inventory, core=core, rules=rules
         )
@@ -832,15 +850,16 @@ class DeclarationPipeline:
             await self._checkpoint(ledger)
             raise PipelineFailure("PROVIDER_UNEXPECTED_FAILURE") from exc
         try:
-            output = _unwrap(raw, ReconciliationOutput, ledger, reservation, reservation_already_charged=True)
+            output = _unwrap(raw, ReconciliationAnswer, ledger, reservation, reservation_already_charged=True)
         except PipelineFailure:
             await self._checkpoint(ledger)
             raise
         await self._checkpoint(ledger)
         return output
 
-    async def _reconcile_bounded(self, inventory, core, rules, ledger: _Ledger) -> ReconciliationOutput:
+    async def _reconcile_bounded(self, inventory, core, rules, ledger: _Ledger) -> ReconciliationAnswer:
         """Keep reconciliation payloads deterministic and below the text cap."""
+        core = core.model_copy(update={"units": []})
         source = _serialize_provider_request(
             "reconcile", inventory=inventory, core=core, rules=rules
         )
@@ -864,7 +883,7 @@ class DeclarationPipeline:
             ]
         ) -> tuple[CoreExtractionOutput, RuleExtractionOutput]:
             return (
-                CoreExtractionOutput(facts=values[0], additional_facts=values[1]),
+                CoreExtractionOutput(units=[], facts=values[0], additional_facts=values[1]),
                 RuleExtractionOutput(rules=values[2], additional_facts=values[3]),
             )
 
@@ -919,11 +938,11 @@ class DeclarationPipeline:
             if not fits(current):
                 raise PipelineFailure("RECONCILE_PAYLOAD_LIMIT_EXCEEDED")
         chunks.append(current)
-        results: list[ReconciliationOutput] = []
+        results: list[ReconciliationAnswer] = []
         for facts, core_additional, rules_part, rule_additional in chunks:
             results.append(await self._call_reconcile(
                 inventory,
-                CoreExtractionOutput(facts=facts, additional_facts=core_additional),
+                CoreExtractionOutput(units=[], facts=facts, additional_facts=core_additional),
                 RuleExtractionOutput(rules=rules_part, additional_facts=rule_additional),
                 ledger,
             ))
@@ -976,7 +995,7 @@ class DeclarationPipeline:
         if not self._vision_batches_are_atomic(batches):
             return TargetedRecheckOutput(), True
 
-        planned: list[tuple[tuple[DocumentInput, ...], _Reservation]] = []
+        planned: list[tuple[PageBatch, tuple[DocumentInput, ...], _Reservation]] = []
         planning = _Ledger(
             ledger.input_tokens,
             ledger.output_tokens,
@@ -986,6 +1005,9 @@ class DeclarationPipeline:
             ledger.max_output_tokens,
             ledger.max_cost_usd,
             ledger.configured,
+            model=ledger.model,
+            price_provider=ledger.price_provider,
+            extraction_output_limit=ledger.extraction_output_limit,
         )
         for batch in batches:
             documents = batch.as_documents()
@@ -1002,7 +1024,7 @@ class DeclarationPipeline:
                 subject_keys=subject_keys,
             )
             planning.charge_reservation(reservation)
-            planned.append((documents, reservation))
+            planned.append((batch, documents, reservation))
 
         # All provider calls have now passed the aggregate budget fence.  Keep
         # that planning ledger separate from the durable ledger: each actual
@@ -1010,19 +1032,18 @@ class DeclarationPipeline:
         # own SDK call.  A failure in batch one must not fabricate charged,
         # durable attempts for later batches that were never sent.
         results: list[TargetedRecheckOutput] = []
-        for documents, reservation in planned:
+        for batch, documents, reservation in planned:
             ledger.charge_reservation(reservation)
             await self._checkpoint(ledger)
-            results.append(
-                await self._call_recheck_batch(
-                    documents,
-                    issue_codes,
-                    subject_keys,
-                    ledger,
-                    reservation=reservation,
-                    route_reason_codes=route_reason_codes,
-                )
+            output = await self._call_recheck_batch(
+                documents,
+                issue_codes,
+                subject_keys,
+                ledger,
+                reservation=reservation,
+                route_reason_codes=route_reason_codes,
             )
+            results.append(_with_unit_reading(output, batch))
         return _merge_rechecks(results), False
 
     @staticmethod
@@ -1210,7 +1231,7 @@ class DeclarationPipeline:
                     quality=page.quality,
                     # Structural preflight accepted the page. Only the bounded
                     # renderer decides whether it can become a vision input;
-                    # failure there is converted into a human-review blocker.
+                    # a rendering failure produces a warning for human review.
                     renderable=True,
                     cited=(page.document_key, page.pdf_page) in cited,
                     has_blocker=(page.document_key, page.pdf_page) in blockers,
@@ -1691,7 +1712,7 @@ def _serialize_provider_request(method: str, **payload: object) -> str:
     for key in ("inventory", "core", "rules"):
         value = normalized.get(key)
         if hasattr(value, "model_dump"):
-            normalized[key] = value.model_dump(mode="json")  # type: ignore[union-attr]
+            normalized[key] = value.reconciliation_payload() if key == "core" else value.model_dump(mode="json")  # type: ignore[union-attr]
     return _stable_json({"method": method, **normalized})
 
 
@@ -1834,14 +1855,28 @@ def _validate_inventory_evidence(
                     relation.evidence,
                     page_counts,
                     evidence_index=evidence_index,
+                    about=("relation", f"relation:{item.document_key}:{relation.relation_type}:{relation.target_document_key}"),
                 )
             )
     return issues
 
 
+def _with_unit_reading(output, batch: PageBatch):
+    """Keep with every unit record which answer it comes from and which pages that answer was given."""
+    reading = UnitReading.of(batch)
+    units = [unit.model_copy() for unit in output.units]
+    for unit in units:
+        unit._reading = reading
+    return output.model_copy(update={"units": units})
+
+
+def _units_of(values: Sequence[CoreExtractionOutput | TargetedRecheckOutput]) -> list[UnitRecord]:
+    return [unit for output in values for unit in output.units]
+
+
 def _merge_core(values: Sequence[CoreExtractionOutput]) -> CoreExtractionOutput:
     facts, additional = _merge_facts([output.facts for output in values]), _merge_additional([output.additional_facts for output in values])
-    return CoreExtractionOutput(facts=facts, additional_facts=additional)
+    return CoreExtractionOutput(units=_units_of(values), facts=facts, additional_facts=additional)
 
 
 def _merge_rules(values: Sequence[RuleExtractionOutput]) -> RuleExtractionOutput:
@@ -1851,14 +1886,19 @@ def _merge_rules(values: Sequence[RuleExtractionOutput]) -> RuleExtractionOutput
 
 
 def _merge_facts(groups: Sequence[Sequence[FactPayload]]) -> list[FactPayload]:
-    merged: dict[tuple[str, str, str], FactPayload] = {}
+    merged: dict[tuple[str, str, tuple[str, str]], FactPayload] = {}
     for group in groups:
         for item in group:
-            key = (item.subject_key, item.field, _normalized_json(item))
+            value = item.normalized_value
+            identity = ("TEXT", text_identity(item.field, value.value)) if value.kind == "TEXT" else (value.kind, _normalized_json(item))
+            key = (item.subject_key, item.field, identity)
             existing = merged.get(key)
             if existing is None:
                 merged[key] = item.model_copy(deep=True)
             else:
+                if value.kind == "TEXT" and value.value < existing.normalized_value.value:
+                    existing.normalized_value = value.model_copy()
+                    existing.raw_value = item.raw_value
                 existing.evidence[:] = _distinct_evidence([*existing.evidence, *item.evidence])
                 existing.confidence = min(existing.confidence, item.confidence)
                 existing.issues[:] = sorted(set(existing.issues).union(item.issues))
@@ -1890,21 +1930,43 @@ def _distinct_evidence(evidence):
     return [values[key] for key in sorted(values)]
 
 
-def _merge_recheck(output: ReconciliationOutput, recheck: TargetedRecheckOutput) -> ReconciliationOutput:
+def _assemble_reconciliation(core: CoreExtractionOutput, answer: ReconciliationAnswer, mode: str,
+                             recheck: TargetedRecheckOutput | None = None):
+    """Always rebuild from the printed records, including after a scale change."""
+    combined = core
+    if recheck is not None:
+        combined = _merge_core([core, CoreExtractionOutput(units=recheck.units, facts=recheck.facts)])
+        answer = _merge_recheck(answer, recheck)
+    denominator = _declared_denominator(combined)
+    units, scale, notices = merge_units(combined.units, denominator if denominator and denominator > 0 else None)
+    denominators = [fact.model_copy(deep=True) for fact in combined.facts if fact.field == "mea_denominator"]
+    if scale is not None and scale != denominator:
+        for fact in denominators:
+            fact.normalized_value.value = scale
+    facts = _merge_facts([[fact for fact in answer.facts if fact.field != "mea_denominator"]])
+    output = ReconciliationOutput(
+        facts=[*facts, *denominators, *units],
+        rules=answer.rules, additional_facts=answer.additional_facts, unresolved_issues=answer.unresolved_issues,
+        mea_set_status="UNKNOWN" if mode == "EXISTING_PROPERTY" else "COMPLETE",
+    )
+    return resolve_unit_references(output), notices
+
+
+def _merge_recheck(output: ReconciliationAnswer, recheck: TargetedRecheckOutput) -> ReconciliationAnswer:
     facts = _merge_facts([output.facts, recheck.facts])
     rules = _merge_models([output.rules, recheck.rules])
     additional = _merge_additional([output.additional_facts, recheck.additional_facts])
-    return ReconciliationOutput(
+    return ReconciliationAnswer(
         facts=facts,
         rules=rules,
         additional_facts=additional,
         unresolved_issues=sorted(set(output.unresolved_issues).difference(recheck.resolved_issue_codes).union(recheck.unresolved_issues)),
-        mea_set_status=output.mea_set_status,
     )
 
 
 def _merge_rechecks(values: Sequence[TargetedRecheckOutput]) -> TargetedRecheckOutput:
     return TargetedRecheckOutput(
+        units=_units_of(values),
         facts=_merge_facts([item.facts for item in values]),
         rules=_merge_models([item.rules for item in values]),
         additional_facts=_merge_additional([item.additional_facts for item in values]),
@@ -1913,18 +1975,16 @@ def _merge_rechecks(values: Sequence[TargetedRecheckOutput]) -> TargetedRecheckO
     )
 
 
-def _merge_reconciliations(values: Sequence[ReconciliationOutput]) -> ReconciliationOutput:
-    statuses = {item.mea_set_status for item in values}
-    return ReconciliationOutput(
+def _merge_reconciliations(values: Sequence[ReconciliationAnswer]) -> ReconciliationAnswer:
+    return ReconciliationAnswer(
         facts=_merge_facts([item.facts for item in values]),
         rules=_merge_models([item.rules for item in values]),
         additional_facts=_merge_additional([item.additional_facts for item in values]),
         unresolved_issues=sorted({issue for item in values for issue in item.unresolved_issues}),
-        mea_set_status=next(iter(statuses)) if len(statuses) == 1 else "UNKNOWN",
     )
 
 
-def _declared_denominator(output: ReconciliationOutput) -> int | None:
+def _declared_denominator(output: ReconciliationOutput | CoreExtractionOutput) -> int | None:
     values = {
         fact.normalized_value.value
         for fact in output.facts
@@ -1943,6 +2003,8 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             subject_issues[issue.subject_key].append(issue)
     drafts: list[DraftCandidate] = []
     draft_issues: list[DraftIssue] = []
+    stable_by_about: dict[tuple[str, int | str], str] = {}
+    matched_subjects: set[str] = set()
     existing_by_number: dict[str, list[Unit]] = defaultdict(list)
     for unit in units:
         existing_by_number[normalize_unit_number(unit.number)].append(unit)
@@ -1984,7 +2046,8 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         candidate = _draft(stable, candidate_type, subject, None, "CREATE", None, proposed, min(Decimal(str(item.confidence)) for item in facts), _evidence(facts, document_ids), subject_issues[subject], has_conflict)
         drafts.append(candidate)
         for issue in subject_issues[subject]:
-            draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
+            if issue.code == "ASSIGNMENT_UNIT_REFERENCE_INVALID":
+                draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
     for subject, fields in sorted(unit_groups.items()):
         number_facts = fields.get("number", [])
         numbers = {_normalized_json(fact) for fact in number_facts}
@@ -2004,6 +2067,8 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             # not a failed lookup and must not carry an unresolvable blocker.
             drafts.append(_unit_create_candidate(subject, fields, subject_issues[subject], document_ids))
         elif matches:
+            matched_subjects.add(subject)
+            subject_issues[subject] = [issue for issue in subject_issues[subject] if issue.code != "MEA_VALUE_TYPE_INVALID"]
             for field, facts in sorted(fields.items()):
                 candidate = _matched_unit_candidate(subject, field, facts, matches[0], property_row, subject_issues[subject], document_ids)
                 drafts.append(candidate)
@@ -2012,6 +2077,15 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
                         draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
         else:
             drafts.append(_unit_create_candidate(subject, fields, subject_issues[subject], document_ids))
+    field_keys = {
+        (draft.subject_key, draft.field_key): draft.stable_key
+        for draft in drafts if draft.field_key is not None
+    }
+    composite_keys = {draft.subject_key: draft.stable_key for draft in drafts if draft.field_key is None}
+    for index, fact in enumerate(output.facts):
+        field_key = (fact.subject_key, fact.field)
+        stable_by_about["fact", index] = field_keys[field_key] if field_key in field_keys else composite_keys[fact.subject_key]
+
     rule_groups: dict[str, list[tuple[dict[str, object], float, list[object]]]] = defaultdict(list)
     for rule in output.rules:
         rule_groups[rule.subject_key].append(
@@ -2037,18 +2111,20 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             )
         )
     rule_candidates_by_subject: dict[str, list[DraftCandidate]] = defaultdict(list)
-    for subject in sorted(rule_groups):
-        rule_candidates_by_subject[subject].extend(
-            _rule_variant_candidates(
-                "rule", subject, rule_groups[subject], subject_issues[subject], document_ids
-            )
-        )
-    for subject in sorted(additional_groups):
-        rule_candidates_by_subject[subject].extend(
-            _rule_variant_candidates(
-                "additional-rule", subject, additional_groups[subject], subject_issues[subject], document_ids
-            )
-        )
+    for kind, prefix, payloads, groups in (
+        ("rule", "rule", output.rules, rule_groups),
+        ("additional", "additional-rule", output.additional_facts, additional_groups),
+    ):
+        indexes_by_subject: dict[str, list[int]] = defaultdict(list)
+        for index, payload in enumerate(payloads):
+            indexes_by_subject[payload.subject_key].append(index)
+        for subject in sorted(groups):
+            variants = _rule_variant_candidates(prefix, subject, groups[subject], subject_issues[subject], document_ids)
+            rule_candidates_by_subject[subject].extend(variants)
+            for index, (payload, _, _) in zip(indexes_by_subject[subject], groups[subject], strict=True):
+                stable_by_about[kind, index] = _rule_variant_stable_key(
+                    prefix, subject, _stable_json(payload), len(variants) > 1
+                )
     for subject, candidates in sorted(rule_candidates_by_subject.items()):
         drafts.extend(candidates)
         if len(candidates) < 2:
@@ -2068,9 +2144,7 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         subject = pairs[0][1].document_key
         candidate = _grouped_payload_candidate(stable, "DOCUMENT_RELATION", subject, relation_values, subject_issues[subject], document_ids)
         drafts.append(candidate)
-        for issue in subject_issues[subject]:
-            if issue.code in {"UNKNOWN_EVIDENCE_DOCUMENT", "EVIDENCE_PAGE_OUT_OF_RANGE"}:
-                draft_issues.append(DraftIssue(issue.code, issue.severity, issue.message, candidate.stable_key))
+        stable_by_about["relation", stable] = candidate.stable_key
         if len({_stable_json(item[0]) for item in relation_values}) > 1:
             draft_issues.append(DraftIssue("CONFLICTING_ALTERNATIVES", "BLOCKER", "Für dieselbe Dokumentbeziehung liegen widersprüchliche Alternativen vor.", candidate.stable_key))
     if property_row is not None and property_row.mea_scale_status == "CONFIRMED" and property_row.mea_denominator:
@@ -2124,21 +2198,30 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
         and _declared_denominator(output) is not None
         and property_row.mea_scale_status != "CONFIRMED"
     ):
-        property_subject = next((subject for subject in first_by_subject if core_subject_prefix(subject) == "property"), None)
-        if property_subject is not None:
-            draft_issues.append(
-                DraftIssue(
-                    "MEA_CANONICAL_SCALE_UNCONFIRMED",
-                    "BLOCKER",
-                    "Die vorhandene Miteigentumsskala ist nicht bestätigt.",
-                    first_by_subject[property_subject],
+        for (subject, field), stable_key in field_keys.items():
+            if field == "mea_denominator" and core_subject_prefix(subject) == "property":
+                draft_issues.append(
+                    DraftIssue(
+                        "MEA_CANONICAL_SCALE_UNCONFIRMED",
+                        "BLOCKER",
+                        "Die vorhandene Miteigentumsskala ist nicht bestätigt.",
+                        stable_key,
+                    )
                 )
-            )
     known_issue_bindings = {(item.code, item.candidate_stable_key) for item in draft_issues}
     for issue in validation_issues:
-        stable_key = first_by_subject.get(issue.subject_key) if issue.subject_key else None
+        if issue.code == "MEA_VALUE_TYPE_INVALID" and issue.subject_key in matched_subjects:
+            # There is no share proposal to decide. The existing share remains unchanged.
+            draft_issues.append(DraftIssue(issue.code, "WARNING", issue.message, field_keys[issue.subject_key, "number"]))
+            continue
+        if issue.about is not None:
+            stable_key = stable_by_about[issue.about]
+        else:
+            stable_key = first_by_subject.get(issue.subject_key) if issue.subject_key else None
         if (issue.code, stable_key) in known_issue_bindings:
             continue
+        if issue.severity == "BLOCKER":
+            known_issue_bindings.add((issue.code, stable_key))
         details_json: dict[str, object] | None = None
         if issue.document_key is not None and issue.pdf_page is not None:
             details_json = {
@@ -2149,6 +2232,7 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
             "MEA_DECLARED_DENOMINATOR_INVALID",
             "MIXED_MEA_DENOMINATOR",
             "MEA_TOTAL_INVALID",
+            "MEA_TOTAL_STATUS_UNKNOWN",
         }:
             details_json = {"mea_set_status": output.mea_set_status}
         draft_issues.append(
@@ -2160,6 +2244,15 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
                 details_json,
             )
         )
+    # A correct reading can become incomplete when a reviewer rejects a unit.
+    # Keep the coverage on the same managed check as an initial total mismatch.
+    if imported.mode == "EXISTING_PROPERTY" and output.mea_set_status == "COMPLETE" and not any(
+        issue.details_json and issue.details_json.get("mea_set_status") == "COMPLETE" for issue in draft_issues
+    ):
+        draft_issues.append(DraftIssue(
+            "MEA_TOTAL_INVALID", "BLOCKER", "Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
+            None, {"mea_set_status": "COMPLETE"},
+        ))
     unique_issues: dict[tuple[str | int | None, ...], DraftIssue] = {}
     for position, issue in enumerate(draft_issues):
         key = (issue.code, issue.severity, issue.message, issue.candidate_stable_key)
@@ -2186,10 +2279,26 @@ def _property_fact_candidate(subject, field, facts, property_row, issues, docume
     return _draft(f"fact:{subject}:{field}", "PROPERTY_FIELD", subject, field, operation, previous, proposed, min(Decimal(str(fact.confidence)) for fact in facts), evidence, issues, has_conflict)
 
 
+def _unit_evidence(facts, document_ids):
+    # When only some records supply a field, keep that association on the composite proposal.
+    sources = {source.model_dump_json(): source for fact in facts for source in fact.evidence}
+    specific = defaultdict(set)
+    for fact in facts:
+        if len(fact.evidence) < len(sources):
+            for source in fact.evidence:
+                if not source.field_path:
+                    specific[source.model_dump_json()].add(fact.field)
+    return _evidence_from_payload([
+        source.model_copy(update={"field_path": field})
+        for identity, source in sources.items()
+        for field in specific.get(identity, (source.field_path,))
+    ], document_ids)
+
+
 def _unit_create_candidate(subject, fields, issues, document_ids):
     facts = [fact for values in fields.values() for fact in values]
     proposed = {field: _value_or_alternatives(values) for field, values in sorted(fields.items())}
-    return _draft(f"unit-create:{subject}", "UNIT_CREATE", subject, None, "CREATE", None, proposed, min(Decimal(str(item.confidence)) for item in facts), _evidence(facts, document_ids), issues, any(len({_normalized_json(item) for item in values}) > 1 for values in fields.values()))
+    return _draft(f"unit-create:{subject}", "UNIT_CREATE", subject, None, "CREATE", None, proposed, min(Decimal(str(item.confidence)) for item in facts), _unit_evidence(facts, document_ids), issues, any(len({_normalized_json(item) for item in values}) > 1 for values in fields.values()))
 
 
 def _matched_unit_candidate(subject, field, facts, unit, property_row, issues, document_ids):

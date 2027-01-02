@@ -1,5 +1,7 @@
 """OwnerProfile repository -- tenant-scoped."""
 
+import uuid
+
 from sqlalchemy import and_, or_, select
 
 from app.models.owner_profile import OwnerProfile
@@ -7,10 +9,20 @@ from app.models.person import Person
 from app.models.ownership_history import OwnershipHistory
 from app.models.unit import Unit
 from app.repositories.base import TenantRepository
+from app.repositories.person_repo import person_name_order
 
 
 class OwnerProfileRepository(TenantRepository[OwnerProfile]):
     model = OwnerProfile
+
+    async def ids_in_name_order(self, ids) -> list[uuid.UUID]:
+        """`ids` in the German order of the owners' names; one without a visible profile comes last."""
+        wanted = {uuid.UUID(str(item)) for item in ids}
+        statement = select(OwnerProfile.id).where(
+            OwnerProfile.organization_id == self._org_id, OwnerProfile.id.in_(wanted),
+        ).order_by(person_name_order(OwnerProfile.person_id), OwnerProfile.id)
+        found = list((await self._session.scalars(statement)).all())
+        return found + sorted(wanted - set(found))
 
     async def matching_targets(self, property_id, period_start, period_end):
         statement = select(OwnerProfile, Person).join(Person, and_(

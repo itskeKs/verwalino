@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AssignmentPanel } from './AssignmentPanel';
@@ -11,8 +12,8 @@ function respond(url: string) {
 }
 function page() { return render(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={vi.fn()} />); }
 async function fill() {
-  await screen.findByRole('option', { name: 'Objekt Nord · WEG' });
-  fireEvent.change(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'), { target: { value: 'scope' } });
+  await screen.findByRole('option', { hidden: true, name: 'Objekt Nord · WEG' });
+  chooseOption(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'), 'scope');
   fireEvent.change(screen.getByLabelText('Begründung des Zuordnungsvorschlags'), { target: { value: 'Original manuell gesichtet' } });
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -27,7 +28,7 @@ it('submits manual context against exact evidence and shows its unresolved block
   await screen.findByText('Upload-Kontext und vorgeschlagener Abrechnungskreis weichen voneinander ab.');
   expect(JSON.parse(String(request?.body))).toEqual({ partition_revision_id: 'partition', extraction_revision_id: 'extraction', scope_id: 'scope', reason: 'Original manuell gesichtet' });
   expect(new Headers(request?.headers).get('If-Match')).toBe('"none"');
-  expect(screen.getByText('Objekt Nord · WEG', { selector: 'p' })).toBeInTheDocument();
+  expect(screen.getByText('Vorgeschlagener Abrechnungskreis', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Objekt Nord · WEG');
 });
 
 it('preserves a frozen assignment through a failed fresh read', async () => {
@@ -54,8 +55,12 @@ it('retains a stale draft until explicit adoption and never chooses a scope auto
   page(); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Zuordnung vorschlagen' })); await screen.findByText(/Bearbeitungsstand hat sich geändert/);
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('Original manuell gesichtet');
   expect(screen.getByRole('button', { name: 'Zuordnung vorschlagen' })).toBeDisabled();
+  // The 409 triggers a fresh read; the adopt button is disabled while it runs, and a click on a disabled button is ignored.
+  await screen.findByText('Existing manual choice');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }));
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
 });
 
 
@@ -73,7 +78,9 @@ it('clears destination details on fresh source denial', async () => {
   render(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={denied} />);
   await screen.findByText('Existing manual choice'); revoked = true;
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung aktualisieren' }));
-  await waitFor(() => expect(denied).toHaveBeenCalledOnce());
+  // The denial is reported before the panel has rendered it; its message shows that it has.
+  await screen.findByText('Zuordnung derzeit nicht verfügbar. Bitte erneut laden.');
+  expect(denied).toHaveBeenCalledOnce();
   expect(screen.queryByText('Existing manual choice')).not.toBeInTheDocument();
 });
 
@@ -91,7 +98,7 @@ it('waits for initial extraction evidence without treating normal loading as an 
   const denied = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
   const view = render(<AssignmentPanel logicalId="logical" refId="ref" extractionId={null} evidenceReady={false} parentBusy={false} parentGeneration={0} onDenied={denied} />);
-  await screen.findByText('Noch kein lesbarer Zuordnungsvorschlag.');
+  await screen.findByText('Kein lesbarer Zuordnungsvorschlag vorhanden.');
   view.rerender(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={denied} />);
   await fill();
   expect(screen.queryByRole('button', { name: 'Aktuelle Grundlage übernehmen' })).not.toBeInTheDocument();
@@ -106,13 +113,13 @@ it('copies a saved candidate explicitly, preserves the reason and submits its vi
       exclusions: [], requires_manual_review: true, meter_period_unverified: false, mappings: [{ id: 'mapping-v1', revision_number: 1, valid_from: '2026-01-01', valid_to: '2027-12-31' }], evidence: [{ kind: 'property_id', value: 'property', page_number: 1, quotation: 'Objekt-ID: property', method: 'text_layer' }] }] };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') requests.push(init); return url.includes('/assignment-candidates?') ? json(candidates) : respond(url); }));
   page(); await screen.findByRole('button', { name: 'Als manuelle Auswahl übernehmen: Objekt Nord' });
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Begründung des Zuordnungsvorschlags'), { target: { value: 'My deliberate source comparison' } });
   fireEvent.click(screen.getByRole('button', { name: 'Als manuelle Auswahl übernehmen: Objekt Nord' }));
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('scope');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('scope');
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('My deliberate source comparison');
   expect(requests).toHaveLength(0);
-  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1');
+  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1, gültig 01.01.2026 bis 31.12.2027');
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung vorschlagen' }));
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(String(requests[0].body)).reason).toBe('My deliberate source comparison\nGespeicherter Hinweis mapping-v1, gültig 2026-01-01 bis 2027-12-31; erneut manuell prüfen.');

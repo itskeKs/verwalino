@@ -12,6 +12,7 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -425,7 +426,9 @@ def test_financing_preserves_direct_owner_weights(key):
 def test_invalid_financing_cannot_create_a_negative_owner_cost(funded):
     inp = TestGolden2Abrechnungsspitze()._scenario()
     pos = replace(inp.cost_positions[0], reserve_funded_amount=Decimal(funded))
-    with pytest.raises(WegValidationError, match='invalid reserve financing'):
+    refusal = ('Die Finanzierung der Kostenposition „Bewirtschaftung“ aus der Rücklage ist ungültig. '
+               'Bitte prüfen Sie das Rücklagenbuch und den Verteilerschlüssel für die Eigentümer.')
+    with pytest.raises(WegValidationError, match=re.escape(refusal)):
         compute_weg_jahresabrechnung(replace(inp, cost_positions=(pos,)))
 
 
@@ -1010,7 +1013,9 @@ class TestWegFailLoud:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
-        with pytest.raises(WegValidationError, match="gap|owner"):
+        refusal = ("Bei Einheit 1: Vom 01.07.2025 bis 31.12.2025 ist kein Eigentümer erfasst. "
+                   "Bitte ergänzen Sie die Eigentümer-Historie der Einheit.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
     def test_missing_mea_escalates(self):
@@ -1059,7 +1064,9 @@ class TestWegFailLoud:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
-        with pytest.raises(WegValidationError, match="owner_distribution_key"):
+        refusal = ("Für die Kostenposition „x“ fehlt ein gültiger Verteilerschlüssel für die Eigentümer. "
+                   "Bitte ergänzen Sie ihn an der Kostenposition.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
 
@@ -1296,14 +1303,19 @@ class TestGolden12CoOwnerShares:
             Decimal("500.00"), Decimal("250.00"), Decimal("250.00"))
         assert all(o.owner_profile_id != CARLA for o in r.owners)
 
+    NO_SHARE = ("Bei Einheit 2 fehlt für einen Miteigentümer der MEA-Anteil im Zeitraum 01.01.2025 bis 31.12.2025. "
+                "Bitte ergänzen Sie ihn in der Eigentümer-Historie der Einheit.")
+    SHARE_NOT_POSITIVE = ("Bei Einheit 2 hat ein Miteigentümer keinen MEA-Anteil größer als 0. "
+                          "Bitte korrigieren Sie die Anteile in der Eigentümer-Historie der Einheit.")
+
     @pytest.mark.parametrize("shares,message", [
-        ((None, "0.5"), "has no mea_share"),
-        (("0.5", None), "has no mea_share"),
-        (("0.5", "0"), "non-positive mea_share"),
-        (("1.5", "-0.5"), "non-positive mea_share"),
+        ((None, "0.5"), NO_SHARE),
+        (("0.5", None), NO_SHARE),
+        (("0.5", "0"), SHARE_NOT_POSITIVE),
+        (("1.5", "-0.5"), SHARE_NOT_POSITIVE),
     ])
     def test_missing_or_non_positive_shares_keep_their_own_error(self, shares, message):
-        with pytest.raises(WegValidationError, match=message) as caught:
+        with pytest.raises(WegValidationError, match=re.escape(message)) as caught:
             compute_weg_jahresabrechnung(_co_owner_scenario(
                 [_whole_year(BERND, shares[0]), _whole_year(CARLA, shares[1])]))
         assert not isinstance(caught.value, weg_engine.WegShareSumError)
@@ -1405,11 +1417,14 @@ class TestGolden13SpecialLevy:
 
     @pytest.mark.parametrize("due", [date(2024, 12, 31), date(2026, 1, 1)])
     def test_a_levy_due_outside_the_period_is_refused_not_counted(self, due):
-        with pytest.raises(WegValidationError, match="not within the settlement period"):
+        refusal = (f"Eine Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} liegt außerhalb des Abrechnungszeitraums "
+                   "(01.01.2025 bis 31.12.2025).")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(_roof_scenario([_levy(ANNA, "3000.00", due)]))
 
     def test_a_negative_levy_share_is_refused(self):
-        with pytest.raises(WegValidationError, match="negative"):
+        refusal = "Eine Sonderumlage enthält für einen Eigentümer einen negativen Anteil."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(_roof_scenario([_levy(ANNA, "-1.00")]))
 
     @pytest.mark.parametrize("paid,balance,payment", [
@@ -1898,14 +1913,18 @@ class TestGolden15SpitzePerUnit:
 
     def test_the_hausgeld_soll_of_the_owners_and_of_the_units_must_add_up(self):
         inp = replace(_sold_unit("13500.00"), plan_units=(UnitPlanInput(_U(11), Decimal("12000.01")),))
-        with pytest.raises(WegValidationError, match="differs from the Soll of the units"):
+        refusal = ("Das Hausgeld-Soll der Eigentümer (12.000,00 €) weicht vom Hausgeld-Soll der Einheiten "
+                   "(12.000,01 €) ab. Bitte prüfen Sie den Wirtschaftsplan.")
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(inp)
 
     def test_a_soll_for_a_unit_that_is_not_in_the_property_or_given_twice_is_refused(self):
-        with pytest.raises(WegValidationError, match="not a unit of the property"):
+        refusal = "Der Wirtschaftsplan enthält ein Hausgeld-Soll für eine Einheit, die nicht zum Objekt gehört."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
                 UnitPlanInput(_U(11), Decimal("11000.00")), UnitPlanInput(_U(99), Decimal("1000.00")))))
-        with pytest.raises(WegValidationError, match="Duplicate plan Soll"):
+        refusal = "Für eine Einheit ist das Hausgeld-Soll doppelt enthalten."
+        with pytest.raises(WegValidationError, match=re.escape(refusal)):
             compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
                 UnitPlanInput(_U(11), Decimal("6000.00")), UnitPlanInput(_U(11), Decimal("6000.00")))))
 
@@ -2272,7 +2291,7 @@ class TestGolden16OwnershipRows:
         assert isinstance(exc, WegValidationError) and not isinstance(exc, weg_engine.WegShareSumError)
         assert (exc.unit_id, exc.unit_number, exc.owner_profile_id) == (_U(10), "1", ANNA)
         assert (exc.period_start, exc.period_end) == (date(2025, 3, 1), date(2025, 9, 30))
-        assert "mea_share" not in str(exc) and "Co-ownership" not in str(exc)
+        assert "MEA-Anteil" not in str(exc) and "Miteigentümer" not in str(exc)
 
     def test_an_overlap_of_one_owner_is_refused_while_other_co_owners_are_active_too(self):
         with pytest.raises(weg_engine.WegOwnerOverlapError) as caught:
@@ -2329,3 +2348,174 @@ class TestGolden16OwnershipRows:
         assert [u.cost_total for u in r.units] == [Decimal(u) for u in units]
         assert r.cost_total == Decimal(cost)
         assert sum(_owner_costs(r, ANNA, BERND), Decimal("0.00")) == Decimal(cost)
+
+
+class TestGolden17Blocks:
+    def scenario(self, *, costs='1000', share='50', change=None, reserve=False, levy=False, paid=480, year=2026):
+        from app.engine.types import OwnerLevyInput, WegBlockInput
+        from app.engine.unit_account import Block
+        from datetime import timedelta
+
+        base = TestGolden1MeaTrivial()._scenario()
+        start, end, since = date(year, 1, 1), date(year, 12, 31), date(2020, 1, 1)
+        units = tuple(replace(u, mea=Decimal(m)) for u, m in zip(base.units, [400, 400, 200]))
+        a, bc, b = [Block(u.id, since) for u in units]
+        groups = {a: (_U(21),), bc: (_U(22), _U(23)), b: (_U(22),)}
+        advance = Decimal(600 if reserve else 480)
+        soll = {a: advance, bc: advance, b: advance / 2}
+        payments = {a: advance, bc: Decimal(paid), b: advance / 2}
+        history = [OwnerPeriodInput(k.unit_id, owner, since, change - timedelta(days=1) if change and k == bc else None,
+                                    (Decimal(share) if owner == _U(22) else 100 - Decimal(share)) if k == bc else None)
+                   for k, ids in groups.items() for owner in ids]
+        levies = tuple(OwnerLevyInput(owner, _U(80), k.unit_id, date(year, 6, 1), Decimal(400 if k == a else 200))
+                       for k, ids in groups.items() for owner in ids) if levy else ()
+        if change:
+            d = Block(bc.unit_id, change)
+            groups[d] = (_U(24),)
+            history.append(OwnerPeriodInput(d.unit_id, _U(24), change, None))
+            soll[d] = advance if change == start else advance / 2
+            if change == start:
+                del soll[bc]
+            else:
+                soll[bc] = advance / 2
+                payments[d] = Decimal(290)
+        blocks = WegBlockInput(hausgeld_soll=soll, paid=payments, owners=groups, record_blocks=frozenset(payments),
+                               levy_paid={bc: Decimal(200), b: Decimal(200)} if levy else {},
+                               reserve_paid={bc: Decimal(10 if change else 120)} if reserve else {})
+        return replace(base, units=units, owner_periods=tuple(history), period_start=start, period_end=end,
+                       cost_positions=(replace(base.cost_positions[0], gross_amount=Decimal(costs),
+                                               service_period_from=start, service_period_to=end),),
+                       plan_units=tuple(UnitPlanInput(u.id, amount, amount / 5 if reserve else Decimal(0))
+                                        for u, amount in zip(units, (advance, advance, advance / 2))),
+                       plan_advances=(OwnerAdvanceInput(_U(21), advance), OwnerAdvanceInput(_U(22), advance),
+                                      OwnerAdvanceInput(_U(23), advance / 2)),
+                       special_levies=levies, blocks=blocks, engine_version='m4.20.0')
+
+    def test_e1_full_costs_and_negative_spitze_once_per_unit(self):
+        inp = self.scenario()
+        r = weg_engine.compute_weg_jahresabrechnung(inp)
+        assert not r.owners
+        assert [(x.owner_cost_total, x.plan_advance, x.abrechnungsspitze, x.paid_advances,
+                 x.account_balance, x.payment_amount) for x in r.blocks] == [
+                     (400, 480, -80, 480, 0, -80), (400, 480, -80, 480, 0, -80), (200, 240, -40, 240, 0, -40)]
+        assert (r.cost_total, r.plan_advances_total, r.abrechnungsspitze_total) == (1000, 1200, -200)
+        p = build_weg_snapshot_payload(inp, r)
+        assert 'owners' not in p['result']
+        assert p['result']['blocks'][1]['owner_profile_ids'] == [str(_U(22)), str(_U(23))]
+        assert all('recipients' not in u and u['since'] == '2020-01-01' for u in p['result']['units'])
+        assert all('owner_profile_id' not in c and c['since'] == '2020-01-01' for c in p['computation'])
+
+    def test_e2_uneven_shares_do_not_split_the_cent(self):
+        r = weg_engine.compute_weg_jahresabrechnung(self.scenario(costs='1234.57', share='33.333'))
+        assert [[line.amount for line in x.cost_lines] for x in r.blocks] == [
+            [Decimal('493.83')], [Decimal('493.83')], [Decimal('246.91')]]
+
+    def test_e3_levy_due_once_and_paid_across_units(self):
+        r = weg_engine.compute_weg_jahresabrechnung(self.scenario(levy=True))
+        assert (r.blocks[1].levy_soll, r.blocks[1].abrechnungsspitze, r.abrechnungsspitze_total) == (400, -480, -1200)
+        assert [x.levy_paid for x in r.blocks] == [0, 200, 200]
+
+    def test_e4_joint_reserve(self):
+        x = weg_engine.compute_weg_jahresabrechnung(self.scenario(reserve=True, paid=600)).blocks[1]
+        assert (x.subtotal_reserve, x.plan_reserve_soll, x.payment_amount) == (120, 120, -80)
+
+    def test_e5_only_the_buyer_receives_costs_and_spitze(self):
+        r = weg_engine.compute_weg_jahresabrechnung(self.scenario(change=date(2026, 7, 1), paid=320))
+        assert [(x.plan_advance, x.paid_advances, x.account_balance, x.owner_cost_total, x.abrechnungsspitze,
+                 x.payment_amount) for x in r.blocks[1:3]] == [(240, 320, -80, 0, 0, -80), (240, 290, -50, 400, -80, -130)]
+
+    def test_e6_former_group_paid_in_full(self):
+        x = weg_engine.compute_weg_jahresabrechnung(self.scenario(change=date(2026, 1, 1), reserve=True, paid=170)).blocks[1]
+        assert (x.plan_advance, x.paid_advances, x.payment_amount, x.subtotal_reserve) == (0, 170, -170, 10)
+        assert x.reserve_notice
+
+    def test_e7_refund_and_its_reversal(self):
+        x = weg_engine.compute_weg_jahresabrechnung(self.scenario(paid=480-50)).blocks[1]
+        assert (x.paid_advances, x.account_balance, x.payment_amount) == (430, 50, -30)
+        assert weg_engine.compute_weg_jahresabrechnung(self.scenario(year=2027, paid=50)).blocks[1].paid_advances == 50
+
+    @pytest.mark.parametrize('version,digest', [
+        ('m4.9.0', '7bad880aa51bfde995b93a696931cba7f7c26afeacfef6d41ce57818779e4420'),
+        ('m4.18.0', '0c5e776a733d3352c1c63d77c5c2916c9a8f60f39153926ed755f39d960c670d'),
+        ('m4.19.0', '2deea45f5e60c16e4065c2ba861daaebc93649cda4a3bf3bbad7d951dc04d4df')])
+    def test_legacy_digest(self, version, digest):
+        inp = replace(TestGolden1MeaTrivial()._scenario(), engine_version=version)
+        assert canonical_sha256(build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))) == digest
+
+
+@pytest.mark.parametrize('case', ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'])
+def test_decided_reserve_cash(case):
+    from app.engine.payment_blocks import reserve_paid_by_block, spread
+    from tests.weg_block_rows import BC, B3
+
+    mid = _U(2)
+    weights = {BC: Decimal(20), B3: Decimal(-10)}
+    row = dict(kind='CONTRIBUTION', amount='10.00', payment_id=str(mid))
+    if case == 'P6':
+        assert min(weights.values()) < 0 < max(weights.values())
+        with pytest.raises(ValueError):
+            spread(Decimal(10), weights)
+        return
+    if case == 'P2':
+        row['amount'] = '0.00'
+        weights = {}
+        assert not Decimal(row['amount']) and not weights
+    elif case == 'P3':
+        weights = {BC: Decimal(10)}
+        assert sum(weights.values()) == Decimal(row['amount'])
+    elif case == 'P4':
+        row['amount'] = '3.33'
+        weights = {BC: Decimal(6), B3: Decimal(3)}
+        assert sum(weights.values()) != Decimal(row['amount'])
+    elif case == 'P5':
+        del row['payment_id']
+        assert 'unit_id' not in row and 'payment_id' not in row
+    else:
+        assert sum(weights.values()) == Decimal(row['amount']) and weights[B3] < 0
+    decisions = {mid: weights} if weights else {}
+    if case in ('P4', 'P5'):
+        with pytest.raises(RuntimeError, match=str(mid) if case == 'P4' else None):
+            reserve_paid_by_block([row], decisions)
+    else:
+        assert reserve_paid_by_block([row], decisions) == weights
+
+
+def test_levy_only_unit_and_idle_unit_after_a_chain_of_ownership_changes():
+    from app.engine.types import OwnerLevyInput
+    from app.engine.unit_account import Block
+
+    base = TestGolden17Blocks().scenario()
+    unit = base.units[1].id
+    sellers = Block(unit, date(2020, 1, 1))
+    middle = Block(unit, date(2026, 6, 1))
+    buyers = Block(unit, date(2026, 12, 31))
+    history = tuple(o for o in base.owner_periods if o.unit_id != unit) + (
+        OwnerPeriodInput(unit, _U(22), sellers.since, date(2026, 5, 31)),
+        OwnerPeriodInput(unit, _U(24), middle.since, date(2026, 12, 30)),
+        OwnerPeriodInput(unit, _U(22), buyers.since, None))
+    groups = {sellers: (_U(22),), middle: (_U(24),), buyers: (_U(22),)}
+    inputs = replace(base.blocks, owners=groups, hausgeld_soll={}, paid={}, record_blocks=frozenset())
+    inp = replace(base, owner_periods=history, cost_positions=(), plan_units=(), plan_advances=(), blocks=inputs,
+                  special_levies=(OwnerLevyInput(_U(24), _U(80), unit, middle.since, Decimal(400)),))
+    r = weg_engine.compute_weg_jahresabrechnung(inp)
+    assert [(b.since, b.levy_soll, b.abrechnungsspitze, b.payment_amount) for b in r.blocks] == [
+        (middle.since, 400, 0, 400), (buyers.since, 0, -400, -400)]
+    assert [u.unit_id for u in r.units] == [unit]
+
+
+@pytest.mark.parametrize('change', [None, date(2026, 7, 1)], ids=['E1', 'E5'])
+def test_key_date_recipients(change):
+    inp = TestGolden17Blocks().scenario(change=change, paid=320 if change else 480)
+    result = compute_weg_jahresabrechnung(inp)
+    assert len(result.units) == 3
+    for unit in result.units:
+        block, = [b for b in result.blocks if (b.unit_id, b.since) == (unit.unit_id, unit.since)]
+        assert not unit.recipients
+        assert set(block.owner_profile_ids) == {h.owner_profile_id for h in inp.owner_periods
+            if h.unit_id == unit.unit_id and h.valid_from <= inp.period_end and (not h.valid_to or h.valid_to >= inp.period_end)}
+        assert block.abrechnungsspitze == unit.abrechnungsspitze
+        if unit.unit_id == inp.units[1].id:
+            assert block.owner_profile_ids == ((_U(24),) if change else (_U(22), _U(23)))
+            assert block.abrechnungsspitze == -80
+    payload = build_weg_snapshot_payload(inp, result)['result']
+    assert all('recipients' not in row for row in [*payload['units'], *payload['blocks']])

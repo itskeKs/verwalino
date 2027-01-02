@@ -5,6 +5,7 @@ Feature: The statement names a refund that touches a year that was already final
   afterwards, the Storno gives the amount back in the settlement of the year it is booked in, which names it in its own
   paragraph. The finalized settlement does not change, and an owner without such a refund sees no new line and no new paragraph.
 
+  @engine_m4_19
   Scenario: A refund booked after its year was finalized is counted once by this year's statement, which names it with a minus sign
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year and the annual settlement of last year is finalized
@@ -17,6 +18,7 @@ Feature: The statement names a refund that touches a year that was already final
     Then its statement and PDF name the refund of 20 December, last year as the closed year and minus 100 euros once
     And the finalized annual settlement of last year keeps its digest, figures and PDF
 
+  @engine_m4_19
   Scenario: A refund that last year charged and that is reversed this year is given back there, and the statement names it
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year, was refunded 100 euros of Hausgeld on 10 November of last year and the annual settlement of last year is finalized
@@ -29,6 +31,7 @@ Feature: The statement names a refund that touches a year that was already final
     Then its statement and PDF name the refund of 10 November, the day of the Storno and the 100 euros given back once
     And the finalized annual settlement of last year keeps its digest, figures and PDF
 
+  @engine_m4_19
   Scenario: An owner without such a refund sees no new line and no new paragraph
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year and the annual settlement of last year is finalized
@@ -37,6 +40,7 @@ Feature: The statement names a refund that touches a year that was already final
     Then its statement and PDF name no refund and no refund paragraph
 
   @browser
+  @engine_m4_19
   Scenario: The statement page names both refund lines at desktop width and on a 360 pixel phone
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year, was refunded 120 euros of Hausgeld on 10 November of last year and the annual settlement of last year is finalized

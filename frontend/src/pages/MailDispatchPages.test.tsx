@@ -31,7 +31,7 @@ it.each([
   </AuthCtx.Provider>);
   await screen.findByRole("heading", { level: 1 });
   if (visible) {
-    await screen.findByText("Noch keine Versandversuche.");
+    await screen.findByText("Keine Versandversuche vorhanden.");
     expect(fetch).toHaveBeenCalledWith(`/api/mail/${kind}/doc1`, expect.objectContaining({ credentials: "include" }));
     expect(screen.queryByRole("button", { name: /Versand bestätigen/ })).toBeNull();
   } else {

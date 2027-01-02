@@ -1,7 +1,7 @@
 @browser
 Feature: Populated cost tables stay within the page
   A manager can read every cost column and open details on a narrow screen
-  by scrolling the table inside its card.
+  with each record stacked inside its card.
 
   Scenario Outline: Populated costs retain their values, filters and keyboard actions
     Given an isolated cost list with Aprilhaus gardening and several additional costs

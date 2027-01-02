@@ -38,7 +38,8 @@ class UnitOpenItem:
 class MatchTarget:
     """A lease (`open_items`) or an owner (`unit_items`: the open items of the units whose debtor the owner is)."""
 
-    name: str
+    name: str  # the account holder a receipt is compared with
+    label: str  # what the page calls the target
     iban: str | None
     open_items: tuple[OpenItem, ...] = ()
     lease_agreement_id: uuid.UUID | None = None
@@ -240,7 +241,7 @@ def _suggestion(
     if not resolved:
         confidence = "LOW"
         reasons.append("Mehrere offene Komponenten; keine automatische Tilgungsreihenfolge.")
-    return MatchSuggestion(target.name, confidence, lines, tuple(reasons), requires_review,
+    return MatchSuggestion(target.label, confidence, lines, tuple(reasons), requires_review,
                            Decimal("0.00") if resolved else transaction.amount)
 
 
@@ -282,7 +283,5 @@ def suggest_matches(
                            requires_review=True, reasons=match.reasons + ("Mehrere passende Ziele – bitte auswählen.",))
                    for match in matches]
     rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
-    return tuple(sorted(matches, key=lambda match: (
-        rank[match.confidence], str(match.lines[0].lease_agreement_id or match.lines[0].owner_profile_id),
-        match.lines[0].period_year, match.lines[0].period_month,
-    )))
+    # Python sorts by code point, so the caller passes the targets by name; that order stays within one confidence.
+    return tuple(sorted(matches, key=lambda match: rank[match.confidence]))

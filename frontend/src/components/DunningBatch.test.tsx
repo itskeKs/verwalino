@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -10,12 +11,14 @@ vi.mock("./AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { kin
 const candidates = [1, 2, 3, 4].map(n => ({ lease_agreement_id: `00000000-0000-4000-8000-00000000000${n}`, tenant_profile_id: `tenant${n}`, person_name: `Person ${n}`, unit_number: `${n}`, property_name: "Haus", principal_amount: "0.10", fee_amount: "0.02", interest_amount: "0.00", total_amount: "0.12", level: 1 }));
 const props = { periodStart: "2026-01-01", periodEnd: "2026-12-31", properties: [{ id: "property", name: "Haus" }] };
 const preview = { candidates, source_digest: "digest" };
+// The client as it is, for a call that gets its answer from a faked `fetch`.
+const { post } = api;
 beforeEach(() => {
   auth.session = { role: "CLERK", organization_id: "org", user_id: "user" };
   vi.spyOn(api, "get").mockResolvedValue({ requires_accounting_scope: false });
   vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? preview : candidates.slice(0, 3).map((c, n) => ({ ...c, id: `notice${n}`, status: "draft" })));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show() { return render(<MemoryRouter><DunningBatch {...props} /></MemoryRouter>); }
 async function prepare() {
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
@@ -46,7 +49,7 @@ it("loads nothing while closed, requires explicit input and creates only the sel
   expect(screen.getAllByRole("checkbox").every(c => !(c as HTMLInputElement).checked)).toBe(true);
   expect(screen.getByRole("button", { name: "Auswahl bestätigen" })).toBeDisabled();
   await submitThree();
-  await screen.findByRole("link", { name: "Entwurf notice0 öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", {
     period_start: "2026-01-01", period_end: "2026-12-31", reference_date: "2026-10-01", threshold: "0.01", grace_days: 0,
     lease_agreement_ids: candidates.slice(0, 3).map(c => c.lease_agreement_id), expected_source_digest: "digest", request_id: expect.any(String),
@@ -87,7 +90,7 @@ it("invalidates the entire preview on edits, scope and inherited period changes"
   fireEvent.change(screen.getByLabelText("Karenztage"), { target: { value: "2" } });
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" })); await screen.findByRole("checkbox", { name: /Person 1/ });
-  fireEvent.change(screen.getByLabelText("Immobilie für Abrechnungskreis"), { target: { value: "property" } });
+  chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
   fireEvent.click(screen.getByRole("button", { name: "Vorbereitungskreis wählen" }));
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" })); await screen.findByRole("checkbox", { name: /Person 1/ });
@@ -120,7 +123,7 @@ it("preserves the exact request UUID and body after an uncertain result, even ac
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf schließen" }));
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Identischen Auftrag erneut versuchen" }));
-  await screen.findByRole("link", { name: "Entwurf notice0 öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", body);
 });
 it("offers explicit select-all and hides all controls for read-only sessions", async () => {
@@ -140,10 +143,10 @@ it("requires a preparation scope when the session policy demands one and retries
   fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
   fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: "0" } });
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
-  await screen.findByText(/Für diesen Mahnlauf einen MIET-Abrechnungskreis/);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByText(/Für diesen Mahnlauf einen Mietobjekt-Abrechnungskreis mit Vorbereitungsrecht auswählen\./)).not.toHaveTextContent("MIET");
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Immobilie für Abrechnungskreis"), { target: { value: "property" } });
+  chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
   fireEvent.click(screen.getByRole("button", { name: "Vorbereitungskreis wählen" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
@@ -177,7 +180,7 @@ it("retries server failures with the same immutable body and prevents double sub
   expect(api.post).toHaveBeenCalledTimes(3);
   expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch", body);
   await act(async () => resolve([{ id: "done", status: "draft" }]));
-  await screen.findByRole("link", { name: "Entwurf done öffnen" });
+  await screen.findByRole("link", { name: "Entwurf 1 öffnen" });
 });
 
 it("does not resurrect a preview after changing the period away and back", async () => {
@@ -223,4 +226,54 @@ it("rejects malformed monetary rows visibly instead of showing a partial selecta
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
   await screen.findByRole("checkbox", { name: /Person 1/ });
+});
+
+it("counts one reminder draft as „Mahnentwurf“", async () => {
+  vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? preview : [{ ...candidates[0], id: "notice0", status: "draft" }]);
+  show(); await prepare();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Person 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Auswahl bestätigen" }));
+  const dialog = screen.getByRole("dialog", { name: "Mahnentwürfe anlegen" });
+  expect(dialog).toHaveTextContent("1 Mahnentwurf: Hauptforderung");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Mahnentwürfe anlegen" }));
+  expect(await screen.findByText(/1 Mahnentwurf angelegt\./)).toBeVisible();
+});
+
+it("counts the one draft of an uncertain run as „Mahnentwurf“", async () => {
+  show(); await prepare();
+  vi.mocked(api.post).mockRejectedValueOnce(new Error("Netzwerk unterbrochen"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Person 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Auswahl bestätigen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Mahnentwürfe anlegen" })).getByRole("button", { name: "Mahnentwürfe anlegen" }));
+  expect(await screen.findByText(/^Gespeicherter Auftrag: 1 Mahnentwurf; Zeitraum /)).toBeVisible();
+});
+
+it("names an unreachable server in German when the run is checked", async () => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/preview")) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify({ requires_accounting_scope: false }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
+  fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
+  fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: "0.01" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
+});
+
+const unknownOutcome = "Ergebnis ungewiss. Nur den identischen Auftrag erneut versuchen; keine neuen Entwürfe starten.";
+it.each([
+  ["an accepted answer that cannot be read", 200, "OK", unknownOutcome],
+  ["a server failure without a message", 502, "Bad Gateway", unknownOutcome],
+  ["a refusal without a message", 413, "", "Bitte Eingaben/Berechtigungen prüfen und die Vorschau erneut laden."],
+])("says one thing after %s", async (_, status, statusText, expected) => {
+  show(); await prepare();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+  vi.mocked(api.post).mockImplementationOnce(post);
+  await submitThree();
+  expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });

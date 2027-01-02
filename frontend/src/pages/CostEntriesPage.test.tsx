@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 /**
  * Tests for costVocabulary.ts — validates that UI values are correctly
  * converted to DB values (and back) as required by T02.
@@ -6,7 +7,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import userEvent from "@testing-library/user-event";
 import type { Mock, MockInstance } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import { CostEntriesPage } from "./CostEntriesPage";
@@ -18,6 +18,8 @@ import {
   APPORTIONABILITY_LABELS,
   DISTRIBUTION_KEY_LABELS,
 } from "../lib/costVocabulary";
+
+const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
 
 describe("costVocabulary", () => {
   describe("apportionability labels", () => {
@@ -73,7 +75,7 @@ describe("costVocabulary", () => {
   describe("distribution key labels", () => {
     it("has entries for all keys", () => {
       expect(DISTRIBUTION_KEY_LABELS[""]).toBe("(kein)");
-      expect(DISTRIBUTION_KEY_LABELS.MEA).toBe("MEA");
+      expect(DISTRIBUTION_KEY_LABELS.MEA).toBe("Miteigentumsanteile (MEA)");
       expect(DISTRIBUTION_KEY_LABELS.AREA).toBe("Fläche");
       expect(DISTRIBUTION_KEY_LABELS.HEATED_AREA).toBe("Beheizte Fläche");
       expect(DISTRIBUTION_KEY_LABELS.UNIT_COUNT).toBe("Einheiten");
@@ -214,7 +216,17 @@ describe("T40 filtered list CSV", () => {
   const exportCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(route + "/export.csv"));
   async function loaded() { await screen.findByRole("status", { name: outputName }); }
 
-  it.each(["userEvent", "fireEvent"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
+  it("lets a property name without a space break after any character inside its cell, so no name can widen the table past its card", async () => {
+    const name = "H".repeat(95);
+    const handler = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string, options?: RequestInit) => input === "/api/properties" ? response([{ id: "property", name }]) : handler(input, options));
+    open(); await loaded();
+    const cell = (await screen.findAllByRole("cell", { name }))[0];
+    expect(cell.querySelector(".breakable-token")).toHaveTextContent(name);
+    expect(cell.querySelector(".cell-name")).toBeNull();
+  });
+
+  it.each(["list", "change event"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
     function CurrentUrl() {
       const location = useLocation();
       return <span data-testid="current-url">{location.search}{location.hash}</span>;
@@ -224,14 +236,14 @@ describe("T40 filtered list CSV", () => {
       { ...row("out", "-575.00"), status: "confirmed" },
     ];
     const query = "?status=confirmed&property_id=property&keep=a%2Fb#selection";
-    render(<MemoryRouter initialEntries={["/kosten" + query]}><CostEntriesPage /><CurrentUrl /></MemoryRouter>);
+    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/kosten" + query]}><CostEntriesPage /><CurrentUrl /></MemoryRouter></AuthCtx.Provider>);
     await loaded();
     const table = screen.getByRole("table");
     const tableBefore = table.innerHTML;
     const status = screen.getByRole("combobox", { name: "Statusfilter" });
-    expect(status).toHaveValue("confirmed");
-    if (method === "userEvent") await userEvent.setup().selectOptions(status, "confirmed");
-    else fireEvent.change(status, { target: { value: "confirmed" } });
+    expect(nativeSelect(status)).toHaveValue("confirmed");
+    if (method === "list") chooseOption(status, "confirmed");
+    else chooseOption(nativeSelect(status), "confirmed");
     await loaded();
     expect(screen.queryByText("Lade...")).not.toBeInTheDocument();
     expect(screen.getByRole("table")).toBe(table);
@@ -316,9 +328,9 @@ describe("T40 filtered list CSV", () => {
 
   it("does not export after a failed list or lookup and offers list retry", async () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
-    await screen.findByText(/Liste fehlgeschlagen/); expect(csv()).toBeDisabled();
+    await screen.findByText(/Liste nicht verfügbar\. Der Server ist nicht erreichbar\./); expect(csv()).toBeDisabled();
     expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Liste erneut laden" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
     expect(exportCalls()).toHaveLength(0);
   });
 
@@ -331,12 +343,52 @@ describe("T40 filtered list CSV", () => {
     await loaded(); expect(csv()).toBeEnabled();
   });
 
+  // In the order the server lists them, by the names of their persons.
+  const vendors = [
+    { id: "0b7d4e5f-0000-4000-8000-000000000002", person_id: "p-adler", tax_id: null, vat_id: null, notes: "" },
+    { id: "9f3a1c2e-0000-4000-8000-000000000001", person_id: "p-zander", tax_id: null, vat_id: "DE999999999", notes: "" },
+  ];
+  const persons = [
+    { id: "p-zander", first_name: "", last_name: "Zander", company_name: "Zander Haustechnik GmbH", city: "Potsdam" },
+    { id: "p-adler", first_name: "Ada", last_name: "Adler", company_name: null, city: "Berlin" },
+  ];
+  async function vendorOptions(personAnswer: () => Response) {
+    const handler = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string, options?: RequestInit) => {
+      if (input === "/api/vendors") return response(vendors);
+      if (input === "/api/persons") return personAnswer();
+      return handler(input, options);
+    });
+    open(); await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Kostenposition" }));
+    return Array.from(nativeSelect(screen.getByRole("combobox", { name: "Dienstleister" })).options, option => option.text);
+  }
+
+  it("offers each vendor by the person's name and town", async () => {
+    expect(await vendorOptions(() => response(persons))).toEqual(["Kein Dienstleister", "Ada Adler · Berlin", "Zander Haustechnik GmbH (Zander) · Potsdam"]);
+  });
+
+  it("numbers the vendors, never showing an id, when the persons cannot be read", async () => {
+    expect(await vendorOptions(() => new Response("{}", { status: 403 }))).toEqual(["Kein Dienstleister", "Dienstleister 1", "Dienstleister 2 · USt-IdNr. DE999999999"]);
+    expect(screen.getByRole("status", { name: outputName })).toHaveTextContent("125,00 €");
+  });
+
+  it("asks for a property and a category without dashes and never names a property by its id", async () => {
+    rows = [{ ...row("in", "700.00"), property_id: "3c9a7f10-1111-4000-8000-000000000003" }];
+    open(); await loaded();
+    expect(screen.getByRole("cell", { name: "Objekt nicht verfügbar" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Brutto" })).toHaveClass("numeric");
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Kostenposition" }));
+    for (const [field, placeholder] of [["Objekt *", "Objekt wählen"], ["Kategorie *", "Kategorie wählen"]])
+      expect(nativeSelect(screen.getByRole("combobox", { name: field })).options[0].text).toBe(placeholder);
+  });
+
   it.each(["resolve", "reject"])("ignores stale list %s, including sums and export query", async outcome => {
     const old = deferred<Response>();
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((url: string, options?: RequestInit) => url === route ? old.promise : defaultFetch(url, options));
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") old.resolve(response([row("old", "999.00")])); else old.reject(new Error("Veralteter Fehler")); });
     expect(screen.queryByText(/Veralteter Fehler/)).not.toBeInTheDocument();
@@ -349,7 +401,7 @@ describe("T40 filtered list CSV", () => {
     const pending = deferred<Response>(); open(); await loaded();
     fetchMock.mockImplementationOnce(() => pending.promise);
     fireEvent.click(csv()); fireEvent.click(csv()); expect(exportCalls()).toHaveLength(1);
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") pending.resolve(new Response("old")); else pending.reject(new Error("Veralteter Export")); });
     expect(click).not.toHaveBeenCalled(); expect(createUrl).not.toHaveBeenCalled();
@@ -361,7 +413,7 @@ describe("T40 filtered list CSV", () => {
     const old = deferred<Response>(); const latest = deferred<Response>();
     open(); await loaded();
     fetchMock.mockImplementationOnce(() => old.promise); fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     fetchMock.mockImplementationOnce(() => latest.promise); fireEvent.click(csv());
     await act(async () => old.reject(new Error("Alter Exportfehler")));
@@ -375,11 +427,11 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementationOnce(async () => { throw new Error("Aktuelle Liste fehlgeschlagen"); });
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
-    await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
+    await screen.findByText(/Liste nicht verfügbar\. Der Server ist nicht erreichbar\./);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
-    fireEvent.click(screen.getByRole("button", { name: "Liste erneut laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
     await loaded(); expect(csv()).toBeEnabled();
   });
 
@@ -400,7 +452,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value } });
+    chooseOption(screen.getByRole("combobox", { name: label }), value);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     await act(async () => pendingExport.resolve(new Response("old")));
     expect(click).not.toHaveBeenCalled(); expect(csv()).toBeDisabled();
@@ -418,7 +470,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") oldLookup.resolve(response([{ id: "old", name: "Veraltetes Haus" }])); else oldLookup.reject(new Error("Alter Lookupfehler")); });
     expect(screen.queryByText(/Veraltetes Haus|Alter Lookupfehler/)).not.toBeInTheDocument();
@@ -439,7 +491,7 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const button = csv();
     act(() => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+      chooseOption(nativeSelect(screen.getByRole("combobox", { name: "Statusfilter" })), "confirmed");
       fireEvent.click(button);
     });
     await loaded(); expect(exportCalls()).toHaveLength(0);
@@ -469,15 +521,29 @@ describe("German cost money inputs", () => {
   async function form() {
     render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><CostEntriesPage /></MemoryRouter></AuthCtx.Provider>);
     fireEvent.click(await screen.findByRole("button", { name: /Neue Kostenposition/ }));
-    await screen.findAllByRole("option", { name: "Testhaus" });
-    fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "property" } });
-    fireEvent.change(screen.getByLabelText("Kategorie *"), { target: { value: "category" } });
+    await screen.findAllByRole("option", { hidden: true, name: "Testhaus" });
+    chooseOption(screen.getByLabelText("Objekt *"), "property");
+    chooseOption(screen.getByLabelText("Kategorie *"), "category");
     for (const label of ["Rechnungsdatum *", "Leistungszeitraum von *", "Leistungszeitraum bis *"]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value: "2026-01-01" } });
     }
     fireEvent.change(screen.getByLabelText("Bruttobetrag *"), { target: { value: "60,00" } });
   }
   const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+  it("offers the complete apportionability vocabulary", async () => {
+    await form();
+    const select = nativeSelect(screen.getByLabelText("Umlagefähigkeit *"));
+    expect(Array.from(select.options, option => option.label)).toEqual(Object.values(APPORTIONABILITY_LABELS));
+  });
+  it("requires the invoice date and shows German feedback before saving", async () => {
+    await form();
+    const date = screen.getByLabelText("Rechnungsdatum *");
+    fireEvent.change(date, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bitte geben Sie ein Datum ein.");
+    expect(date).toHaveFocus();
+    expect(writes()).toHaveLength(0);
+  });
   it("sends canonical strings for comma and grouped cost inputs and retains optional zeros", async () => {
     await form();
     for (const [label, value] of [["USt-Betrag", "0,00"], ["USt-Satz (%)", "19,00"], ["Umlagefähiger Betrag (Mieter)", "2.250,00"]]) {

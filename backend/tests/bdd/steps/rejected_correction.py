@@ -178,7 +178,7 @@ async def open_rejected(browser_world, width):
 async def rejected_page(browser_world, amount):
     page = browser_world.page
     await _capture(browser_world, "rejected-page", page.viewport_size["width"])  # before the assertions: the previous frontend is captured too
-    notice = page.locator(".card").filter(has_text="Diese Korrektur wurde verworfen")
+    notice = page.get_by_role("note").filter(has_text="Diese Korrektur wurde verworfen")
     await expect(notice).to_contain_text(f"Diese Korrektur wurde verworfen und wird nicht gezählt. Gezählt wird die bestätigte Version über {euro(amount)}")
     await expect(notice.get_by_role("link", name="Zur bestätigten Version", exact=True)).to_have_attribute(
         "href", f"/kosten/{_state(browser_world.world)['cost']['id']}")
@@ -200,7 +200,7 @@ async def open_confirmed(browser_world, width):
 async def confirmed_page(browser_world):
     page = browser_world.page
     await _capture(browser_world, "confirmed-page", page.viewport_size["width"])
-    notice = page.locator(".card").filter(has_text="Diese Version gilt weiterhin")
+    notice = page.get_by_role("note").filter(has_text="Diese Version gilt weiterhin")
     await expect(notice).to_contain_text("Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.")
     await expect(notice.get_by_role("link", name="Korrekturversion", exact=True)).to_have_attribute(
         "href", f"/kosten/{_state(browser_world.world)['correction']['id']}")
@@ -234,7 +234,7 @@ async def new_correction_page(browser_world, amount):
     page = browser_world.page
     new = _state(browser_world.world)["new"]
     await expect(page).to_have_url(f"{browser_world.session.base_url}/kosten/{new['id']}")
-    notice = page.locator(".card").filter(has_text="Diese Korrektur ist noch nicht bestätigt")
+    notice = page.get_by_role("note").filter(has_text="Diese Korrektur ist noch nicht bestätigt")
     await expect(notice).to_contain_text(f"Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die bestätigte Version über {euro(amount)}")
     await expect(button(page, "Bestätigen")).to_be_visible()
     await _capture(browser_world, "new-correction-page", page.viewport_size["width"])

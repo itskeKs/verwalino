@@ -344,7 +344,8 @@ idle for over one day, in a separate transaction after the login outcome commits
 Lock/statement timeouts bound cleanup; its failure cannot undo a login outcome.
 There is no new scheduled worker or configurable threshold.
 
-All credential failures retain `401 {"detail":"Invalid credentials"}`, with no
+All credential failures retain
+`401 {"detail":"Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."}`, with no
 `Retry-After` or cookie, and run one Argon2 verification, including the locked path.
 A WARNING includes the HMAC key hash and a server-generated request id, never raw
 email/IP. HMAC-SHA256 uses a pepper derived from the existing `HV_SESSION_SECRET`;
@@ -422,12 +423,16 @@ This optional key is read from the API process environment:
 It is not a `.env.selfhost` key, and neither `docker-compose.prod.yml` nor `infra/docker-compose.yml`
 forwards it: a custom deployment passes it to the API container itself, like `HV_DIAGNOSTICS_DIR`.
 
-Signing out ends only the presented session. The database remembers a sign-out for the
-ceiling after the cookie's issue, 30 days, not for the maximum age in force at that moment,
-so raising `HV_SESSION_MAX_AGE_SECONDS` later revives no cookie that was signed out on this
-build or a later one, and the retention does not change with the value (one row of about
-100 bytes per sign-out). A sign-out made on an earlier build (v0.5.1 and before) was
-remembered only for the maximum age of that time plus five minutes, and its row may already be
+Signing out ends only the presented session. A validly signed session cookie up to 30 days
+old is accepted by the sign-out regardless of `HV_SESSION_MAX_AGE_SECONDS` at that moment,
+and the sign-out is recorded unless the user no longer exists or the organization is being
+erased (such sessions cannot authenticate anyway). Authentication continues to follow the
+value in force. A recorded sign-out is kept for at least 30 days plus five minutes after the
+cookie's issue, so raising the value (including restoring it after a temporary reduction)
+revives no cookie that was signed out on this build or a later one.
+The retention does not change with the value (one row of about 100 bytes per sign-out).
+A sign-out made on an earlier build (v0.5.1 and before) was remembered only for the maximum
+age of that time plus five minutes, and its row may already be
 gone: do not raise the value within 30 days of the upgrade. Rotating `SESSION_SECRET` instead is
 not a remedy, see [Rotating the session secret](#rotating-the-session-secret). See
 [architecture 4.3](docs/architecture.md#43-loginsession-approach-recommendation-decision) and
@@ -1412,8 +1417,8 @@ with the `stop` command.
 It copies the input to private staging, requires all three regular archive members,
 checks the manifest marker and format version, and refuses a schema newer than
 the selected image's `app.deployment.TARGET`, read inside the helper container,
-naming both: „Das Backup hat den Datenbankstand 0250, das gewählte Image reicht nur bis 0244.
-Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0250 hat.“
+naming both: „Das Backup hat den Datenbankstand 0256, das gewählte Image reicht nur bis 0255.
+Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0256 hat.“
 Unknown/ambiguous heads,
 unsafe document paths, links, special files and invalid document archives are
 refused before the database starts. An older numeric schema head is allowed;
@@ -1753,14 +1758,7 @@ cgroup enabled; that was not tried on the accepted host.
    changes after `make test` and `make lint` pass.
 2. Before `deploy-server.sh vX.Y.Z` runs (the hosted deploy workflow starts it after the
    tag's `Release image` run succeeds): the [Deploy hosted server](.github/workflows/deploy.yaml)
-   workflow is enabled; the three public Caddy snippets `infra/Caddyfile`, `infra/Caddyfile.staging`
-   and `infra/Caddyfile.site` in the server checkout `/srv/verwalino/app` are `0644`, because the
-   isolated validator must be able to read them (since #396 the script normalises only its staging
-   export under `/srv/verwalino/staging`, not this checkout); the forced-command deploy key points
-   at the committed `scripts/deploy-server.sh`. The mode check covers only snippets the new tag
-   does not change: the script checks the tag out under its own `umask 027`, so a changed snippet
-   is written `0640` again before validation; such a release fails the proxy validation until
-   #429 lands.
+   workflow is enabled and the forced-command deploy key points at the committed `scripts/deploy-server.sh`.
 3. Create and push the reviewed `vX.Y.Z` tag. The `Release image` workflow builds,
    publishes and signs both platforms. Only stable `vX.Y.Z` tags are accepted.
    The workflow refuses any tag whose commit is not on `main`.
@@ -1978,7 +1976,8 @@ token.
 
 ### Deploy key
 
-Create a key pair that is used for nothing else and put the private half into the secret `DEPLOY_SSH_KEY`. On the
+Create a key pair that is used for nothing else and put the private half into the secret `DEPLOY_SSH_KEY` of the
+GitHub environment `deploy` ([who can deploy](#who-can-deploy)). On the
 server append the public half to the admin user's `authorized_keys`, restricted to the deploy script:
 
 ```bash
@@ -2005,16 +2004,31 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
 
 1. Push `vX.Y.Z` ([release checklist](#maintainer-release-checklist)). `Release image` publishes and signs it.
 2. When that run succeeds, [Deploy hosted server](.github/workflows/deploy.yaml) (`workflow_run`) calls
-   `ssh chris@host vX.Y.Z`. **Actions → Deploy hosted server → Run workflow** with a `tag` redeploys any
-   published tag; on the server, `/srv/verwalino/app/scripts/deploy-server.sh vX.Y.Z` does the same.
+   `ssh chris@host vX.Y.Z`, if the repository owner started that run (and re-ran it, if it was re-run) and the tag
+   is the commit it built ([who can deploy](#who-can-deploy)). **Actions → Deploy hosted server → Run workflow**
+   from branch `main` with a `tag` redeploys any published tag (repository owner only); on the server,
+   `/srv/verwalino/app/scripts/deploy-server.sh vX.Y.Z` does the same.
 3. [`scripts/deploy-server.sh`](scripts/deploy-server.sh) validates the optional private
    [production app config](#production-app-mode-and-mail-opt-in) before any side effects. It checks that the external network
    `verwalino-staging_proxy` exists if the operator's `config/Caddyfile.hosted` exists; a missing network
    exits 2 with its creation command before checkout, backup, pinning or service operations. It then
    recovers the existing site image reference, refusing before checkout if it cannot. It fetches tags
-   and checks the tag out (it must exist and be on `main`). It validates that wrapper immediately
-   after checkout, before pulling the image, backup, image pinning or the installer. Validation uses
-   read-only mounts/root, no network, `--cap-drop ALL --cap-add NET_BIND_SERVICE` (required by the stock
+   and checks the tag out (it must exist and be on `main`). It sets the three public snippets
+   `infra/Caddyfile`, `infra/Caddyfile.staging` and `infra/Caddyfile.site` to `0644` after the tag
+   checkout and again if a failed release restores the previous checkout. Under the script's
+   `umask 027`, Git would leave changed snippets at `0640`, which the isolated validator cannot read.
+   A snippet the checkout lacks is skipped. On the tag checkout, a symlink in place of a snippet or of
+   `infra` itself fails the release, because `chmod` would follow it out of the checkout and the proxy
+   would mount it; a failed `chmod` on a regular file fails it too. After a failed release restores the
+   previous checkout, the same condition is reported and the file left unchanged, and the exit code
+   stays that of the failed step. The staging export refuses a symlink the same way for the three
+   snippets and for `infra/db/prod-init.sh`: a symlink in the exported revision fails the staging deploy
+   before any image pull. It skips nothing: a revision that lacks one of these files fails at the export.
+   The forced command runs the script from the checkout in place before the run, so a script
+   change first applies to the release after the one that ships it.
+   The script validates the wrapper after setting the modes, before pulling the image, backup,
+   image pinning or the installer. Validation uses read-only mounts/root, no network,
+   `--cap-drop ALL --cap-add NET_BIND_SERVICE` (required by the stock
    binary's file capability) and `no-new-privileges`. Failure preserves the running Caddy configuration.
    With the app opt-in, the checked-out tag must contain `infra/docker-compose.hosted-app.yml`,
    and its Compose chain must pass `config -q` here. Either failure exits 2 and restores the previous
@@ -2031,8 +2045,35 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
    (#9, #76). Before the digest is pinned, a failure restores the previous checkout. Fix forward with a new tag,
    or restore the pre-deploy backup.
 
-Secrets of the workflow (repository secrets, names only): `DEPLOY_HOST`, `DEPLOY_USER` (the admin user),
-`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. The token is read-only (`contents: read`) and the job uses no other secret.
+Secrets of the workflow (secrets of the environment `deploy`, names only): `DEPLOY_HOST`, `DEPLOY_USER` (the admin
+user), `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. The token is read-only (`contents: read`) and the job uses no other
+secret.
+
+### Who can deploy
+
+Three jobs reach the server: [Deploy hosted server](.github/workflows/deploy.yaml),
+[Deploy staging](.github/workflows/deploy-staging.yaml) and the `deploy` job of
+[Website](.github/workflows/website.yml). Each names the GitHub environment `deploy` and runs only when
+`github.triggering_actor` is the repository owner. The production deploy also requires the owner as
+`github.actor`, so a manual run that someone else dispatched stays skipped when the owner re-runs it. The first two also start on their own after an image run
+(`Release image`, `Build main image`); such a start further requires that the owner started that image run and,
+if it was re-run, re-ran it (`workflow_run.actor` and `workflow_run.triggering_actor`). So the job is skipped
+when someone else re-runs a deploy run, and also when someone else re-runs an image run. After an image run,
+Deploy hosted server additionally fails before it reaches the server unless `refs/tags/vX.Y.Z` of this repository
+is the commit that run built: a branch that only carries a tag's name deploys nothing.
+
+`make test-ci-plan` fails when a job reads a `DEPLOY_*` secret without the environment and the owner condition,
+or, in a workflow with a `workflow_run` trigger, without the `workflow_run.triggering_actor` condition.
+
+The four `DEPLOY_*` secrets live in that environment, which accepts only the branch `main`: a workflow run of
+another branch or of a tag cannot read them. Keep no repository secret of these names beside them, because a
+repository secret is handed to a workflow run of any branch.
+
+The repository settings that go with this are not part of the tree:
+
+- only the owner updates `main`;
+- only the owner creates, moves or deletes a tag, whatever its name;
+- workflows of a pull request from a fork by an outside contributor run only after approval.
 
 ### Production app mode and mail opt-in
 
@@ -2142,8 +2183,9 @@ The [website runbook](docs/operations/website-hosting.md) covers the independent
 
 The hosted-only [staging and canary runbook](docs/operations/staging-and-canary.md)
 covers first enablement, independent credentials, synthetic fixtures, alerts and rollback.
-The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file and repository secrets;
-the first real deployment and alert-delivery checks remain operator work (#25).
+The maintainer sets DNS `staging.verwalino.de`, the private `.env.staging` file, the canary and alert repository
+secrets and the `DEPLOY_*` secrets of the environment `deploy` ([who can deploy](#who-can-deploy)); the first real
+deployment and alert-delivery checks remain operator work (#25).
 
 Staging is Compose project `verwalino-staging`, using
 [`infra/docker-compose.staging.yml`](infra/docker-compose.staging.yml) alone, its own database/backend network
@@ -2172,7 +2214,8 @@ refuses with exit 2 if its session secret or any database password reuses a prod
 [Build main image](.github/workflows/build-main-image.yaml) runs on relevant main pushes, excluding website-only
 and docs-only changes. It publishes only `:sha-<sha>` with provenance, SBOMs and a keyless cosign signature.
 [Deploy staging](.github/workflows/deploy-staging.yaml) runs after that workflow succeeds for a main push
-in this repository and sends its completed SHA as `staging <sha>` with the existing key.
+in this repository and sends its completed SHA as `staging <sha>` with the existing key, for the
+[repository owner only](#who-can-deploy).
 [Release image](.github/workflows/release-image.yaml) remains for stable tags and installer bundles only.
 The target verifies main ancestry, exports its own runtime files and validates the hosted wrapper with
 that revision's snippets before image pulls or service operations. The three public Caddy snippets are
@@ -2292,11 +2335,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0244
+## Migration compatibility: 0029–0256
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0244 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0256 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -2407,27 +2450,53 @@ before that release is declared done.
 | 0241 (accepted source; parent 0240) | The GoBD trigger freezes the identifier of an already finalized economic plan, including a plan without dependent rows (#1379). The migration replaces the live function definition under a transaction-local NOWAIT lock and preserves its attributes and privileges. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. Downgrade restores the exact 0240 definition. |
 | 0242 (accepted source; parent 0241) | Adds the scoped lease-end credit guard reader (#977). It checks organization and lease write access before reading limited frozen credit and historical booking evidence. Downgrade drops the reader. No rows or table permissions change. |
 | 0243 (accepted source; parent 0242) | Checks the session role and organization before reading a visual extract artifact (#1342). The revision preserves the function owner, security settings and grants. Downgrade restores the exact 0117 function definition. |
-| 0244 (head; parent 0243) | Binds the sign-in address lookup to the organization's current administrator (#1362). Adds the definer function `signin_address_taken(uuid,text)`, which answers like `signup_email_registered(text)` only for an `app_rw` session whose organization setting equals its first argument and whose actor is that organization's `OWNER_ADMIN`, and otherwise raises SQLSTATE `42501` with one constant message whatever the address; the invitation and the organization import call it. `app_rw` and `app_worker` lose EXECUTE on `signup_email_registered(text)`, which 0183 had granted; the definer functions of signup, invitation acceptance and provisioning run with their owner's rights and are unaffected. No rows change. Downgrade drops the new function and restores the 0183 grant. |
+| 0244 (accepted source; parent 0243) | Binds the sign-in address lookup to the organization's current administrator (#1362). Adds the definer function `signin_address_taken(uuid,text)`, which answers like `signup_email_registered(text)` only for an `app_rw` session whose organization setting equals its first argument and whose actor is that organization's `OWNER_ADMIN`, and otherwise raises SQLSTATE `42501` with one constant message whatever the address; the invitation and the organization import call it. `app_rw` and `app_worker` lose EXECUTE on `signup_email_registered(text)`, which 0183 had granted; the definer functions of signup, invitation acceptance and provisioning run with their owner's rights and are unaffected. No rows change. Downgrade drops the new function and restores the 0183 grant. |
+| 0245 (accepted source; parent 0244) | Reads the engine minor of a finalized statement with any number of digits in the lease-end credit reader `lease_end_credit_inputs` (#1367). Revision 0242 matched `m3.<digit>.0` only, so a statement finalized under m3.10.0 had no minor, was answered as incomplete booking history and every lease end edit after it was refused with „Die Buchungshistorie … ist unvollständig“. The revision replaces the live function in place, so owner, security settings and grants stay and only the pattern changes to `m3.<digits>.0`. Statements of m3.1.0 to m3.9.0 read the same minor as before and nothing is recomputed. Downgrade restores the one-digit pattern, which reads m3.10.0 and later as unknown again; it loses no data. |
+| 0246 (accepted source; parent 0245) | In 0245, `organization_retention_plan` planned five edges once before dependency closure. Revision 0246 propagates all five deadlines on each pass (#1293). Bank lines follow confirmed costs, asset report addressees follow finalized reports (IDs read once), frozen Abrechnungsspitze recipients follow statements and frozen unit notice addressees follow issued notices. Ownership history keeps the 0147 property-wide baseline. Only finalized WEG statements and economic plans without usable frozen display names raise rows for owners named on statement lines or plan advances, across the property including corrected rows, regardless of dates. Preview and erasure use these deadlines. Function owner, security settings and grants stay unchanged. Downgrade restores the exact 0245 function. |
+| 0247 (parent 0246) | The retention plan raises existing statement lines (annual, tenant and asset report), economic plan lines, resolution links and frozen recipients, and computation receipts to the final end of their respective statement or plan in every dependency pass (#1446). Only the record end rises; person deadlines, existing row eligibility and legal basis stay. The retained receipt's actor follows it through the existing foreign-key closure. The migration replaces only the function definition in place, preserving owner, security settings and grants. Downgrade restores the exact 0246 function. |
+| 0248 (accepted source; parent 0247) | Finalized statements retain the payments, earlier statements and vacancy sources their snapshots need (#1451). Only the plan function changes. Downgrade restores its exact 0247 definition. |
+| 0249 (parent 0248) | Stores the economic plan of an unscoped owner draft alongside its period (#1439). A composite foreign key keeps it in the same organization and retains the plan while a notice needs it. The issued notice freezes the column. Existing drafts keep null; downgrade refuses while an issued or cancelled notice holds a plan. |
+| 0250 (accepted source; parent 0249) | Extends record and person deadlines for retained allocation costs to at least those of their source invoice and its replacements (#1465). No stored rows change. Downgrade restores the 0249 retention function. |
+| 0251 (accepted source; parent 0250) | Adds the nullable `(addressee_unit_id, addressee_since)` address of a WEG statement block (#1128 E1), with the paired check and organization-bound unit FK. The finalized-line guard covers both columns. Retention and access read co-owners from frozen blocks. No data backfill. Downgrade refuses populated block addresses and restores the 0250 SQL bodies. |
+| 0252 (accepted source; parent 0251) | Caps a raising take-back at the largest of the current countable gross (zero if absent), the highest historical funding capped at each step by withdrawals, negative corrections and payouts then present that still stand, and the funding without any ledger row that any draft still holds or payout such a draft linked, counted only up to the larger of the countable gross and the gross of the item the adjustment names (#1167). `reserve_take_back_ceiling` groups simultaneous movements and leaves existing rows unchanged. Downgrade restores the 0227 guard and drops the reader. |
+| 0253 (accepted source; parent 0252) | Drops `user.design_theme` and its check of the retired design choice (#1577). A stored `warm` is discarded, not refused; no other column, row, trigger or function changes. An image before 0253 cannot use the upgraded schema. Downgrade adds the column back with its check and the default `klar`, which every account then reads. |
+| 0254 (accepted source; parent 0253) | Adds the Bundesbank base rate of 2.02% effective 1 January 2027 (#415). Downgrade removes only that row. New reminders requiring the removed rate are refused. |
+| 0255 (accepted source; parent 0254) | Extends the managed blocker lists in the two declaration review commands (#1593). Upgrade and downgrade preserve recorded resolutions, function ownership and grants. Downgrade restores the former lists. |
+| 0256 (head; parent 0255) | Allows the organization import to restore named reserve movements and payouts under the two existing guards (#1506). Every UPDATE of `property` now sets `updated_at` to the transaction time (trigger `zzz_stamp_updated_row`), and no cost item joins a correction chain whose reserve funding is negative (trigger `guard_cost_chain_funding`). No data changes. Downgrade restores both guard definitions and removes the private marker function and the two triggers. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0244 rehearsal compares every old table column/row and retained RLS flags;
-the 0122→0244, 0139→0244 and accepted-source 0140→0244, 0141→0244 and
-0142→0244, 0143→0244, 0144→0244, 0145→0244, 0146→0244, 0147→0244, 0148→0244, 0149→0244, 0150→0244, 0151→0244, 0152→0244, 0153→0244, 0154→0244, 0155→0244, 0159→0244, 0160→0244, 0161→0244, 0162→0244, 0163→0244, 0164→0244, 0165→0244, 0166→0244, 0167→0244, 0168→0244, 0169→0244, 0170→0244, 0171→0244, 0172→0244, 0173→0244, 0174→0244, 0175→0244, 0176→0244, 0177→0244, 0178→0244, 0179→0244, 0180→0244, 0181→0244 and 0182→0244 (accepted sources), 0183→0244, 0184→0244 and 0185→0244 rehearsals, and the 0187→0188 rehearsal of the new tables, also
+0028→0256 rehearsal compares every old table column/row except the column
+that 0253 drops, and the retained RLS flags;
+the 0122→0256, 0139→0256 and accepted-source 0140→0256, 0141→0256 and
+0142→0256, 0143→0256, 0144→0256, 0145→0256, 0146→0256, 0147→0256, 0148→0256, 0149→0256, 0150→0256, 0151→0256, 0152→0256, 0153→0256, 0154→0256, 0155→0256, 0159→0256, 0160→0256, 0161→0256, 0162→0256, 0163→0256, 0164→0256, 0165→0256, 0166→0256, 0167→0256, 0168→0256, 0169→0256, 0170→0256, 0171→0256, 0172→0256, 0173→0256, 0174→0256, 0175→0256, 0176→0256, 0177→0256, 0178→0256, 0179→0256, 0180→0256, 0181→0256 and 0182→0256 (accepted sources), 0183→0256, 0184→0256 and 0185→0256 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
-The 0239→0244 and 0240→0244 rehearsals also check that the settlement and economic
+The 0253→0256 rehearsal checks the new rate and restores all prior rows on downgrade.
+The 0254→0256 rehearsal checks both function bodies, owners and privileges across
+upgrade, downgrade and re-upgrade and preserves a settled declaration blocker.
+The 0255→0256 rehearsal checks both reserve guard definitions and both new triggers across upgrade,
+downgrade and re-upgrade.
+The 0251→0256 rehearsal checks existing rows and table security.
+The 0252→0256 rehearsal stores `warm` first, checks that column and constraint are
+gone and every other `user` column is unchanged, and that the downgrade reads `klar`.
+The 0239→0256 and 0240→0256 rehearsals also check that the settlement and economic
 plan trigger changes, respectively, preserve privileges and restore their prior
 definition on downgrade.
-The 0241→0244 rehearsal also checks the lease-end reader's owner, security
+The 0241→0256 rehearsal also checks the lease-end reader's owner, security
 settings and runtime grants, then drops and recreates it with no change to
 existing rows.
 The 0242→0243 rehearsal compares the live content reader definition, security
 settings and grants across upgrade, downgrade and re-upgrade.
 The 0243→0244 rehearsal compares the raw registration lookup's owner, attributes and grants
 and the new function's owner, security settings and grants across upgrade, downgrade and re-upgrade.
+The 0244→0245 rehearsal compares the lease-end reader's definition (only the engine minor pattern differs), owner, security settings,
+result type and grants across upgrade, downgrade and re-upgrade.
+The 0245→0246 rehearsal compares the retention plan function's definition (only the position of four edges, the table of the asset report addressees and the loop's second ownership statement differ), owner, security settings,
+result type and grants across upgrade, downgrade and re-upgrade.
+Each of the 0246→0247 and 0247→0248 rehearsals compares the retention plan's definition, owner, security settings, result type and grants across upgrade, downgrade and re-upgrade.
 
 ### Migration 0183: duplicate sign-in addresses
 
@@ -2500,11 +2569,11 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0244**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0256**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0244**,
-**0122 → 0244**, **0139 → 0244**, **0140 → 0244**, **0141 → 0244**, **0142 → 0244**, **0143 → 0244**, **0144 → 0244**, **0145 → 0244**, **0146 → 0244**, **0147 → 0244**, **0148 → 0244**, **0149 → 0244**, **0150 → 0244**, **0151 → 0244**, **0152 → 0244**, **0153 → 0244**, **0154 → 0244**, **0155 → 0244**, **0159 → 0244**, **0160 → 0244**, **0161 → 0244**, **0162 → 0244**, **0163 → 0244**, **0164 → 0244**, **0165 → 0244**, **0166 → 0244** (accepted sources), **0167 → 0244** (accepted source), **0168 → 0244** (accepted source), **0169 → 0244** (accepted source), **0170 → 0244** (accepted source), **0171 → 0244** (accepted source), **0172 → 0244** (accepted source), **0173 → 0244** (accepted source), **0174 → 0244** (accepted source), **0175 → 0244** (accepted source), **0176 → 0244** (accepted source), **0177 → 0244**, **0178 → 0244**, **0179 → 0244**, **0180 → 0244**, **0181 → 0244**, **0182 → 0244**, **0183 → 0244**, **0184 → 0244**, **0185 → 0244**, **0186 → 0244** and subsequent sources in `SUPPORTED` through
-**0240 → 0244**, **0241 → 0244**, **0242 → 0244** and **0243 → 0244**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
+by the migration rehearsals. Those checks accept measured **0028 → 0256**,
+**0122 → 0256**, **0139 → 0256**, **0140 → 0256**, **0141 → 0256**, **0142 → 0256**, **0143 → 0256**, **0144 → 0256**, **0145 → 0256**, **0146 → 0256**, **0147 → 0256**, **0148 → 0256**, **0149 → 0256**, **0150 → 0256**, **0151 → 0256**, **0152 → 0256**, **0153 → 0256**, **0154 → 0256**, **0155 → 0256**, **0159 → 0256**, **0160 → 0256**, **0161 → 0256**, **0162 → 0256**, **0163 → 0256**, **0164 → 0256**, **0165 → 0256**, **0166 → 0256** (accepted sources), **0167 → 0256** (accepted source), **0168 → 0256** (accepted source), **0169 → 0256** (accepted source), **0170 → 0256** (accepted source), **0171 → 0256** (accepted source), **0172 → 0256** (accepted source), **0173 → 0256** (accepted source), **0174 → 0256** (accepted source), **0175 → 0256** (accepted source), **0176 → 0256** (accepted source), **0177 → 0256**, **0178 → 0256**, **0179 → 0256**, **0180 → 0256**, **0181 → 0256**, **0182 → 0256**, **0183 → 0256**, **0184 → 0256**, **0185 → 0256**, **0186 → 0256** and subsequent sources in `SUPPORTED` through
+**0240 → 0256**, **0241 → 0256**, **0242 → 0256**, **0243 → 0256**, **0244 → 0256**, **0245 → 0256**, **0246 → 0256**, **0247 → 0256**, **0248 → 0256**, **0249 → 0256**, **0250 → 0256**, **0251 → 0256**, **0252 → 0256**, **0253 → 0256**, **0254 → 0256** and **0255 → 0256**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
 The portable installer and hosted workflow run the selected image's
@@ -2556,7 +2625,8 @@ Request correlation is always enabled, including when error tracking is off.
 Every HTTP response carries `X-Request-ID`. An incoming value is accepted only
 when it contains 8–128 ASCII letters, digits, dots, underscores or hyphens;
 otherwise the app generates a UUID. Do not put personal data into request IDs.
-Generic exceptions return `{"detail":"Internal Server Error","request_id":"…"}`;
+Generic exceptions return
+`{"detail":"Auf dem Server ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut. Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.","request_id":"…"}`;
 HTTP 5xx exceptions keep their existing detail and headers and add `request_id`.
 HTTP 4xx bodies are unchanged. The existing frontend error messages show the
 header ID on server failures. No request IDs are added to URLs or stored in the DB.
@@ -2695,7 +2765,7 @@ This local validation does not change the production gate or authorize deploymen
 ### Dunning settings and statutory base rates
 
 Administrators manage fees and automatic interest under **Mahnungen → Mahneinstellungen**.
-The runtime reads the global statutory catalog seeded by migration 0174. Each release that
+The runtime reads the global statutory catalog seeded by migration 0174 and extended by later revisions (0254). Each release that
 adds a half-year rate verifies it against the Bundesbank publication. See
 [Default interest on dunning notices](docs/m6-zahlungen-mietkonto.md#default-interest-on-dunning-notices).
 
@@ -3245,8 +3315,8 @@ process, and schedule the command using their existing operations mechanism.
 ## Organization AI settings (0178–0180)
 
 Hosted and self-hosted organizations bring their own provider key. An `OWNER_ADMIN`
-opens **Einstellungen → KI für Ihre Organisation**, selects the provider and optional
-compatible base URL (0179), enters the key, loads that provider's model list,
+opens **Einstellungen → KI für Ihre Organisation**, selects the provider and, for a
+compatible API, its „Adresse des Anbieters“ (0179), enters the key, loads that provider's model list,
 chooses the models and enables import and/or property questions. Existing 0178
 settings retain their OpenAI destination when upgraded. The
 extraction model handles extraction, escalation and Q&A; since 0196 a second model
@@ -3301,7 +3371,7 @@ public-HTTPS restriction described below.
 ### Provider selection and request timeout (0179–0180)
 
 The organization AI card supports OpenAI, an OpenAI-compatible API with an explicit
-base URL (including `/v1` where required), and the implemented Anthropic Messages
+„Adresse des Anbieters“ (including `/v1` where required), and the implemented Anthropic Messages
 adapter. Each organization supplies its own key and selects a provider-listed model.
 A local service without authentication still needs a placeholder key value in the
 form. No environment key or alternative provider is used when the selected provider
@@ -3319,8 +3389,11 @@ acceptance are tracked separately in [#399](https://github.com/itskeKs/verwalino
 
 Administrators can save an optional **Zeitlimit pro Anfrage** for the selected
 provider endpoint. The database stores whole seconds from 1 to 3600. An empty value
-uses 180 seconds for compatible APIs; OpenAI and Anthropic retain existing
-function-specific defaults (including the 60-second declaration default). Explicit
+uses 180 seconds for compatible APIs. For OpenAI and Anthropic, declaration imports,
+invoices and inbox extraction default to 600 seconds per request
+(`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`). An environment file copied from an older
+`.env.example` still sets that key to 60 and keeps 60 after the upgrade: remove the line
+or raise it. Property Q&A defaults to 30 seconds. Explicit
 values apply to extraction and property Q&A from the next request, without a
 container restart or operator environment change. Changing provider or API address
 resets the form to the new endpoint's default. This timeout bounds one request;
@@ -3344,7 +3417,7 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0180 is an accepted source for upgrades to 0244 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0256 alongside the
 previous sources; production moves only through a reviewed release.
 
 ### Document reading and extraction models (0196)
@@ -3387,13 +3460,13 @@ rendering (800,000,000 pixels per import; the temporary bound of 256 MiB applies
 upload limit of 25 MiB per PDF (`HV_DECLARATION_MAX_PDF_BYTES`) bounds a large scan first: a scan of 200
 pages in high resolution can exceed it before the page limit is reached.
 
-**Version defaults.** The extraction prompt version is `declaration-v5`, the schema version `3` and the harness version
-`7` (compatible endpoints `9`, Anthropic fingerprint `v6`); the reading prompt is `reading-v1`
+**Version defaults.** The extraction prompt version is `declaration-v6`, the schema version `4` and the harness version
+`9` (compatible endpoints `10`, Anthropic fingerprint `v8`); the reading prompt is `reading-v1`
 with schema `reading-1`; the invoice extraction prompt is `invoice-v2` with schema `invoice-2` (ten fields, the vendor's IBAN among them, and for every stated value the page and passage it was found on; shared by the inbox, #501), and a proposal
 that the models made carries the processor version `invoice-model-v1` (the inbox's `intake-model-v1`; the deterministic parsers keep
 `invoice-local-v1` and `intake-local-v1`). The reading and invoice versions are constants, not settings. `docker-compose.prod.yml` and `.env.example` carry the new defaults.
-A protected env file that still pins `HV_DECLARATION_PROMPT_VERSION=declaration-v3` or `declaration-v4`,
-`HV_DECLARATION_SCHEMA_VERSION=2` or `HV_DECLARATION_HARNESS_VERSION=3`, `4`, `5` or `6` keeps recording the old labels
+A protected env file that still pins `HV_DECLARATION_PROMPT_VERSION=declaration-v3`, `declaration-v4` or `declaration-v5`,
+`HV_DECLARATION_SCHEMA_VERSION=2` or `3`, or `HV_DECLARATION_HARNESS_VERSION=3`, `4`, `5`, `6`, `7` or `8` keeps recording the old labels
 on new runs: remove the pins when upgrading.
 
 ### Tesseract is removed (issue #502)

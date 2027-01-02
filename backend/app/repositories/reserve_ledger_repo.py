@@ -16,7 +16,9 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
-from app.repositories.cost_entry_repo import CostEntryRepository
+from app.repositories.cost_chain import items_statement
+from app.repositories.person_repo import person_name
+from app.repositories.unit_repo import unit_number_order
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
@@ -42,10 +44,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 model.organization_id == self._org_id, model.id.in_(identifiers))) if identifiers else []
             fields[reference] = (display, {str(identifier): value for identifier, value in values})
         owners = {row['owner_profile_id'] for row in entries if row.get('owner_profile_id') not in (None, 'None')}
-        people = await self._session.execute(select(OwnerProfile.id, Person.first_name, Person.last_name, Person.company_name)
+        people = await self._session.execute(select(OwnerProfile.id, person_name(Person).label)
             .join(Person, (Person.organization_id == OwnerProfile.organization_id) & (Person.id == OwnerProfile.person_id))
             .where(OwnerProfile.organization_id == self._org_id, OwnerProfile.id.in_(owners))) if owners else []
-        names = {str(identifier): company or f'{first} {last}'.strip() for identifier, first, last, company in people}
+        names = {str(identifier): label for identifier, label in people}
         return [{**row, 'owner_name': names.get(row.get('owner_profile_id')),
                  **{display: values.get(row.get(reference)) for reference, (display, values) in fields.items()
                     if reference != 'unit_id' or row.get(reference)}}
@@ -221,18 +223,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
-    async def take_back_gross_limit(self, cost_id):
-        """The gross amount a take-back may lift the funding of the cost chain `cost_id` belongs to up to; None where nothing counts.
-
-        The gross amount the entry was checked against: the larger of the item `cost_id` names, where the entry was written, and the
-        countable item of the chain (`cost_chain`, #991), the last confirmed one. A correction of the gross amount that came after the
-        entry cannot trap it. `guard_reserve_ledger()` (0227) decides the same, reading the countable item from its own frozen copy.
-        """
-        counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
-        if counted is None:
-            return None
-        return await self._session.scalar(select(func.max(CostEntry.gross_amount)).where(
-            CostEntry.organization_id == self._org_id, CostEntry.id.in_((counted, cost_id))))
+    async def take_back_ceiling(self, cost_id):
+        """Read the same cost-chain ceiling as the insert guard (0252)."""
+        return await self._session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost)'),
+            {'org': self._org_id, 'cost': cost_id})
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,
@@ -257,6 +251,178 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         result = await self._session.scalar(select(Resolution.result).where(
             Resolution.organization_id == self._org_id, Resolution.id == register.resolution_id)) if register else None
         return cost, register, result
+
+    async def restored_history(self):
+        """Compare entries with frozen ledgers under the importing administrator's RLS.
+
+        Only the frozen lists prove relative order. Binding dates can excuse a
+        scope match, and booking dates reproduce the live late-cash test.
+        """
+        rows = await self._session.execute(text("""
+            WITH deleted_draft AS (
+              SELECT DISTINCT a.entity_id AS id FROM audit_event a WHERE a.organization_id=:org
+                 AND a.entity_type='settlement_run' AND a.action='settlement.superseded'
+                 AND a.payload_diff->>'superseded_by_id' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM settlement_run r
+                   WHERE r.organization_id=:org AND r.id::text=a.payload_diff->>'superseded_by_id')
+            ), run AS MATERIALIZED (
+              SELECT r.id, r.property_id, r.period_start, r.period_end, r.status, r.superseded_by_id, r.run_type,
+                     r.management_mandate_id, r.created_at, r.finalized_at, b.scope_id, b.created_at AS bound_at,
+                     d.id IS NOT NULL AS reopened
+                FROM settlement_run r LEFT JOIN deleted_draft d ON d.id=r.id LEFT JOIN accounting_scope_binding b
+                  ON b.organization_id=r.organization_id AND b.settlement_run_id=r.id
+               WHERE r.organization_id=:org AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+            ), statement AS MATERIALIZED (
+              SELECT s.*, next.created_at AS corrected_at, s.run_type='VERMOEGENSBERICHT' AND EXISTS(
+                       SELECT 1 FROM run j WHERE j.reopened AND j.status='finalized' AND j.run_type='WEG_JAHRESABRECHNUNG'
+                         AND j.property_id=s.property_id AND j.period_start=s.period_start AND j.period_end=s.period_end
+                         AND j.scope_id IS NOT DISTINCT FROM s.scope_id AND j.finalized_at<=s.finalized_at) AS copied_reopened
+                FROM run s LEFT JOIN run next ON next.id=s.superseded_by_id
+            ), line AS MATERIALIZED (
+              SELECT r.id AS statement_id, r.property_id, x->>'id' AS id, x->>'component' AS component, x->>'amount' AS amount,
+                     x->>'payment_id' AS payment_id
+                FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries')='array'
+                       THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]' END) x
+               WHERE r.organization_id=:org AND r.status='finalized'
+                 AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+            ), held AS MATERIALIZED (
+              -- A frozen row names a correction or an assignment by id and copies the amount of a correction and of
+              -- an assigned payment. The row of an assigned Storno carries the negated reserve cash of its payment,
+              -- whatever was assigned to the Storno. FUNDING has no entry id in a snapshot, its payment names it.
+              SELECT entry_id, array_agg(DISTINCT statement_id) AS statements FROM (
+                SELECT e.id AS entry_id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
+                    AND l.id=e.id::text LEFT JOIN payment cash ON cash.organization_id=e.organization_id AND cash.id=e.payment_id
+                 WHERE e.organization_id=:org AND e.component<>'FUNDING' AND CASE WHEN e.payment_id IS NULL
+                         THEN l.component=e.component AND l.amount=e.amount::text
+                         ELSE l.payment_id=e.payment_id::text AND (cash.reverses_id IS NOT NULL OR l.amount=e.amount::text) END
+                UNION ALL
+                SELECT e.id, l.statement_id FROM reserve_ledger_entry e JOIN line l ON l.property_id=e.property_id
+                    AND l.payment_id=e.payment_id::text
+                 WHERE e.organization_id=:org AND e.component='FUNDING') named GROUP BY entry_id
+            ), entry AS (
+              SELECT e.*, own.status, own.period_start, own.period_end, own.scope_id, own.bound_at, own.management_mandate_id,
+                     COALESCE(h.statements,'{}') AS held, COALESCE(first.statements,'{}') AS original_held,
+                     e.payment_id IS NOT NULL AND h.entry_id IS NOT NULL AS cash_held, cash.value_date, cash.booked_at,
+                     own.id=ANY(h.statements) OR own.copied_reopened AND e.created_at<own.finalized_at AS held_by_own
+                FROM reserve_ledger_entry e JOIN statement own ON own.id=e.settlement_run_id
+                  LEFT JOIN held h ON h.entry_id=e.id LEFT JOIN held first ON first.entry_id=e.reverses_entry_id
+                  LEFT JOIN payment cash ON cash.organization_id=e.organization_id AND cash.id=e.payment_id
+               WHERE e.organization_id=:org
+            ), pair AS (
+              SELECT e.id,
+                     -- A replaced statement still binds an opening. A deleted draft reopens ordinary entries.
+                     bool_or(s.status='finalized' AND NOT e.cash_held AND s.id<>ALL(e.held)
+                       AND s.period_start=e.period_start AND s.period_end=e.period_end AND s.scope_id IS NOT DISTINCT FROM e.scope_id
+                       AND COALESCE(s.bound_at<=GREATEST(e.created_at,s.finalized_at),false)
+                         = COALESCE(e.bound_at<=GREATEST(e.created_at,s.finalized_at),false)
+                       AND (e.component='OPENING' OR s.superseded_by_id IS NULL AND NOT s.reopened
+                         AND NOT (s.copied_reopened AND e.created_at<s.finalized_at))) AS late,
+                     -- At the time both rows existed, two unbound runs matched and one binding separated them.
+                     bool_or(e.component='OPENING' AND s.id<>e.settlement_run_id
+                       AND (s.period_start<e.period_start OR s.period_start<=e.period_end AND s.period_end>=e.period_start
+                         AND (s.period_start,s.period_end) IS DISTINCT FROM (e.period_start,e.period_end))
+                       AND CASE COALESCE(s.bound_at<=GREATEST(e.created_at,s.created_at),false)::int
+                                + COALESCE(e.bound_at<=GREATEST(e.created_at,s.created_at),false)::int
+                             WHEN 0 THEN true WHEN 1 THEN false ELSE reserve_ledger_scope_matches(
+                               :org,s.scope_id,e.scope_id,s.management_mandate_id,e.management_mandate_id) END) AS not_first,
+                     bool_or(s.status='finalized' AND e.value_date BETWEEN s.period_start AND s.period_end
+                       AND s.period_end<e.period_start AND e.booked_at>s.finalized_at
+                       AND (s.superseded_by_id IS NULL OR e.booked_at<s.corrected_at)) AS linkable
+                FROM entry e JOIN statement s ON s.property_id=e.property_id GROUP BY e.id
+            )
+            SELECT e.id, e.component, e.amount, e.reverses_entry_id, e.cost_entry_id, e.payment_id, e.unit_id, e.property_id,
+                   e.period_start, e.period_end, e.held, pair.not_first,
+                   e.status='finalized' AND NOT COALESCE(e.held_by_own OR e.cash_held,false) OR pair.late
+                     OR NOT e.original_held<@e.held
+                     OR COALESCE(e.value_date NOT BETWEEN e.period_start AND e.period_end,false) AND pair.linkable IS NOT TRUE AS unlisted
+              FROM entry e JOIN pair USING(id)
+        """), {'org': self._org_id})
+        payments = await self._session.execute(select(
+            Payment.id, Payment.reserve_cost_entry_id, Payment.amount, Payment.status, Payment.reverses_id, Payment.reversed_by_id,
+        ).where(Payment.organization_id == self._org_id))
+        return {row.id: row for row in rows}, {row.id: row for row in payments}
+
+    async def statements_missing_entries(self):
+        """Every frozen ledger ID must survive, including assignments on Storno cash lines."""
+        rows = await self._session.scalars(text("""
+            SELECT DISTINCT r.id FROM settlement_run r CROSS JOIN LATERAL jsonb_array_elements(
+                CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries')='array'
+                     THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]' END) x
+             WHERE r.organization_id=:org AND r.status='finalized' AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+               AND x->>'id' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reserve_ledger_entry e
+                 WHERE e.organization_id=:org AND e.property_id=r.property_id AND e.id::text=x->>'id')
+        """), {'org': self._org_id})
+        return set(rows)
+
+    async def restored_contribution_limits(self):
+        """Ownership-free maximum of reserve_contribution_headroom over covering plans.
+
+        Renewed IDs can move a tied reserve cent. Share and assignment split separately
+        by largest remainder over m weighted units. If k lose a cent against the net
+        direction, the others absorb k cents with less than one extra each, so 2k < m.
+        Only units with rows count at finalization, so allow those k cents per movement.
+        """
+        rows = await self._session.execute(text("""
+            WITH needed AS (
+              SELECT DISTINCT e.property_id, r.period_start, r.period_end FROM reserve_ledger_entry e
+                JOIN settlement_run r ON r.organization_id=e.organization_id AND r.id=e.settlement_run_id
+               WHERE e.organization_id=:org AND e.unit_id IS NOT NULL
+            ), assigned AS (
+              SELECT p.id, p.property_id, p.value_date,
+                     CASE WHEN p.reverses_id IS NULL THEN a.amount ELSE -a.amount END AS credited,
+                     CASE WHEN p.direction='IN' THEN p.amount ELSE -p.amount END AS signed
+                FROM reserve_ledger_entry a JOIN payment p ON p.organization_id=a.organization_id
+                  AND COALESCE(p.reverses_id,p.id)=a.payment_id AND p.status='booked'
+               WHERE a.organization_id=:org AND a.component='CONTRIBUTION'
+            ), plan AS MATERIALIZED (
+              SELECT s.id, s.property_id, s.period_start, s.period_end, s.snapshot_payload->'result'->'owners' AS owners,
+                     reserve_plan_cells(s.snapshot_payload,s.reserve_contribution_total,s.period_start) AS planned
+                FROM economic_plan s WHERE s.organization_id=:org AND s.status='finalized'
+                 AND EXISTS(SELECT 1 FROM assigned p WHERE p.property_id=s.property_id
+                   AND p.value_date BETWEEN s.period_start AND s.period_end)
+            ), cell AS (
+              SELECT plan.id AS plan_id, c->>'unit_id' AS unit_id, (c->>'amount')::numeric AS reserve,
+                     array_agg((c->>'amount')::numeric) OVER (PARTITION BY plan.id) AS amounts
+                FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.planned) c
+            ), unit_totals AS (
+              -- Equal weights can yield cells a cent apart. Renewed IDs can reverse the tie.
+              SELECT plan_id, unit_id, sum(lowest) AS lowest, sum(highest) AS highest, sum(advance) AS advance
+                FROM (
+                  SELECT plan_id, unit_id,
+                         reserve-CASE WHEN reserve-0.01=ANY(amounts) THEN 0.01 ELSE 0 END AS lowest,
+                         reserve+CASE WHEN reserve+0.01=ANY(amounts) THEN 0.01 ELSE 0 END AS highest,
+                         0 AS advance FROM cell
+                  UNION ALL
+                  SELECT plan.id, o->>'unit_id', 0, 0, (o->>'annual_advance')::numeric
+                    FROM plan CROSS JOIN LATERAL jsonb_array_elements(plan.owners) o
+                ) amounts GROUP BY plan_id,unit_id
+            ), ratio AS MATERIALIZED (
+              -- A unit without an advance adds its reserve cents to the units it is paid with.
+              SELECT plan_id, highest>0 AS weighted, lowest, NULLIF(advance,0) AS advance,
+                     highest+COALESCE(sum(highest) FILTER (WHERE advance=0) OVER (PARTITION BY plan_id),0) AS highest
+                FROM unit_totals
+            ), room AS (
+              SELECT p.id, p.property_id, p.value_date,
+                     GREATEST(0,max(COALESCE(round(p.signed*CASE WHEN p.signed<0 THEN u.lowest ELSE u.highest END
+                                                  /u.advance,2),0))-p.credited)
+                       +0.01*((count(*) FILTER (WHERE u.weighted)-1)/2) AS amount
+                FROM assigned p JOIN plan ON plan.property_id=p.property_id
+                  AND p.value_date BETWEEN plan.period_start AND plan.period_end
+                JOIN ratio u ON u.plan_id=plan.id
+               GROUP BY p.id,p.property_id,p.value_date,p.credited,plan.id
+            ), most AS (
+              SELECT id, property_id, value_date, max(amount) AS amount FROM room GROUP BY id,property_id,value_date
+            )
+            SELECT n.property_id, n.period_start, n.period_end, COALESCE(sum(most.amount),0) AS amount
+              FROM needed n LEFT JOIN most ON most.property_id=n.property_id
+                AND most.value_date BETWEEN n.period_start AND n.period_end
+             GROUP BY n.property_id,n.period_start,n.period_end
+        """), {'org': self._org_id})
+        return {tuple(row[:3]): row.amount for row in rows}
+
+    async def restored_costs(self):
+        rows = await self._session.execute(items_statement(), {'org': self._org_id})
+        return {row.id: row for row in rows}
 
     async def funded_amount(self, cost_id, exclude_payment_id=None):
         return await self._session.scalar(text('SELECT reserve_funded_amount(:org,:cost,:payment)'),
@@ -369,7 +535,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
     async def contribution_options(self, run):
         rows = await self._session.execute(select(Unit.id, Unit.number,
             text('reserve_contribution_headroom(unit.organization_id,:run,unit.id)')).where(
-                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(Unit.number, Unit.id),
+                Unit.organization_id == self._org_id, Unit.property_id == run.property_id).order_by(unit_number_order(), Unit.id),
             {'run': run.id})
         return [{'unit_id': str(unit), 'unit_number': number, 'remaining': format(max(Decimal('0'), remaining), '.2f')}
                 for unit, number, remaining in rows]

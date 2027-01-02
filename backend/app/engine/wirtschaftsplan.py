@@ -47,6 +47,7 @@ from app.engine.weg import (
     WegShareSumError,
     WegValidationError,
     _participates,
+    _refused_amount,
     _unit_weight,
     share_sum_is_accepted,
 )
@@ -55,27 +56,27 @@ from app.engine.weg import (
 def _validate(inp: WirtschaftsplanInput) -> None:
     if inp.period_end < inp.period_start:
         raise WegValidationError(
-            f"period_end ({inp.period_end}) < period_start ({inp.period_start})"
+            f"Das Ende des Abrechnungszeitraums darf nicht vor dem Beginn liegen (Beginn {inp.period_start:%d.%m.%Y}, Ende {inp.period_end:%d.%m.%Y})."
         )
     if not inp.units:
-        raise WegValidationError("Wirtschaftsplan has no units")
+        raise WegValidationError("Das Objekt hat keine Einheiten. Bitte legen Sie zuerst Einheiten an.")
     if inp.reserve_contribution_total < 0:
         raise WegValidationError(
-            f"reserve_contribution_total is negative: {inp.reserve_contribution_total}"
+            f"Die Rücklagenzuführung darf nicht negativ sein, angegeben sind "
+            f"{_refused_amount(inp.reserve_contribution_total)} €."
         )
     for pc in inp.planned_costs:
         if pc.planned_amount < 0:
             raise WegValidationError(
-                f"Planned cost {pc.category_code} has negative amount "
-                f"{pc.planned_amount}"
+                f"Die Position „{pc.label}“ hat mit {_refused_amount(pc.planned_amount)} € einen negativen Betrag. "
+                f"Bitte geben Sie einen Betrag ab 0,00 € an."
             )
         if pc.distribution_key != "MEA":
             # M4 plan uses MEA (the WEG default). Other keys for the plan are a
             # later extension; escalate rather than silently mis-plan.
             raise WegValidationError(
-                f"Planned cost {pc.category_code} uses distribution_key "
-                f"{pc.distribution_key}; the M4 Wirtschaftsplan supports MEA only "
-                f"(m4 section 5.1 / [§18])."
+                f"Die Position „{pc.label}“ hat einen anderen Verteilerschlüssel als MEA, der Wirtschaftsplan "
+                f"verteilt aber nur nach MEA."
             )
 
 
@@ -108,12 +109,13 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
     participating = [u for u in units if _participates(u, "MEA")]
     if not participating:
         raise WegValidationError(
-            "No unit with a positive MEA -- cannot distribute the plan (escalate)."
+            "Keine Einheit hat einen MEA-Anteil größer als 0. Bitte tragen Sie den MEA der Einheiten "
+            "auf der Seite des Objekts ein."
         )
     weights = {u.id: _unit_weight(u, "MEA") for u in participating}
     weight_sum = sum(weights.values(), Decimal(0))
     if weight_sum == 0:
-        raise DistributionError("Sum of MEA weights is zero -- cannot distribute plan.")
+        raise DistributionError("Die Summe der MEA-Anteile ist 0, deshalb kann der Wirtschaftsplan nicht verteilt werden.")
 
     # Build the per-unit -> per-owner cell list (co-owner split at period_start),
     # then ONE distribute_amount pass over all owner cells so Σ == total_volume.
@@ -126,8 +128,8 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
         owners_here = owner_at(owner_periods, unit.id, inp.period_start)
         if not owners_here:
             raise WegValidationError(
-                f"No owner for unit {unit.number} ({unit.id}) at plan start "
-                f"{inp.period_start} -- cannot assign the plan advance (escalate)."
+                f"Einheit {unit.number} hat zum Planbeginn am {inp.period_start:%d.%m.%Y} keinen Eigentümer. "
+                f"Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein."
             )
         if len(owners_here) == 1:
             o = owners_here[0]
@@ -140,14 +142,15 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
             )
             if co_sum <= 0:
                 raise WegValidationError(
-                    f"Co-ownership of unit {unit.id} at plan start but total "
-                    f"mea_share is {co_sum} -- cannot split (escalate, [F4-7])."
+                    f"Einheit {unit.number} hat zum Planbeginn mehrere Eigentümer, aber die Summe ihrer MEA-Anteile "
+                    f"ist nicht größer als 0. Bitte ergänzen oder korrigieren Sie die Anteile in der Eigentümer-Historie "
+                    f"der Einheit."
                 )
             for o in owners_here:
                 if o.mea_share is None or o.mea_share <= 0:
                     raise WegValidationError(
-                        f"Co-owner {o.owner_profile_id} of unit {unit.id} has "
-                        f"non-positive mea_share at plan start (escalate)."
+                        f"Bei Einheit {unit.number} fehlt zum Planbeginn für einen Miteigentümer ein MEA-Anteil größer "
+                        f"als 0. Bitte ergänzen Sie ihn in der Eigentümer-Historie der Einheit."
                     )
                 cell_specs.append(
                     (unit.id, o.owner_profile_id,

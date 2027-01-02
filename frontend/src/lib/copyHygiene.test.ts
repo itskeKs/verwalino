@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import spellings from "./transliteratedSpellings.json";
 
@@ -47,6 +48,16 @@ const emptyMarkers = [
   /(\breturn|=>)\s*(["'`])[-–]\2/,
 ];
 const oldPaymentTypeWord = /Zahlungsart/;
+// A label that reads like a field name of the code (“Mahngebühr (Override)”) is English text in a German product.
+const englishLabelWord = /\bOverride\b/;
+const englishStockWord = /\bLegacy\b/;
+// The calculation engine version is technical and stays off the page (DESIGN.md); the PDFs carry it.
+const engineVersionLabel = /Engine-Version/;
+// Rules about what a string or a text in the markup says. They are read from the syntax tree, so that code such as `f(e)` is no copy.
+const copyRules: [string, RegExp][] = [
+  ["a law cited without „§ “ before the number", /§(?=\d)|\bsection \d/],
+  ["a plural written with brackets", /\p{L}\((?:r|e|n|en)\)/u],
+];
 
 const punctuationRules: [string, RegExp][] = [
   ["“...” instead of “…”", threeDots],
@@ -55,9 +66,30 @@ const punctuationRules: [string, RegExp][] = [
 ];
 
 function rules(path: string): [string, RegExp][] {
-  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord]];
+  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord], ["English word “Override”", englishLabelWord], ["English word “Legacy”", englishStockWord], ["the engine version stays off the page", engineVersionLabel]];
   if (!reservedForPunctuation.some((file) => path.endsWith(file))) found.push(...punctuationRules);
   if (!path.endsWith("/roles.ts")) found.push(["role named outside lib/roles.ts", roleWordings]);
+  return found;
+}
+
+function copyViolations(path: string, text: string): string[] {
+  const found: string[] = [];
+  const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, path.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
+  const report = (position: number, rule: string) => found.push(`${path.replace("../", "src/")}:${tree.getLineAndCharacterOfPosition(position).line + 1} ${rule}`);
+  (function visit(node: ts.Node) {
+    if (ts.isJsxText(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      const start = ts.isJsxText(node) ? node.pos + node.text.length - node.text.trimStart().length : node.getStart();
+      for (const [rule, pattern] of copyRules) if (pattern.test(node.text)) report(start, rule);
+    }
+    // The empty choice of a select is a plain sentence („Bitte wählen“), not „-- Bitte wählen --“.
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText() === "option"
+      && node.openingElement.attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText() === "value"
+        && /^\{?(""|'')\}?$/.test(attribute.initializer?.getText() ?? ""))
+      && /^\s*[{"'`]*\s*--/.test(node.children.map(child => child.getText()).join(""))) {
+      report(node.getStart(), "an empty choice written with „--“");
+    }
+    ts.forEachChild(node, visit);
+  })(tree);
   return found;
 }
 
@@ -69,7 +101,7 @@ function violations(path: string, text: string): string[] {
       if (new RegExp(pattern.source, pattern.flags.replace("g", "")).test(line)) found.push(`${path.replace("../", "src/")}:${index + 1} ${rule}`);
     }
   });
-  return found;
+  return [...found, ...copyViolations(path, text)];
 }
 
 // An exemption lasts as long as its file still holds what it is exempt for: once the file is clean, the entry
@@ -122,6 +154,15 @@ describe("visible German copy", () => {
     ["an arrow function that is a hyphen", "const label = () => '-';", "empty value is not “—”"],
     ["the old name of the payment type", '<label>Zahlungsart</label>', "payment type is „Zahlungstyp“"],
     ["a role named by hand", '<span>Sachbearbeiter</span>', "role named outside lib/roles.ts"],
+    ["an English word in a label", '<label>Mahngebühr (Override)</label>', "English word “Override”"],
+    ["the English word for old stock", '<p>Legacy-Betrag</p>', "English word “Legacy”"],
+    ["the engine version on a page", '<th scope="row">Engine-Version</th>', "the engine version stays off the page"],
+    ["a law without the space", '<p>Die BK-Frist (§556 III BGB)</p>', "a law cited without „§ “ before the number"],
+    ["an English citation", 'const basis = "Vermögensbericht (section 28 IV WEG)";', "a law cited without „§ “ before the number"],
+    ["a plural with brackets in the markup", '<span>{count} Datei(en)</span>', "a plural written with brackets"],
+    ["a plural with brackets in a template", 'const text = `${count} überfällige(r) Posten`;', "a plural written with brackets"],
+    ["an empty choice with hyphens", '<select><option value="">-- Bitte wählen --</option></select>', "an empty choice written with „--“"],
+    ["an empty choice with hyphens in braces", "<option value={''}>{\"-- Objekt wählen --\"}</option>", "an empty choice written with „--“"],
   ])("fails for %s", (_name, line, rule) => {
     expect(violations("../pages/Sample.tsx", line)).toEqual([`src/pages/Sample.tsx:1 ${rule}`]);
   });
@@ -133,6 +174,11 @@ describe("visible German copy", () => {
     ["an em dash", '<td>{person.email ?? "—"}</td>'],
     ["an ellipsis", "<p>Lade…</p>"],
     ["a hyphen between words", "<p>Tage-Zähler</p>"],
+    ["an identifier that contains the word", "export function addReserveOverride(body: ReserveOverride) {}"],
+    ["a law with the space", '<p>§ 556 Abs. 3 BGB</p>'],
+    ["a call with a one-letter argument", "const next = rows.map((e) => format(e));"],
+    ["the English word as part of a name", "const isLegacyRow = row.legacy;"],
+    ["a plain empty choice", '<select><option value="">Bitte wählen</option><option value="a">--</option></select>'],
   ])("accepts %s", (_name, line) => {
     expect(violations("../pages/Sample.tsx", line)).toEqual([]);
   });

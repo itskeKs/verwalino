@@ -945,7 +945,8 @@ async def test_hosted_knowledge_is_off_by_default_without_a_provider_call(
         response = await client_a_admin.post(f"/api/properties/{approved_knowledge_graph.property_id}/knowledge/query",
                                             json={"question": "Heizkosten"})
         assert response.status_code == 503, response.text
-        assert response.json()["detail"] == "QA_DISABLED"
+        assert response.json()["detail"] == {
+            "code": "QA_DISABLED", "message": "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet."}
         assert not provider.calls
     finally:
         app.dependency_overrides.pop(get_knowledge_provider, None)

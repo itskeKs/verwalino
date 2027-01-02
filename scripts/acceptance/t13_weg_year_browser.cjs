@@ -2,6 +2,7 @@
  * Requires existing Playwright + Chrome; no seed API, SQL, or report files.
  * HV_PLAYWRIGHT_PACKAGE=/path/to/playwright node scripts/acceptance/t13_weg_year_browser.cjs
  */
+const { choose } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -21,7 +22,7 @@ let browser, page;
 async function go(path) { await page.goto(base + path); }
 async function click(name) { await page.getByRole('button', { name, exact: true }).click(); }
 async function fill(label, value) { await page.getByLabel(label, { exact: true }).fill(value); }
-async function select(label, value) { await page.getByLabel(label).selectOption(value); }
+async function select(label, value) { await choose(page.getByLabel(label), value); }
 function cents(value) {
   assert.match(value, /^-?\d+\.\d{2}$/);
   return Number(value.replace('.', ''));
@@ -71,7 +72,7 @@ let context;
     }
   });
   await go('/'); await fill('E-Mail', 'test@example.de'); await fill('Passwort', 'testpassword'); await click('Anmelden');
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   authenticated = true;
   assert.ok(anonymousSessionProbes.length > 0, 'Anonymous bootstrap must require authentication');
   console.log('Expected pre-login session probes:', anonymousSessionProbes);
@@ -102,7 +103,7 @@ let context;
 
   await go('/wirtschaftsplaene'); await click('+ Neuer Wirtschaftsplan'); await select('WEG-Objekt *', propertyId);
   await fill('Wirtschaftsjahr *', '2025'); await fill('Zeitraum von *', '2025-01-01'); await fill('Zeitraum bis *', '2025-12-31'); await fill('Rücklagenzuführung (Jahr)', '1000.00'); await click('Anlegen');
-  await click('+ Position'); await page.locator('tbody select').selectOption('WEG_VERWALTERKOSTEN'); await page.locator('tbody input').fill('5000.00');
+  await click('+ Position'); await choose(page.getByRole('combobox', { name: 'Kategorie 1', exact: true }), 'WEG_VERWALTERKOSTEN'); await page.locator('tbody input').fill('5000.00');
   await fill('Rücklagenzuführung (Jahr)', '1000.00');
   await coverage('T13 vollständig: 5000 EUR Plan-Kosten und 1000 EUR Rücklage, MEA 600/400, volles Jahr 2025.'); await click('Berechnen');
   const advances = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Hausgeld-Vorschüsse je Eigentümer', exact: true }) });
@@ -123,14 +124,14 @@ let context;
   for (const [owner, amount, months] of [[ada, '300.00', 12], [bruno, '200.00', 11]]) {
     for (let m = 1; m <= months; m++) {
       await go('/zahlungen'); await click('+ Neue Zahlung'); await select('Bankkonto *', { label: `${account} (${property})` }); await select('Zahlungstyp *', 'HAUSGELD_VORSCHUSS');
-      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentümer', { label: owner }); await fill('Periode Jahr', '2025'); await fill('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
-      await click('Anlegen'); await click('Buchen'); await page.getByRole('heading', { name: 'Zahlung Gebucht', exact: true }).waitFor();
+      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentümer *', { label: owner }); await fill('Periode Jahr', '2025'); await select('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
+      await click('Anlegen'); await click('Buchen'); await page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true }).getByRole('button', { name: 'Buchen', exact: true }).click(); await page.getByRole('heading', { name: 'Zahlung Gebucht', exact: true }).waitFor();
     }
     console.log('UI booked monthly Hausgeld:', owner, months, amount);
   }
   for (const [category, label, amount] of [['WEG_VERWALTERKOSTEN', 'WEG-Verwalterkosten', '3000.00'], ['GARTENPFLEGE', 'Gartenpflege', '2000.00'], ['ERHALTUNGSRUECKLAGE', 'Erhaltungsrücklage / Instandhaltungsrücklage', '1000.00']]) {
     await go('/kosten'); await click('+ Neue Kostenposition'); await select('Objekt *', propertyId); await select('Kategorie *', { label: `${category} ${label}` });
-    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschl. Eigentümer', 'MEA'); await click('Speichern');
+    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschlüssel Eigentümer', 'MEA'); await click('Speichern');
     await page.getByRole('row').filter({ hasText: `${category} ` }).filter({ hasText: property }).getByRole('link', { name: 'Details', exact: true }).click(); await click('Bestätigen'); await page.getByText('Bestätigt', { exact: true }).first().waitFor();
   }
   console.log('UI confirmed costs 3000 + 2000 and separate reserve 1000');
@@ -189,7 +190,7 @@ let context;
   await protocol.getByText('Beide Eigentümer anwesend.', { exact: false }).waitFor();
   await click('Als durchgefuehrt markieren'); await page.getByRole('button', { name: 'In Beschluss-Sammlung', exact: true }).waitFor(); await click('In Beschluss-Sammlung'); await page.getByRole('button', { name: 'Uebernommen', exact: true }).waitFor();
   await pdf('Niederschrift-PDF', [prefix, 'T13 Jahresabrechnung 2025', 'Angenommen', '1000/1000 MEA']);
-  await go('/beschluss-sammlung'); await page.locator('main select').selectOption(propertyId); await page.getByRole('cell', { name: wording, exact: true }).waitFor();
+  await go('/beschluss-sammlung'); await choose(page.getByRole('combobox', { name: 'Objektfilter', exact: true }), propertyId); await page.getByRole('cell', { name: wording, exact: true }).waitFor();
   const entry = page.getByRole('row').filter({ hasText: wording }); assert.equal(await entry.getByRole('cell').first().innerText(), '1');
   await pdf('Beschluss-Sammlung PDF', [prefix, '2025', 'T13 synthetischer Versammlungsraum']);
   assert.deepEqual(browserErrors, []); assert.deepEqual(failedResponses, []);

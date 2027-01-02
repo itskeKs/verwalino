@@ -46,6 +46,8 @@ from types import SimpleNamespace
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
+from app.engine.payment_blocks import BlockFacts, spread
+from app.engine.unit_account import Block
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, _reaches_past, assigned_to_period, credited_by_assigned_month,
 )
@@ -64,6 +66,7 @@ LEVY_PAYMENTS_FROM = (4, 10, 0)
 # The first engine that freezes the payment record (#1062) and the first that places movements by it (#1118).
 RECORD_FROM = (4, 18, 0)
 PLACED_FROM = (4, 19, 0)
+BLOCKS_FROM = (4, 20, 0)
 
 R1, R6, R7 = "weg_older_statement_correction_required", "weg_previous_year_payments_mismatch", "weg_previous_year_payments_unknown"
 LEVY_WITHOUT_BLOCK = "levy"
@@ -87,6 +90,14 @@ def engine_version(text: str | None) -> tuple[int, ...] | None:
     except ValueError:
         return None
     return parts + (0,) * (3 - len(parts))
+
+
+def at_least(text: str | None, floor: tuple[int, ...]) -> bool:
+    version = engine_version(text)
+    if version is None:
+        return False
+    width = max(len(version), len(floor))
+    return version + (0,) * (width - len(version)) >= floor + (0,) * (width - len(floor))
 
 
 class RecordRefusal(Exception):
@@ -135,6 +146,8 @@ class Ledger:
     kept: tuple[tuple[uuid.UUID, date, uuid.UUID, Decimal], ...] = ()
     opening: Decimal = ZERO
     closing: Decimal = ZERO
+    block_split: Mapping[Block, Decimal] = field(default_factory=dict)
+    block_pinned: Mapping[tuple[uuid.UUID, Block], Decimal] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
@@ -164,11 +177,19 @@ class Statement:
     transition: tuple[date, date] | None = None
     unit_owners: Mapping[uuid.UUID, bool] | None = None
     ledger: Ledger | None = None
+    blocks: Mapping[Block, BlockFacts] | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return at_least(self.engine_version, BLOCKS_FROM)
+
     cash_of: dict[uuid.UUID, Decimal] = field(init=False, repr=False, default_factory=dict)
 
     def __post_init__(self):
         cash: dict[uuid.UUID, Decimal] = {}
         for entry in self.entries or ():
+            if self.blocked != (entry.unit_id is not None) or self.blocked != (entry.since is not None):
+                raise ValueError("Payment record keys disagree with the engine version")
             if entry.movement_id is not None:
                 cash[entry.movement_id] = cash.get(entry.movement_id, ZERO) + entry.cash
         object.__setattr__(self, "cash_of", cash)
@@ -349,6 +370,7 @@ class Placement:
         self._reads: dict[int, Statement | None] = {}
         self._lam = lam or {}
         self._records: dict[int, tuple] = {}
+        self._block_parts_cache = {}
         self._parts_cache: dict[int, dict[uuid.UUID, Part]] = {}
         self._late_cache: dict[int, list] = {}
         self._counted_ids: set[uuid.UUID] = set()
@@ -786,6 +808,29 @@ class Placement:
             self._parts_cache[key] = self._read_parts(statement)
         return self._parts_cache[key]
 
+    def held_block_parts(self, statement: Statement) -> dict[tuple[uuid.UUID, Block], Part]:
+        if statement not in self._block_parts_cache:
+            self._block_parts_cache[statement] = {
+                (e.movement_id, e.block): Part(e.role, e.cash, e.paid, e.levy, e.out)
+                for e in statement.entries or () if e.movement_id is not None and e.block is not None}
+        return self._block_parts_cache[statement]
+
+    def block_parts(self, owner, unit, others, credits):
+        """Separate the frozen contributions from the readable total, spreading only the older remainder."""
+        totals = self.unit_parts(owner, unit, others)
+        return self.split_parts(unit, others, credits, totals)
+
+    def split_parts(self, unit, others, credits, totals):
+        held = [self.held_block_parts(x) for x in others if x.blocked]
+        result = {b: [] for b in credits}
+        for field_name, total in zip(("paid", "levy", "out"), totals, strict=True):
+            frozen = {b: sum((getattr(parts[m, b], field_name) for parts in held for m in unit if (m, b) in parts), ZERO)
+                      for b in credits}
+            older = spread(total - sum(frozen.values(), ZERO), credits)
+            for b in credits:
+                result[b].append(frozen[b] + older[b])
+        return {b: tuple(values) for b, values in result.items()}
+
     def _read_parts(self, statement: Statement) -> dict[uuid.UUID, Part]:
         if statement.entries is not None:
             items = [(e.owner_profile_id, e.movement_id, e.type, e.role, e.cash, e.paid, e.levy, e.out) for e in statement.entries]
@@ -810,6 +855,12 @@ class Placement:
                 if movement_id is None:
                     continue
                 if out is not None:
+                    previous = parts.get(movement_id)
+                    if previous is not None:
+                        cash += previous.cash
+                        paid += previous.paid
+                        levy += previous.levy
+                        out += previous.out
                     parts[movement_id] = Part(role, cash, paid, levy, out)
                 elif kind == RESERVE and role != NETTED and cash != 0:
                     if readable:

@@ -50,6 +50,7 @@ def _sums(inputs, key):
     return totals
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_finalized_payload_holds_the_record_and_its_sums_are_the_frozen_figures(client_a_admin, seed_data):
     api = client_a_admin
@@ -64,7 +65,7 @@ async def test_a_finalized_payload_holds_the_record_and_its_sums_are_the_frozen_
     await _finalize_statement(api, run)
 
     inputs, sha, engine = _frozen(run)
-    assert engine == 'm4.19.0'
+    assert engine == 'm4.20.0'
     # By hand: Hausgeld 11.500 received; the duplicate and its Storno net to nothing; of the reserve shares (600 and 400)
     # only the 500 the Hausgeld left unpaid of the Soll 12.000 count, the earlier share takes them; the levy 800.
     assert _summary(inputs) == [
@@ -88,6 +89,7 @@ async def test_a_finalized_payload_holds_the_record_and_its_sums_are_the_frozen_
     assert _frozen(run_2026)[0]['payment_record'] == []
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_finalized_record_and_digest_never_change_when_a_later_payment_or_storno_is_booked(client_a_admin, seed_data):
     api = client_a_admin
@@ -103,6 +105,7 @@ async def test_a_finalized_record_and_digest_never_change_when_a_later_payment_o
     assert (await api.get(f'/api/weg-settlements/{run}')).json()['snapshot_sha256'] == before[1]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_draft_recalculated_twice_freezes_the_same_record_in_the_same_order(client_a_admin, seed_data):
     api = client_a_admin
@@ -117,6 +120,7 @@ async def test_a_draft_recalculated_twice_freezes_the_same_record_in_the_same_or
     assert first and _frozen(run)[0]['payment_record'] == first
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_sibling_property_and_another_owner_do_not_leak_into_the_record(client_a_admin, seed_data):
     api = client_a_admin
@@ -138,6 +142,7 @@ def _organization_of(run):
         return uuid.UUID(str(cursor.fetchone()[0]))
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(client_a_admin, seed_data, app_rw_session):
     """No query per owner or per payment: after a year counted by the assigned month (where each payer outside the units
@@ -178,6 +183,7 @@ async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(cl
     assert len(owners) == 5 and many == one
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_statement_of_an_older_engine_is_read_as_before_and_never_gains_a_record(client_a_admin, seed_data):
     """Payload, digest and PDF of a statement an older engine froze stay as they were, whatever is booked and computed

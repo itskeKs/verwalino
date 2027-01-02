@@ -1,3 +1,10 @@
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
+import { useConfirm } from "../components/ui/useConfirm";
+import { clearFileInput } from "../components/ui/form-control";
+import { FileField } from "../components/ui/file-field";
+import { Select } from "../components/ui/select";
 /**
  * Mandate detail -- Stammdaten des Mandats + Dokumente (Verträge/Unterlagen).
  *
@@ -6,9 +13,9 @@
  */
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { formatDate } from "../lib/format";
+import { formatDate, formatDateTime, formatFileSize } from "../lib/format";
 import { useParams, Link } from "react-router-dom";
-import { ArrowLeft, Upload, Download, Trash2, FileText } from "lucide-react";
+import { Upload, Download, Trash2, FileText } from "lucide-react";
 import {
   getMandate,
   updateMandate,
@@ -21,11 +28,15 @@ import {
 import type { Mandate, MandateDocument, MandateDocType } from "../api/types";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { SearchChoice } from "../components/SearchChoice";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
+import { ListBackLink } from "../components/ListBackLink";
+import { useFormOpener } from "../components/openForm";
+import { managementLabel } from "../lib/domainLabels";
 import { useAuth } from "../auth/useAuth";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge, type BadgeTone } from "../components/ui/badge";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const MANDATE_TYPE_LABELS: Record<Mandate["mandate_type"], string> = {
   WEG: "WEG-Verwaltung",
@@ -57,12 +68,6 @@ const DOC_TYPE_TONES: Record<MandateDocType, BadgeTone> = {
   SONSTIGES: "default",
 };
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 interface DocumentScope { id: string; label: string; scope_type: string; valid_from: string; valid_to: string | null }
 
 export function MandateDetailPage() {
@@ -82,6 +87,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
   const [archiveDoc, setArchiveDoc] = useState<string | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
   const [archiving, setArchiving] = useState(false);
+  const { formRef: archiveFormRef, press: pressArchive } = useFormOpener<HTMLFormElement>(archiveDoc !== null);
   const requestVersion = useRef<symbol | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +111,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         setMandate(m);
         setDocs(d);
       })
-      .catch((err) => { if (version === requestVersion.current) setError(err instanceof ApiError ? err.message : String(err)); })
+      .catch((err) => { if (version === requestVersion.current) setError(errorMessage(err)); })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
   }, [mandateId, includeArchived]);
 
@@ -131,23 +137,26 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
       setDocType("VERWALTERVERTRAG");
       // reset the native file input
       const input = document.getElementById("mandate-file") as HTMLInputElement | null;
-      if (input) input.value = "";
+      clearFileInput(input);
       reload();
     } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : String(err));
+      setUploadError(errorMessage(err));
     } finally {
       setUploading(false);
     }
   }
 
+  const confirm = useConfirm();
   async function handleDelete(docId: string) {
     if (!mandateId) return;
-    if (!window.confirm("Dokument wirklich löschen?")) return;
+    const version = requestVersion.current;
+    if (!await confirm({ title: "Dokument wirklich löschen?", description: "Das Dokument wird gelöscht.", action: "Löschen", destructive: true })
+        || version !== requestVersion.current) return;
     try {
       await deleteMandateDocument(mandateId, docId);
       reload();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -158,72 +167,77 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
     try {
       await archiveMandateDocument(mandateId, archiveDoc, archiveReason.trim());
       setArchiveDoc(null); setArchiveReason(""); reload();
-    } catch (err) { setError(String(err)); } finally { setArchiving(false); }
+    } catch (err) { setError(errorMessage(err)); } finally { setArchiving(false); }
   }
 
-  if (loading) return <p className="text-sm text-muted-foreground">Lade…</p>;
-  if (error && !mandate) return <p className="error-text">{error}</p>;
-  if (!mandate) return <p className="error-text">Mandat nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!mandate) return (
+    <div className="grid gap-6">
+      <p><ListBackLink to="/mandate" className="link">&larr; Alle Mandate</ListBackLink></p>
+      <h1>Mandat</h1>
+      <ListState flush loading={false} error={error ?? "Mandat nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   return (
-    <div className="space-y-5">
-      <Link to="/mandate" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-        <ArrowLeft className="h-4 w-4" /> Alle Mandate
-      </Link>
+    <div className="grid gap-6">
+      <p><ListBackLink to="/mandate" className="link">&larr; Alle Mandate</ListBackLink></p>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="m-0">{mandate.label || "Mandat"}</h1>
+      <div className="flex flex-wrap items-center gap-4 [&>*]:!my-0">
+        <h1><BreakableText>{mandate.label || "Mandat"}</BreakableText></h1>
         <Badge tone={mandate.mandate_type === "WEG" ? "primary" : mandate.mandate_type === "MIET" ? "success" : "warning"}>
           {MANDATE_TYPE_LABELS[mandate.mandate_type]}
         </Badge>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">Unterlagen derzeit nicht verfügbar. Bitte neu laden. {error}</Notice>}
 
-      <Card>
-        <CardHeader>
+      <Card className="grid gap-4">
+        <CardHeader className="pb-0">
           <CardTitle>Stammdaten</CardTitle>
         </CardHeader>
-        <CardContent>
-          {session?.role === "OWNER_ADMIN" && <MasterDataEditor title="Mandat bearbeiten"
+        <CardContent className="grid gap-4 [&>*]:!my-0">
+          {session?.role === "OWNER_ADMIN" && <div className="actions"><MasterDataEditor title="Mandat bearbeiten"
             initial={{ label: mandate.label, mandate_type: mandate.mandate_type, start_date: mandate.start_date, end_date: mandate.end_date }}
-            fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", type: "date" }, { key: "end_date", label: "Ende", type: "date", nullable: true }]}
+            fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", date: true }, { key: "end_date", label: "Ende", date: true, nullable: true }]}
             save={changes => updateMandate(mandate.id, changes)} onSaved={reload}
-            confirmChanges={changes => changes.end_date ? "Mandat zum angegebenen Datum beenden? Historische Daten bleiben erhalten." : null}
-            description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." />}
-          <table className="info-table">
+            confirmChanges={changes => changes.end_date ? { title: "Mandat zum angegebenen Datum beenden?", description: "Historische Daten bleiben erhalten." } : null}
+            description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." /></div>}
+          <DataTable>
             <tbody>
-              <tr><td>Art</td><td>{MANDATE_TYPE_LABELS[mandate.mandate_type]}</td></tr>
-              <tr><td>Bezeichnung</td><td>{mandate.label || "—"}</td></tr>
-              <tr><td>Beginn</td><td>{formatDate(mandate.start_date)}</td></tr>
-              <tr><td>Ende</td><td>{mandate.end_date ? formatDate(mandate.end_date) : "laufend"}</td></tr>
+              <tr><th scope="row">Art</th><td>{MANDATE_TYPE_LABELS[mandate.mandate_type]}</td></tr>
+              <tr><th scope="row">Bezeichnung</th><td><BreakableText>{mandate.label || "—"}</BreakableText></td></tr>
+              <tr><th scope="row">Beginn</th><td>{formatDate(mandate.start_date)}</td></tr>
+              <tr><th scope="row">Ende</th><td>{mandate.end_date ? formatDate(mandate.end_date) : "laufend"}</td></tr>
             </tbody>
-          </table>
+          </DataTable>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
+      <Card className="grid gap-4">
+        <CardHeader className="pb-0">
           <CardTitle>Zugängliche Dokumente</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="grid gap-4 [&>*]:!my-0">
           <p>Diese Liste enthält nur Unterlagen mit Ihren aktuellen Leserechten und ist keine vollständige Mandatsakte. Alte Unterlagen ohne geprüfte Bereichszuordnung bleiben in Quarantäne und sind hier nicht zugänglich.</p>
-          <label><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)} /> Archivierte Unterlagen anzeigen</label>
-          <Button type="button" onClick={reload}>Unterlagen neu laden</Button>
+          <label className="choice-hang"><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)} /> <span>Archivierte Unterlagen anzeigen</span></label>
+          <div className="actions"><Button type="button" onClick={reload}>Unterlagen neu laden</Button></div>
           {isWrite && (
             <form onSubmit={handleUpload} className="rounded-md border border-border bg-secondary/40 p-4">
-              <p className="mb-3 text-sm font-medium">Dokument hochladen</p>
-              <p className="mb-3 text-sm">Laden Sie ein eigenständig vorliegendes Original in einen ausdrücklich berechtigten Bereich hoch. Alte Unterlagen ohne geprüfte Zuordnung bleiben in Quarantäne; historische Upload-Angaben belegen keine Herkunft.</p>
-              {uploadError && <p className="error-text mb-2">{uploadError}</p>}
-              <fieldset className="form-grid" disabled={uploading} style={{ border: 0, padding: 0, minWidth: 0 }}>
+              <p className="text-sm font-medium">Dokument hochladen</p>
+              <p className="text-sm">Laden Sie ein eigenständig vorliegendes Original in einen ausdrücklich berechtigten Bereich hoch. Alte Unterlagen ohne geprüfte Zuordnung bleiben in Quarantäne; historische Upload-Angaben belegen keine Herkunft.</p>
+              {uploadError && <Notice tone="error">{uploadError}</Notice>}
+              <fieldset className="select-caption-grid form-grid [&>*]:!my-0" disabled={uploading} style={{ border: 0, padding: 0, minWidth: 0 }}>
                 <SearchChoice<DocumentScope> endpoint={`/api/accounting-scopes/page?management_mandate_id=${mandateId}&capability=prepare`}
                   value={scope} onChange={setScope} required label="Bereich für neuen Upload *"
-                  display={item => `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />
+                  none={<>Für dieses Mandat steht kein Bereich zur Auswahl, in den Sie hochladen dürfen. Ein Administrator legt ihn unter <Link to="/berechtigungen/teamrechte" className="link underline">Teamrechte</Link> mit „Bereich anlegen“ an (dort das Mandat wählen) und erteilt Ihnen das Recht „Vorbereiten“.</>}
+                  display={item => `${item.label} · ${managementLabel(item.scope_type)} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />
                 {scope && <label>Begründung der Bereichszuordnung<input required maxLength={2000} value={scopeReason} onChange={e => setScopeReason(e.target.value)} /></label>}
                 {scope && <p className="form-full-width">Prüfen Sie, dass der gesamte Dateiinhalt für diesen Bereich bestimmt ist. Die Zuordnung und das Original werden unveränderlich gespeichert.</p>}
                 <label>
                   Art *
-                  <select
+                  <Select
                     required
                     value={docType}
                     onChange={(e) => setDocType(e.target.value as MandateDocType)}
@@ -231,7 +245,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                     {DOC_TYPE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Bezeichnung
@@ -242,16 +256,14 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                     onChange={(e) => setTitle(e.target.value)}
                   />
                 </label>
-                <label className="form-full-width">
-                  Datei *
-                  <input
+                <div className="form-full-width">
+                  <FileField caption="Datei *"
                     id="mandate-file"
-                    type="file"
                     required
                     onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                   />
-                </label>
-                <div className="form-actions">
+                </div>
+                <div className="actions form-full-width">
                   <Button type="submit" disabled={uploading || !file || !scope || !scopeReason.trim()}>
                     <Upload className="h-4 w-4" />
                     {uploading ? "Lade hoch…" : "Hochladen"}
@@ -261,17 +273,18 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
             </form>
           )}
 
-          {archiveDoc && <form onSubmit={handleArchive}>
+          {archiveDoc && <form ref={archiveFormRef} onSubmit={handleArchive}>
             <label>Begründung der Archivierung<input required maxLength={2000} disabled={archiving} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} /></label>
-            <Button type="submit" disabled={archiving || !archiveReason.trim()}>Archivierung speichern</Button>
-            <Button type="button" disabled={archiving} onClick={() => setArchiveDoc(null)}>Abbrechen</Button>
+            <div className="actions">
+              <Button type="submit" disabled={archiving || !archiveReason.trim()}>Archivierung speichern</Button>
+              <Button type="button" disabled={archiving} onClick={() => setArchiveDoc(null)}>Abbrechen</Button>
+            </div>
             <p>Original und Zuordnung bleiben erhalten. Archivierte Unterlagen können weiterhin mit Exportrecht geöffnet werden.</p>
           </form>}
-          {error ? <p role="alert">Unterlagen derzeit nicht verfügbar. Bitte neu laden.</p> : docs.length === 0 ? (
-            <p className="empty-hint">Keine zugänglichen Unterlagen für diese Auswahl.</p>
+          {error ? null : docs.length === 0 ? (
+            <ListState flush loading={false} error={null} retry={reload} empty="Keine zugänglichen Unterlagen für diese Auswahl." />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="data-table">
+            <DataTable wide>
                 <thead>
                   <tr>
                     <th>Art</th>
@@ -293,17 +306,17 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                         <div className="flex items-center gap-2">
                           <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                           <span className="font-medium">
-                            {d.title || d.original_filename || "Dokument"}
+                            <BreakableText>{d.title || d.original_filename || "Dokument"}</BreakableText>
                           </span>
                         </div>
                         {d.title && d.original_filename && (
-                          <span className="text-xs text-muted-foreground">{d.original_filename}</span>
+                          <span className="text-xs text-muted-foreground"><BreakableText>{d.original_filename}</BreakableText></span>
                         )}
                       </td>
-                      <td className="tabular-nums">{formatSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · {d.archive_reason}</span>}</td>
-                      <td className="tabular-nums">{d.uploaded_at ? formatDate(d.uploaded_at) : "—"}</td>
+                      <td>{formatFileSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · <BreakableText>{d.archive_reason ?? ""}</BreakableText></span>}</td>
+                      <td>{d.uploaded_at ? formatDateTime(d.uploaded_at) : "—"}</td>
                       <td>
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="actions justify-end">
                           <a
                             href={mandateDocumentDownloadUrl(mandate.id, d.id)}
                             target="_blank"
@@ -312,7 +325,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                           >
                             <Download className="h-3.5 w-3.5" /> Öffnen
                           </a>
-                          {isWrite && d.accounting_scope_id && !d.archived_at && <Button type="button" onClick={() => { setArchiveDoc(d.id); setArchiveReason(""); }}>Archivieren</Button>}
+                          {isWrite && d.accounting_scope_id && !d.archived_at && <Button type="button" onClick={event => { if (pressArchive(event.currentTarget, archiveDoc === d.id)) return; setArchiveDoc(d.id); setArchiveReason(""); }}>Archivieren</Button>}
                           {isWrite && !d.accounting_scope_id && (
                             <button
                               className="btn btn--small btn--danger"
@@ -327,8 +340,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
           )}
         </CardContent>
       </Card>

@@ -1,8 +1,9 @@
 """Per-key weight vectors (section 2) + time x key chaining (section 3.2).
 
 For ONE cost position the engine builds, for every (unit, time-slice) cell of
-the whole property, the EXACT ungerounded share, then rounds the whole set
-ONCE via distribute_amount (ADR-0005 reihenfolge-disziplin).  This module
+the whole property, the exact unrounded share. Each pool is rounded once
+via distribute_amount (ADR-0005). A manual amount forms its own pool per
+unit from m3.11.0, while other keys use one pass per position. This module
 produces those cells; settlement.py assembles them into the addressee's bill
 and the vacancy attribution.
 
@@ -22,9 +23,8 @@ The cents are cut by EXACT weights: every cell hands distribute_amount a Fractio
 time or consumption factor, no quotient rounded to Decimal precision). A rounded quotient (1/18, say) made the
 floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265). The
 Decimal factors stay what Cell.exact shows. Only the floors and the number of spare cents are exact: who takes a spare
-cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275), so that every
-statement of a cost over several periods, an earlier one finalized under an older engine version included, comes from
-one split.
+cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275).
+The ranking within a pool is unchanged even where #1376 separates previously pooled manual amounts.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from itertools import product
+from itertools import groupby, product
 
 from app.engine.periods import (
     CoverPeriod,
@@ -65,7 +65,7 @@ class Cell:
     unit_id: uuid.UUID
     cover: CoverPeriod
     exact: Decimal  # ungerounded share (key x time)
-    amount: Decimal  # final cent amount (after the single Largest-Remainder pass)
+    amount: Decimal  # final cent amount (after balancing its pool)
     # The key-base numerator/denominator and time fraction for the rechenweg.
     key_base_share: Decimal | None
     key_base_total: Decimal | None
@@ -91,17 +91,16 @@ def _unit_weight(unit: UnitInput, key: str) -> Decimal:
     elif key == "VERBRAUCH":
         val = unit.consumption
     else:
-        raise DistributionError(f"Unknown weighted key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
 
     if val is None:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) is missing the base quantity for "
-            f"key {key}; cannot distribute (escalate -- no silent 0). "
-            f"section 2.6"
+            f"Für die Einheit {unit.number} fehlt der Wert für den Verteilerschlüssel, zum Beispiel Wohnfläche, "
+            "beheizte Fläche oder Verbrauch. Bitte ergänzen Sie ihn an der Einheit oder in der Abrechnung."
         )
     if val < 0:
         raise DistributionError(
-            f"Unit {unit.number} ({unit.id}) has negative base for key {key}: {val}"
+            f"Die Einheit {unit.number} hat für den Verteilerschlüssel einen negativen Wert. Bitte korrigieren Sie die Angabe."
         )
     return val
 
@@ -113,21 +112,18 @@ def effective_total(position: CostPositionInput) -> Decimal:
     - GEMISCHT_PRUEFEN / TEILWEISE_PRUEFEN (CO2): apportionable_tenant_amount
       (the explicitly herausgerechnete Mieteranteil) -- REQUIRED, else escalate;
       and it is part of the cost, so it lies between zero and gross_amount (#1344).
+    - UMLAGEFAEHIG_EXTERN_PRUEFEN: the apportionable_tenant_amount where one was determined, else gross_amount (#1367).
     - EXTERNE_ABRECHNUNG: sum of the per-unit external tenant amounts.
     - MANUELLER_BETRAG: sum of the per-unit manual amounts.
     """
     key = position.tenant_distribution_key
-    appo = position.tenant_apportionable
 
     if key == "EXTERNE_ABRECHNUNG":
         return sum((e.tenant_amount for e in position.external_amounts), Decimal(0))
     if key == "MANUELLER_BETRAG":
         return sum((m.amount for m in position.manual_amounts), Decimal(0))
 
-    if appo in APPORTIONABLE_AMOUNT_REQUIRED:
-        return required_tenant_share(position)
-
-    return position.gross_amount
+    return tenant_pool(position)
 
 
 def _german_amount(amount: Decimal) -> str:
@@ -235,8 +231,8 @@ def direct_amount_facts(
         if external_charge is None:
             external_charge = effective_total(position)
         return {("run", statement_id): external_charge} if external_charge else {}
-    raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
-                            f"definition of the amounts it states across statements (#1357)")
+    raise DistributionError(f"Für die Kostenposition „{position.label}“ lassen sich die Beträge nicht über mehrere "
+                            "Abrechnungen prüfen.")
 
 
 # Check at most this many complete selections per coupled component. Larger components get linear bounds.
@@ -436,11 +432,11 @@ class ManualAmountDiffersAcrossStatementsError(DistributionError):
 
     def __init__(self, position: CostPositionInput, previous: Decimal) -> None:
         self.cost_entry_id = position.cost_entry_id
-        super().__init__(
+        self.conflict_message = (
             f"Für die Kostenposition „{position.label}“ sind für diese Einheit und denselben Leistungszeitraum "
-            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen. "
-            f"Bitte verwenden Sie denselben Betrag."
+            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen."
         )
+        super().__init__(f"{self.conflict_message} Bitte verwenden Sie denselben Betrag.")
 
     def refusal(self) -> dict:
         return {"code": "manual_amount_differs_across_statements", "cost_entry_id": str(self.cost_entry_id),
@@ -507,24 +503,22 @@ def required_tenant_share(position: CostPositionInput) -> Decimal:
     share = position.apportionable_tenant_amount
     if share is None:
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) "
-            f"has tenant_apportionable={position.tenant_apportionable} but no apportionable_tenant_amount; "
-            f"the umzulegender Mieteranteil is undefined (escalate -- do not "
-            f"silently apportion gross). section 6.2"
+            f"Für die Kostenposition „{position.label}“ fehlt der umlagefähige Betrag. "
+            "Bitte ergänzen Sie ihn an der Kostenposition."
         )
     require_share_within_cost(position, share)
     return share
 
 
-def direct_amounts_cap(position: CostPositionInput) -> Decimal:
-    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
+def tenant_pool(position: CostPositionInput) -> Decimal:
+    """The part of a cost that may be passed on to tenants: the one decision of every reader (#1367).
 
-    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version.
-    A recoverable version uses its explicit tenant share when required or when one was entered for external review.
-    Otherwise its gross amount limits the charge.
+    A recoverable position uses its explicit tenant share when the class requires one or when one was determined for
+    an external review (UMLAGEFAEHIG_EXTERN_PRUEFEN, whose per-unit external amounts are the share, so it need not be
+    entered). The share is a part of the cost (require_share_within_cost). Otherwise the gross amount is the pool: an
+    unknown share is not zero, and a stale share on any other class does not limit. Read by the weighted keys
+    (effective_total), the internal heating pool and the limit of the direct keys (direct_amounts_cap).
     """
-    if not is_billable_to_tenant(position):
-        return Decimal("0.00")
     if position.tenant_apportionable in APPORTIONABLE_AMOUNT_REQUIRED:
         return required_tenant_share(position)
     share = position.apportionable_tenant_amount
@@ -532,6 +526,17 @@ def direct_amounts_cap(position: CostPositionInput) -> Decimal:
         require_share_within_cost(position, share)
         return share
     return position.gross_amount
+
+
+def direct_amounts_cap(position: CostPositionInput) -> Decimal:
+    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
+
+    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version. A recoverable
+    version is limited by the pool every key shares (tenant_pool).
+    """
+    if not is_billable_to_tenant(position):
+        return Decimal("0.00")
+    return tenant_pool(position)
 
 
 def is_billable_to_tenant(position: CostPositionInput) -> bool:
@@ -546,6 +551,26 @@ def is_billable_to_tenant(position: CostPositionInput) -> bool:
     return position.tenant_apportionable != "NICHT_UMLAGEFAEHIG"
 
 
+_CellSpec = tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]
+
+
+def _split_manual_amounts(cell_specs: list[_CellSpec]) -> list[Decimal]:
+    """The unit loop appends each flat's complete service-period cover contiguously."""
+    rounded = []
+    for _, group in groupby(cell_specs, key=lambda spec: spec[0]):
+        cells = list(group)
+        amount = cells[0][3]
+        assert amount is not None
+        if amount == 0:
+            # Explicit zero still supplies a cost line for each tenant.
+            rounded.extend([Decimal("0.00")] * len(cells))
+        else:
+            rounded.extend(distribute_amount(
+                amount, [cell[5] for cell in cells], rank_weights=[cell[2] for cell in cells],
+            ))
+    return rounded
+
+
 def distribute_position(
     position: CostPositionInput,
     units: list[UnitInput],
@@ -555,20 +580,17 @@ def distribute_position(
     period_end: date | None = None,
     allocation_period: tuple[date, date] | None = None,
 ) -> list[Cell]:
-    """Distribute one position over all (unit, slice) cells, rounded once.
+    """Balance the full source cover before selecting each cell's inclusive run days.
 
-    Returns one Cell per (participating unit, time-slice). Direct-amount keys
-    (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG) assign the per-unit amount and then
-    split it by time across that unit's slices; weighted keys build the
-    key-share x time factor for every cell. The single Largest-Remainder pass
-    runs over the complete source cover so sum(amounts) == effective_total
-    exactly. Optional inclusive run bounds then select each cell's day share.
+    MANUELLER_BETRAG splits each unit's amount among its own tenant and vacancy
+    slices. Weighted keys share one pool across units. EXTERNE_ABRECHNUNG assigns
+    each provider amount to its matching slice without a further time split.
     """
     key = position.tenant_distribution_key
     if key is None:
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) has no "
-            f"tenant_distribution_key; cannot distribute."
+            f"Für die Kostenposition „{position.label}“ fehlt ein Verteilerschlüssel für die Mieter. "
+            "Bitte ergänzen Sie ihn an der Kostenposition."
         )
 
     units_by_id = {unit.id: unit for unit in units}
@@ -585,7 +607,7 @@ def distribute_position(
     # Build (unit, cover, exact-weight, base_share, base_total, distribution-weight) per cell. The Decimal
     # exact-weight is the unrounded factor Cell.exact shows; the distribution weight is what distribute_amount
     # cuts the cents by: an exact Fraction (#1265).
-    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]] = []
+    cell_specs: list[_CellSpec] = []
 
     if key == "EXTERNE_ABRECHNUNG":
         # The external statement (Messdienst) already delivers a per-(unit,
@@ -608,10 +630,9 @@ def distribute_position(
             )
             if cover is None:
                 raise DistributionError(
-                    f"Position {position.category_code} ({position.cost_entry_id}): "
-                    f"external amount for unit {ext.unit_id} period "
-                    f"[{ext.period_from}..{ext.period_to}] matches no occupancy "
-                    f"slice -- escalate. section 5.2"
+                    f"Ein Betrag der externen Abrechnung zur Kostenposition „{position.label}“ lässt sich im berechneten "
+                    "Teil des Leistungszeitraums keinem Mietzeitraum der Einheit eindeutig zuordnen. "
+                    "Bitte prüfen Sie den Betrag und seinen Zeitraum."
                 )
             cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None,
                                Fraction(ext.tenant_amount)))
@@ -654,9 +675,9 @@ def distribute_position(
         weight_sum = sum(weights.values(), Decimal(0))
         if weight_sum == 0:
             raise DistributionError(
-                f"Position {position.category_code} ({position.cost_entry_id}): "
-                f"sum of weights for key {key} is zero (no participating unit "
-                f"with a positive base) -- escalate. section 2.6"
+                f"Für die Kostenposition „{position.label}“ lassen sich die Kosten nicht verteilen, weil ein Wert "
+                "größer als 0 für den Verteilerschlüssel für die Mieter fehlt. Bitte prüfen Sie die Werte der "
+                "Einheiten, beim Vorwegabzug Gewerbe sowohl der Gewerbeeinheiten als auch der übrigen Einheiten."
             )
         for unit in participating:
             w = weights[unit.id]
@@ -685,21 +706,22 @@ def distribute_position(
                 # The weight sum divides out inside distribute_amount: w * f alone is the cell's exact weight.
                 cell_specs.append((unit.id, cover, weight, base_share, weight_sum, Fraction(w) * exact_f))
     else:
-        raise DistributionError(f"Unsupported distribution key: {key}")
+        raise DistributionError("Der Verteilerschlüssel dieser Kostenposition wird nicht unterstützt.")
 
     if not cell_specs:
         return []
 
-    # Single Largest-Remainder pass over all cells (ADR-0005). The floors and the number of spare cents come from the
-    # exact weights: pre-normalized repeating decimals made the floors lose cents (#1265). WHO takes a spare cent is
-    # ranked by the shares of the weights engine m3.7.0 handed over (the Decimal cell weights; the person-days of
-    # PERSONENZAHL as fractions), so that an exact tie resolves as released up to m3.7.0 and every statement of one cost,
-    # whatever the engine version it was computed under, comes from the same split (#1275, ADR-0005 amendment).
-    rounded = distribute_amount(
-        total,
-        [spec[5] for spec in cell_specs],
-        rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
-    )
+    # Exact weights set floors and spare cents (#1265), released weights rank ties (#1275).
+    # Only manual amounts have independent pools per unit (#1376). Keep the common
+    # zero-weight refusal when every manual amount is zero.
+    if key == "MANUELLER_BETRAG" and any(spec[3] for spec in cell_specs):
+        rounded = _split_manual_amounts(cell_specs)
+    else:
+        rounded = distribute_amount(
+            total,
+            [spec[5] for spec in cell_specs],
+            rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
+        )
 
     sp_total = _sp_total_days(sp_from, sp_to)
     cells: list[Cell] = []
@@ -810,9 +832,14 @@ def _check_direct_sum(position: CostPositionInput, key: str) -> None:
     """
     items = _direct_items(position, key)
     if not items:
+        if key == "MANUELLER_BETRAG":
+            raise DistributionError(
+                f"Für die Kostenposition „{position.label}“ sind keine manuellen Beträge eingetragen. "
+                "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
+            )
         raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}) uses key "
-            f"{key} but carries no per-unit amounts -- escalate. section 2.5"
+            f"Für die Kostenposition „{position.label}“ sind keine Beträge der externen Abrechnung eingetragen. "
+            "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
         )
     require_direct_sum_within_cost(
         position, sum((amt for _, amt in items), Decimal(0)), direct_amounts_cap(position)

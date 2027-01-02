@@ -1,3 +1,6 @@
+import { Notice } from "./ui/notice";
+import { DataTable } from "./ui/table";
+import { useConfirm } from "./ui/useConfirm";
 /**
  * DSGVO admin panel (M9) -- embedded on the person detail page, OWNER_ADMIN only.
  *
@@ -8,10 +11,10 @@
  *   - Anonymisieren: explicit purge, refused (409) while still retention-bound.
  *   - Daten anzeigen (Art. 15/20 export).
  *
- * Mutations are confirmed (window.confirm) and surface backend 409 reasons.
+ * Mutations are confirmed in the app and surface backend 409 reasons.
  */
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   getDsgvoStatus,
   getDsgvoExport,
@@ -19,13 +22,15 @@ import {
   anonymizePerson,
 } from "../api/endpoints";
 import type { DsgvoStatus, DsgvoExport, DsgvoBinding } from "../api/types";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
 import { Badge } from "./ui/badge";
 import { formatDate, formatIban } from "../lib/format";
+import { BreakableText } from "./ui/BreakableText";
 
 const BINDING_LABELS: Record<string, string> = {
   COST_ENTRY_VENDOR: "Kostenbeleg (als Dienstleister)",
   SETTLEMENT_ADDRESSEE: "Adressat einer finalisierten Abrechnung",
+  FINALIZED_LEASE: "Mietvertrag in finalisierter Betriebskostenabrechnung",
   FINALIZED_OWNERSHIP: "Eigentümer in finalisierter WEG-Abrechnung/Plan",
   DUNNING: "Adressat einer ausgestellten Mahnung",
   BOOKED_PAYMENT: "Empfänger einer gebuchten Zahlung",
@@ -39,6 +44,8 @@ interface Props {
 }
 
 export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props) {
+  const confirm = useConfirm();
+  const generation = useRef(0);
   const [status, setStatus] = useState<DsgvoStatus | null>(null);
   const [exportData, setExportData] = useState<DsgvoExport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,19 +58,24 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
     setError(null);
     getDsgvoStatus(personId)
       .then(setStatus)
-      .catch((err) => setError(err instanceof ApiError ? err.message : String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, [personId]);
 
   useEffect(() => {
     reload();
+    const current = generation.current;
+    return () => { generation.current = current + 1; };
   }, [reload]);
 
   async function runAction(
     fn: () => Promise<DsgvoStatus>,
-    confirmMsg: string,
+    action: string,
+    confirmation: { title: string; description: string },
   ) {
-    if (!window.confirm(confirmMsg)) return;
+    const current = generation.current;
+    // Both the deletion request and the anonymisation change personal data for good.
+    if (!await confirm({ ...confirmation, destructive: true, action }) || current !== generation.current) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -73,7 +85,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       setNotice(describeApplied(result.applied));
       onChanged?.();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -86,7 +98,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
     try {
       setExportData(await getDsgvoExport(personId));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -95,22 +107,22 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
   if (loading) return null;
 
   return (
-    <div className="card" style={{ marginBottom: "1.5rem", borderLeft: "3px solid #6a4caf" }}>
+    <div className="card grid gap-4 [&>*]:!my-0">
       <h2>Datenschutz (DSGVO)</h2>
 
-      {error && <p className="error-text">{error}</p>}
-      {notice && <p style={{ color: "#1b7a37", fontSize: "0.85rem" }}>{notice}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
 
       {status && (
         <>
-          <table className="info-table">
+          <DataTable>
             <tbody>
               <tr>
-                <td>Status</td>
+                <th scope="row">Status</th>
                 <td>{describeState(status)}</td>
               </tr>
               <tr>
-                <td>Beurteilung Löschanfrage</td>
+                <th scope="row">Beurteilung Löschanfrage</th>
                 <td>
                   {status.already_anonymized
                     ? "Bereits anonymisiert"
@@ -123,8 +135,8 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
               </tr>
               {status.governing_retention_until && (
                 <tr>
-                  <td>Aufbewahrung bis</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>
+                  <th scope="row">Aufbewahrung bis</th>
+                  <td>
                     {formatDate(status.governing_retention_until)}
                     {status.purgeable_now ? " (abgelaufen — anonymisierbar)" : ""}
                   </td>
@@ -132,22 +144,22 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
               )}
               {status.deletion_requested_at && (
                 <tr>
-                  <td>Löschung beantragt am</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>
+                  <th scope="row">Löschung beantragt am</th>
+                  <td>
                     {formatDate(status.deletion_requested_at)}
                   </td>
                 </tr>
               )}
             </tbody>
-          </table>
+          </DataTable>
 
           {status.bindings.length > 0 && (
-            <div style={{ marginTop: "0.75rem" }}>
-              <strong style={{ fontSize: "0.85rem" }}>Aufbewahrungsbindungen</strong>
-              <ul style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0.4rem 0 0", paddingLeft: "1.2rem" }}>
+            <div className="grid gap-2 [&>*]:!my-0">
+              <strong style={{ fontSize: "14px" }}>Aufbewahrungsbindungen</strong>
+              <ul className="grid gap-2 text-sm text-muted-foreground">
                 {status.bindings.map((b: DsgvoBinding, i) => (
                   <li key={i}>
-                    {BINDING_LABELS[b.kind] ?? b.kind}
+                    {bindingLabel(b.kind)}
                     {b.retention_until ? ` — Aufbewahrung bis ${formatDate(b.retention_until)}` : ""}
                   </li>
                 ))}
@@ -156,16 +168,19 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           )}
 
           {!status.already_anonymized && (
-            <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <div className="actions">
               <button
                 className="btn btn--small"
                 disabled={busy || !canPrepare}
                 onClick={() =>
                   runAction(
-                    () => requestPersonDeletion(personId),
-                    status.decision === "RESTRICT" && !status.has_active_relationship
-                      ? "Löschung beantragen? Die Person wird unter Verarbeitungseinschränkung gestellt (aufbewahrungspflichtig gebunden)."
-                      : "Löschung beantragen? Ohne Aufbewahrungsbindung werden die Stammdaten sofort anonymisiert.",
+                    () => requestPersonDeletion(personId), "Löschung beantragen",
+                    {
+                      title: "Löschung beantragen?",
+                      description: status.decision === "RESTRICT" && !status.has_active_relationship
+                        ? "Die Person wird unter Verarbeitungseinschränkung gestellt (aufbewahrungspflichtig gebunden)."
+                        : "Ohne Aufbewahrungsbindung werden die Stammdaten sofort anonymisiert.",
+                    },
                   )
                 }
               >
@@ -176,8 +191,8 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                 disabled={busy || !canPrepare}
                 onClick={() =>
                   runAction(
-                    () => anonymizePerson(personId),
-                    "Personenstammdaten unwiderruflich anonymisieren? Aufbewahrungspflichtige Belege bleiben unverändert.",
+                    () => anonymizePerson(personId), "Anonymisieren",
+                    { title: "Personenstammdaten unwiderruflich anonymisieren?", description: "Aufbewahrungspflichtige Belege bleiben unverändert." },
                   )
                 }
               >
@@ -189,7 +204,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
             </div>
           )}
 
-          <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.75rem" }}>
+          <p className="text-sm text-muted-foreground">
             Aufbewahrungspflichtige Belege (Buchungen, finalisierte Abrechnungen,
             Mahnungen) werden nie verändert; geändert werden ausschließlich die
             Personenstammdaten. Fristen/Aufbewahrungsdauer sind provisorisch
@@ -197,27 +212,27 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           </p>
 
           {exportData && (
-            <div className="mt-4 rounded-md border border-border bg-secondary/40 p-4">
-              <p className="mb-3 text-sm font-semibold">Auskunft (Art. 15/20 DSGVO)</p>
+            <div className="grid gap-4 border border-border p-4">
+              <p className="text-sm font-semibold">Auskunft (Art. 15/20 DSGVO)</p>
 
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Stammdaten
               </p>
-              <table className="info-table mb-3">
+              <DataTable>
                 <tbody>
                   {personRows(exportData.person).map(([k, v]) => (
                     <tr key={k}>
-                      <td>{k}</td>
-                      <td>{v}</td>
+                      <th scope="row">{k}</th>
+                      <td><BreakableText>{v}</BreakableText></td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </DataTable>
 
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Rollen
               </p>
-              <div className="mb-3 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {roleChips(exportData.roles).length === 0 ? (
                   <span className="text-sm text-muted-foreground">keine Rollen</span>
                 ) : (
@@ -229,16 +244,16 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                 )}
               </div>
 
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Aufbewahrungsbindungen
               </p>
               {exportData.retention_bindings.length === 0 ? (
                 <p className="text-sm text-muted-foreground">keine</p>
               ) : (
-                <ul className="space-y-1 text-sm">
+                <ul className="grid gap-4 text-sm">
                   {exportData.retention_bindings.map((b, i) => (
                     <li key={i} className="text-foreground">
-                      {BINDING_LABELS[b.kind] ?? b.kind}
+                      {bindingLabel(b.kind)}
                       {b.retention_until ? ` — bis ${formatDate(b.retention_until)}` : ""}
                     </li>
                   ))}
@@ -250,6 +265,10 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       )}
     </div>
   );
+}
+
+function bindingLabel(kind: string): string {
+  return BINDING_LABELS[kind] ?? "Unbekannte Bindung";
 }
 
 function describeState(s: DsgvoStatus): string {

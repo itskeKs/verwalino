@@ -18,12 +18,12 @@ from app.core.tenant import (
     get_current_user,
     require_write_dep,
 )
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import NAME_CURSOR, PersonRepository, person_name_key, person_name_order
 from app.models.person import Person
 
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
 
-from app.services.master_creation_service import PersonCreate, create_person as create_person_record
+from app.services.master_creation_service import PersonCreate, create_person as create_person_record, require_person_values
 
 router = APIRouter(prefix="/api/persons", tags=["persons"])
 
@@ -67,7 +67,7 @@ async def list_persons(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = PersonRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(person_name_order())
     return await _outputs(db, items)
 
 
@@ -77,7 +77,8 @@ async def page_persons(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_live_member_db),
 ):
-    items, cursor = await page_rows(db, auth, Person, Person.last_name, [Person.first_name, Person.last_name, Person.company_name], query)
+    items, cursor = await page_rows(db, auth, Person, person_name_key(), [Person.first_name, Person.last_name, Person.company_name],
+                                    query, context=NAME_CURSOR)
     return Page(items=await _outputs(db, items), next_cursor=cursor)
 
 
@@ -90,7 +91,7 @@ async def get_person(
     repo = PersonRepository(db, auth.organization_id)
     p = await repo.get_by_id(person_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
     return (await _outputs(db, [p]))[0]
 
 
@@ -114,9 +115,12 @@ async def update_person(
     repo = PersonRepository(db, auth.organization_id)
     person = await repo.get_by_id(person_id)
     if person is None:
-        raise HTTPException(status_code=404, detail="Person not found")
+        raise HTTPException(status_code=404, detail="Person nicht gefunden.")
 
     await require_person_prepare(db, auth.organization_id, person_id)
+    # Only what changes is checked: the form sends the stored values back, also ones saved before the rule.
+    require_person_values({field: value for field in ("zip_code", "iban", "bic")
+                           if (value := getattr(body, field)) is not None and value != getattr(person, field)})
     for field in (
         "first_name", "last_name", "company_name", "email", "phone",
         "street", "zip_code", "city", "iban", "bic", "bank_name",
@@ -140,7 +144,7 @@ async def _outputs(db, people):
     ).where(Person.id.in_([p.id for p in people])))).all()
     rights = {row.id: (row.prepare,row.export) for row in rows}
     if any(person.id not in rights for person in people):
-        raise HTTPException(409, 'Contact access changed; reload the page')
+        raise HTTPException(409, 'Die Kontakte oder die Zugriffsrechte darauf haben sich inzwischen geändert. Bitte laden Sie die Seite neu.')
     return [PersonOut(**_to_out(p).model_dump(exclude={'can_prepare','can_export'}),
         can_prepare=rights.get(p.id,(False,False))[0],can_export=rights.get(p.id,(False,False))[1]) for p in people]
 

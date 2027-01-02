@@ -63,6 +63,10 @@ pytest_plugins = (
     "tests.bdd.report",
     # A run that needs the shared test database refuses to start without its lock (#782).
     "tests.testdb_lock",
+    # VERWALINO_TEST_DAY runs the session on another day (make test-clock, #1614).
+    "tests.shifted_clock",
+    # A test fails when the app answers one of its requests with an English refusal (#643).
+    "tests.german_answers",
     "tests.test_declaration_approval_new_property",
     "tests.test_declaration_approval_existing_property",
 )
@@ -177,6 +181,8 @@ def _diagnostic_connection_factory(factory):
 
 
 def pytest_configure(config):
+    for pin in ENGINE_PINS:
+        config.addinivalue_line("markers", f"{pin}: WEG annual statement engine")
     if target_url():
         return
 
@@ -221,13 +227,51 @@ def pytest_runtest_makereport(item, call):
     yield
 
 
+ENGINE_PINS = {"engine_m4_19": "m4.19.1", "engine_m4_20": "m4.20.0"}
+UNPINNED_STATEMENT = "WEG statement requires engine_m4_19 or engine_m4_20"
+
+
+def engine_pins(item):
+    return [pin for pin in ENGINE_PINS if item.get_closest_marker(pin)]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """Both pins on one test fail that test; a hook that raised for it would stop the whole session."""
+    pins = engine_pins(item)
+    if len(pins) > 1:
+        pytest.fail(f"{item.nodeid} carries {' and '.join(pins)}: a test names one WEG statement engine", pytrace=False)
+
+
+@contextmanager
+def statement_engine(item):
+    """A pinned test runs with its engine in `ENGINE_VERSION`. A test without a pin (or with both) fails where a statement is
+    computed: compute and finalize, corrections included, enter `_compute_weg_engine`."""
+    from app.services import weg_settlement_service as service
+
+    pins = engine_pins(item)
+    if len(pins) == 1:
+        with patch.object(service, "ENGINE_VERSION", ENGINE_PINS[pins[0]]):
+            yield
+        return
+
+    async def unpinned(*args, **kwargs):
+        pytest.fail(UNPINNED_STATEMENT, pytrace=False)
+
+    with patch.object(service.WegSettlementService, "_compute_weg_engine", unpinned):
+        yield
+
+
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_protocol(item):
     global _current_test_item
     previous, _current_test_item = _current_test_item, item
     item._lock_dump_emitted = False
     try:
-        yield
+        # Keep the pin outside fixture setup and teardown. A historical replay can
+        # undo its own monkeypatch early or leave it to pytest at the end.
+        with statement_engine(item):
+            yield
     finally:
         _current_test_item = previous
 
@@ -789,57 +833,93 @@ def _upgrade_test_database(alembic_cfg):
     upgraded_visual_extract_tables = rehearse_initial_upgrade('0242')
     command.upgrade(alembic_cfg, '0243')
     upgraded_address_lookup_tables = rehearse_initial_upgrade('0243')
+    command.upgrade(alembic_cfg, '0244')
+    upgraded_lease_end_minor_tables = rehearse_initial_upgrade('0244')
+    command.upgrade(alembic_cfg, '0245')
+    upgraded_ownership_edge_tables = rehearse_initial_upgrade('0245')
+    command.upgrade(alembic_cfg, '0246')
+    upgraded_content_edge_tables = rehearse_initial_upgrade('0246')
+    command.upgrade(alembic_cfg, '0247')
+    upgraded_snapshot_tables = rehearse_initial_upgrade('0247')
+    command.upgrade(alembic_cfg, '0248')
+    upgraded_notice_plan_tables = rehearse_initial_upgrade('0248')
+    command.upgrade(alembic_cfg, '0249')
+    upgraded_cost_link_tables = rehearse_initial_upgrade('0249')
+    command.upgrade(alembic_cfg, '0250')
+    upgraded_block_address_tables = rehearse_initial_upgrade('0250')
+    command.upgrade(alembic_cfg, '0251')
+    upgraded_take_back_tables = rehearse_initial_upgrade('0251')
+    command.upgrade(alembic_cfg, '0252')
+    upgraded_one_design_tables = rehearse_initial_upgrade('0252')
+    command.upgrade(alembic_cfg, '0253')
+    upgraded_base_rate_tables = rehearse_initial_upgrade('0253')
+    command.upgrade(alembic_cfg, '0254')
+    upgraded_blocker_tables = rehearse_initial_upgrade('0254')
+    command.upgrade(alembic_cfg, '0255')
+    upgraded_reserve_restore_tables = rehearse_initial_upgrade('0255')
     command.upgrade(alembic_cfg, "head")
     record_schema_origin(alembic_cfg)
-    return {'upgrade_0028_to_0244_tables': upgraded_0028_tables,
-            'upgrade_0122_to_0244_tables': upgraded_tables,
-            'upgrade_0139_to_0244_tables': upgraded_0139_tables,
-            'upgrade_0140_to_0244_tables': upgraded_parent_tables,
-            'upgrade_0141_to_0244_tables': upgraded_setup_tables,
-            'upgrade_0142_to_0244_tables': upgraded_throttle_tables,
-            'upgrade_0143_to_0244_tables': upgraded_lease_tables,
-            'upgrade_0144_to_0244_tables': upgraded_signup_tables,
-            'upgrade_0145_to_0244_tables': upgraded_reset_tables,
-            'upgrade_0146_to_0244_tables': upgraded_quota_tables,
-            'upgrade_0147_to_0244_tables': upgraded_lifecycle_tables,
-            'upgrade_0148_to_0244_tables': upgraded_retention_tables,
-            'upgrade_0149_to_0244_tables': upgraded_reserve_tables,
-            'upgrade_0150_to_0244_tables': upgraded_heating_tables,
-            'upgrade_0151_to_0244_tables': upgraded_draft_tables,
-            'upgrade_0152_to_0244_tables': upgraded_bank_tables,
-            'upgrade_0153_to_0244_tables': upgraded_restoration_tables,
-            'upgrade_0154_to_0244_tables': upgraded_always_guard_tables,
-            'upgrade_0155_to_0244_tables': upgraded_person_retention_tables,
-            'upgrade_0159_to_0244_tables': upgraded_deadline_tables,
-            'upgrade_0160_to_0244_tables': upgraded_reason_erasure_tables,
-            'upgrade_0161_to_0244_tables': upgraded_report_recipient_tables,
-            'upgrade_0162_to_0244_tables': upgraded_successor_dunning_tables,
-            'upgrade_0163_to_0244_tables': upgraded_household_tables,
-            'upgrade_0164_to_0244_tables': upgraded_person_day_bases,
-            'upgrade_0165_to_0244_tables': upgraded_property_state,
-            'upgrade_0166_to_0244_tables': upgraded_register_date,
-            'upgrade_0167_to_0244_tables': upgraded_levy_authority,
-            'upgrade_0168_to_0244_tables': upgraded_commercial_rules,
-            'upgrade_0169_to_0244_tables': upgraded_statement_notes,
-            'upgrade_0170_to_0244_tables': upgraded_bank_cost,
-            'upgrade_0171_to_0244_tables': upgraded_bank_corrections,
-            'upgrade_0172_to_0244_tables': upgraded_bank_evidence,
-            'upgrade_0173_to_0244_tables': upgraded_dunning_policy,
-            'upgrade_0174_to_0244_tables': upgraded_preferences,
-            'upgrade_0175_to_0244_tables': upgraded_advance_mode,
-            'upgrade_0176_to_0244_tables': protected_advance_mode,
-            'upgrade_0177_to_0244_tables': upgraded_ai_settings,
-            'upgrade_0178_to_0244_tables': upgraded_provider_settings,
-            'upgrade_0179_to_0244_tables': upgraded_provider_endpoints,
-            'upgrade_0180_to_0244_tables': upgraded_request_timeout,
-            'upgrade_0181_to_0244_tables': upgraded_weg_reserve_soll,
-            'upgrade_0182_to_0244_tables': upgraded_overlap_guard,
-            'upgrade_0183_to_0244_tables': upgraded_invitation_tables,
-            'upgrade_0239_to_0244_tables': upgraded_settlement_tables,
-            'upgrade_0240_to_0244_tables': upgraded_plan_tables,
-            'upgrade_0241_to_0244_tables': upgraded_lease_end_tables,
-            'upgrade_0242_to_0244_tables': upgraded_visual_extract_tables,
-            'upgrade_0243_to_0244_tables': upgraded_address_lookup_tables}
+    return {'upgrade_0028_to_0256_tables': upgraded_0028_tables,
+            'upgrade_0122_to_0256_tables': upgraded_tables,
+            'upgrade_0139_to_0256_tables': upgraded_0139_tables,
+            'upgrade_0140_to_0256_tables': upgraded_parent_tables,
+            'upgrade_0141_to_0256_tables': upgraded_setup_tables,
+            'upgrade_0142_to_0256_tables': upgraded_throttle_tables,
+            'upgrade_0143_to_0256_tables': upgraded_lease_tables,
+            'upgrade_0144_to_0256_tables': upgraded_signup_tables,
+            'upgrade_0145_to_0256_tables': upgraded_reset_tables,
+            'upgrade_0146_to_0256_tables': upgraded_quota_tables,
+            'upgrade_0147_to_0256_tables': upgraded_lifecycle_tables,
+            'upgrade_0148_to_0256_tables': upgraded_retention_tables,
+            'upgrade_0149_to_0256_tables': upgraded_reserve_tables,
+            'upgrade_0150_to_0256_tables': upgraded_heating_tables,
+            'upgrade_0151_to_0256_tables': upgraded_draft_tables,
+            'upgrade_0152_to_0256_tables': upgraded_bank_tables,
+            'upgrade_0153_to_0256_tables': upgraded_restoration_tables,
+            'upgrade_0154_to_0256_tables': upgraded_always_guard_tables,
+            'upgrade_0155_to_0256_tables': upgraded_person_retention_tables,
+            'upgrade_0159_to_0256_tables': upgraded_deadline_tables,
+            'upgrade_0160_to_0256_tables': upgraded_reason_erasure_tables,
+            'upgrade_0161_to_0256_tables': upgraded_report_recipient_tables,
+            'upgrade_0162_to_0256_tables': upgraded_successor_dunning_tables,
+            'upgrade_0163_to_0256_tables': upgraded_household_tables,
+            'upgrade_0164_to_0256_tables': upgraded_person_day_bases,
+            'upgrade_0165_to_0256_tables': upgraded_property_state,
+            'upgrade_0166_to_0256_tables': upgraded_register_date,
+            'upgrade_0167_to_0256_tables': upgraded_levy_authority,
+            'upgrade_0168_to_0256_tables': upgraded_commercial_rules,
+            'upgrade_0169_to_0256_tables': upgraded_statement_notes,
+            'upgrade_0170_to_0256_tables': upgraded_bank_cost,
+            'upgrade_0171_to_0256_tables': upgraded_bank_corrections,
+            'upgrade_0172_to_0256_tables': upgraded_bank_evidence,
+            'upgrade_0173_to_0256_tables': upgraded_dunning_policy,
+            'upgrade_0174_to_0256_tables': upgraded_preferences,
+            'upgrade_0175_to_0256_tables': upgraded_advance_mode,
+            'upgrade_0176_to_0256_tables': protected_advance_mode,
+            'upgrade_0177_to_0256_tables': upgraded_ai_settings,
+            'upgrade_0178_to_0256_tables': upgraded_provider_settings,
+            'upgrade_0179_to_0256_tables': upgraded_provider_endpoints,
+            'upgrade_0180_to_0256_tables': upgraded_request_timeout,
+            'upgrade_0181_to_0256_tables': upgraded_weg_reserve_soll,
+            'upgrade_0182_to_0256_tables': upgraded_overlap_guard,
+            'upgrade_0183_to_0256_tables': upgraded_invitation_tables,
+            'upgrade_0239_to_0256_tables': upgraded_settlement_tables,
+            'upgrade_0240_to_0256_tables': upgraded_plan_tables,
+            'upgrade_0241_to_0256_tables': upgraded_lease_end_tables,
+            'upgrade_0242_to_0256_tables': upgraded_visual_extract_tables,
+            'upgrade_0243_to_0256_tables': upgraded_address_lookup_tables,
+            'upgrade_0244_to_0256_tables': upgraded_lease_end_minor_tables,
+            'upgrade_0245_to_0256_tables': upgraded_ownership_edge_tables,
+            'upgrade_0246_to_0256_tables': upgraded_content_edge_tables,
+            'upgrade_0247_to_0256_tables': upgraded_snapshot_tables,
+            'upgrade_0248_to_0256_tables': upgraded_notice_plan_tables,
+            'upgrade_0249_to_0256_tables': upgraded_cost_link_tables,
+            'upgrade_0250_to_0256_tables': upgraded_block_address_tables,
+            'upgrade_0251_to_0256_tables': upgraded_take_back_tables,
+            'upgrade_0252_to_0256_tables': upgraded_one_design_tables,
+            'upgrade_0253_to_0256_tables': upgraded_base_rate_tables,
+            'upgrade_0254_to_0256_tables': upgraded_blocker_tables,
+            'upgrade_0255_to_0256_tables': upgraded_reserve_restore_tables}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -1295,7 +1375,7 @@ def fake_declaration_provider():
         DocumentInventoryOutput,
         EvidencePayload,
         FactPayload,
-        ReconciliationOutput,
+        ReconciliationAnswer,
         RuleEffect,
         RuleExtractionOutput,
         RulePayload,
@@ -1316,14 +1396,6 @@ def fake_declaration_provider():
         raw_value="Hauptstraße 1",
         normalized_value=TextValue(kind="TEXT", value="Hauptstraße 1"),
         confidence=0.99,
-        evidence=[evidence],
-    )
-    unit_number = FactPayload(
-        subject_key="unit:1",
-        field="number",
-        raw_value="1",
-        normalized_value=TextValue(kind="TEXT", value="1"),
-        confidence=0.98,
         evidence=[evidence],
     )
     heating_rule = RulePayload(
@@ -1349,14 +1421,14 @@ def fake_declaration_provider():
             }
         ]
     )
-    core = CoreExtractionOutput(facts=[address, unit_number])
+    core = CoreExtractionOutput(facts=[address], units=[dict(number="1", usage_type="WOHNUNG", share="1/1", confidence=.98, evidence=[evidence])])
     rules = RuleExtractionOutput(rules=[heating_rule])
     return FakeDeclarationProvider(
         inventory_output=inventory,
         core_output=core,
         rules_output=rules,
-        reconciliation_output=ReconciliationOutput(
-            facts=[address, unit_number], rules=[heating_rule]
+        reconciliation_output=ReconciliationAnswer(
+            facts=[address], rules=[heating_rule]
         ),
         recheck_output=TargetedRecheckOutput(),
     )

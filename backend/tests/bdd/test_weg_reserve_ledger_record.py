@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.weg_statement import statement_block
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.test_weg_standing_statement import correction_of, coverage, draft_statement, finalized_plan, one_owner_property
 from tests.financial_coverage_helpers import attest_fixture
@@ -52,7 +53,7 @@ def ledger_of(world, run):
 
 
 def paid_of(statement, w):
-    return next(row['paid'] for row in statement['owner_results'] if row['owner_profile_id'] == w['owner'])
+    return statement_block(statement, w['owner'])['paid']
 
 
 @given(parsers.parse('a WEG with one owner whose Wirtschaftsplan 2025 and 2026 each have a Hausgeld-Soll of {soll:d} euros'),

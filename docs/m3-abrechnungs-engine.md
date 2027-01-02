@@ -13,6 +13,23 @@ Status: **Draft for confirmation by the human — no application code, no migrat
 
 ---
 
+## Reviewing a tenant statement (#1405)
+
+On `/abrechnungen`, compare „Mietverhältnis“ with „Abrechnungszeitraum“ before
+saving. Only leases of the selected property are offered, and changing the property
+clears the lease selection. The lease can start years before the billing period. The same context
+appears on `/abrechnungen/:id`. „Vorschau“ leaves the saved calculation intact.
+„Berechnen“ stores the draft calculation. „Kostenposition und Beleg ansehen“
+shows the calculation line alongside the source charge and its linked documents.
+The source gross amount and service dates describe the charge. The allocated
+amount and days come from the statement line. No amount is recalculated in the browser.
+A new calculation closes open evidence and moves focus to the cost breakdown.
+
+Cancelling „Finalisieren“ sends no finalization request. Successful finalization
+freezes the result. Subsequent changes require a correction. For an unassigned
+bank account, follow „Zu den Bankkonten“, assign the account to the correct
+„Abrechnungskreis“ and repeat the review.
+
 ## Property settlement periods (#68)
 
 `property.fiscal_year_start_month` defines twelve months from the first of that month;
@@ -320,6 +337,9 @@ amounts inside the database. A possible but unresolved change produces the
 incomplete-booking-history explanation. The replay uses the reversal and omitted
 bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
 precede lease-dependent advance proration, which shipped with the bucket arrays.
+Revision 0245 (#1367) reads the minor of the engine version with any number of digits, so `m3.10.0` and
+later are read like `m3.6.0` to `m3.9.0`: only the all-scope basis. Revision 0242 matched one digit, and a statement of
+`m3.10.0` had no known minor.
 
 A recorded zero is replayed since a shorter occupied month can move a rounded
 share from zero to one cent. A later reversal leaves the original booking
@@ -628,6 +648,7 @@ unit_share_i (exact) = G * wᵢ / Σw          (Decimal, unrounded)
 
 ### 2.2a Exact cell weights, never a rounded quotient (#1265, #1275)
 
+From `m3.11.0`, `MANUELLER_BETRAG` balances each flat separately (#1376). All other keys keep one pass per position.
 The cents of a position are cut by **exact** weights. `distribute_position` hands `distribute_amount` one
 `fractions.Fraction` per (unit, time-slice) cell: the unit's weight times the cell's time factor (the days of the slice
 inside the service period over the days of the service period), for `VERBRAUCH` with occupant quantities the quantity
@@ -783,10 +804,42 @@ These two keys **do not distribute** — they adopt an **already fixed amount pe
 - **Invariant here too (as built, #1344):** the **sum of the per-unit amounts must not exceed what the cost item passes on**; a higher sum is refused (plausibility check, otherwise escalation), because a statement may not charge more than the cost incurred (§ 556 BGB). What the item passes on is its `gross_amount`, or its explicit `apportionable_tenant_amount` where the cost has one that counts: `GEMISCHT_PRUEFEN` and `TEILWEISE_PRUEFEN` (§6.2: the share is **required**, a position without it is refused exactly as on a weighted key, never limited by the gross amount: unknown is neither zero nor the whole cost) and `UMLAGEFAEHIG_EXTERN_PRUEFEN` where a share was entered (the tenant-relevant part of the external settlement, §5; its per-unit external amounts are the share, so without one the gross amount limits). A stale `apportionable_tenant_amount` on a fully apportionable cost does not limit. The share is a **part of the cost**: it lies between zero and the `gross_amount` (a credit note: between its negative amount and zero). A share beyond that is refused, on every key, direct or weighted, and in the internal heating pool alike, as the structured 422 `apportionable_amount_exceeds_cost` with the share and the cost, in German: „Der umzulegende Anteil der Kostenposition „…“ beträgt 1.200,00 €. Er muss zwischen 0,00 € und dem Betrag der Position (1.000,00 €) liegen. Bitte korrigieren Sie den umlagefähigen Anteil der Kostenposition.“ It is a refusal and not a cut to the cost, because M3 computes only with the values the user determined and decides nothing anew (§6.1); the cost entry itself is not validated at input (existing rows may hold such a share). The sum is every amount of the item (several rows of one unit, every occupancy period). The API takes the amounts as every money input: finite, whole cents (`NaN`, `Infinity` and more than two decimals are invalid input, 422), so 33,33 + 33,33 + 33,34 are 100,00 € and pass, three times 33,34 (100,02 €) is refused; the engine compares exact decimals and names them exactly (a sub-cent sum of an older saved input reads „zusammen 100,004 €“, never as equal to the limit). The sign follows the cost: a credit note (negative `gross_amount`) may not be credited beyond its amount. The refusal is the structured 422 `direct_amounts_exceed_cost` with the cost, the sum entered and the limit, in German: „Von der Kostenposition „…“ dürfen höchstens 100,00 € umgelegt werden, die eingetragenen Beträge je Einheit ergeben aber zusammen 150,00 €. Bitte korrigieren Sie die Beträge je Einheit, damit ihre Summe diesen Betrag nicht übersteigt.“; no statement is produced from it. **A lower sum is not refused:** equality with the whole cost cannot hold where an undated external amount describes only the selected run (§5.2: 240,00 € of a 1.200,00 € cost for a run that ends in June), a unit may carry no amount (unknown, not zero: it is not charged), and the landlord may pass on less than the cost. The amounts of one cost across several tenant statements are the next bullet. The WEG engine holds the check at engine level only, because the WEG service supplies no per-unit amounts. The checks only refuse an input that charged a wrong amount before, so the engine stays `m3.9.0` and no figure of an accepted statement changes; a finalized statement keeps its frozen figures, and a correction of it is computed again under these checks.
 - **Across tenant statements (#1357)**, preview, computation and finalization check two totals for each cost with a confirmed direct-key version. They check the reserved direct inputs and independently add the rounded `COST` amounts of each standing statement chain. Every confirmed version of the cost contributes, including versions with a weighted key. The calculation uses the current cost's tenant limit and direction. An explicit tenant share on `UMLAGEFAEHIG_EXTERN_PRUEFEN` still caps the total after a correction to a weighted key. For a cost of 100,00 €, 50,00 € previously allocated by square metres leaves room for 50,00 € of a new manual or external charge. Two independent runs for the same lease and period contribute separately. Both checks use `direct_amounts_across_statements_exceed_cost` and leave the refused calculation unsaved. A charge refusal reads „Von der Kostenposition „…“ dürfen höchstens 100,00 € umgelegt werden. In anderen Abrechnungen sind dafür schon 80,00 € berechnet, in dieser Abrechnung 80,00 €; zusammen sind das 160,00 €. Bitte korrigieren Sie die Abrechnungen, damit die Summe über alle Abrechnungen diesen Betrag nicht übersteigt.“
   - **Manual amounts** (`MANUELLER_BETRAG`) are divided by days across the tenants and vacancy of a unit over the cost's service period. Successive tenants of the same unit use the same manual amount for the same cost and service period, including after a cost correction that preserves that period. The reservation counts it once. A different amount is refused with `manual_amount_differs_across_statements` and the previous amount. For example, 60,00 € in both statements of a flat that changed tenants on 1 July is charged as 29,75 € and 30,25 € over the 365 days. Each different service period of a corrected cost has its own day split. A manual input for a unit outside the property is refused before allocation.
+    From `m3.11.0` (#1376) the engine adds all manual rows of a flat and awards its spare cents only to that
+    flat's tenants and vacancies. In 2024, two 183-day tenants share 60,01 € as 30,01 € and 30,00 €, even if
+    another flat has 0,01 € for three 122-day tenants. Its first tenant gets the cent. An explicit 0,00 € beside
+    a positive amount keeps every zero cell and the tenant's 0,00 € cost line. A missing row creates no cells.
+    The statement page sends only the selected tenant's flat, so its single-flat calculation stays unchanged.
+
+    A finalized statement keeps its figures, snapshot and version. If a statement finalized up to `m3.10.0`
+    included amounts for several flats, their totals can still differ from the amounts entered. In the example
+    above, A can be 0,01 € over and B 0,01 € under. With more slices the difference can be larger.
+    When the cost is used to the cent, the next statement can be refused with
+    `direct_amounts_across_statements_exceed_cost`. Calculate a Korrekturabrechnung for the affected statement
+    under `m3.11.0` to restore the flat's split.
   - **External amounts** (`EXTERNE_ABRECHNUNG`) count the charge selected for each statement (§5.2). Dated and undated charges add up across independent statements because the engine charges each in full. Two tenants may enter the same dated provider rows for one window. Each statement counts only the rows assigned to its tenant. If a dated input produces a full 60,00 € charge in both a 2025 and a 2026 statement, the two charges make 120,00 €.
   - **Which statement stands** follows the correction chain in the selected accounting scope, property and organization. A finalized original remains effective until its correction is finalized. While the correction is a draft, the charge furthest in the cost's direction is counted for the chain. A standalone draft can also stay unfinalized, leaving zero in force for that chain. Its saved charge can reserve headroom in the direction of the cost. An opposite-signed draft cannot increase the room available for finalizing another statement. For reserved inputs, each reachable selection takes one version per chain, with an empty alternative for a standalone draft. A shared manual amount for the same unit and service period counts once in each selection. Finalizing the correction makes it the sole effective version. When the original had a recorded cost line or a counted reservation for the cost, the remaining rounded charges must fit the current cost limit. A line of 0,00 € and a reservation for a vacant flat both establish participation. This also applies when a changed service period leaves the cost outside the correction. A cost corrected to `NICHT_UMLAGEFAEHIG` has a tenant limit of zero, including when the replacement has no cost line. Preview and computation can prepare the replacement. Finalization succeeds when no charge or credit remains and otherwise reports the outstanding amount against the zero limit. For example, after a tenant change on 1 July, a 100,00 € manual amount produces finalized shares of 49,59 € and 50,41 €. After reclassification, the first tenant's individual correction cannot be finalized while the other tenant's 50,41 € stands. Recalculation replaces the draft's saved amount. A draft that has never been calculated contributes nothing. A billable manual input remains reserved when it allocates an amount to a different flat and produces no tenant cost line for the statement's addressee. Resetting a calculation by editing advance payments preserves the effective cost versions and the last selected external amounts until the draft is calculated again or deleted. A dated provider input reserved for one tenant keeps that tenant's selected amount while the original rows remain available for editing. Inactive cost versions and non-recoverable costs are excluded from the recorded manual reservations. Older reset drafts that retain only raw inputs use those inputs as a conservative bound until recalculation. If that bound exceeds the limit, the refusal describes uncertainty. A missing or zero amount adds nothing.
   - **Overlapping reservations** are calculated independently for groups of chains that share facts. Each group with up to 64 combinations is checked exactly. For larger groups, a safe upper bound within the cost limit proves that the calculation can proceed. When the check cannot prove compliance, it asks the manager to review the input and open corrections. A numeric excess refers to a reachable combination. The amount attributed to other statements comes from the same combination as the proposed statement.
   - **Parallel finalizations** acquire the organization's financial-input lock. The second calculation reads the first one's committed charge. A finalized snapshot keeps its original figures.
+- **Joint correction (#1375)** accepts 2 to 10 distinct `BK_MIETER` correction drafts of finalized
+  statements in one organization, property and accounting scope. Shared confirmed cost chains
+  with a manual or external version must connect all members, directly or through other members.
+  Each calculation starts from the saved inputs. Omitted or null amount lists keep the saved
+  values. A supplied list replaces the member's unit amounts and any explicitly supplied
+  other-unit cost/unit amounts, keeping unspecified other-unit values. Empty lists clear the
+  member's own amounts. The service refuses a missing member amount on a billable direct
+  position (`correction_group_direct_amount_required`, identifying the member and cost); zero
+  remains an explicit amount. The engine must assign the position to the target lease. An
+  external amount assigned only to the previous tenant of the same unit does not qualify.
+  The service checks each member against the other members'
+  proposed replacements and the unchanged standing chains outside the group. The shared manual
+  amount and both limits still apply. For a change on 1 July 2025, 181 and 184 days split 100,00 €
+  into 49,59 € and 50,41 €. Reducing the amount to 80,00 € gives 39,67 € and 40,33 €. Neither
+  intermediate total (90,08 € or 89,92 €) is permitted.
+  Preview rolls back the draft writes and returns a SHA-256 digest of the ordered draft and original
+  IDs, totals, balances and result lines (cost ID, type and amount). Finalization recalculates
+  under the financial lock. A digest mismatch returns HTTP 409 (`correction_group_stale`).
+  One transaction finalizes all members and records each audit event and computation receipt.
+  The original snapshots, lines and correction links remain intact.
 
 ### 2.6 Up-front validation (before every calculation — fail-loud)
 
@@ -794,7 +847,7 @@ The engine checks **before** calculating and **escalates** instead of silently p
 
 1. Every `cost_entry` to be distributed is **active & confirmed** (m2 §3.4) and belongs to the property; its service period **overlaps** the settlement period (otherwise it does not belong in this settlement).
 2. For every weighted key: all participating units have the **required base quantity** (no NULL for `area`/`mea`/`heated_area`/consumption); `Σw > 0`.
-3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357).
+3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357). For joint corrections every billable direct position requires an amount for the member's unit, and the same engine validation runs before the service checks the end state after writing all member calculations in the transaction.
 4. Tenant periods + vacancy periods cover the settlement period per unit **without gaps & without overlaps** (follows from the M1 EXCLUDE; the engine nevertheless checks defensively, §3.4).
 5. `tenant_apportionable` sphere consistent (no `GEMISCHT_PRUEFEN`/`TEILWEISE_PRUEFEN` without a determined tenant share on any key, and a tenant share between zero and the cost, §6, #1344).
 
@@ -826,7 +879,7 @@ exact_addressee = G * (wᵢ / Σw)            // key share of unit i
                     * factor_period        // time share of the addressee period on the item
 ```
 
-Both factors are chained **exactly** (unrounded); the **largest-remainder rounding applies once at the end** across all final addressee amounts of the item's complete service-period cover (ADR-0005, order discipline). Never round in between. A short run then selects the balanced cells' covered days using the cumulative cent boundaries described above; it never normalizes the entire source amount onto a shorter cover.
+Both factors are chained **exactly** (unrounded); the **largest-remainder rounding applies once at the end** across the complete service-period cover of each pool (one per flat for `MANUELLER_BETRAG`, one per item otherwise) (ADR-0005, order discipline). Never round in between. A short run then selects the balanced cells' covered days using the cumulative cent boundaries described above; it never normalizes the entire source amount onto a shorter cover.
 
 **Important — order of the distribution universes:** A cost item is usually distributed **across the whole property** (all units by key), not only across the settled unit. For a **single** tenant BK (`BK_MIETER`, one lease), only the part that falls to **this** unit and **this** tenant period is of interest. The engine therefore conceptually computes:
 
@@ -866,9 +919,9 @@ If the tenant changes during the year, there are **two** addressees (two leases)
 
 Fully specified in [ADR-0005](adr/0005-rounding-largest-remainder.md). Short version of the guarantee that is correctness-critical here:
 
-- A **single** pure function `distribute_amount(total: Decimal, weights: list[Decimal]) -> list[Decimal]` rounds money to cents. Every distribution (every key, every time split) runs through it.
+- A **single** pure function `distribute_amount(total: Decimal, weights: list[Decimal]) -> list[Decimal]` rounds money to cents. It splits each nonzero manual amount. Explicit zero cells beside a positive amount receive 0,00 € directly.
 - Algorithm: exact shares → **round down** to cents → award the remainder `k` whole cents by **largest fractional remainder** (deterministic tie-break) → **`Σ cᵢ == total` exactly**.
-- **Order:** compute exactly across all stages (time × key), round **once at the end** — never in between.
+- **Order:** compute exactly across all stages (time × key), round **once at the end** per flat for manual amounts and per position for every other key.
 
 ### 4.2 Why this is the core correctness rule
 
@@ -999,11 +1052,28 @@ SDD §7.2/§8/§9: for `GEMISCHT_PRUEFEN` (caretaker), `TEILWEISE_PRUEFEN` (CO2)
 | `tenant_apportionable` | Amount to apportion (tenant) | Engine behavior |
 | --- | --- | --- |
 | `UMLAGEFAEHIG` | `gross_amount` | normal key (§2). |
-| `UMLAGEFAEHIG_EXTERN_PRUEFEN` | per-unit tenant share (external) | `EXTERNE_ABRECHNUNG` (§5.2). |
+| `UMLAGEFAEHIG_EXTERN_PRUEFEN` | per-unit tenant share (external); where an `apportionable_tenant_amount` was determined, that share, otherwise `gross_amount` | `EXTERNE_ABRECHNUNG` (§5.2); on a weighted key or in the internal heating pool the determined share is distributed, never the gross amount (#1367, below). |
 | `GEMISCHT_PRUEFEN` (caretaker) | `apportionable_tenant_amount` (the extracted apportionable part) | apportions **only** this part; if it is missing or beyond the cost (not between zero and `gross_amount`) → escalation. |
 | `TEILWEISE_PRUEFEN` (CO2) | `apportionable_tenant_amount` (tenant share), between zero and `gross_amount` | §5.3. |
 | `MANUELL_PRUEFEN` (other/cable) | `gross_amount` **only if** the user deliberately confirmed the item as apportionable (otherwise it does not belong in the tenant BK) | apportions if confirmed; otherwise not included. |
 | `NICHT_UMLAGEFAEHIG` | — | does **not** appear in the tenant BK (belongs in the owner/WEG settlement, M4). |
+
+**One pool for every key (#1367).** What a position passes on to tenants is decided once, by `tenant_pool` in `engine/distribution.py`, and
+every reader asks it: the weighted keys (`effective_total`), the internal heating pool (`distribute_heating_position`) and the limit of the
+direct keys (`direct_amounts_cap`). `GEMISCHT_PRUEFEN` and `TEILWEISE_PRUEFEN` pass on their `apportionable_tenant_amount` (required).
+`UMLAGEFAEHIG_EXTERN_PRUEFEN` passes on the `apportionable_tenant_amount` where the clerk determined one, and the `gross_amount` where none
+was determined: unknown is not zero, so nothing is cut and nothing is refused. A cost of 100,00 € with a determined tenant share of 60,00 €,
+weighted by area over two equal flats, charges 30,00 € to each tenant (60,00 € in total); a determined share of 0,00 € charges nothing, a share
+of 100,00 € charges the whole cost. Before engine `m3.10.0` such a position on a weighted key or in the heating pool distributed the 100,00 €.
+The share is a part of the cost, so it lies between zero and the `gross_amount` (a credit note: between its negative amount and zero); a share
+beyond that is refused on every key as the structured 422 `apportionable_amount_exceeds_cost` (§5.2, direct amounts), never cut to the cost. The
+Vorwegabzug Gewerbe (§6.3) takes its percentage or fixed amount from the same pool. A saved share on `UMLAGEFAEHIG`, `MANUELL_PRUEFEN` or any
+other class that does not pass on a share still does not limit the cost. The internal heating pool takes no negative total, with a credit
+share as with a credit gross amount. The calculation of a statement changes with engine `m3.10.0`; a finalized statement keeps its frozen
+figures, its snapshot and its engine version and is not recomputed, and a correction or a draft computed again is computed under the engine version current at that time.
+Revision 0245 belongs to this change and stores nothing: the lease-end credit reader of revision 0242 read the minor of an engine
+version as one digit, so a lease end edit after a statement finalized under `m3.10.0` was refused as incomplete booking history. The
+revision reads a minor of any number of digits; a statement finalized under `m3.9.0` or earlier is classified exactly as before.
 
 **Caretaker share (`GEMISCHT_PRUEFEN`):** The administration/repair/maintenance share is extracted **up front** (in the cost item); M3 apportions the remaining apportionable part stored in `apportionable_tenant_amount` according to the selected key. The engine checks that an `apportionable_tenant_amount` is set for `GEMISCHT_PRUEFEN` (otherwise escalation).
 

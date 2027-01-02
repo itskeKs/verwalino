@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { chooseOption, nativeSelect } from "../test/select";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import type { BankAccount, Property } from "../api/types";
-import { ApiError } from "../api/client";
+import { api, ApiError } from "../api/client";
 import * as sepa from "../api/sepa";
 import { SepaExport } from "./SepaExport";
 
@@ -25,7 +26,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show(role = "OWNER_ADMIN") { return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><SepaExport bankAccounts={bankAccounts} properties={properties} /></AuthCtx.Provider>); }
-function change(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
+function change(label: string, value: string) {
+  const field = screen.getByLabelText(label);
+  if (field.getAttribute("role") === "combobox") chooseOption(field, value);
+  else fireEvent.change(field, { target: { value } });
+}
 async function load() { change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" })); await screen.findByRole("region", { name: "Mandat SIGNED-1" }); }
 async function ready() {
   await load();
@@ -35,11 +40,14 @@ async function ready() {
 }
 it("loads nothing automatically and starts all new fields blank", async () => {
   vi.mocked(sepa.getSepaAccount).mockResolvedValue({ ...account, creditor: null, mandates: [] }); show();
-  expect(sepa.getSepaAccount).not.toHaveBeenCalled(); expect(screen.getByLabelText("SEPA-Bankkonto *")).toHaveValue("");
+  expect(sepa.getSepaAccount).not.toHaveBeenCalled(); expect(nativeSelect(screen.getByLabelText("SEPA-Bankkonto *"))).toHaveValue("");
   change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" }));
   expect(await screen.findByLabelText("Gläubiger-Land (ISO) *")).toHaveValue("");
   for (const label of ["Gläubiger-ID *", "Gläubigername *", "Gläubigerort *", "Schuldner-Land (ISO) *", "Mandatsreferenz *", "Original-Aufbewahrungsreferenz *", "IBAN ausdrücklich bestätigen *"]) expect(screen.getByLabelText(label)).toHaveValue("");
-  expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(screen.getByLabelText("Monat *")).toHaveValue("");
+  expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(nativeSelect(screen.getByLabelText("Monat *"))).toHaveValue("");
+  // The month is chosen from the shared month list, before the year, and starts at the explicit empty choice.
+  expect(within(nativeSelect(screen.getByLabelText("Monat *"))).getAllByRole("option", { hidden: true }).slice(0, 2).map(option => option.textContent)).toEqual(["Bitte ausdrücklich wählen", "Januar"]);
+  expect(screen.getByRole("combobox", { name: "Monat *" }).compareDocumentPosition(screen.getByLabelText("Jahr *"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" })).toBeDisabled();
 });
 it("uses October, exact amounts and reviewed digest; download never mutates mandate history", async () => {
@@ -64,6 +72,16 @@ it("invalidates config and preview on bank or scope selection", async () => {
 it("read-only can view and request server-authorized exports but never configure", async () => {
   show("READ_ONLY"); await ready(); expect(screen.queryByRole("button", { name: "Gläubiger speichern" })).toBeNull(); expect(screen.queryByRole("button", { name: "Mandat registrieren" })).toBeNull(); expect(screen.queryByRole("button", { name: /widerrufen/ })).toBeNull();
   expect(screen.getByRole("button", { name: "SEPA-XML herunterladen" })).toBeEnabled();
+});
+it("disables the previous debit date and calendar until RCUR is chosen", async () => {
+  show(); await load();
+  const previous = screen.getByLabelText("Tatsächlicher vorheriger Einzug (neues Mandat)");
+  const calendar = within(previous.closest<HTMLElement>(".ui-date")!).getByRole("button", { name: "Kalender öffnen" });
+  expect(previous).toBeDisabled(); expect(calendar).toBeDisabled();
+  change("Sequenz neues Mandat *", "RCUR");
+  expect(previous).toBeEnabled(); expect(calendar).toBeEnabled();
+  change("Sequenz neues Mandat *", "FRST");
+  expect(previous).toBeDisabled(); expect(calendar).toBeDisabled();
 });
 it("requires current contact IBAN and retained signed original, then reloads saved config", async () => {
   show(); await load(); change("Mieter für neues Mandat *", "t1"); change("Mandatsreferenz *", "SIGNED-2"); change("Unterschrieben am *", "2026-01-02"); change("Sequenz neues Mandat *", "FRST"); change("Schuldner-Land (ISO) *", "DE"); change("Original-Aufbewahrungsreferenz *", "External 44"); change("IBAN ausdrücklich bestätigen *", "WRONG"); fireEvent.click(screen.getByLabelText(/Das unterschriebene Original/));
@@ -101,12 +119,15 @@ it("saves creditor edits only after renewed bank confirmation and reloads", asyn
 });
 it("changes only manually confirmed history and explicitly confirmed revocation", async () => {
   show(); await load(); change("Sequenz SIGNED-1", "RCUR"); change("Tatsächlicher vorheriger Einzug SIGNED-1", "2026-09-20");
-  expect(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" }));
+  // The reference belongs to the accessible name, not to the visible label: a 35-character reference would run off a phone.
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toHaveTextContent(/^Historie speichern$/);
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie speichern SIGNED-1" }));
   await waitFor(() => expect(sepa.updateSepaMandate).toHaveBeenCalledWith("m1", { sequence_type: "RCUR", last_used_on: "2026-09-20" }));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" }));
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toHaveTextContent(/^Mandat widerrufen$/);
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" }));
   await waitFor(() => expect(sepa.revokeSepaMandate).toHaveBeenCalledWith("m1"));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(3));
   expect(sepa.downloadSepaXml).not.toHaveBeenCalled();
@@ -118,6 +139,24 @@ it("fails closed with the server's missing-mandate error, not a partial download
   fireEvent.click(screen.getByLabelText(/Die tatsächliche Vorabankündigung/)); fireEvent.click(screen.getByLabelText(/Bankprofil pain/));
   fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("vollständiger Monatsexport blockiert"); expect(screen.queryByRole("table")).toBeNull(); expect(sepa.downloadSepaXml).not.toHaveBeenCalled();
+});
+it("brings a refusal of the preview into view, since the button that caused it sits far below", async () => {
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    vi.mocked(sepa.previewSepa).mockRejectedValue(new ApiError(422, "Collection cannot precede the selected rent month"));
+    show(); await load();
+    change("Jahr *", "2026"); change("Monat *", "12"); change("Einzugsdatum *", "2026-01-30"); change("Nachrichten-ID *", "MONTH"); change("Vorabankündigung erfolgt am *", "2026-01-15"); change("Ankündigungsfrist in Tagen *", "14");
+    fireEvent.click(screen.getByLabelText(/Die tatsächliche Vorabankündigung/)); fireEvent.click(screen.getByLabelText(/Bankprofil pain/));
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Collection cannot precede the selected rent month");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts).toEqual([alert.parentElement]);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(alert.parentElement).toHaveClass("scroll-mt-2");
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
 it.each(["Jahr *", "Monat *", "Einzugsdatum *", "Nachrichten-ID *", "Vorabankündigung erfolgt am *", "Ankündigungsfrist in Tagen *"])("invalidates the reviewed digest when %s changes", async label => {
   show(); await ready(); change(label, label === "Jahr *" ? "2027" : label === "Monat *" ? "11" : label === "Nachrichten-ID *" ? "NEW-ID" : label === "Ankündigungsfrist in Tagen *" ? "13" : "2026-10-21");
@@ -136,4 +175,31 @@ it.each(["change", "unmount"])("never downloads a stale in-flight blob after %s"
   fireEvent.click(screen.getByRole("button", { name: "SEPA-XML herunterladen" }));
   if (mode === "change") change("Nachrichten-ID *", "OTHER"); else view.unmount();
   await act(async () => resolve(new Blob(["<Document/>"]))); expect(click).not.toHaveBeenCalled();
+});
+
+it("names an unreachable server in German, once and without a second request to retry", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(sepa.getSepaAccount).mockImplementation(() => api.get("/api/sepa/bank-accounts/b1"));
+  show(); change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Der Server ist nicht erreichbar\. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut\.$/);
+});
+
+it.each([
+  ["an accepted answer that cannot be read", 200, "OK", "Bitte erneut versuchen."],
+  ["a server failure without a message", 502, "Bad Gateway", "Bitte erneut versuchen."],
+  ["a conflict without a message", 409, "", "Bitte Konfiguration und Quellen erneut prüfen und eine neue Vorschau erstellen."],
+])("says one thing after %s", async (_, status, statusText, expected) => {
+  show(); await ready();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status, statusText })));
+  vi.mocked(sepa.downloadSepaXml).mockImplementationOnce(() => api.post("/api/x", {}));
+  fireEvent.click(screen.getByRole("button", { name: "SEPA-XML herunterladen" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(expected);
+});
+
+it("words the permission and mandate notes without the developers' terms", async () => {
+  show(); await load();
+  expect(screen.getByText(/^Vollständiger Export/)).toHaveTextContent("Vollständiger Export des ganzen Bankobjekts mit allen im Monat überlappenden Mietverhältnissen. Fehlende oder veraltete Mandate blockieren den gesamten Export; niemand wird stillschweigend ausgelassen. Der Export braucht vollständigen Lesezugriff auf Bank und Mieterkontakte sowie die Exportberechtigung; sonst wird er abgelehnt.");
+  expect(screen.getByText(/^Eine bestehende Personen-IBAN/)).toHaveTextContent("Eine bestehende Personen-IBAN ist erforderlich. Fehlende oder geänderte IBAN zuerst im Kontakt separat bearbeiten. Die App speichert beim Mandat keine zweite Kopie von Name und IBAN, sondern nur einen Prüfwert. Ändert sich eines davon im Kontakt, gilt das Mandat als veraltet.");
+  expect(document.body).not.toHaveTextContent(/serverseitig|per Hash/);
 });

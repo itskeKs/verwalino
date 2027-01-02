@@ -9,14 +9,19 @@ from app.models.unit import UNIT_NUMBER_MAX_LENGTH, Unit
 from app.repositories.base import TenantRepository
 
 
-def unit_number_order():
-    """ORDER BY key of `Unit.number` that compares digit runs by value: 1, 2, 10, G1, `WE 2` before `WE 10`.
+def natural_order(value):
+    """ORDER BY key of a text that compares its digit runs by value: 1, 2, 10, G1, `WE 2` before `WE 10`.
 
-    Each digit run is left-padded to the longest a number can hold, so the order holds under any
+    Each digit run is left-padded to the longest a unit number can hold, so the order holds under any
     collation and needs no ICU collation or migration.
     """
-    padded = func.regexp_replace(Unit.number, r'(\d+)', '0' * UNIT_NUMBER_MAX_LENGTH + r'\1', 'g')
+    padded = func.regexp_replace(value, r'(\d+)', '0' * UNIT_NUMBER_MAX_LENGTH + r'\1', 'g')
     return func.regexp_replace(padded, rf'\d*(\d{{{UNIT_NUMBER_MAX_LENGTH}}})(?!\d)', r'\1', 'g')
+
+
+def unit_number_order():
+    """ORDER BY key of `Unit.number` in natural order (`natural_order`)."""
+    return natural_order(Unit.number)
 
 
 class UnitRepository(TenantRepository[Unit]):

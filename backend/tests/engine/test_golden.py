@@ -28,6 +28,7 @@ from app.engine.types import (
     ExternalAmountInput,
     LeasePeriodInput,
     OwnerPeriodInput,
+    PeriodOverlapError,
     PropertyInput,
     SettlementInput,
     UnitInput,
@@ -385,6 +386,16 @@ class TestGolden3TenantChange:
             cost_positions=pos,
             advance_payments_total=advance,
         )
+
+    def test_overlapping_leases_are_refused_naming_the_unit(self):
+        # Tenant A until 31 July, tenant B from 1 July: the refusal says at which unit.
+        inp = self._scenario(_U(21), Decimal("0.00"))
+        first, second = inp.lease_periods
+        with pytest.raises(PeriodOverlapError) as refused:
+            compute_bk_settlement(replace(inp, lease_periods=(replace(first, valid_to=date(2025, 7, 31)), second)))
+        assert str(refused.value) == (
+            "Bei Einheit 1: Zwei Mietverhältnisse überschneiden sich (im berechneten Zeitraum 01.01.2025 bis 31.07.2025 "
+            "und 01.07.2025 bis 31.12.2025). Bitte prüfen Sie Beginn und Ende der Mietverträge.")
 
     def test_tenant_a_and_b_day_exact(self):
         # A: 1200 * 181/365 = 595.0684... -> 595.07

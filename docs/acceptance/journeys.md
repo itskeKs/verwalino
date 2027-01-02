@@ -12,8 +12,10 @@ of journey 1 and manual 60 EUR cost entry of journey 2 at 1280 and 360 px. It al
 field feedback for invalid money. Other steps remain outside this focused twin; the remaining
 twins come with #163–#176 and the twin of journey 6 with #160.
 
-The [dashboard greeting twin](../../features/journeys/dashboard_greeting.feature) checks the exact
-“Guten Tag” heading and separate organization context at desktop and phone widths.
+The [Heute overview twin](../../features/journeys/dashboard_greeting.feature) checks the
+“Arbeitsübersicht” heading and separate organization context on desktop and phone. The
+[responsive dashboard scenario](../../features/responsive_property_dashboard.feature) covers finding
+a due task, opening its file, returning to the filtered list on a phone and completing the task.
 
 **Reference date:** The statement runs to October 2026 and the figures are those as of 31.10.2026.
 Rents for November and later that are already due on the day of the run (November: third working
@@ -76,7 +78,7 @@ shows a German field problem and keeps her input. A separate heating advance may
 - Sabine finds every step without having to guess. Where she hesitates, that is a finding.
 - With Anna and Bernd both unmarked, the empty new-tenancy selection explains the
   route through “Personen” and “Rollen / Profile”. Sabine follows it, marks only
-  Anna as a tenant and returns through “Objekte” to the unit: Anna is selectable,
+  Anna as a tenant and returns through “Bestand” to the unit: Anna is selectable,
   Bernd is absent and the hint is gone. The empty ownership form gives the
   analogous route for the owner profile.
 
@@ -92,6 +94,17 @@ what Verwalino does not assign by itself.
 **Expected:**
 - The first import holds 31 transactions with counterparty names and IBANs.
   Anna Beispiel's 800.00 € receipt on 07.04.2026 suggests her lease.
+  Select this receipt and review its „Umsatzakte“ with the account, counterparty,
+  dates and amount. With the long dwelling label „Wohnung 1 mit Wintergarten am
+  langen Sonnenhof“, open „Aufteilen“, enter a note, cancel and confirm the
+  receipt stays „Neu“. An over-allocation of 650.01 + 150.00 EUR shows
+  −0.01 EUR remaining and keeps both amounts and the note on rejection.
+  Correct the rent to 650.00 EUR and book once. Confirm the result names the
+  receipt and both booked amounts, then return to the same account and „Neu“
+  filter. Reload and find Anna's receipt under „Zugeordnet“, with exactly two
+  linked booked payments for 650.00 and 150.00 EUR. At 360 px, verify the
+  complete tenancy label, keyboard focus and the return to the selected row;
+  at 1024 px the list and the file share the workspace.
 - Anna: January to October all paid, only in April 800.00 € instead of 900.00 € →
   **100.00 € open**. The payment on 07.04. was **on time** (see journey 3), only too low.
   In “Mietkonto”, keep 01.01.–31.12.2026 and set “Fällig am” to 01.11.2026:
@@ -138,9 +151,20 @@ what Verwalino does not assign by itself.
   - A multipage upload waits. The batch page counts it under „Zur Sichtung“, names the stage „Aufteilung ausstehend“ and says in
     German what Sabine has to do (confirm how the original divides under „Seiten zu Belegen zusammenstellen“, either the
     documents it falls into or the whole original as one document) and that nothing was sent to a provider; the source page
-    says „Wartet auf die Aufteilung“ with the same sentence and offers nothing to retry. Sabine marks pages 1–2 and 3–4 as the
-    two documents („Weiteren Seitenbereich anlegen“), ticks both and saves the division („Aufteilung speichern“). A single-page
-    upload needs none of this and is processed at once.
+    says „Wartet auf die Aufteilung“ with the same sentence and offers nothing to retry. A single-page upload is processed at once.
+  - From „Posteingang“ choose „Stapel öffnen“ and „Belege und Vorschläge ansehen“. Match the batch and file to the scan.
+    On a phone, „Zum Dokumentenstapel“ returns focus to the same file's link. Open it again. Create pages 1–2 and 3–4
+    with „Weiteren Seitenbereich anlegen“. Select only 1–2 and check that pages 3 and 4 are named as missing. Also select
+    1–4 and check that pages 1 and 2 are marked „mehrfach enthalten“. Neither selection can be saved even with a reason and acknowledgement.
+  - Select only 1–2 and 3–4. Inspect both with „Beleg auswählen“ and „Originalseiten ansehen“. Compare the pages with
+    „Original zur Prüfung öffnen“. At 360 px, „Zurück zur Aufteilung“ restores focus and keeps the choices. Reload
+    and check both ranges and the reason. The acknowledgement must be unchecked and saving disabled. At 1024 px the
+    original and the choices sit side by side. Before acknowledging, check that the draft lists pages 1–2 for Beleg 2
+    and pages 3–4 for Beleg 3 for extraction. It says „Beleg 1 (Seiten 1–4) wird nicht ausgewertet.“ Acknowledge and choose „Aufteilung speichern“. Deselect 3–4, choose „Aufteilung abbrechen“
+    and reload. Version 1 still includes both documents. Reopen each and check the page numbers against its evidence below.
+  - Check the proposed destination under „Vorgeschlagener Abrechnungskreis“. On an existing adopted allocation,
+    check the entries under „Bestätigte Kosten“. Under „Übernommene Zuordnung“ follow „Freigegebenes Original zu allen Teilkosten öffnen“ into the retained document.
+    Confirm that „Dokument ansehen“ is available. A proposed destination alone does not establish an adoption or a posted cost.
   - Where an administrator has switched on the AI import (key, a model under „Dokumente einlesen“ and one under „Informationen
     extrahieren“) and confirmed the text that names the inbox, each document is, once the division is saved, read **from its own
     pages only**, each page once: pages 1–2
@@ -149,7 +173,7 @@ what Verwalino does not assign by itself.
     Lesemodell gelesen“ with „Gesamtbetrag 99,00 EUR“ for a scanned page, „… · PDF-Text“ for a page with text); a value the
     document does not support says „Keine Fundstelle bestätigt“. The card „Verbrauch der KI-Verarbeitung“ lists the reading
     and the extraction model with their usage. The whole original (pages 1–4), which is no part of the saved division, is never
-    sent and says so („gehört nicht zur bestätigten Aufteilung“). Had Sabine confirmed the whole original as one document
+    sent and shows „Nicht Teil der Aufteilung“ above „Dieser Beleg gehört nicht zur bestätigten Aufteilung des Originals und wird nicht ausgewertet.“ Had Sabine confirmed the whole original as one document
     instead, it would be read once with its four pages. Nothing is posted; the original can be downloaded.
   - A structured e-invoice in the inbox (XRechnung or ZUGFeRD) shows „Fundstelle im XML“ with its values, no usage card, and
     nothing is sent to a provider, with or without any AI configuration.
@@ -171,11 +195,13 @@ suggestion, duplicate detection and refusal of a statement for another account i
 [sparkasse_statement.feature](../../features/journeys/sparkasse_statement.feature);
 the January electricity assignment and unchanged yearly expense run at 1280 and 360 px there;
 manual “60,00” cost entry in [money_inputs.feature](../../features/journeys/money_inputs.feature).
-The Sparkasse twin also opens Anna's April split with a long dwelling label at
-1280, 800 and 360 px: the explanation remains complete, labels sit above fields,
+The Sparkasse twin also selects Anna's April receipt and opens its split with a
+long dwelling label at 1440, 1280, 1024, 800 and 360 px: the explanation remains complete, labels sit above fields,
 target and note span the row, and both bottom actions remain reachable. It corrects
 an over-allocation without losing inputs and books 650.00 EUR base rent plus
-150.00 EUR operating advance against her 800.00 EUR receipt. The same twin checks a
+150.00 EUR operating advance against her 800.00 EUR receipt. It checks cancel,
+mobile return and focus, the identified booking receipt, the unchanged filter
+and exactly two linked booked payments after reload. The same twin checks a
 separate synthetic 2,250.00 EUR deposit receipt at 1280 and 360 px: it rejects an
 invalid amount, then books the exact grouped amount to the selected tenancy.
 The full-year account cutoff is automated at 1280 and 360 px in
@@ -204,7 +230,15 @@ The remaining assignment checks still require blind acceptance.
 ## Journey 3: Dunning letter to Anna
 
 **Goal:** Sabine asks Anna in writing for the missing 100.00 € of April.
-**She does:** enables automatic interest in **Mahneinstellungen** as an administrator, creates a dunning letter („Mahnung“) for Anna, and opens the issued PDF.
+**She does:** enables automatic interest in **Mahneinstellungen** as an administrator.
+In **Offene Posten**, select the Musterhaus rental scope and 01.04.–30.04.2026.
+Anna Beispiel paid 800.00 € of 900.00 € on 07.04.2026. Check the „Zeitraumsaldo“ of 100.00 €.
+Use „Mahnentwurf vorbereiten“ and check Anna, the unit, tenancy, scope and both dates.
+Set „Stichtag“ to 01.11.2026 and choose „Abbrechen“. Check that the same filtered item
+has keyboard focus, including on the phone. Reopen it, set the same cutoff and choose
+„Entwurf anlegen“. Reload the saved draft, check principal and interest separately and
+return via „Zurück zu den offenen Posten“. Reopen the saved draft under **Mahnungen**,
+choose „Mahnung ausgeben“ and open the issued PDF. Issuing alone proves no delivery.
 **Expected:**
 - **Due date:** third working day of the month (§ 556b BGB). In April 2026 the 03.04. (Good
   Friday) and the 06.04. (Easter Monday) are public holidays, and Saturday does not count.
@@ -243,7 +277,9 @@ advances remain 7,200.00 € and 600.00 € at desktop and 360 px.
 **Checked by:** agent
 **Also at 360 px:** the dunning letter
 **Automated:** [readable issued notice](../../features/journeys/dunning_notice.feature)
-checks the first detail response for both drafts of unit 2 (January to June, July to December, addressed to Karl Weiß and
+checks the April handoff at 1440, 1024 and 360 px, including browser Back, cancel, keyboard focus,
+the saved principal and interest after reload and the return to the same filtered item.
+It checks the first detail response for both drafts of unit 2 (January to June, July to December, addressed to Karl Weiß and
 Lena Roth) and an ordinary tenant draft, with no reload and no duplicate. The tenant and owner fee checks set the
 standard first fee to 2.50 EUR and enter `0,00` in each form at 1280 and 360 px. The
 saved fee is zero; principal and total match with interest off. Unit drafts show their six months at
@@ -339,6 +375,12 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
   „Informationen extrahieren“ (the extraction model) apart, each with its tokens and cost or
   „kein Preis bekannt“, and the run total below. The provider's records show that the reading
   model was asked only for the page and the extraction model only for the extraction passes.
+- When the cited passage for apartment 2 is absent, „Übernahme“ names „Einheit 2 · Obergeschoss“.
+  Its heading takes Sabine to that card by mouse or keyboard. She compares the value with page 1
+  and accepts it. After all decisions the approval is available, and the property has all three units.
+- For an existing WEG Lindenallee 12 with the same address and an unconfirmed scale, the review
+  asks for „MEA-Nenner“. Sabine accepts 1,000 and the other proposals. Approval confirms the
+  scale and adds units 1, 2 and G1 with 450, 450 and 100 shares respectively.
 - Or Verwalino tells Sabine clearly that this is not possible here and what she can do instead:
   without a model under „Dokumente einlesen“ the import does not start, and a model that cannot
   read images or a reached limit is explained in German on the import screen, with the uploaded
@@ -347,17 +389,57 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
   important result.
 
 **Checked by:** agent
-**Also at 360 px:** result page and AI settings
-**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). Live model discovery and import require the separate authorized user check.
+**Also at 360 px:** result page, AI settings and the review with a missing passage
+
+If apartment 2 is missing, Sabine sees „Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 550 von 1.000 Miteigentumsanteilen, 450 fehlen.“ above the budget. With no units she sees „Es wurden keine Einheiten erkannt. Von 1.000 Miteigentumsanteilen ist keiner zugeordnet.“ Both notices fit at 360 px. Two spellings of Obergeschoss give one location with both passages and allow creation.
+
+**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). The twin also checks keyboard navigation to a missing passage using `--core-answer passage-not-on-page` and the import into an existing property with an unconfirmed MEA scale. Live model discovery and import require the separate authorized user check.
 
 ## Operating cost draft acceptance check
 
-Create an operating cost statement for a synthetic tenant who leaves on 30 September
-2025. The saved draft opens immediately for that tenant and shows 1 January through
-30 September 2025. The [browser twin](../../features/journeys/operating_cost_draft.feature)
-checks the period picker at desktop and 360 px widths, then saves and checks the first
-detail response. The separate user check in issue #373 repeats creation ten times across
+In „Abrechnungen“, select the outgoing tenant „Periodentest“ for unit 1 of a
+property with a long name. The lease runs from 1 January 2020 through 30 September
+2025. „Nachmieter B“ moves in on 1 October. Check that the offered 2025 billing
+period ends on 30 September. Enter both advances as zero and choose „Anlegen“.
+The saved draft opens immediately for the outgoing tenant.
+
+Confirm the data basis and choose „Berechnen“. For „Grundsteuer“ of 3.650,00 €
+for all of 2025, the only unit bears the full area share and the outgoing tenant
+pays 2.730,00 € for 273 of 365 days. Open „Kostenposition und Beleg ansehen“
+with Enter. Verify the full service period and use „Zurück zur Kostenaufstellung“
+to return focus to the same charge. Cancel „Finalisieren“ and reload. The same
+calculation must remain a draft. Confirm finalization and reload again to verify
+the immutable result. Separately, with the [unassigned bank account](../../features/settlement_finalize_blocked.feature),
+check that the refusal identifies the account and links to „Bankkonten“.
+
+The [browser twin](../../features/journeys/operating_cost_draft.feature) checks
+the picker and calculated draft at 1440, 1024 and 360 px, the first detail response,
+keyboard return on mobile and both reloads. The separate user check in issue #373 repeats creation ten times across
 synthetic leases and periods.
+
+## WEG annual statement acceptance check
+
+In „WEG-Abrechnungen“, open the 2026 statement of WEG Gartenstraße 5 made from the
+[Anna Berg fixture](../../features/weg_settlement.feature). Choose „Einheit 1 · Anna Berg“.
+Compare the stored plan of 7.200,00 €, costs of 6.400,00 €, paid Hausgeld of
+6.600,00 €, the provisional assessment credit of 800,00 €, arrears of 600,00 €
+and the resulting credit of 200,00 €. The association, unit, period, owner and
+status identify the selected statement at 1440, 1024 and 360 px. Use
+„Kostenaufstellung ansehen“, then „Zurück zur Einzelabrechnung“ and verify focus.
+Return to the list of units, open unit 2 and return to unit 1. Reload and verify
+that Anna's review remains selected. Verify that the annual-statement list
+shows the association total without Anna's name or unit. Reopen the statement
+and check that Anna's selection returns. A finalized but unresolved assessment remains provisional. Linking the
+accepted resolution on 20.04.2027 marks it as resolved and leaves unit amounts
+and posted payments unchanged. Cancel a draft finalization and confirm that the
+draft and the selection remain. Check the absent-plan and missing-resolution
+steps with the appropriate role. A long owner name and receipt filename remain
+readable at 360 px.
+
+**Automated:** [selected unit browser twin](../../features/journeys/weg_unit_statement.feature)
+checks the draft and final review, long values, focus, selection, amounts, reload,
+list return, responsive layout and unchanged payments. Other resolution and
+prerequisite scenarios live in [the WEG feature](../../features/weg_settlement.feature).
 
 ## Not covered
 

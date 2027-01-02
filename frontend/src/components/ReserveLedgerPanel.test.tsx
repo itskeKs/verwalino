@@ -1,5 +1,7 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { wegReviewError } from '../lib/wegSettlementContext';
 import { ReserveLedgerPanel } from './ReserveLedgerPanel';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -34,7 +36,7 @@ it('distinguishes withdrawal corrections from funded cash and links readable evi
   expect(screen.getByText('Begründete Korrektur · Entnahmekorrektur')).toBeInTheDocument();
   expect(screen.getByText('Nachträgliche Buchungen zum abgeschlossenen Jahr · Finanzierte Entnahme')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
-  expect(screen.getByRole('option', { name: 'Entnahmekorrektur' })).toHaveValue('WITHDRAWAL');
+  expect(screen.getByRole('option', { hidden: true, name: 'Entnahmekorrektur' })).toHaveValue('WITHDRAWAL');
 });
 
 it('shows late closed-year cash separately with its original value date', async () => {
@@ -55,8 +57,8 @@ const sourceJson = (url: string, fallback: unknown) => json(url.includes('cost-e
 async function chooseEvidence() {
   const cost = await screen.findByLabelText('Bestätigter Kostenbeleg *');
   await waitFor(() => expect(cost).not.toBeDisabled());
-  fireEvent.change(cost, { target: { value: 'cost-1' } });
-  fireEvent.change(screen.getByLabelText('Beschluss-Sammlung *'), { target: { value: 'register-1' } });
+  chooseOption(cost, 'cost-1');
+  chooseOption(screen.getByLabelText('Beschluss-Sammlung *'), 'register-1');
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -76,6 +78,22 @@ it.each(['Korrektur erfassen', 'Korrektur ändern / löschen'])('warns against p
   expect(reason).toHaveAttribute('maxlength', '2000');
 });
 
+it.each(['Korrektur erfassen', 'Korrektur ändern / löschen', 'Korrektur zurücknehmen'])('scrolls the focused field into view in %s', async action => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { id: 'reduction', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
+      amount: '300.00', can_take_back: true, current_amount: '300.00', unit_id: 'unit-3', unit_number: 'Einheit 3' },
+    { id: 'withdrawal', kind: 'OVERRIDE', component: 'WITHDRAWAL', date: '2025-12-31',
+      amount: '100.00', can_take_back: true },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const reason = within(screen.getByRole('dialog')).getByLabelText('Begründung *', { exact: true });
+  const scrollIntoView = vi.fn();
+  reason.scrollIntoView = scrollIntoView;
+  fireEvent.focus(reason);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+});
+
 it('shows unassigned Hausgeld at its full amount and saves an audited payment assignment', async () => {
   let assigned = false;
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -86,11 +104,11 @@ it('shows unassigned Hausgeld at its full amount and saves an audited payment as
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   await screen.findByText('Ohne Planbezug');
-  expect(screen.getByRole('alert')).toHaveTextContent('Planbezug');
+  expect(screen.getByRole('note')).toHaveTextContent('Planbezug');
   expect(screen.getByText(/1\.300,00/, { selector: 'td' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'PAYMENT_ASSIGNMENT' } });
-  fireEvent.change(screen.getByLabelText('Zahlung ohne Planbezug'), { target: { value: 'unknown-cash' } });
+  chooseOption(screen.getByLabelText('Art'), 'PAYMENT_ASSIGNMENT');
+  chooseOption(screen.getByLabelText('Zahlung ohne Planbezug'), 'unknown-cash');
   fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '600,00' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Beleg und Einheit geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: /^Speichern$/ }));
@@ -98,8 +116,9 @@ it('shows unassigned Hausgeld at its full amount and saves an audited payment as
     body: JSON.stringify({ component: 'CONTRIBUTION', amount: '600.00', reason: 'Beleg und Einheit geprüft', payment_id: 'unknown-cash' }),
   })));
   await waitFor(() => expect(screen.queryByText('Ohne Planbezug')).not.toBeInTheDocument());
-  fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
-  expect(screen.getByLabelText('Einheit *')).toBeRequired();
+  // The reload drops the old ledger first; the button comes back with the new one.
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+  expect(nativeSelect(screen.getByLabelText('Einheit *'))).toBeRequired();
 });
 
 it('separates cash from planning and saves a reasoned signed correction', async () => {
@@ -157,8 +176,8 @@ it.each([['20500,00', '+500,00', '20500.00'], ['19.700,00', '-300,00', '19700.00
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'OPENING' } });
-  expect(screen.getByRole('option', { name: 'Anfangsbestand korrigieren' })).toHaveValue('OPENING');
+  chooseOption(screen.getByLabelText('Art'), 'OPENING');
+  expect(screen.getByRole('option', { hidden: true, name: 'Anfangsbestand korrigieren' })).toHaveValue('OPENING');
   expect(screen.getByRole('dialog')).toHaveAccessibleName('Anfangsbestand korrigieren');
   const input = screen.getByLabelText('Korrigierter Anfangsbestand (gesamt) *');
   expect(input).toHaveValue('20.000,00');
@@ -182,6 +201,24 @@ it('uses the app German message instead of native validation for empty correctio
   fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '5,00' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Bitte begründen Sie die Rücklagenkorrektur.');
+});
+
+it('scrolls the refusal of the correction dialog into view, each time Speichern is pressed', async () => {
+  const scroll = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => sourceJson(url, ledger)));
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scroll });
+  try {
+    render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+    for (let press = 0; press < 2; press++) {
+      scroll.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+      // The same refusal again: the notice stays mounted, and still comes into view.
+      await waitFor(() => expect(scroll.mock.contexts.some(box => (box as Element).contains(alert))).toBe(true));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
 });
 
 it.each([['1.234,56', '1234.56'], ['1234,5', '1234.50'], ['1234.56', '1234.56'], ['-1.234,56', '-1234.56']])('sends the typed correction amount %s as %s', async (typed, sent) => {
@@ -216,7 +253,7 @@ it('names the opening balance when its typed total is refused', async () => {
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'opening-1' }, 201) : json(ledger)));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'OPENING' } });
+  chooseOption(screen.getByLabelText('Art'), 'OPENING');
   fireEvent.change(screen.getByLabelText('Korrigierter Anfangsbestand (gesamt) *'), { target: { value: '20.500' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
@@ -257,9 +294,9 @@ it('requires cost and resolution for typed withdrawal corrections', async () => 
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('reserve-ledger') ? ledger : [])));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'WITHDRAWAL' } });
-  expect(await screen.findByLabelText('Bestätigter Kostenbeleg *')).toBeRequired();
-  expect(screen.getByLabelText('Beschluss-Sammlung *')).toBeRequired();
+  chooseOption(screen.getByLabelText('Art'), 'WITHDRAWAL');
+  expect(nativeSelect(await screen.findByLabelText('Bestätigter Kostenbeleg *'))).toBeRequired();
+  expect(nativeSelect(screen.getByLabelText('Beschluss-Sammlung *'))).toBeRequired();
   expect(screen.queryByLabelText('Gebuchte Auszahlung *')).not.toBeInTheDocument();
 });
 
@@ -275,20 +312,20 @@ it('filters funding evidence and retains selected values after sources become in
   ] : url.includes('/payments') ? [] : ledger)));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'FUNDING' } });
+  chooseOption(screen.getByLabelText('Art'), 'FUNDING');
   const cost = await screen.findByLabelText('Bestätigter Kostenbeleg *');
   const register = screen.getByLabelText('Beschluss-Sammlung *');
-  expect(within(cost).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'cost-1']);
-  expect(within(register).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'register-1']);
-  fireEvent.change(cost, { target: { value: 'cost-1' } });
-  fireEvent.change(register, { target: { value: 'register-1' } });
+  expect(within(nativeSelect(cost)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'cost-1']);
+  expect(within(nativeSelect(register)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'register-1']);
+  chooseOption(cost, 'cost-1');
+  chooseOption(register, 'register-1');
   fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
   invalid = true;
   fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
   const retained = await screen.findByLabelText('Bestätigter Kostenbeleg *');
-  expect(retained).toHaveValue('cost-1');
-  expect(screen.getByLabelText('Beschluss-Sammlung *')).toHaveValue('register-1');
-  expect(within(retained).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'cost-1']);
+  expect(nativeSelect(retained)).toHaveValue('cost-1');
+  expect(nativeSelect(screen.getByLabelText('Beschluss-Sammlung *'))).toHaveValue('register-1');
+  expect(within(nativeSelect(retained)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'cost-1']);
 });
 
 
@@ -300,18 +337,18 @@ it('requires a unit and reason, shows remaining headroom and retains inputs on r
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'CONTRIBUTION' } });
+  chooseOption(screen.getByLabelText('Art'), 'CONTRIBUTION');
   expect(screen.queryByText('Allgemeine Zuführungskorrektur')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Bestätigter Kostenbeleg *')).not.toBeInTheDocument();
   const unit = await screen.findByLabelText('Einheit *');
-  expect(unit).toBeRequired();
-  fireEvent.change(unit, { target: { value: 'unit-1' } });
+  expect(nativeSelect(unit)).toBeRequired();
+  chooseOption(unit, 'unit-1');
   expect(screen.getByText(/Noch zuordenbar:/)).toHaveTextContent('1.234,56');
   fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '1234,57' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Hausgeld geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  expect(unit).toHaveValue('unit-1');
+  expect(nativeSelect(unit)).toHaveValue('unit-1');
   expect(screen.getByLabelText('Betrag *')).toHaveValue('1234,57');
   expect(screen.getByLabelText('Begründung *')).toHaveValue('Hausgeld geprüft');
   expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: JSON.stringify({
@@ -327,14 +364,14 @@ it.each([
     ? json({ detail: { code, message } }, 422) : sourceJson(url, ledger)));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: component } });
+  chooseOption(screen.getByLabelText('Art'), component);
   await chooseEvidence();
   fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '1000,01' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Belegte Entnahmen geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  expect(screen.getByLabelText('Bestätigter Kostenbeleg *')).toHaveValue('cost-1');
-  expect(screen.getByLabelText('Beschluss-Sammlung *')).toHaveValue('register-1');
+  expect(nativeSelect(screen.getByLabelText('Bestätigter Kostenbeleg *'))).toHaveValue('cost-1');
+  expect(nativeSelect(screen.getByLabelText('Beschluss-Sammlung *'))).toHaveValue('register-1');
 });
 
 
@@ -468,6 +505,34 @@ it('shows the sentence of a refused take-back in the dialog and keeps the reason
   expect(screen.getByRole('dialog', { name: 'Korrektur zurücknehmen' })).toBeInTheDocument();
 });
 
+it.each([
+  ['Korrektur erfassen', 'Speichern'],
+  ['Korrektur ändern / löschen', 'Korrektur speichern'],
+  ['Korrektur zurücknehmen', 'Zurücknehmen'],
+])('uses the WEG error formatter for a refused correction action %s', async (action, submit) => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+    ? json({ detail: 'Forbidden' }, 403)
+    : json({ ...ledger, entries: [
+      { ...correction, id: 'contribution-1', component: 'CONTRIBUTION', amount: '300.00', current_amount: '300.00', unit_id: 'unit-1', unit_number: '1', can_take_back: true },
+      { ...correction, id: 'withdrawal-1', component: 'WITHDRAWAL', amount: '100.00', can_take_back: true },
+    ] })));
+  const changed = vi.fn();
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={changed} formatError={wegReviewError} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const dialog = within(screen.getByRole('dialog'));
+  if (action === 'Korrektur erfassen') {
+    chooseOption(dialog.getByLabelText('Art'), 'OPENING');
+    fireEvent.change(dialog.getByLabelText('Korrigierter Anfangsbestand (gesamt) *'), { target: { value: '19.500,00' } });
+  } else if (action === 'Korrektur ändern / löschen') {
+    fireEvent.change(dialog.getByLabelText('Verbleibender Korrekturbetrag *'), { target: { value: '200,00' } });
+  }
+  fireEvent.change(dialog.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
+  fireEvent.click(dialog.getByRole('button', { name: submit }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.');
+  expect(dialog.getByLabelText('Begründung *')).toHaveValue('Bankunterlagen geprüft');
+  expect(changed).not.toHaveBeenCalled();
+});
+
 it('labels the counter-entry of each component and marks the taken-back original', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
     { ...correction, id: 'withdrawal', component: 'WITHDRAWAL', amount: '100.00', can_take_back: false },
@@ -528,4 +593,39 @@ it('labels a pinned, a counter and a kept row with their reason and says the rea
   }
   expect(cell(rows[3])).toHaveTextContent(generic);
   expect(cell(rows[3]).textContent!.split('Rücklagenanteil bereits im Hausgeld-Soll enthalten')).toHaveLength(2);
+});
+
+it('names an unknown kind of movement in German and breaks long free text', async () => {
+  const long = (letter: string) => letter.repeat(60);
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { kind: 'NEW_KIND', component: 'NEW_COMPONENT', date: '2025-01-15', amount: '1.00', reason: long('r'), owner_name: long('o'),
+      payment_id: 'p', payment_note: long('p'), unit_id: 'u', unit_number: long('u'), cost_entry_id: 'c', cost_document_number: long('c') },
+  ] })));
+  const view = render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  await screen.findByText('15.01.2025');
+  const cell = view.container.querySelector('tbody td:nth-child(2)')!;
+  expect(cell).toHaveTextContent('Sonstige Buchung · Sonstige Buchung');
+  expect(cell).not.toHaveTextContent('NEW_');
+  expect(Array.from(cell.querySelectorAll('.breakable-token'), token => token.textContent)).toEqual(['r', 'o', 'p', 'u', 'c'].map(long));
+});
+
+it.each([['Korrektur ändern / löschen', 'Korrektur löschen', true], ['Korrektur zurücknehmen', 'Zurücknehmen', false]] as const)('puts „Abbrechen“ before the destructive action of %s', async (action, destructive, amount) => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { id: 'correction-1', kind: 'OVERRIDE', component: amount ? 'CONTRIBUTION' : 'ADJUSTMENT', date: '2025-12-31', amount: '300.00', can_take_back: true,
+      ...(amount ? { current_amount: '300.00', unit_id: 'unit-3', unit_number: '3' } : {}), reason: 'Abgeglichen' },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const buttons = within(screen.getByRole('dialog')).getAllByRole('button').filter(button => button.parentElement!.matches('.actions'));
+  const names = buttons.map(button => button.textContent);
+  expect(names.slice(-2)).toEqual(['Abbrechen', destructive]);
+  expect(buttons.at(-1)).toHaveClass('btn--danger');
+  expect(buttons.filter(button => button.classList.contains('btn--primary')).map(button => button.textContent)).toEqual(['Abbrechen']);
+});
+
+it('says in German that the server could not be reached', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  expect(await screen.findByText(/Der Server ist nicht erreichbar\./)).toBeVisible();
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });

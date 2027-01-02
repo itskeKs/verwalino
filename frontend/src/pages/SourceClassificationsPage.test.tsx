@@ -1,5 +1,6 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { SourceClassificationsPage } from "./SourceClassificationsPage";
 import { api, ApiError } from "../api/client";
@@ -9,6 +10,8 @@ const source = { id: "original", document_id: "original", property_id: "property
   can_admit: true, can_preview: true, quiescent: true };
 let role = "OWNER_ADMIN";
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role } }) }));
+// A failed request answers in a later task than the press, as on a network.
+const later = (reason: Error) => new Promise<never>((_, reject) => setTimeout(() => reject(reason), 5));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); role = "OWNER_ADMIN"; });
 function show(path = "/altquellen") {
   render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/altquellen" element={<SourceClassificationsPage />} /><Route path="/altquellen/:reviewId" element={<SourceClassificationsPage />} /></Routes></MemoryRouter>);
@@ -42,8 +45,8 @@ it("retains exact classification, digest and key after an unconfirmed response",
 it("offers only quarantine and no original link for unknown custody", async () => {
   mockSources([{ ...source, can_admit: false, can_preview: false, source_uploaded_by: null }]);
   show(); await screen.findByRole("combobox");
-  expect(screen.getByRole("combobox")).toHaveValue("QUARANTINED");
-  expect(screen.getByRole("option", { name: "Quelle freigeben" })).toBeDisabled();
+  expect(nativeSelect(screen.getByRole("combobox"))).toHaveValue("QUARANTINED");
+  expect(screen.getByRole("option", { hidden: true, name: "Quelle freigeben" })).toBeDisabled();
   expect(screen.queryByRole("link", { name: "Eigenes Original prüfen" })).not.toBeInTheDocument();
   expect(screen.getByText(/Herkunft umzuschreiben/)).toBeVisible();
 });
@@ -52,7 +55,7 @@ it("requires renewed confirmation after changing the decision", async () => {
   mockSources();
   show(); await screen.findByRole("checkbox"); confirm();
   expect(screen.getByRole("button", { name: "Einstufung speichern" })).toBeEnabled();
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "QUARANTINED" } });
+  chooseOption(screen.getByRole("combobox"), "QUARANTINED");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Einstufung speichern" })).toBeDisabled();
 });
@@ -106,4 +109,23 @@ it("reports unavailable protection instead of claiming preparation when status f
   show();
   expect(await screen.findByText(/Der aktuelle Quellschutz ist nicht verfügbar/)).toBeVisible();
   expect(screen.queryByText(/noch nicht aktiviert|Quellschutz ist noch aus/)).not.toBeInTheDocument();
+});
+
+it("brings a failed reload of the list into view, not the failed first load", async () => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(async path => {
+      if (path === "/api/access-preparation/source-security") return { mode: "PREPARATION", changed_at: null };
+      return later(new ApiError(503, "Abruf fehlgeschlagen."));
+    });
+    show();
+    await screen.findByText("Abruf fehlgeschlagen.");
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Liste neu laden" }));
+      // The press itself does not move the page to the message it is about to replace.
+      expect(scroll).toHaveBeenCalledTimes(times - 1);
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
@@ -14,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.declarations.approval import ApprovalConflict, changed_targets
 from app.declarations.policy import CandidateContext, CandidateDecision, classify_candidate
 from app.declarations.review_schemas import (
     ApprovalPreviewOut,
@@ -32,17 +31,42 @@ from app.declarations.schemas import (
     RulePayload,
     core_subject_prefix,
 )
-from app.declarations.validation import validate_allocation_formulas, validate_mea_totals
+from app.declarations.settlement import (
+    LIVE_SETTLEMENTS, SETTLEMENTS, TERMINAL, EffectiveGraph, PropertyScale, accept_refusal, blocker_message,
+    effective_value, has_conflict, open_issues, settlement_hint,
+)
 from app.models.declaration_candidate import (
     DeclarationCandidate,
     DeclarationCandidateEvidence,
     DeclarationCandidateIssue,
 )
 from app.repositories.declaration_review_repo import DeclarationReviewRepository
+from app.repositories.property_repo import PropertyRepository
+from app.repositories.unit_repo import UnitRepository
+from app.services.declaration_approval_service import DeclarationApprovalService, conflict_message
 from app.services.idempotency_service import IdempotencyService
 
 _REJECTION_COMMENT_TYPES = {
     "UPDATE", "RULE", "DOCUMENT_RELATION", "MEA_RESCALE", "WARNING", "BLOCKER"
+}
+
+# What each refusal of the review says, by its code.
+_REFUSALS = {
+    "INVALID_CANDIDATE_ID": "Die Auswahl enthält einen ungültigen Vorschlag. Bitte laden Sie die Seite neu.",
+    "DUPLICATE_CANDIDATE_ID": "Die Auswahl enthält einen Vorschlag mehrfach. Bitte laden Sie die Seite neu.",
+    "INDIVIDUAL_REVIEW_REQUIRED": "Mindestens ein Vorschlag muss einzeln geprüft werden.",
+    "REVIEW_AUTHORITY_CHANGED": "Ihre Berechtigung für diese Prüfung hat sich inzwischen geändert. Bitte laden Sie die Seite neu.",
+    "STALE_DRAFT_REVISION": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut.",
+    "IDEMPOTENCY_KEY_CONFLICT": "Dieser Vorgang wurde bereits mit anderen Angaben gesendet. "
+                                "Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.",
+    "IMPORT_NOT_REVIEWABLE": "Der Import steht derzeit nicht zur Prüfung bereit. Bitte laden Sie die Seite neu.",
+    "REVIEW_CANDIDATE_NOT_FOUND": "Vorschlag nicht gefunden. Bitte laden Sie die Seite neu.",
+    "INVALID_REVIEW_COMMAND": "Die Prüfentscheidung ist ungültig. Bitte prüfen Sie Ihre Angaben.",
+    "EVIDENCE_REQUIRED": "Für mindestens einen Vorschlag fehlt die erforderliche Fundstelle.",
+    "COMMENT_REQUIRED": "Bitte begründen Sie Ihre Entscheidung im Kommentarfeld.",
+    "APPROVAL_NOT_IMPLEMENTED": "Die Freigabe ist auf diesem Weg nicht möglich.",
+    "PROPOSAL_HAS_ALTERNATIVES": "Dieser Vorschlag enthält abweichende Fassungen. Bitte speichern Sie die richtige als Korrektur oder lehnen Sie ihn ab.",
+    "INVALID_CORRECTION_VALUE": "Der korrigierte Wert ist ungültig oder passt nicht zu diesem Vorschlag. Bitte prüfen Sie Ihre Eingabe.",
 }
 
 
@@ -58,7 +82,18 @@ class DeclarationReviewService:
         if item is None:
             raise _not_found()
         candidates = await self._reviews.list_candidates(import_id)
-        return await self._out_candidates(import_id, candidates)
+        graph, changes = await self._read_graph(item, candidates)
+        cards = await self._out_candidates(import_id, candidates, graph=graph)
+        incomplete = {
+            str(issue.candidate_id): [_issue_out(issue)]
+            for issue in open_issues(await self._reviews.issues_for_import(import_id), graph)
+            if issue.code == "INCOMPLETE_UNIT"
+        }
+        for card in cards:
+            if card.id in changes:
+                card.issues.append(changes[card.id])
+            card.issues.extend(incomplete.get(card.id, ()))
+        return cards
 
     async def review_one(
         self, import_id: uuid.UUID, candidate_id: uuid.UUID, request: CandidateReviewRequest,
@@ -82,7 +117,7 @@ class DeclarationReviewService:
                                          request.decision, corrected, normalized_comment, bulk=False)
         await self._session.refresh(item)
         await self._session.refresh(candidate)
-        await self._revalidate_managed_issues(import_id, item.draft_revision)
+        await self._revalidate_managed_issues(import_id, item.draft_revision, item.mode)
         await self._session.flush()
         result = ReviewImportOut(draft_revision=item.draft_revision, candidate=(await self._out_candidates(import_id, [candidate]))[0])
         return await self._record_request(import_id, 'single', idempotency_key, digest, result)
@@ -92,9 +127,9 @@ class DeclarationReviewService:
         try:
             ids = [uuid.UUID(value) for value in request.candidate_ids]
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CANDIDATE_ID"}) from exc
+            raise _refused(422, "INVALID_CANDIDATE_ID") from exc
         if len(ids) != len(set(ids)):
-            raise HTTPException(status_code=422, detail={"code": "DUPLICATE_CANDIDATE_ID"})
+            raise _refused(422, "DUPLICATE_CANDIDATE_ID")
         digest = IdempotencyService.digest({'import_id': str(import_id),
             'request': {**request.model_dump(mode='json'), 'candidate_ids': sorted(str(value) for value in ids)}})
         replay = await self._request_replay(import_id, 'bulk', idempotency_key, digest)
@@ -108,7 +143,7 @@ class DeclarationReviewService:
         evidence, issues = await self._candidate_context(import_id, candidates)
         policies = {candidate.id: _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])) for candidate in candidates}
         if any(policy.requires_individual_review for policy in policies.values()):
-            raise HTTPException(status_code=409, detail={"code": "INDIVIDUAL_REVIEW_REQUIRED"})
+            raise _refused(409, "INDIVIDUAL_REVIEW_REQUIRED")
         for candidate in candidates:
             self._validate_decision(candidate, request.decision, comment, evidence, issues)
         await self._apply_review(import_id, request.draft_revision, [candidate.id for candidate in candidates],
@@ -116,7 +151,7 @@ class DeclarationReviewService:
         await self._session.refresh(item)
         for candidate in candidates:
             await self._session.refresh(candidate)
-        await self._revalidate_managed_issues(import_id, item.draft_revision)
+        await self._revalidate_managed_issues(import_id, item.draft_revision, item.mode)
         await self._session.flush()
         result = ReviewImportOut(draft_revision=item.draft_revision, candidates=await self._out_candidates(import_id, candidates))
         return await self._record_request(import_id, 'bulk', idempotency_key, digest, result)
@@ -146,17 +181,16 @@ class DeclarationReviewService:
             # actionable HTTP semantics without returning SQL or source values.
             state = getattr(exc.orig, 'sqlstate', None)
             if state == '42501':
-                raise HTTPException(status_code=409, detail={'code': 'REVIEW_AUTHORITY_CHANGED'}) from exc
+                raise _refused(409, 'REVIEW_AUTHORITY_CHANGED') from exc
             if state == '40001':
                 raise _stale() from exc
             if state == '22023':
                 if 'IDEMPOTENCY_KEY_CONFLICT' in str(exc.orig):
-                    raise HTTPException(status_code=409, detail={'code': 'IDEMPOTENCY_KEY_CONFLICT'}) from exc
+                    raise _refused(409, 'IDEMPOTENCY_KEY_CONFLICT') from exc
                 for code in ('IMPORT_NOT_REVIEWABLE', 'REVIEW_CANDIDATE_NOT_FOUND', 'INVALID_REVIEW_COMMAND',
                              'EVIDENCE_REQUIRED', 'COMMENT_REQUIRED', 'INDIVIDUAL_REVIEW_REQUIRED'):
                     if code in str(exc.orig):
-                        raise HTTPException(status_code=409 if code in {'IMPORT_NOT_REVIEWABLE', 'INDIVIDUAL_REVIEW_REQUIRED'} else 422,
-                                            detail={'code': code}) from exc
+                        raise _refused(409 if code in {'IMPORT_NOT_REVIEWABLE', 'INDIVIDUAL_REVIEW_REQUIRED'} else 422, code) from exc
             raise
 
     async def preview(self, import_id: uuid.UUID) -> ApprovalPreviewOut:
@@ -164,49 +198,73 @@ class DeclarationReviewService:
         if item is None:
             raise _not_found()
         if item.status != "NEEDS_REVIEW":
-            raise HTTPException(status_code=409, detail={"code": "IMPORT_NOT_REVIEWABLE"})
+            raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         candidates = await self._reviews.list_candidates(import_id)
-        evidence, issues = await self._candidate_context(import_id, candidates)
-        open_issues = [issue for issue in await self._reviews.issues_for_import(import_id) if issue.resolution_status == "OPEN"]
-        blockers = [issue for issue in open_issues if issue.severity == "BLOCKER"]
-        pending = [candidate for candidate in candidates if candidate.review_status not in {"ACCEPTED", "CORRECTED", "REJECTED"}]
-        missing_evidence = [
-            candidate for candidate in candidates
-            if candidate.review_status in {"ACCEPTED", "CORRECTED"}
-            and _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])).risk_class == "CRITICAL"
-            and not evidence.get(candidate.id)
-        ]
+        graph, changes = await self._read_graph(item, candidates)
+        issues = await self._reviews.issues_for_import(import_id)
+        current = open_issues(issues, graph)
+        lines = [_evaluated_issue(issue, graph, preview=True) for issue in current]
+        pending = [candidate for candidate in candidates if candidate.review_status not in TERMINAL]
         rule_warnings = [
             _rule_needs_clarification_issue(candidate)
             for candidate in candidates
             if _rule_needs_clarification(candidate)
         ]
+        lines.extend(changes.values())
+        lines.extend(rule_warnings)
+        can_approve = not pending and not changes and not rule_warnings and not any(issue.severity == "BLOCKER" for issue in current)
+        if can_approve:
+            evidence = await self._reviews.evidence_for([candidate.id for candidate in candidates])
+            approval = DeclarationApprovalService(self._session, self._organization_id, self._user_id)
+            try:
+                await approval.load_plan(item, candidates, evidence, issues, for_update=False)
+            except ApprovalConflict as exc:
+                can_approve = False
+                lines.append(IssueOut(
+                    id=f"preview-approval:{exc.code}", code=exc.code, severity="BLOCKER", resolution_status="OPEN",
+                    candidate_id=str(exc.candidate_id) if exc.candidate_id else None,
+                    message=conflict_message(exc.code, exc.values),
+                ))
         return ApprovalPreviewOut(
             import_id=str(item.id), draft_revision=item.draft_revision,
-            import_mode=item.mode,
-            can_approve=not blockers and not pending and not missing_evidence and not rule_warnings,
-            issues=sorted(
-                [
-                    *(_issue_out(issue) for issue in open_issues),
-                    *rule_warnings,
-                ],
-                key=lambda value: (value.severity, value.code, value.candidate_id or "", value.id),
-            ),
+            import_mode=item.mode, can_approve=can_approve,
+            issues=sorted(lines, key=lambda value: (value.severity, value.code, value.candidate_id or "", value.id)),
             pending_candidate_ids=[str(candidate.id) for candidate in pending],
         )
+
+    async def _read_graph(
+        self, item, candidates: Sequence[DeclarationCandidate],
+    ) -> tuple[EffectiveGraph, dict[str, IssueOut]]:
+        """Only the web role can read the property. Review mutations use the stored graph."""
+        scale = None
+        changes = {}
+        if item.mode == "EXISTING_PROPERTY" and item.target_property_id is not None:
+            prop = await PropertyRepository(self._session, self._organization_id).get_by_id(item.target_property_id)
+            if prop is None:
+                raise _not_found()
+            units = await UnitRepository(self._session, self._organization_id).list_by_property(prop.id)
+            scale = PropertyScale.from_property(prop, units)
+            if item.status == "NEEDS_REVIEW":
+                for candidate_id in changed_targets(candidates, prop, units):
+                    changes[str(candidate_id)] = IssueOut(
+                        id=f"preview-target:{candidate_id}", candidate_id=str(candidate_id),
+                        code="TARGET_CHANGED", severity="BLOCKER", resolution_status="OPEN",
+                        message=conflict_message("TARGET_CHANGED"),
+                    )
+        return EffectiveGraph.from_candidates(candidates, mode=item.mode, scale=scale), changes
 
     async def approval_not_implemented(self, import_id: uuid.UUID) -> None:
         """Tenant-scoped authorization boundary; approval writes start in Task 4."""
         if await self._reviews.lock_import(import_id) is None:
             raise _not_found()
-        raise HTTPException(status_code=409, detail={"code": "APPROVAL_NOT_IMPLEMENTED"})
+        raise _refused(409, "APPROVAL_NOT_IMPLEMENTED")
 
     async def _lock_reviewable(self, import_id: uuid.UUID, revision: int):
         item = await self._reviews.lock_import(import_id, capability='prepare')
         if item is None:
             raise _not_found()
         if item.status != "NEEDS_REVIEW":
-            raise HTTPException(status_code=409, detail={"code": "IMPORT_NOT_REVIEWABLE"})
+            raise _refused(409, "IMPORT_NOT_REVIEWABLE")
         if revision != item.draft_revision:
             raise _stale()
         return item
@@ -222,9 +280,14 @@ class DeclarationReviewService:
                 values[issue.candidate_id].append(issue)
         return evidence, values
 
-    async def _out_candidates(self, import_id: uuid.UUID, candidates: Sequence[DeclarationCandidate]) -> list[CandidateOut]:
+    async def _out_candidates(
+        self, import_id: uuid.UUID, candidates: Sequence[DeclarationCandidate], *, graph: EffectiveGraph | None = None,
+    ) -> list[CandidateOut]:
         evidence, issues = await self._candidate_context(import_id, candidates)
-        return [_candidate_out(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, [])) for candidate in candidates]
+        return [
+            _candidate_out(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []), graph=graph)
+            for candidate in candidates
+        ]
 
     def _canonical_correction(self, candidate: DeclarationCandidate, value: Any) -> dict:
         proposed = candidate.proposed_value_json or {}
@@ -240,7 +303,7 @@ class DeclarationReviewService:
                 elif kind == "DECIMAL":
                     raw = {"kind": "DECIMAL", "value": raw, "unit": proposed.get("unit")}
                 else:
-                    raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+                    raise _refused(422, "INVALID_CORRECTION_VALUE")
             try:
                 parsed = TypeAdapter(NormalizedValue).validate_python(raw)
                 # The discriminator alone accepts valid values for an unrelated
@@ -251,14 +314,14 @@ class DeclarationReviewService:
                     evidence=[EvidencePayload(document_key="review", pdf_page=1, quote="review")],
                 ).normalized_value
             except (ValidationError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"}) from exc
+                raise _refused(422, "INVALID_CORRECTION_VALUE") from exc
             normalized = parsed.model_dump(mode="json")
             expected_kind = _expected_kind(candidate.field_key)
             if expected_kind is not None and normalized.get("kind") != expected_kind:
-                raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+                raise _refused(422, "INVALID_CORRECTION_VALUE")
             return normalized
         if not isinstance(value, dict):
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+            raise _refused(422, "INVALID_CORRECTION_VALUE")
         evidence = [EvidencePayload(document_key="review", pdf_page=1, quote="review")]
         try:
             if candidate.candidate_type in {"UNIT_CREATE", "LEGAL_REFERENCE", "ASSIGNMENT"}:
@@ -278,38 +341,31 @@ class DeclarationReviewService:
             if candidate.candidate_type == "DOCUMENT_RELATION":
                 return DocumentRelationPayload(evidence=evidence, **value).model_dump(mode="json", exclude={"evidence"})
         except (ValidationError, ValueError, TypeError) as exc:
-            raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"}) from exc
-        raise HTTPException(status_code=422, detail={"code": "INVALID_CORRECTION_VALUE"})
+            raise _refused(422, "INVALID_CORRECTION_VALUE") from exc
+        raise _refused(422, "INVALID_CORRECTION_VALUE")
 
     def _validate_decision(self, candidate, decision, comment, evidence, issues) -> None:
+        if decision == "ACCEPTED" and (refusal := accept_refusal(candidate)):
+            raise _refused(422, refusal)
         policy = _policy(candidate, evidence.get(candidate.id, []), issues.get(candidate.id, []))
         if decision in {"ACCEPTED", "CORRECTED"} and policy.risk_class == "CRITICAL" and not evidence.get(candidate.id):
-            raise HTTPException(status_code=422, detail={"code": "EVIDENCE_REQUIRED"})
+            raise _refused(422, "EVIDENCE_REQUIRED")
         if decision == "NEEDS_CLARIFICATION" and not comment:
-            raise HTTPException(status_code=422, detail={"code": "COMMENT_REQUIRED"})
+            raise _refused(422, "COMMENT_REQUIRED")
         has_flagged_issue = any(issue.severity in {"WARNING", "BLOCKER"} and issue.resolution_status == "OPEN" for issue in issues.get(candidate.id, []))
         if decision == "REJECTED" and (candidate.operation == "UPDATE" or candidate.candidate_type in _REJECTION_COMMENT_TYPES or has_flagged_issue) and not comment:
-            raise HTTPException(status_code=422, detail={"code": "COMMENT_REQUIRED"})
+            raise _refused(422, "COMMENT_REQUIRED")
 
-    async def _revalidate_managed_issues(self, import_id: uuid.UUID, revision: int) -> None:
-        """Reconcile only invariants provable from the complete effective graph.
-
-        The import row is already locked by the caller.  Every candidate remains
-        part of the graph regardless of its decision: a rejection or comment is
-        review metadata, not evidence that a structural blocker disappeared.
-        A corrected value replaces a proposal only while its decision remains
-        ``CORRECTED``.  This makes reopening deterministic when a correction is
-        replaced or reverted.
-        """
-        candidates = await self._reviews.list_candidates(import_id)
+    async def _revalidate_managed_issues(self, import_id: uuid.UUID, revision: int, mode: str) -> None:
+        """Record changes inside the review command. Reads also check the current property scale."""
+        candidates = await self._reviews.graph_candidates(import_id)
         issues = await self._reviews.issues_for_import(import_id, for_update=True)
-        effective = _EffectiveGraph.from_candidates(candidates)
+        effective = EffectiveGraph.from_candidates(candidates, mode=mode, scale=None)
         now = datetime.now(timezone.utc)
-        self._reconcile_allocation_issues(import_id, issues, effective, now)
         for issue in issues:
-            if issue.code not in _REVALIDATED_ISSUE_CODES:
+            if issue.severity != "BLOCKER" or issue.code not in SETTLEMENTS:
                 continue
-            if effective.proves(issue):
+            if SETTLEMENTS[issue.code].settled(effective, issue):
                 if issue.resolution_status == "OPEN":
                     issue.resolution_status = "RESOLVED"
                     issue.resolved_by = self._user_id
@@ -318,39 +374,18 @@ class DeclarationReviewService:
                 issue.resolution_status = "OPEN"
                 issue.resolved_by = None
                 issue.resolved_at = None
+        self._add_allocation_issues(import_id, issues, effective)
         await self._review_command(self._reviews.apply_issue_revalidation, import_id, revision)
 
-    def _reconcile_allocation_issues(
+    def _add_allocation_issues(
         self,
         import_id: uuid.UUID,
         issues: Sequence[DeclarationCandidateIssue],
-        effective: "_EffectiveGraph",
-        now: datetime,
+        effective: EffectiveGraph,
     ) -> None:
-        """Synchronize allocation issue rows with the complete current validator result."""
-        current_by_candidate = effective.allocation_issues()
-        existing: dict[tuple[uuid.UUID, str], list[DeclarationCandidateIssue]] = defaultdict(list)
-        for issue in issues:
-            if issue.code in _ALLOCATION_ISSUE_CODES and issue.candidate_id is not None:
-                existing[(issue.candidate_id, issue.code)].append(issue)
-
-        for (candidate_id, code), rows in existing.items():
-            current = current_by_candidate.get(candidate_id)
-            if current is None:
-                # A malformed historical rule cannot prove that a blocker vanished.
-                continue
-            still_present = code in current
-            for issue in rows:
-                if still_present and issue.resolution_status == "RESOLVED":
-                    issue.resolution_status = "OPEN"
-                    issue.resolved_by = None
-                    issue.resolved_at = None
-                elif not still_present and issue.resolution_status == "OPEN":
-                    issue.resolution_status = "RESOLVED"
-                    issue.resolved_by = self._user_id
-                    issue.resolved_at = now
-
-        for candidate_id, current in current_by_candidate.items():
+        """A correction can introduce a new allocation error."""
+        existing = {(issue.candidate_id, issue.code) for issue in issues}
+        for candidate_id, current in effective.allocation_issues.items():
             if current is None:
                 continue
             for code, result in current.items():
@@ -373,14 +408,8 @@ def _policy(candidate: DeclarationCandidate, evidence, issues) -> CandidateDecis
     return classify_candidate(CandidateContext(
         candidate.candidate_type, candidate.operation, float(candidate.confidence),
         tuple(issue.severity for issue in issues if issue.resolution_status == "OPEN"),
-        _has_conflict(candidate.proposed_value_json), candidate.field_key, bool(evidence),
+        has_conflict(candidate.proposed_value_json), candidate.field_key, bool(evidence),
     ))
-
-
-def _has_conflict(value: object) -> bool:
-    if isinstance(value, dict):
-        return (isinstance(value.get("alternatives"), list) and len(value["alternatives"]) > 1) or any(_has_conflict(item) for item in value.values())
-    return isinstance(value, list) and any(_has_conflict(item) for item in value)
 
 
 def _normalize_comment(value: str | None) -> str | None:
@@ -410,297 +439,11 @@ def _fact_subject(candidate: DeclarationCandidate) -> str:
     raise ValueError("field correction requires a fixed-core subject")
 
 
-_REVALIDATED_ISSUE_CODES = frozenset(
-    {
-        "CONFLICTING_ALTERNATIVES",
-        "CONFLICTING_FACT_ALTERNATIVES",
-        "MEA_DECLARED_DENOMINATOR_INVALID",
-        "MIXED_MEA_DENOMINATOR",
-        "MEA_TOTAL_INVALID",
-        "DUPLICATE_UNIT_NUMBER",
-        "MEA_VALUE_TYPE_INVALID",
-        "DUPLICATE_RULE_SUBJECT",
-    }
-)
-
-_ALLOCATION_ISSUE_CODES = frozenset(
-    {"ALLOCATION_TOTAL_INVALID", "ALLOCATION_SHARE_TYPE_INVALID"}
-)
-
-
-@dataclass(frozen=True, slots=True)
-class _EffectiveFact:
-    candidate_id: uuid.UUID
-    subject_key: str
-    field: str
-    value: object
-
-
-@dataclass(frozen=True, slots=True)
-class _EffectiveGraph:
-    """The deterministic review graph, except for explicit review-choice blockers."""
-
-    candidates_by_id: dict[uuid.UUID, DeclarationCandidate]
-    facts: tuple[_EffectiveFact, ...]
-    rules: tuple[tuple[DeclarationCandidate, object], ...]
-
-    @classmethod
-    def from_candidates(
-        cls, candidates: Sequence[DeclarationCandidate]
-    ) -> "_EffectiveGraph":
-        facts: list[_EffectiveFact] = []
-        rules: list[tuple[DeclarationCandidate, object]] = []
-        by_id = {candidate.id: candidate for candidate in candidates}
-        for candidate in candidates:
-            value = _effective_value(candidate)
-            if candidate.candidate_type in {"PROPERTY_FIELD", "UNIT_FIELD", "MEA_RESCALE"}:
-                if candidate.field_key is not None:
-                    facts.append(_EffectiveFact(candidate.id, candidate.subject_key, candidate.field_key, value))
-            elif candidate.candidate_type in {"UNIT_CREATE", "LEGAL_REFERENCE", "ASSIGNMENT"}:
-                if isinstance(value, dict):
-                    facts.extend(
-                        _EffectiveFact(candidate.id, candidate.subject_key, field, field_value)
-                        for field, field_value in value.items()
-                        if isinstance(field, str)
-                    )
-            elif candidate.candidate_type == "RULE":
-                rules.append((candidate, value))
-        return cls(by_id, tuple(facts), tuple(rules))
-
-    def proves(self, issue: DeclarationCandidateIssue) -> bool:
-        if issue.code == "CONFLICTING_ALTERNATIVES":
-            candidate = self._issue_candidate(issue)
-            return candidate is not None and not _has_conflict(_effective_value(candidate))
-        if issue.code == "CONFLICTING_FACT_ALTERNATIVES":
-            candidate = self._issue_candidate(issue)
-            if candidate is None:
-                return False
-            subject_facts = [
-                fact for fact in self.facts if fact.subject_key == candidate.subject_key
-            ]
-            if not subject_facts:
-                return False
-            return all(
-                not self._fact_group_has_conflict(fact.subject_key, fact.field)
-                for fact in subject_facts
-            )
-        if issue.code == "MEA_VALUE_TYPE_INVALID":
-            candidate = self._issue_candidate(issue)
-            if candidate is None:
-                return False
-            values = [
-                fact.value for fact in self.facts
-                if fact.subject_key == candidate.subject_key and fact.field == "mea"
-            ]
-            return bool(values) and all(_mea_value(value) is not None for value in values)
-        if issue.code in {
-            "MEA_DECLARED_DENOMINATOR_INVALID",
-            "MIXED_MEA_DENOMINATOR",
-            "MEA_TOTAL_INVALID",
-        }:
-            return self._mea_validator_has_no_blocker(issue)
-        if issue.code == "DUPLICATE_UNIT_NUMBER":
-            values = self._unit_numbers()
-            return len(values) == len(set(values))
-        if issue.code == "DUPLICATE_RULE_SUBJECT":
-            return self._duplicate_rule_subject_is_resolved(issue)
-        return False
-
-    def allocation_issues(self) -> dict[uuid.UUID, dict[str, object] | None]:
-        """Return every current deterministic allocation blocker per rule.
-
-        ``None`` means the historical payload is malformed and therefore cannot
-        justify resolving an existing blocker.
-        """
-        values: dict[uuid.UUID, dict[str, object] | None] = {}
-        for candidate, value in self.rules:
-            rule = _rule_from_effective_value(candidate, value)
-            if rule is None:
-                values[candidate.id] = None
-                continue
-            values[candidate.id] = {
-                result.code: result
-                for result in validate_allocation_formulas([rule])
-                if result.severity == "BLOCKER"
-                and result.code in _ALLOCATION_ISSUE_CODES
-            }
-        return values
-
-    def _issue_candidate(
-        self, issue: DeclarationCandidateIssue
-    ) -> DeclarationCandidate | None:
-        return self.candidates_by_id.get(issue.candidate_id) if issue.candidate_id else None
-
-    def _fact_group_has_conflict(self, subject_key: str, field: str) -> bool:
-        values = [
-            fact.value for fact in self.facts
-            if fact.subject_key == subject_key and fact.field == field
-        ]
-        if not values:
-            return True
-        if any(_has_conflict(value) or _canonical_fact_value(subject_key, field, value) is None for value in values):
-            return True
-        canonical = {
-            _canonical_fact_value(subject_key, field, value)
-            for value in values
-        }
-        return len(canonical) != 1
-
-    def _declared_denominator(self) -> int | None:
-        values = [
-            _integer_value(fact.value)
-            for fact in self.facts
-            if core_subject_prefix(fact.subject_key) == "property" and fact.field == "mea_denominator"
-        ]
-        if not values or any(value is None or value <= 0 for value in values):
-            return None
-        unique = set(values)
-        return next(iter(unique)) if len(unique) == 1 else None
-
-    def _mea_values(self) -> list[tuple[int, int]]:
-        values: list[tuple[int, int]] = []
-        seen: set[tuple[str, str, str]] = set()
-        for fact in self.facts:
-            if fact.field != "mea":
-                continue
-            parsed = _mea_value(fact.value)
-            if parsed is None:
-                continue
-            key = (fact.subject_key, fact.field, _stable_value_json(fact.value))
-            if key in seen:
-                continue
-            seen.add(key)
-            values.append(parsed)
-        return values
-
-    def _mea_validator_has_no_blocker(self, issue: DeclarationCandidateIssue) -> bool:
-        details = issue.details_json
-        if not isinstance(details, dict):
-            return False
-        mea_set_status = details.get("mea_set_status")
-        if mea_set_status not in {"COMPLETE", "PARTIAL", "UNKNOWN"}:
-            return False
-        results = validate_mea_totals(
-            [
-                (f"effective:{index}", numerator, denominator)
-                for index, (numerator, denominator) in enumerate(self._mea_values())
-            ],
-            self._declared_denominator(),
-            mea_set_status,
-        )
-        return not any(result.severity == "BLOCKER" for result in results)
-
-    def _unit_numbers(self) -> list[str]:
-        values: list[str] = []
-        seen: set[tuple[str, str, str]] = set()
-        for fact in self.facts:
-            if core_subject_prefix(fact.subject_key) != "unit" or fact.field != "number":
-                continue
-            parsed = _text_value(fact.value)
-            if parsed is None:
-                continue
-            key = (fact.subject_key, fact.field, _stable_value_json(fact.value))
-            if key in seen:
-                continue
-            seen.add(key)
-            values.append(parsed.strip().casefold())
-        return values
-
-    def _duplicate_rule_subject_is_resolved(
-        self, issue: DeclarationCandidateIssue
-    ) -> bool:
-        candidate = self._issue_candidate(issue)
-        if candidate is None or candidate.candidate_type != "RULE":
-            return False
-        colliding = [
-            rule_candidate
-            for rule_candidate, _value in self.rules
-            if rule_candidate.subject_key == candidate.subject_key
-        ]
-        if len(colliding) < 2:
-            return False
-        terminal = {"ACCEPTED", "CORRECTED", "REJECTED"}
-        if any(rule_candidate.review_status not in terminal for rule_candidate in colliding):
-            return False
-        return sum(
-            rule_candidate.review_status in {"ACCEPTED", "CORRECTED"}
-            for rule_candidate in colliding
-        ) <= 1
-
-
-def _effective_value(candidate: DeclarationCandidate) -> object:
-    if candidate.review_status == "CORRECTED" and candidate.corrected_value_json is not None:
-        return candidate.corrected_value_json
-    return candidate.proposed_value_json
-
-
-def _stable_value_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-
-
-def _canonical_fact_value(subject_key: str, field: str, value: object) -> str | None:
-    try:
-        parsed = FactPayload(
-            subject_key=subject_key,
-            field=field,
-            raw_value="review",
-            normalized_value=value,
-            confidence=1,
-            evidence=[EvidencePayload(document_key="review", pdf_page=1, quote="review")],
-        )
-    except (ValidationError, ValueError, TypeError):
-        return None
-    return str(parsed.normalized_value.model_dump(mode="json"))
-
-
-def _integer_value(value: object) -> int | None:
-    if not isinstance(value, dict) or value.get("kind") != "INTEGER":
-        return None
-    raw = value.get("value")
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
-
-
-def _mea_value(value: object) -> tuple[int, int] | None:
-    if not isinstance(value, dict) or value.get("kind") != "MEA":
-        return None
-    numerator, denominator = value.get("numerator"), value.get("denominator")
-    if (
-        isinstance(numerator, int) and not isinstance(numerator, bool) and numerator >= 0
-        and isinstance(denominator, int) and not isinstance(denominator, bool) and denominator > 0
-    ):
-        return numerator, denominator
-    return None
-
-
-def _text_value(value: object) -> str | None:
-    if not isinstance(value, dict) or value.get("kind") != "TEXT":
-        return None
-    raw = value.get("value")
-    return raw if isinstance(raw, str) and raw.strip() else None
-
-
-def _rule_from_effective_value(
-    candidate: DeclarationCandidate, value: object
-) -> RulePayload | None:
-    if not isinstance(value, dict):
-        return None
-    try:
-        return RulePayload.model_validate({
-            **value,
-            "subject_key": candidate.subject_key,
-            "evidence": [EvidencePayload(document_key="review", pdf_page=1, quote="review")],
-            "confidence": 1,
-            "clarification_needed": value.get("clarification_needed", False),
-        })
-    except (ValidationError, ValueError, TypeError):
-        return None
-
-
 def _rule_needs_clarification(candidate: DeclarationCandidate) -> bool:
     """Keep unresolved rules visible in preview before final approval rejects them."""
     if candidate.candidate_type != "RULE" or candidate.review_status == "REJECTED":
         return False
-    value = _effective_value(candidate)
+    value = effective_value(candidate)
     return isinstance(value, dict) and (
         value.get("clarification_needed") is True
         or value.get("proposed_status") == "NEEDS_CLARIFICATION"
@@ -719,11 +462,15 @@ def _rule_needs_clarification_issue(candidate: DeclarationCandidate) -> IssueOut
 
 
 def _not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail="Declaration import not found")
+    return HTTPException(status_code=404, detail="Import nicht gefunden.")
+
+
+def _refused(status_code: int, code: str) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": _REFUSALS[code]})
 
 
 def _stale() -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": "STALE_DRAFT_REVISION"})
+    return _refused(409, "STALE_DRAFT_REVISION")
 
 
 def _evidence_out(item: DeclarationCandidateEvidence) -> EvidenceOut:
@@ -734,6 +481,23 @@ def _issue_out(item: DeclarationCandidateIssue) -> IssueOut:
     return IssueOut(id=str(item.id), code=item.code, severity=item.severity, message=item.message, resolution_status=item.resolution_status, candidate_id=str(item.candidate_id) if item.candidate_id else None)
 
 
-def _candidate_out(candidate, evidence, issues) -> CandidateOut:
+def _evaluated_issue(issue: DeclarationCandidateIssue, graph: EffectiveGraph, *, preview: bool) -> IssueOut:
+    line = _issue_out(issue)
+    settlement = LIVE_SETTLEMENTS.get(issue.code) if issue.severity == "BLOCKER" else None
+    if settlement is None:
+        return line
+    if settlement.settled(graph, issue):
+        line.resolution_status = "RESOLVED"
+        return line
+    line.resolution_status = "OPEN"
+    line.message = blocker_message(issue, graph) if preview else f"{issue.message} {settlement_hint(graph, issue)}"
+    return line
+
+
+def _candidate_out(candidate, evidence, issues, *, graph: EffectiveGraph | None = None) -> CandidateOut:
     policy = _policy(candidate, evidence, issues)
-    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=candidate.operation, previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=[_issue_out(item) for item in issues])
+    notices = [
+        _evaluated_issue(issue, graph, preview=False) if graph is not None else _issue_out(issue)
+        for issue in issues
+    ]
+    return CandidateOut(id=str(candidate.id), stable_key=candidate.stable_key, candidate_type=candidate.candidate_type, subject_key=candidate.subject_key, field_key=candidate.field_key, operation=candidate.operation, previous_value_json=candidate.previous_value_json, proposed_value_json=candidate.proposed_value_json, corrected_value_json=candidate.corrected_value_json, confidence=candidate.confidence, risk_class=policy.risk_class, requires_individual_review=policy.requires_individual_review, review_status=candidate.review_status, review_comment=candidate.review_comment, evidence=[_evidence_out(item) for item in evidence], issues=notices)

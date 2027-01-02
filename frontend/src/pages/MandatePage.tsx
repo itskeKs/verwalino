@@ -1,3 +1,8 @@
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
+import { ListState } from "../components/ui/list-state";
+import { DateField } from "../components/ui/date-field";
+import { Select } from "../components/ui/select";
 /**
  * Mandate -- Verwaltungsmandate (Verwalteraufträge) der Organisation.
  *
@@ -11,11 +16,14 @@ import { Link } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { listMandates, createMandate } from "../api/endpoints";
 import type { Mandate, MandateCreate } from "../api/types";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
+import { useFormOpener } from "../components/openForm";
 import { useAuth } from "../auth/useAuth";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge, type BadgeTone } from "../components/ui/badge";
+import { headerRow } from "../lib/utils";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const TYPE_LABELS: Record<Mandate["mandate_type"], string> = {
   WEG: "WEG-Verwaltung",
@@ -48,13 +56,14 @@ export function MandatePage() {
   const [form, setForm] = useState<MandateCreate>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const { formRef, press: pressOpener } = useFormOpener(showForm);
 
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
     listMandates()
       .then(setMandates)
-      .catch((err) => setError(String(err)))
+      .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, []);
 
@@ -62,7 +71,8 @@ export function MandatePage() {
     reload();
   }, [reload]);
 
-  function openCreate() {
+  function openCreate(button: HTMLElement) {
+    if (pressOpener(button, showForm)) return;
     setForm(emptyForm());
     setFormError(null);
     setShowForm(true);
@@ -77,18 +87,18 @@ export function MandatePage() {
       setShowForm(false);
       reload();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : String(err));
+      setFormError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0">Mandate</h1>
+    <div className="grid gap-6">
+      <div className={headerRow}>
+        <h1>Mandate</h1>
         {isAdmin && (
-          <Button onClick={openCreate}>
+          <Button onClick={event => openCreate(event.currentTarget)}>
             <Plus className="h-4 w-4" />
             Neues Mandat
           </Button>
@@ -102,119 +112,106 @@ export function MandatePage() {
         Kostenpositionen und Abrechnungen können einem Mandat zugeordnet werden.
       </p>
 
-      {error && <p className="error-text">{error}</p>}
+
 
       {showForm && (
         <Card>
           <CardContent className="p-5">
-            <h2>Neues Mandat anlegen</h2>
-            {formError && <p className="error-text">{formError}</p>}
-            <form onSubmit={handleSubmit} className="form-grid">
-              <label>
-                Art des Mandats *
-                <select
-                  required
-                  value={form.mandate_type}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      mandate_type: e.target.value as Mandate["mandate_type"],
-                    })
-                  }
-                >
-                  <option value="WEG">WEG-Verwaltung</option>
-                  <option value="MIET">Mietverwaltung</option>
-                  <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
-                </select>
-              </label>
-              <label>
-                Bezeichnung
-                <input
-                  type="text"
-                  placeholder="z. B. WEG Hauptstr. 5"
-                  value={form.label}
-                  onChange={(e) => setForm({ ...form, label: e.target.value })}
-                />
-              </label>
-              <label>
-                Beginn *
-                <input
-                  type="date"
-                  required
-                  value={form.start_date}
-                  onChange={(e) =>
-                    setForm({ ...form, start_date: e.target.value || todayIso() })
-                  }
-                />
-              </label>
-              <label>
-                Ende (optional)
-                <input
-                  type="date"
-                  value={form.end_date ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, end_date: e.target.value || null })
-                  }
-                />
-              </label>
-              <div className="form-actions">
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Speichern…" : "Mandat anlegen"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowForm(false)}
-                >
-                  Abbrechen
-                </Button>
-              </div>
-            </form>
+            <div ref={formRef}>
+              <h2>Neues Mandat anlegen</h2>
+              <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
+                <label>
+                  Art des Mandats *
+                  <Select
+                    required
+                    value={form.mandate_type}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        mandate_type: e.target.value as Mandate["mandate_type"],
+                      })
+                    }
+                  >
+                    <option value="WEG">WEG-Verwaltung</option>
+                    <option value="MIET">Mietverwaltung</option>
+                    <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
+                  </Select>
+                </label>
+                <label>
+                  Bezeichnung
+                  <input
+                    type="text"
+                    placeholder="z. B. WEG Hauptstr. 5"
+                    value={form.label}
+                    onChange={(e) => setForm({ ...form, label: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Beginn *
+                  <DateField
+                    required
+                    value={form.start_date}
+                    onChange={(e) =>
+                      setForm({ ...form, start_date: e.target.value || todayIso() })
+                    }
+                  />
+                </label>
+                <label>
+                  Ende (optional)
+                  <DateField
+                    value={form.end_date ?? ""}
+                    onChange={(e) =>
+                      setForm({ ...form, end_date: e.target.value || null })
+                    }
+                  />
+                </label>
+                {formError && <div className="form-full-width"><Notice tone="error" inView>{formError}</Notice></div>}
+                <div className="actions form-full-width">
+                  <Button type="submit" disabled={saving}>
+                    {saving ? "Speichern…" : "Mandat anlegen"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowForm(false)}
+                  >
+                    Abbrechen
+                  </Button>
+                </div>
+              </form>
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Lade…</p>
-      ) : mandates.length === 0 ? (
-        <Card>
-          <CardContent className="p-8 text-center">
-            <p className="text-sm text-muted-foreground">
-              Noch keine Mandate angelegt.
-              {isAdmin
-                ? " Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."
-                : ""}
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
+      <ListState flush loading={loading} error={error} retry={reload} empty={mandates.length ? null : "Keine Mandate vorhanden."} />
+      {!loading && !error && mandates.length > 0 && (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="data-table">
+            <DataTable wide="xl">
                 <thead>
                   <tr>
-                    <th className="pl-5">Art</th>
+                    <th>Art</th>
                     <th>Bezeichnung</th>
                     <th>Beginn</th>
                     <th>Ende</th>
-                    <th className="pr-5"></th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {mandates.map((m) => (
                     <tr key={m.id}>
-                      <td className="pl-5">
+                      <td>
                         <Badge tone={TYPE_TONES[m.mandate_type]}>
                           {TYPE_LABELS[m.mandate_type]}
                         </Badge>
                       </td>
-                      <td className="font-medium">{m.label || "—"}</td>
-                      <td className="tabular-nums">{formatDate(m.start_date)}</td>
-                      <td className="tabular-nums">
+                      <td><BreakableText>{m.label || "—"}</BreakableText></td>
+                      <td>{formatDate(m.start_date)}</td>
+                      <td>
                         {m.end_date ? formatDate(m.end_date) : "laufend"}
                       </td>
-                      <td className="pr-5 text-right">
+                      <td>
                         <Link to={`/mandate/${m.id}`} className="btn btn--small">
                           Öffnen
                         </Link>
@@ -222,8 +219,7 @@ export function MandatePage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
           </CardContent>
         </Card>
       )}

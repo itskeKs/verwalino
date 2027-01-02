@@ -40,7 +40,7 @@ class MandateDocumentService:
     async def _require_mandate(self, mandate_id: uuid.UUID):
         mandate = await self._mandates.get_by_id(mandate_id)
         if mandate is None:
-            raise HTTPException(status_code=404, detail="Mandate not found")
+            raise HTTPException(status_code=404, detail="Mandat nicht gefunden.")
         return mandate
 
     async def upload(
@@ -58,28 +58,28 @@ class MandateDocumentService:
         if doc_type not in DOC_TYPES:
             raise HTTPException(
                 status_code=422,
-                detail=f"Invalid doc_type (allowed: {', '.join(sorted(DOC_TYPES))})",
+                detail="Die Dokumentart ist ungültig. Bitte wählen Sie eine der angebotenen Dokumentarten.",
             )
         if not file_bytes:
-            raise HTTPException(status_code=422, detail="Empty file")
+            raise HTTPException(status_code=422, detail="Die Datei ist leer. Bitte wählen Sie eine andere Datei aus.")
         require_upload_size(len(file_bytes), max_bytes=MAX_UPLOAD_BYTES)
 
         await self._require_mandate(mandate_id)
         if accounting_scope_id is None and scope_reason is not None:
-            raise HTTPException(422, "Scope reason requires an explicit scope")
+            raise HTTPException(422, "Für eine Begründung der Bereichszuordnung ist ein Abrechnungskreis erforderlich. Bitte wählen Sie einen Abrechnungskreis.")
         if accounting_scope_id is not None:
             if scope_reason is None or not 1 <= len(scope_reason.strip()) <= 2000:
-                raise HTTPException(422, "Scoped sources require a review reason")
+                raise HTTPException(422, "Bitte begründen Sie die Zuordnung zum Abrechnungskreis (1 bis 2.000 Zeichen).")
             scope_reason = scope_reason.strip()
             scope = await AuthorizationService(self._session, AuthContext(self._user_id, self._org_id, "live database role required")).require(accounting_scope_id, ScopeCapability.PREPARE)
             if scope.management_mandate_id != mandate_id:
-                raise HTTPException(422, "Document and scope must reference the same mandate")
+                raise HTTPException(422, "Der gewählte Abrechnungskreis gehört nicht zu diesem Mandat.")
 
         # The same helper guards RLS. Check before writing bytes, including the
         # formerly unscoped compatibility path and organization source pause.
         if not await self._session.scalar(text("SELECT mandate_source_access(:org,:scope,'prepare')"),
                 {"org": self._org_id, "scope": accounting_scope_id}):
-            raise HTTPException(404, "Document scope not accessible")
+            raise HTTPException(404, "Das Dokument kann nicht hochgeladen werden, weil kein zugänglicher Abrechnungskreis gewählt ist oder Quellen- und Finanzaktionen pausiert sind.")
 
         ref = await put_document(self._session, self._org_id, file_bytes, content_type=mime_type)
 
@@ -122,7 +122,7 @@ class MandateDocumentService:
         if scope_id is not None:
             scope = await AuthorizationService(self._session, AuthContext(self._user_id, self._org_id, "live database role required")).require(scope_id, ScopeCapability.READ)
             if scope.management_mandate_id != mandate_id:
-                raise HTTPException(404, "Document scope not accessible")
+                raise HTTPException(404, "Abrechnungskreis für dieses Mandat nicht gefunden oder nicht zugänglich.")
         return await self._repo.list_by_mandate(mandate_id, include_archived=include_archived, scope_id=scope_id)
 
     async def get(self, doc_id: uuid.UUID) -> MandateDocument | None:
@@ -132,9 +132,9 @@ class MandateDocumentService:
         quota_locked = await lock_quota(self._session, self._org_id)
         doc = await self._repo.get_by_id(doc_id)
         if doc is None:
-            raise HTTPException(status_code=404, detail="Document not found")
+            raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
         if doc.accounting_scope_id is not None:
-            raise HTTPException(409, "Classified originals must be archived with a reason")
+            raise HTTPException(409, "Einem Abrechnungskreis zugeordnete Originale können nicht gelöscht, sondern nur mit einer Begründung archiviert werden.")
         store = get_store()
         directory_locked = await lock_document_storage(self._session, self._org_id, store) if quota_locked else False
         await self._repo.delete(doc)
@@ -159,7 +159,7 @@ class MandateDocumentService:
         allowed = await self._session.scalar(text("SELECT mandate_source_access(:org,:scope,:capability)"),
             {"org": self._org_id, "scope": doc.accounting_scope_id, "capability": capability})
         if not allowed:
-            raise HTTPException(404, "Document not accessible")
+            raise HTTPException(404, "Dokument nicht gefunden oder nicht zugänglich.")
 
     async def archive(self, doc_id, mandate_id, reason):
         # ACL before row lock, matching permission changes and ordinary effects.
@@ -168,13 +168,13 @@ class MandateDocumentService:
         doc = await self._session.scalar(select(MandateDocument).where(MandateDocument.organization_id == self._org_id,
             MandateDocument.id == doc_id, MandateDocument.management_mandate_id == mandate_id).with_for_update())
         if doc is None:
-            raise HTTPException(404, "Document not accessible")
+            raise HTTPException(404, "Dokument nicht gefunden oder nicht zugänglich.")
         await self.require_document_capability(doc, "prepare")
         if doc.accounting_scope_id is None:
-            raise HTTPException(409, "Legacy document archive requires reviewed classification")
+            raise HTTPException(409, "Ein Dokument ohne Abrechnungskreis kann erst nach geprüfter Zuordnung archiviert werden.")
         if doc.archived_at is not None:
             if doc.archive_reason != reason:
-                raise HTTPException(409, "Archive already records a different reason")
+                raise HTTPException(409, "Das Dokument ist bereits mit einer anderen Begründung archiviert. Bitte laden Sie die Seite neu.")
             return doc
         doc.archived_at = datetime.now(timezone.utc)
         doc.archived_by = self._user_id

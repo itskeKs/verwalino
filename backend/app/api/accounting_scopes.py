@@ -54,7 +54,7 @@ async def create_scope(body: ScopeCreate, idempotency_key: uuid.UUID = Header(),
         async with db.begin_nested():
             return await AccountingScopeService(db, auth).create_scope(body, idempotency_key)
     except IntegrityError:
-        raise HTTPException(422, 'Scope definition conflicts with the property, mandate or ownership history') from None
+        raise HTTPException(422, 'Die Angaben zum Abrechnungskreis widersprechen dem Objekt, dem Mandat oder der Eigentümer-Historie.') from None
 
 
 @router.get('/control', response_model=ScopeControlState)
@@ -89,7 +89,7 @@ async def page_grants(scope_id: uuid.UUID, query: PageQuery = Depends(page_query
         User.id.in_([item.user_id for item in items])))).all() if items else []
     names = {user.id: user.display_name or user.email for user in users}
     return Page(items=[GrantListOut(**GrantOut.model_validate(item).model_dump(),
-        user_display_name=names.get(item.user_id, 'Unavailable team member')) for item in items], next_cursor=cursor)
+        user_display_name=names.get(item.user_id, 'Teammitglied nicht verfügbar')) for item in items], next_cursor=cursor)
 
 
 @router.post('/{scope_id}/grants', response_model=GrantOut, status_code=201)

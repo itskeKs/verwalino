@@ -32,7 +32,7 @@ from app.declarations.schemas import (
     InvoiceTextField,
     PageTranscript,
     ReadingBlock,
-    ReconciliationOutput,
+    ReconciliationAnswer,
     RuleExtractionOutput,
     TargetedRecheckOutput,
 )
@@ -46,7 +46,7 @@ class FakeDeclarationProvider:
         inventory_output: DocumentInventoryOutput,
         core_output: CoreExtractionOutput,
         rules_output: RuleExtractionOutput,
-        reconciliation_output: ReconciliationOutput,
+        reconciliation_output: ReconciliationAnswer,
         recheck_output: TargetedRecheckOutput,
         usage: ProviderUsage | None = None,
     ) -> None:
@@ -134,7 +134,7 @@ class FakeDeclarationProvider:
         rules: RuleExtractionOutput,
         *,
         max_output_tokens: int,
-    ) -> ProviderCallResult[ReconciliationOutput]:
+    ) -> ProviderCallResult[ReconciliationAnswer]:
         return self._result("reconcile", self._reconciliation_output)
 
     async def recheck(

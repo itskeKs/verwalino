@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import * as declarationApi from "../api/endpoints";
 import { api, ApiError } from "../api/client";
 import type { ApprovalPreview, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { DeclarationReviewPage } from "./DeclarationReviewPage";
+import { issuePrefix } from "../components/declarations/issuePrefix";
 import * as auth from "../auth/useAuth";
 
 const documents: DeclarationDocument[] = [{
@@ -43,6 +45,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const STALE = () => new ApiError(409, "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut.", "STALE_DRAFT_REVISION");
+
 // A draft whose revision rises with every saved decision, as the server's does; a request with any other revision is refused as stale.
 function mockRevisionTrackingReview(items: DeclarationCandidate[], gatedReload?: Promise<void>) {
   const draft = { revision: 3, previewCalls: 0 };
@@ -54,7 +58,7 @@ function mockRevisionTrackingReview(items: DeclarationCandidate[], gatedReload?:
     return { ...approveablePreview, draft_revision: draft.revision };
   });
   const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockImplementation(async (_importId, _candidateId, body) => {
-    if (body.draft_revision !== draft.revision) throw new ApiError(409, "STALE_DRAFT_REVISION");
+    if (body.draft_revision !== draft.revision) throw STALE();
     draft.revision += 1;
     return { draft_revision: draft.revision, candidate: null, candidates: [] };
   });
@@ -93,6 +97,25 @@ afterEach(() => {
 });
 
 describe("Teilungserklärung review", () => {
+  it("shows the saved correction in the unit heading and fields after reload", async () => {
+    const number = { kind: "TEXT", value: "2" };
+    mockReviewData([candidate({
+      candidate_type: "UNIT_CREATE", subject_key: "unit:2", field_key: null, review_status: "CORRECTED",
+      proposed_value_json: { number, location: { alternatives: [{ value: "EG" }, { value: "OG" }] } },
+      corrected_value_json: { number, location: { kind: "TEXT", value: "Obergeschoss links" } },
+    })]);
+    renderReview();
+    const heading = "Einheit 2 · Obergeschoss links";
+    await screen.findByRole("heading", { name: heading });
+    expect(cardOf(heading).getByText("Lage").parentElement).toHaveTextContent("LageObergeschoss links");
+  });
+
+  it("preserves additional details when a proposed value is structured", async () => {
+    mockReviewData([candidate({ proposed_value_json: { value: "Erdgeschoss", location: "Vorderhaus" } })]);
+    renderReview();
+    expect(await screen.findByText(/Lage: Vorderhaus/)).toBeVisible();
+  });
+
   it.each([
     ["PREPARATION", "Der objektbezogene Quellschutz ist noch aus."],
     ["ENFORCED", "Mitarbeitende sehen nur ausdrücklich freigegebene Objektdaten"],
@@ -149,6 +172,72 @@ describe("Teilungserklärung review", () => {
     expect(screen.queryByRole("checkbox", { name: /Für mich Lesen/ })).not.toBeInTheDocument();
   });
 
+  it("identifies same-number unit fields by their proposed number and usage", async () => {
+    mockReviewData(["WOHNUNG", "STELLPLATZ"].flatMap((usage, index) =>
+      Object.entries({ usage_type: usage, number: "1" }).map(([field, value]) => candidate({
+        id: usage + field, candidate_type: "UNIT_FIELD", subject_key: `unit:1#${index + 1}`, field_key: field,
+        proposed_value_json: { kind: "TEXT", value },
+      }))),
+    );
+    renderReview();
+    await screen.findByRole("heading", { name: "Einheit 1 (Wohnung): Nummer" });
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz): Nummer" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading").map(heading => heading.textContent).join(" ")).not.toMatch(/unit:|\d#\d/);
+  });
+
+  it("names new units consistently in headings, assignments and rule scopes", async () => {
+    const text = (value: string) => ({ kind: "TEXT", value });
+    mockReviewData([
+      ...["WOHNUNG", "STELLPLATZ"].map((usage, index) => candidate({
+        id: usage, candidate_type: "UNIT_CREATE", subject_key: `unit:1#${index + 1}`, field_key: null,
+        proposed_value_json: { number: text("1"), usage_type: text(usage) },
+      })),
+      candidate({ id: "assignment", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        unit_subject_key: text("unit:1#2"),
+      } }),
+      candidate({ id: "other", candidate_type: "ASSIGNMENT", proposed_value_json: {
+        designation: text("Keller"), unit_subject_key: { alternatives: [text("unit:1#1"), text("unit:1#2")] },
+      } }),
+      candidate({ id: "rule", candidate_type: "RULE", proposed_value_json: {
+        scope: { unit_subject_keys: ["unit:1#2"] },
+      } }),
+    ]);
+    renderReview();
+    await screen.findByText("Geltungsbereich");
+    const assignment = cardOf("Zuordnung");
+    expect(assignment.getByLabelText("Korrigierter JSON-Wert")).toHaveValue(
+      JSON.stringify({ unit_subject_key: text("unit:1#2") }, null, 2),
+    );
+    expect(document.querySelector(".declaration-value-grid")?.textContent).not.toMatch(/unit:|\d#\d/);
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Wohnung)" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Einheit 1 (Stellplatz)" })).toBeVisible();
+    expect(screen.getByText("1 (Wohnung) oder 1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("1 (Stellplatz)")).toBeVisible();
+    expect(screen.getByText("Einheiten 1 (Stellplatz)")).toBeVisible();
+  });
+
+  it("preserves raw keys in a corrected scope without rewriting the summary", async () => {
+    const keys = ["unit:1#2", "unit:1#3"];
+    const rule = candidate({ candidate_type: "RULE", proposed_value_json: {
+      title: "Zufahrt", scope: { unit_subject_keys: keys },
+    } });
+    mockReviewData([rule]);
+    const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockResolvedValue({
+      draft_revision: 4, candidate: null, candidates: [rule],
+    });
+    renderReview();
+    const editor = await screen.findByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert");
+    const value = JSON.parse(editor.value);
+    expect(value.scope.unit_subject_keys).toEqual(keys);
+    expect(screen.getByText("Einheiten 1, 1")).toBeVisible();
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...value, summary: "1" }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Korrektur speichern" }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith("import-1", "candidate-1", {
+      draft_revision: 3, decision: "CORRECTED",
+      corrected_value: { title: "Zufahrt", scope: { unit_subject_keys: keys }, summary: "1" },
+    }, expect.any(String)));
+  });
+
   it("groups candidates and renders source-first review metadata", async () => {
     mockReviewData([
       candidate(),
@@ -183,7 +272,59 @@ describe("Teilungserklärung review", () => {
     expect(screen.getByText("Konflikte")).toBeVisible();
   });
 
-  it("shows the hints that belong to no proposal above the proposals, and nothing else there", async () => {
+  it("names every kind of proposal in German words and shows its values as labelled rows, never as stored text", async () => {
+    const text = (value: string) => ({ kind: "TEXT", value });
+    const rule = { subject_key: "rule:heating", title: "Heizkosten", topic: "heating_costs", summary: "Verteilung der Heizkosten",
+      scope: { all_units: true, unit_subject_keys: [], building_parts: [], participant_groups: ["Eigentümer"], additional_scope: [] },
+      effect: { obligation: "Abrechnung nach Verbrauch", responsibility: ["WEG-Verwaltung"], exceptions: ["Leerstand"],
+        allocation_formula: { declared_complete: true, parts: [{ label: "Verbrauch", basis: "Messwerte", share: { kind: "PERCENTAGE", value: "70.5" }, applies_to: [] }] } },
+      proposed_status: "EFFECTIVE", valid_from: "2026-01-01", supersedes_subject_keys: ["rule:old"], conflicts_with_subject_keys: [] };
+    mockReviewData([
+      candidate({ id: "year", field_key: "construction_year", proposed_value_json: { kind: "INTEGER", value: 1998 } }),
+      candidate({ id: "type", field_key: "management_type", proposed_value_json: text("WEG") }),
+      candidate({ id: "legal", candidate_type: "LEGAL_REFERENCE", subject_key: "legal_reference:1", field_key: null,
+        proposed_value_json: { reference_type: text("GRUNDBUCH"), district: text("München"), sheet: text("1234") } }),
+      candidate({ id: "unit", candidate_type: "UNIT_CREATE", subject_key: "unit:1", field_key: null, proposed_value_json: {
+        number: text("Wohnung 1"), location: text("EG links"), usage_type: text("WOHNUNG"), area: { kind: "DECIMAL", value: "75.50", unit: "m²" },
+        mea: { kind: "MEA", numerator: 1250, denominator: 10000 } } }),
+      candidate({ id: "area", candidate_type: "UNIT_FIELD", subject_key: "unit:2", field_key: "area", operation: "UPDATE",
+        previous_value_json: { kind: "DECIMAL", value: "61.50", unit: "m²" }, proposed_value_json: { kind: "DECIMAL", value: "62.00", unit: "m²" } }),
+      candidate({ id: "scale", candidate_type: "MEA_RESCALE", subject_key: "property:1", field_key: "mea_denominator", operation: "UPDATE",
+        previous_value_json: { kind: "INTEGER", value: 1000 }, proposed_value_json: { kind: "INTEGER", value: 10000 } }),
+      candidate({ id: "assignment", candidate_type: "ASSIGNMENT", subject_key: "assignment:1", field_key: null, proposed_value_json: {
+        assignment_type: text("STELLPLATZ"), designation: text("Stellplatz 3"), unit_subject_key: text("unit:1") } }),
+      candidate({ id: "relation", candidate_type: "DOCUMENT_RELATION", subject_key: "document-1", field_key: null,
+        proposed_value_json: { relation_type: "AMENDS", target_document_key: "document-1" } }),
+      candidate({ id: "rule", candidate_type: "RULE", subject_key: "rule:heating", field_key: null, proposed_value_json: rule }),
+    ]);
+    renderReview();
+
+    await screen.findByRole("heading", { name: "Stammdaten" });
+    const cards = [...document.querySelectorAll<HTMLElement>("article.declaration-candidate")];
+    expect(cards.map(card => card.querySelector("h3")?.textContent)).toEqual([
+      "Baujahr", "Verwaltungsart", "Rechtlicher Bezug: Grundbuch", "Einheit Wohnung 1 · EG links", "Einheit 2: Fläche", "Neue MEA-Skala",
+      "Zuordnung: Stellplatz 3", "Dokumentbeziehung: Teilungserklärung Watelerstraße", "Regel: Heizkosten",
+    ]);
+    const values = cards.map(card => card.querySelector(".declaration-value-grid")?.textContent ?? "");
+    expect(values).toEqual([
+      "Alter Wert—Vorschlag1998",
+      "Alter Wert—VorschlagWEG",
+      "VorschlagArtGrundbuchGrundbuchbezirkMünchenGrundbuchblatt1234",
+      "VorschlagNummerWohnung 1LageEG linksNutzungsartWohnungFläche75,50 m²Miteigentumsanteil1.250 / 10.000",
+      "Alter Wert61,50 m²Vorschlag62,00 m²",
+      "Alter Wert1.000Vorschlag10.000",
+      "VorschlagArt der ZuordnungStellplatzBezeichnungStellplatz 3EinheitWohnung 1",
+      "VorschlagArtÄndertBezogenes DokumentTeilungserklärung Watelerstraße",
+      "VorschlagThemaHeizungZusammenfassungVerteilung der HeizkostenGeltungsbereichAlle Einheiten · Betrifft EigentümerPflichtAbrechnung nach VerbrauchVerteilungsformelVerbrauch (Messwerte): 70,5 %VerantwortungWEG-VerwaltungAusnahmenLeerstandGültigkeitGeltend · ab 01.01.2026Ablösungenold",
+    ]);
+    expect(values.join(" ")).not.toMatch(/[{}"]|_|WOHNUNG|STELLPLATZ|GRUNDBUCH|heating|75\.50/);
+  });
+
+  it("shows the hints that belong to no proposal above the budget and proposals, and nothing else there", async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      mode: "PREPARATION", changed_at: null,
+      runs: [{ id: "run", model: "model", stages: [], usage_status: "UNKNOWN" }],
+    });
     const hint = {
       id: "hint", code: "DOCUMENT_RELATION_TARGET_UNMATCHED", severity: "INFO", resolution_status: "OPEN", candidate_id: null,
       message: "Das Dokument „Teilungserklärung Watelerstraße“ verweist auf „Aufteilungsplan“ (Seite 5). Der Verweis konnte keinem hochgeladenen Dokument zugeordnet werden; die Beziehung wurde nicht übernommen.",
@@ -197,7 +338,8 @@ describe("Teilungserklärung review", () => {
     expect(block).toHaveTextContent(`Hinweis: ${hint.message}`);
     expect(block).not.toHaveTextContent("Eigener Hinweis");
     expect(block).not.toHaveTextContent("Erledigt");
-    // The block comes first; the proposal's own issue stays at its proposal.
+    const budget = await screen.findByRole("region", { name: "Verbrauch je Importlauf" });
+    expect(block.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(block.compareDocumentPosition(screen.getByRole("heading", { name: "Klärungsbedarf" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByText("Prüfen: Eigener Hinweis")).toHaveLength(1);
   });
@@ -207,15 +349,16 @@ describe("Teilungserklärung review", () => {
     renderReview();
 
     await screen.findByRole("heading", { name: "Stammdaten" });
-    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Hinweise zum Import" })).not.toBeInTheDocument();
   });
 
   it("opens the authorized source at its one-based page with the document title", async () => {
     mockReviewData();
     renderReview();
 
-    await screen.findByRole("button", { name: /quelle auf seite 5: teilungserklärung watelerstraße/i });
-    fireEvent.click(screen.getByRole("button", { name: /quelle auf seite 5/i }));
+    const source = await screen.findByRole("button", { name: /quelle auf seite 5: teilungserklärung watelerstraße/i });
+    expect(source.parentElement).toHaveClass("actions");
+    fireEvent.click(source);
 
     expect(screen.getByTitle("Originalquelle: Teilungserklärung Watelerstraße")).toHaveAttribute(
       "src", "/api/declaration-imports/import-1/documents/document-1/content#page=5",
@@ -240,7 +383,7 @@ describe("Teilungserklärung review", () => {
 
     await screen.findByText("Stammdaten");
     expect(screen.getAllByRole("checkbox", { name: /für sammelfreigabe auswählen/i })).toHaveLength(1);
-    expect(screen.getByLabelText("Prüfstatus: CORRECTED")).toBeVisible();
+    expect(screen.getByLabelText("Prüfstatus: Korrigiert")).toBeVisible();
     expect(screen.getByRole("button", { name: /sichere vorschläge akzeptieren/i })).toBeEnabled();
   });
 
@@ -319,7 +462,7 @@ describe("Teilungserklärung review", () => {
     vi.spyOn(declarationApi, "listDeclarationCandidates").mockResolvedValueOnce([mea]).mockImplementationOnce(() => delayedCandidates.promise);
     vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValueOnce(documents).mockImplementationOnce(() => delayedDocuments.promise);
     vi.spyOn(declarationApi, "getDeclarationApprovalPreview").mockResolvedValueOnce(approveablePreview).mockImplementationOnce(() => delayedPreview.promise);
-    vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockRejectedValue(new ApiError(409, "STALE_DRAFT_REVISION"));
+    vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockRejectedValue(STALE());
     renderReview();
 
     const correction = await screen.findByLabelText("Korrigierter JSON-Wert");
@@ -341,13 +484,13 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
     expect(review.mock.calls[0][2]).toMatchObject({ draft_revision: 3, decision: "ACCEPTED" });
 
     // The first decision is saved, its reload is still running: the page shows revision 3.
-    const second = cardOf("city").getByRole("button", { name: "Akzeptieren" });
+    const second = cardOf("Ort").getByRole("button", { name: "Akzeptieren" });
     expect(second).toBeDisabled();
     fireEvent.click(second);
     expect(review).toHaveBeenCalledTimes(1);
@@ -370,12 +513,12 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
 
-    expect(cardOf("city").getByLabelText("Kommentar")).toBeEnabled();
-    expect(cardOf("city").getByLabelText("Korrigierter JSON-Wert")).toBeEnabled();
+    expect(cardOf("Ort").getByLabelText("Kommentar")).toBeEnabled();
+    expect(cardOf("Ort").getByLabelText("Korrigierter JSON-Wert")).toBeEnabled();
     reload.resolve();
     await screen.findByText("Entwurfsstand 4");
   });
@@ -386,14 +529,14 @@ describe("Teilungserklärung review", () => {
 
     await screen.findByText("Entwurfsstand 3");
     draft.revision = 4; // another browser tab saved a decision after this page loaded
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
 
     expect(await screen.findByText(/Der Entwurf wurde parallel geändert/)).toBeVisible();
     expect(await screen.findByText("Entwurfsstand 4")).toBeVisible();
     expect(draft.previewCalls).toBe(2);
-    await waitFor(() => expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled());
+    await waitFor(() => expect(cardOf("Ort").getByRole("button", { name: "Akzeptieren" })).toBeEnabled());
 
-    fireEvent.click(cardOf("city").getByRole("button", { name: "Akzeptieren" }));
+    fireEvent.click(cardOf("Ort").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
     expect(review.mock.calls[1][2]).toMatchObject({ draft_revision: 4, decision: "ACCEPTED" });
   });
@@ -402,14 +545,14 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })]);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.change(cardOf("street").getByLabelText("Korrigierter JSON-Wert"), { target: { value: "{" } });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Korrektur speichern" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.change(cardOf("Straße").getByLabelText("Korrigierter JSON-Wert"), { target: { value: "{" } });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Korrektur speichern" }));
 
     expect(await screen.findByText("Der korrigierte Wert muss gültiges JSON sein.")).toBeVisible();
     expect(review).not.toHaveBeenCalled();
-    expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
-    expect(cardOf("street").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    expect(cardOf("Ort").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    expect(cardOf("Straße").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
   });
 
   it("does not enable final approval while the server reports unresolved review work", async () => {
@@ -417,7 +560,288 @@ describe("Teilungserklärung review", () => {
     renderReview();
 
     expect(await screen.findByRole("button", { name: "Übernahme vorbereiten" })).toBeDisabled();
-    expect(screen.getByText(/noch 1 offene/i)).toBeVisible();
+    expect(screen.getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+  });
+
+  it("names the count of undecided proposals only when there are some and lists each open blocking hint by its message", async () => {
+    const blocker = (id: string, message: string) => ({
+      id, code: "CONFLICT", severity: "BLOCKER", message, resolution_status: "OPEN", candidate_id: null,
+    });
+    const blocked = { ...approveablePreview, can_approve: false };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], {
+      ...blocked,
+      issues: [blocker("i1", "Die Miteigentumsanteile ergeben nicht 1000."), blocker("i2", "Zwei Einheiten tragen dieselbe Nummer."),
+        { ...blocker("i3", "Das Baujahr fehlt."), severity: "WARNING" }],
+    });
+    renderReview();
+
+    const approval = (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
+    expect(within(approval).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      "Die Miteigentumsanteile ergeben nicht 1000.", "Zwei Einheiten tragen dieselbe Nummer.",
+    ]);
+    expect(within(approval).queryAllByRole("button", { name: /Miteigentumsanteile|Einheiten/ })).toHaveLength(0);
+    expect(approval).not.toHaveTextContent(/\b0 (offene )?Vorschläge|noch 0/);
+  });
+
+  it("says only that there are blocking hints when the preview names no cause", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false });
+    renderReview();
+
+    expect(await screen.findByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.")).toBeVisible();
+    expect(screen.queryByText(/0 Vorschläge/)).toBeNull();
+  });
+
+  // The preview of the server holds two rows for an unclear rule: its own one per rule, which closes the approval, and the
+  // warning the reading stored, which stays open after the rule is decided and closes nothing.
+  const ownRuleRow = { id: "preview-rule-needs-clarification:candidate-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
+    message: "Die Regel ist als klärungsbedürftig markiert und kann nicht freigegeben werden.", resolution_status: "OPEN", candidate_id: "candidate-1" };
+  const storedRuleRow = { ...ownRuleRow, id: "9f0c0d2e-0000-4000-8000-000000000001", message: "Die Regel benötigt eine fachliche Klärung." };
+  const unclearRule = candidate({
+    candidate_type: "RULE", proposed_value_json: { title: "Heizkosten" }, issues: [storedRuleRow],
+  });
+  const approvalSection = async () => (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+  const hints = (section: HTMLElement) => within(section).queryAllByRole("listitem").map(item => item.textContent);
+
+  it("lists an unclear rule once as what closes the approval, without calling its warning a blocking hint", async () => {
+    mockReviewData([candidate({ ...unclearRule, review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich:")).toBeVisible();
+    expect(hints(approval)).toEqual(["Regel: Heizkosten: " + ownRuleRow.message]);
+  });
+
+  it("names the undecided proposals before the unclear rules and no blocking hint", async () => {
+    mockReviewData([unclearRule], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual(["Regel: Heizkosten: " + ownRuleRow.message]);
+  });
+
+  it("does not list the stored warning of a rule that is already decided", async () => {
+    mockReviewData([unclearRule], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"], issues: [storedRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+    expect(hints(approval)).toEqual([]);
+  });
+
+  it("lists a blocking hint beside an unclear rule", async () => {
+    const blocker = { id: "i2", code: "CONFLICT", severity: "BLOCKER", message: "Die Miteigentumsanteile ergeben nicht 1000.",
+      resolution_status: "OPEN", candidate_id: null };
+    mockReviewData([candidate({ ...unclearRule, review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false, issues: [blocker, storedRuleRow, ownRuleRow] });
+    renderReview();
+
+    const approval = await approvalSection();
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
+    expect(hints(approval)).toEqual([blocker.message, "Regel: Heizkosten: " + ownRuleRow.message]);
+  });
+
+  const importHintsSection = async () => (await screen.findByRole("heading", { name: "Hinweise zum Import" })).closest("section")!;
+  const unit = (id: string, number: string, overrides: Partial<DeclarationCandidate> = {}) => candidate({
+    id, candidate_type: "UNIT_CREATE", subject_key: `unit:${number}`, field_key: null,
+    proposed_value_json: { number: { kind: "TEXT", value: number } }, ...overrides,
+  });
+  const shareLine = { code: "MEA_TOTAL_STATUS_UNKNOWN", severity: "WARNING", resolution_status: "OPEN" };
+
+  // Read as 450 / 450 / 100 of 1.000 for an SEV property, garage rejected: the import stored no notice.
+  it("shows a warning the server only derives under the import hints", async () => {
+    const line = { ...shareLine, id: "preview-approval:MEA_TOTAL_STATUS_UNKNOWN", candidate_id: null,
+      message: "Es fehlen Einheiten: Erfasst sind 2 Einheiten mit 900 von 1.000 Miteigentumsanteilen, 100 fehlen." };
+    mockReviewData([unit("unit-g1", "G1", { review_status: "REJECTED" })], { ...approveablePreview, issues: [line] });
+    renderReview();
+
+    expect(await importHintsSection()).toHaveTextContent(`Prüfen: ${line.message}`);
+    expect(screen.getAllByText(`Prüfen: ${line.message}`)).toHaveLength(1);
+  });
+
+  it("shows a line that names a proposal under the import hints when its card does not show it", async () => {
+    const line = { ...shareLine, id: "9f0c0d2e-0000-4000-8000-000000000002", candidate_id: "unit-1",
+      message: "Die Summe der Miteigentumsanteile lässt sich noch nicht prüfen, weil nicht für jede Einheit genau ein Anteil feststeht. Betroffen: Einheit 1." };
+    const other = { id: "other", code: "EVIDENCE_QUOTE_NOT_FOUND", severity: "WARNING", resolution_status: "OPEN",
+      candidate_id: "unit-1", message: "Das Zitat fehlt auf der Seite." };
+    mockReviewData([unit("unit-1", "1", { issues: [other] })], { ...approveablePreview, issues: [other, line] });
+    renderReview();
+
+    const block = await importHintsSection();
+    expect(within(block).getAllByRole("listitem").map(item => item.textContent)).toEqual([`Prüfen: ${line.message}`]);
+    expect(screen.getAllByText(`Prüfen: ${line.message}`)).toHaveLength(1);
+  });
+
+  it("does not repeat a line that its card already shows", async () => {
+    const line = { id: "preview-rule-needs-clarification:unit-1", code: "RULE_NEEDS_CLARIFICATION", severity: "WARNING",
+      resolution_status: "OPEN", candidate_id: "unit-1", message: "Der Text der Vorschau." };
+    const stored = { ...line, id: "9f0c0d2e-0000-4000-8000-000000000003", message: "Der gespeicherte Text." };
+    mockReviewData([unit("unit-1", "1", { issues: [stored] })], { ...approveablePreview, issues: [line] });
+    renderReview();
+
+    expect(await screen.findByText(`Prüfen: ${stored.message}`)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(screen.queryByText(`Prüfen: ${line.message}`)).toBeNull();
+  });
+
+  it("shows a blocker once: at its card, or else under the import hints", async () => {
+    const onCard = { id: "9f0c0d2e-0000-4000-8000-000000000004", code: "INVALID_MEA", severity: "BLOCKER",
+      resolution_status: "OPEN", candidate_id: "unit-1", message: "Der Anteil fehlt. Bitte korrigieren Sie ihn." };
+    const offCard = { ...onCard, id: "preview-approval:MEA_TOTAL_INVALID", code: "MEA_TOTAL_INVALID", candidate_id: null,
+      message: "Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner." };
+    mockReviewData([unit("unit-1", "1", { review_status: "ACCEPTED", issues: [onCard] })], {
+      ...approveablePreview, can_approve: false, issues: [{ ...onCard, message: "Der Anteil fehlt." }, offCard],
+    });
+    renderReview();
+
+    const block = await importHintsSection();
+    expect(within(block).getAllByRole("listitem").map(item => item.textContent)).toEqual([`Freigabe gesperrt: ${offCard.message}`]);
+    expect(screen.getAllByText(`Freigabe gesperrt: ${onCard.message}`)).toHaveLength(1);
+    // „Übernahme“ names what keeps the approval closed, whichever place shows the notice.
+    expect(hints(await approvalSection())).toEqual(["Einheit 1: Der Anteil fehlt.", offCard.message]);
+  });
+
+  it.each(["click", "Enter", "Space"])("jumps to the cited card by %s even with identical headings", async (action) => {
+    const user = userEvent.setup();
+    const notice = {
+      id: "missing-passage", code: "EVIDENCE_QUOTE_NOT_FOUND", severity: "BLOCKER", resolution_status: "OPEN",
+      candidate_id: "unit-2", message: "Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.",
+    };
+    const unit = candidate({
+      id: "unit-2", candidate_type: "UNIT_CREATE", subject_key: "unit:2",
+      proposed_value_json: { number: { value: "2" }, location: { value: "Obergeschoss" } },
+      issues: [{ ...notice, message: notice.message + " Bitte vergleichen Sie den Wert mit der Seite." }],
+    });
+    mockReviewData([candidate({ ...unit, id: "other", issues: [] }), unit], {
+      ...approveablePreview, can_approve: false, issues: [notice],
+    });
+    renderReview();
+    const approval = await approvalSection();
+    const title = "Einheit 2 · Obergeschoss";
+    expect(hints(approval)).toEqual([title + ": " + notice.message]);
+    const button = within(approval).getByRole("button", { name: title });
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveClass("link-button");
+    const headings = screen.getAllByRole("heading", { name: title });
+    const target = headings.find(heading => heading.closest("article")?.textContent?.includes("Bitte vergleichen"))!;
+    const scroll = vi.fn();
+    Object.defineProperty(target, "scrollIntoView", { value: scroll });
+    const focus = vi.spyOn(target, "focus");
+    if (action === "click") {
+      await user.click(button);
+    } else {
+      button.focus();
+      await user.keyboard(action === "Enter" ? "{Enter}" : " ");
+    }
+    expect(target).toHaveFocus();
+    expect(target).toHaveAttribute("tabindex", "-1");
+    expect(scroll).toHaveBeenCalledWith({ block: "start" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("shows on the card of a unit without a number what is missing and offers the empty field", async () => {
+    const line = {
+      id: "preview-approval:INCOMPLETE_UNIT:candidate-1", code: "INCOMPLETE_UNIT", severity: "BLOCKER", resolution_status: "OPEN",
+      candidate_id: "candidate-1", message: "Es fehlt die Nummer. Bitte ergänzen Sie die Angabe als Korrektur oder lehnen Sie den Vorschlag ab.",
+    };
+    const mea = { kind: "MEA", numerator: 50, denominator: 1000 };
+    mockReviewData([candidate({
+      candidate_type: "UNIT_CREATE", field_key: null, subject_key: "unit:[unreadable]#1", proposed_value_json: { mea }, issues: [line],
+    })], { ...approveablePreview, can_approve: false, issues: [line] });
+    renderReview();
+    const heading = "Einheit ohne lesbare Nummer";
+    const approval = await approvalSection();
+    expect(hints(approval)).toEqual([`${heading}: ${line.message}`]);
+    expect(cardOf(heading).getByText(line.message, { exact: false })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Hinweise zum Import" })).toBeNull();
+    expect(JSON.parse(cardOf(heading).getByLabelText<HTMLTextAreaElement>("Korrigierter JSON-Wert").value))
+      .toEqual({ number: { kind: "TEXT", value: "" }, mea });
+  });
+
+  it("shows a plan refusal in the approval, with a button only when it names a proposal", async () => {
+    const attached = {
+      id: "preview-approval:INCOMPLETE_UNIT", code: "INCOMPLETE_UNIT", severity: "BLOCKER",
+      resolution_status: "OPEN", candidate_id: "candidate-1", message: "Einer Einheit fehlt die Nummer.",
+    };
+    const unattached = { ...attached, id: "preview-approval:MEA_TOTAL_INVALID", candidate_id: null,
+      message: "Die Anteile ergeben 550 von 1.000." };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], {
+      ...approveablePreview, can_approve: false, issues: [attached, unattached],
+    });
+    renderReview();
+    const approval = await approvalSection();
+    expect(hints(approval)).toEqual(["Straße: " + attached.message, unattached.message]);
+    expect(within(approval).getAllByRole("listitem")[1].querySelector("button")).toBeNull();
+    // No card holds these notices, so the import hints show both.
+    expect(within(await importHintsSection()).getAllByRole("listitem")).toHaveLength(2);
+    expect(approval).not.toHaveTextContent(/0 (offene )?Vorschläge/);
+  });
+
+  it("hides resolved notices on the card and keeps the open hint", async () => {
+    const open = { ...storedRuleRow, message: "Bitte die Seite vergleichen." };
+    const resolved = { ...open, id: "old", message: "Erledigter Hinweis", resolution_status: "RESOLVED" };
+    mockReviewData([candidate({ issues: [resolved, open] })]);
+    renderReview();
+    await screen.findByRole("heading", { name: "Straße" });
+    expect(cardOf("Straße").getByText("Prüfen: Bitte die Seite vergleichen.")).toBeVisible();
+    expect(screen.queryByText(/Erledigter Hinweis/)).toBeNull();
+  });
+
+  it("shows a refusal of competing values on the card without changing the open count", async () => {
+    const message = "Dieser Vorschlag enthält abweichende Fassungen. Bitte speichern Sie die richtige als Korrektur oder lehnen Sie ihn ab.";
+    mockReviewData([candidate({
+      proposed_value_json: { alternatives: [{ value: "Watelerstraße 12" }, { value: "Watelerstraße 14" }] },
+    })], { ...approveablePreview, can_approve: false, pending_candidate_ids: ["candidate-1"] });
+    const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate")
+      .mockRejectedValue(new ApiError(422, message, "PROPOSAL_HAS_ALTERNATIVES"));
+    renderReview();
+    const approval = await approvalSection();
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
+    expect(await cardOf("Straße").findByText(message)).toBeVisible();
+    expect(review).toHaveBeenCalledOnce();
+    expect(approval).toHaveTextContent("Es ist noch 1 Vorschlag ohne Entscheidung.");
+    expect(screen.getByText("Entwurfsstand 3")).toBeVisible();
+    expect(cardOf("Straße").getByRole("button", { name: "Korrektur speichern" })).toBeEnabled();
+  });
+
+  it("says in German that the server could not be reached", async () => {
+    vi.restoreAllMocks();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    renderReview();
+
+    expect(await screen.findByText("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a refused rejection without a comment at the comment field and focuses it", async () => {
+    mockReviewData([candidate()]);
+    vi.spyOn(declarationApi, "reviewDeclarationCandidate")
+      .mockRejectedValue(new ApiError(422, "Bitte begründen Sie Ihre Entscheidung im Kommentarfeld.", "COMMENT_REQUIRED"));
+    renderReview();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ablehnen" }));
+
+    const field = await screen.findByLabelText("Kommentar");
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field.parentElement).toHaveAttribute("data-field-error", "Bitte begründen Sie die Ablehnung im Kommentarfeld.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte begründen Sie die Ablehnung im Kommentarfeld.");
+    expect(screen.queryByText(/Eingaben unvollständig|Ihre Entscheidung im Kommentarfeld/)).toBeNull(); // the page's own sentence replaces the server's
+    fireEvent.change(field, { target: { value: "Doppelt vorhanden" } });
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("disables the button of the decision on record until the comment changes", async () => {
+    mockReviewData([candidate({ review_status: "REJECTED", review_comment: "Doppelt" })]);
+    renderReview();
+
+    const reject = await screen.findByRole("button", { name: "Ablehnen" });
+    expect(reject).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Kommentar"), { target: { value: "Doppelt erfasst" } });
+    expect(reject).toBeEnabled();
   });
 
   it("opens an accessible modal and returns focus while discarding its key on close", async () => {
@@ -437,6 +861,19 @@ describe("Teilungserklärung review", () => {
     expect(randomUUID).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the server's German sentence when the approval is refused", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })]);
+    const message = "Mindestens eine Änderung passt nicht zum aktuellen Stand des Objekts, etwa weil das Feld dort leer ist oder inzwischen geändert wurde. Lehnen Sie diesen Vorschlag ab oder laden Sie die Seite neu.";
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({ detail: { code: "TARGET_CHANGED", message } }), { status: 409, headers: { "Content-Type": "application/json" } }))));
+    renderReview();
+    fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
+    fireEvent.click(screen.getByRole("button", { name: "Endgültig übernehmen" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/TARGET_CHANGED|Eingaben unvollständig/)).toBeNull();
+    await waitFor(() => expect(declarationApi.listDeclarationCandidates).toHaveBeenCalledTimes(2)); // a 409 reloads the draft
+  });
+
   it("reuses one idempotency key after a network failure and navigates to the canonical property", async () => {
     const accepted = candidate({ id: "accepted", review_status: "ACCEPTED", operation: "CREATE" });
     const corrected = candidate({ id: "corrected", review_status: "CORRECTED", operation: "UPDATE" });
@@ -452,8 +889,9 @@ describe("Teilungserklärung review", () => {
     vi.stubGlobal("crypto", { randomUUID });
     renderReview();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
-    fireEvent.click(screen.getByRole("button", { name: "Übernahme vorbereiten" }));
+    const trigger = await screen.findByRole("button", { name: "Übernahme vorbereiten" });
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
     expect(randomUUID).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toHaveTextContent(/Neue Einträge\s*1/);
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toHaveTextContent(/Aktualisierungen\s*1/);
@@ -487,10 +925,10 @@ describe("Teilungserklärung review", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Zu Import B wechseln" }));
+    fireEvent.click(screen.getByText("Zu Import B wechseln"));
 
     expect(screen.queryByRole("dialog", { name: "Übernahme bestätigen" })).not.toBeInTheDocument();
-    expect(screen.getByText("Review-Daten werden geladen.")).toBeVisible();
+    expect(screen.getByText("Wird geladen …")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Endgültig übernehmen" })).not.toBeInTheDocument();
     expect(approve).not.toHaveBeenCalled();
 
@@ -502,4 +940,8 @@ describe("Teilungserklärung review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Übernahme vorbereiten" }));
     expect(randomUUID).toHaveBeenCalledTimes(2);
   });
+});
+
+it("names an issue severity the page does not know in German", () => {
+  expect(["INFO", "BLOCKER", "NEW_CODE"].map(issuePrefix)).toEqual(["Hinweis", "Freigabe gesperrt", "Unbekannt"]);
 });

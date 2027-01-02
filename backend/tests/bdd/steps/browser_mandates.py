@@ -4,7 +4,7 @@ import hashlib
 from playwright.async_api import expect
 from pytest_bdd import given, then, when
 
-from tests.bdd.steps.browser_common import assert_fits_mobile, button, field, sign_in_context
+from tests.bdd.steps.browser_common import assert_fits_mobile, button, choose, field, native, sign_in_context
 from tests.bdd.steps.browser_setup import create
 
 CLERK = ("clerk@alpha.de", "testpass1234")
@@ -45,9 +45,9 @@ def clerk_uploads(browser_world):
             await page.goto(f"/mandate/{world.data['mandate']['id']}")
             await expect(page.get_by_role("heading", name="Zugängliche Dokumente", exact=True)).to_be_visible()
             await expect(page.get_by_text("keine vollständige Mandatsakte")).to_be_visible()
-            await page.get_by_role("combobox", name="Bereich für neuen Upload *", exact=True).locator(
+            await (await native(page.get_by_role("combobox", name="Bereich für neuen Upload *", exact=True))).locator(
                 f'option[value="{world.data["scope"]["id"]}"]').wait_for(state="attached")
-            await page.get_by_role("combobox", name="Bereich für neuen Upload *", exact=True).select_option(world.data["scope"]["id"])
+            await choose(page.get_by_role("combobox", name="Bereich für neuen Upload *", exact=True), world.data["scope"]["id"])
             await field(page, "Begründung der Bereichszuordnung").fill("Gesamter Dateiinhalt für diesen Bereich geprüft")
             await field(page, "Bezeichnung").fill("Scoped source contract")
             await page.locator("#mandate-file").set_input_files(

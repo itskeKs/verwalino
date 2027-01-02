@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { VisualExtractPanel } from './VisualExtractPanel';
@@ -11,7 +12,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const props = { documents: [document], partitionId: 'partition', memberIds: ['logical'], canRead: true, canGenerate: true, disabled: false, parentGeneration: 0 };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 function choose() {
-  fireEvent.change(screen.getByLabelText('Beleg für den Auszug'), { target: { value: 'logical' } });
+  chooseOption(screen.getByLabelText('Beleg für den Auszug'), 'logical');
   fireEvent.change(screen.getByLabelText('Grund für den Auszug'), { target: { value: 'Private preparation' } });
 }
 
@@ -52,6 +53,7 @@ it('clears sensitive output on denial and keeps history failures retryable', asy
   vi.stubGlobal('fetch', vi.fn(async () => fail ? json({}, 404) : json({ items: [receipt], next_cursor: null })));
   render(<VisualExtractPanel {...props} />); choose();
   await screen.findByRole('link', { name: 'Seiten 1–2 öffnen' }); fail = true;
+  expect(screen.getByRole('button', { name: 'Freigabe dieses Auszugs prüfen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Auszüge neu laden' }));
   await screen.findByText(/Kein Zugriff auf private Auszüge/);
   expect(screen.queryByRole('link', { name: 'Seiten 1–2 öffnen' })).not.toBeInTheDocument();

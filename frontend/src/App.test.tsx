@@ -12,7 +12,7 @@ let permissionsStatusFails = false;
 let permissionsInventoryFails = false;
 beforeEach(() => {
   vi.stubGlobal("matchMedia", vi.fn(() => ({
-    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })));
 });
 function CurrentPath() { return <output aria-label="Aktuelle Route">{useLocation().pathname}</output>; }
@@ -44,6 +44,8 @@ async function renderRoutes(path: string, role?: string, setupStatus: { required
     if (url === "/api/access-preparation/runtime-budget") return Promise.resolve({ policy: { enabled: false, max_cost_usd: "1.00", window_minutes: 60, reservation_seconds: 120 }, policy_digest: "a".repeat(64), review: null, matches_reviewed_policy: false });
     if (url === "/api/accounting-scopes/control") return Promise.resolve({ mode: "compatibility", event: null });
     if (url === "/api/organizations/legal-assents") return Promise.resolve([]);
+    if (url === "/api/accounting-scopes/scope-1") return Promise.resolve({ id: "scope-1", property_id: "property-1", label: "Haus", scope_type: "MIET", whole_property: true, valid_from: "2026-01-01", valid_to: null });
+    if (url === "/api/property-source-admission-reviews/review-1") return Promise.resolve({ id: "review-1", property_id: "property-1", document_id: "document-1", content_sha256: "a".repeat(64), draft_revision: 1, reason: "Geprüft", created_at: "2026-01-01T10:00:00Z" });
     return Promise.resolve({ items: [], next_cursor: null });
   });
   vi.spyOn(endpoints, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });
@@ -71,8 +73,6 @@ afterEach(() => {
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens personal settings for %s", async role => {
   await renderRoutes("/einstellungen", role);
   expect(await screen.findByRole("heading", { name: "Einstellungen" })).toBeVisible();
-  expect(screen.getByRole("radio", { name: /Klar/ })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: /Warm/ })).toBeInTheDocument();
 });
 
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens the Meldungen for %s", async role => {
@@ -121,12 +121,13 @@ describe("declaration route authorization", () => {
 
 
 describe("deposit navigation", () => {
-  it.each(["READ_ONLY", "CLERK"])("opens deposits via its sidebar route for %s", async role => {
+  it.each(["READ_ONLY", "CLERK"])("opens deposits via its navigation route for %s", async role => {
     vi.spyOn(endpoints, "listLeases").mockResolvedValue([]);
     vi.spyOn(endpoints, "listDeposits").mockResolvedValue([]);
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
     await renderRoutes("/kautionen", role);
     expect(await screen.findByRole("heading", { name: "Kautionen" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Kautionen" })).toHaveAttribute("href", "/kautionen");
   });
 });
@@ -153,10 +154,11 @@ describe("governance navigation", () => {
 
 
 describe("report navigation", () => {
-  it.each(["READ_ONLY", "CLERK"])("opens reports and the Berichte sidebar link for %s", async role => {
+  it.each(["READ_ONLY", "CLERK"])("opens reports and the Berichte link for %s", async role => {
     vi.spyOn(endpoints, "listProperties").mockResolvedValue([]);
     await renderRoutes("/berichte", role);
     expect(await screen.findByRole("heading", { name: "Berichte" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Berichte" })).toHaveAttribute("href", "/berichte");
     expect(screen.getByLabelText("Objekt *")).toBeVisible();
   });
@@ -171,6 +173,7 @@ describe("special levy navigation", () => {
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
     await renderRoutes("/sonderumlagen", role);
     expect(await screen.findByRole("heading", { name: "Sonderumlagen" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Sonderumlagen" })).toHaveAttribute("href", "/sonderumlagen");
   });
 });
@@ -185,6 +188,7 @@ describe("task navigation", () => {
     vi.spyOn(endpoints, "listTaskAssignees").mockResolvedValue([]);
     await renderRoutes("/aufgaben", role);
     expect(await screen.findByRole("heading", { name: "Aufgaben" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Aufgaben" })).toHaveAttribute("href", "/aufgaben");
   });
 });

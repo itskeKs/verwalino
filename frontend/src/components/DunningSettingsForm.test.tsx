@@ -26,10 +26,13 @@ afterEach(() => {
   vi.mocked(saveDunningSettings).mockReset();
 });
 
-it("warns administrators once fewer than 60 days of base-rate coverage remain", async () => {
+it("warns every member once fewer than 60 days of base-rate coverage remain", async () => {
   vi.mocked(getDunningSettings).mockResolvedValue(settings("2026-12-31"));
   render(<DunningSettingsForm editable />);
-  expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+  expect(await screen.findByText(
+    "Der amtliche Basiszinssatz ist nur bis 31.12.2026 hinterlegt. " +
+    "Mahnungen mit Verzugszinsen sind danach erst mit dem nächsten Update möglich.",
+  )).toBeInTheDocument();
 });
 
 it("starts the warning exactly 60 days before the covered-until date", async () => {
@@ -107,4 +110,19 @@ it.each(["1.200", "abc", "-1,00", "2,5x"])("refuses the fee %s, names the field,
   expect(await screen.findByRole("alert")).toHaveTextContent("Mahngebühr Stufe 2 (EUR): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
   expect(field).toHaveValue(typed);
   expect(vi.mocked(saveDunningSettings)).not.toHaveBeenCalled();
+});
+
+it("names an unreachable server in German, when reading and when saving", async () => {
+  const { api } = await vi.importActual<typeof import("../api/client")>("../api/client");
+  const unreachable = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  vi.mocked(getDunningSettings).mockImplementationOnce(() => api.get("/api/dunning/settings")).mockResolvedValue(settings(null));
+  vi.mocked(saveDunningSettings).mockImplementation(body => api.put("/api/dunning/settings", body));
+  render(<DunningSettingsForm editable />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  fireEvent.submit((await screen.findByLabelText("Mahngebühr Stufe 1 (EUR)")).closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unreachable);
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  vi.unstubAllGlobals();
 });

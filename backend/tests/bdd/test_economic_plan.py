@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, when, then, parsers, scenarios
 
+from tests.bdd.steps.browser_common import expect_date, fill_date
 from tests.settlement_period_support import create, period_property
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
@@ -320,6 +321,8 @@ def open_unit_browser(browser_world, width, tmp_path):
         await b.visit('/wirtschaftsplaene')
         await page.get_by_role('button', name='+ Neuer Wirtschaftsplan', exact=True).click()
         await b.select('WEG-Objekt *', data['property']['id'])
+        await page.get_by_label('Wirtschaftsjahr *', exact=True).fill('2026')
+        await expect_date(page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
         due = page.get_by_label('Fälligkeitstag (monatl.)', exact=True)
         await expect(due).to_have_value('1')
         await due.fill('29')
@@ -337,14 +340,14 @@ def open_unit_browser(browser_world, width, tmp_path):
         await b.select('Ansicht', 'unit')
         await b.select('Einheit *', data['unit']['id'])
         await b.select('Wirtschaftsplan (für Soll)', data['plan']['id'])
-        await page.get_by_label('Zeitraum von *', exact=True).fill('2026-01-01')
-        await page.get_by_label('Zeitraum bis *', exact=True).fill('2026-12-31')
-        await page.get_by_label('Fällig am *', exact=True).fill('2026-07-02')
+        await fill_date(page.get_by_label('Zeitraum von *', exact=True), '2026-01-01')
+        await fill_date(page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
+        await fill_date(page.get_by_label('Fällig am *', exact=True), '2026-07-02')
         await page.get_by_role('button', name='Abrufen', exact=True).click()
         await b.row('Saldo', '7.200,00 €')
-        await b.row('davon fällig', '3.600,00 € (Rückstand)')
+        await b.row('davon fällig', 'Rückstand 3.600,00 €')
         await b.row('noch nicht fällig', '3.600,00 €')
-        row = page.get_by_role('row').filter(has=page.get_by_text('2026/07', exact=True))
+        row = page.get_by_role('row').filter(has=page.get_by_text('Juli 2026', exact=True))
         await expect(row).to_contain_text('noch nicht fällig')
         await expect(row).to_contain_text('Fällig am 03.07.2026')
         await page.get_by_role('heading', name='Kontoauszug', exact=True).evaluate("el => el.scrollIntoView({block:'start'})")
@@ -359,13 +362,13 @@ def owner_browser_due(browser_world):
 
     async def run():
         page = b.page
-        await page.get_by_label('Fällig am *', exact=True).fill('2026-07-04')
-        await expect(page.get_by_role('cell', name='Saldo', exact=True)).to_have_count(0)
+        await fill_date(page.get_by_label('Fällig am *', exact=True), '2026-07-04')
+        await expect(page.get_by_role('rowheader', name='Saldo', exact=True)).to_have_count(0)
         await page.get_by_role('button', name='Abrufen', exact=True).click()
         await b.row('Saldo', '7.200,00 €')
-        await b.row('davon fällig', '4.200,00 € (Rückstand)')
+        await b.row('davon fällig', 'Rückstand 4.200,00 €')
         await b.row('noch nicht fällig', '3.000,00 €')
-        row = page.get_by_role('row').filter(has=page.get_by_text('2026/07', exact=True))
+        row = page.get_by_role('row').filter(has=page.get_by_text('Juli 2026', exact=True))
         await expect(row.get_by_text('fällig', exact=True)).to_be_visible()
         await expect(row).to_contain_text('Fällig am 03.07.2026')
         assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')

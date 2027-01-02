@@ -19,18 +19,18 @@ class DocumentAllocationService(IntakeService):
           (source_partition_access(d.organization_id,d.document_ref_id,true) AND has_scope_capability(d.organization_id,d.scope_id,'prepare')) AS can_propose
           FROM context_decision d JOIN invoice_review_revision r ON r.organization_id=d.organization_id AND r.id=d.invoice_review_id
           WHERE d.organization_id=:org AND d.id=:decision"""),{'org':self.auth.organization_id,'decision':decision})).mappings().first()
-        if row is None:raise HTTPException(404,'Allocation context inaccessible')
+        if row is None:raise HTTPException(404,'Grundlage der Kostenaufteilung nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def detail(self,target):
         row=(await self.db.execute(text(f'SELECT {FIELDS} FROM {SOURCE} WHERE a.organization_id=:org AND a.id=:target'),
           {'org':self.auth.organization_id,'target':target})).mappings().first()
-        if row is None:raise HTTPException(404,'Allocation proposal inaccessible')
+        if row is None:raise HTTPException(404,'Aufteilungsvorschlag nicht gefunden oder nicht zugänglich.')
         return dict(row)
 
     async def history(self,logical,before,limit):
         if await self.db.scalar(text('SELECT id FROM logical_document WHERE organization_id=:org AND id=:logical'),
-          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Logical document inaccessible')
+          {'org':self.auth.organization_id,'logical':logical}) is None:raise HTTPException(404,'Beleg nicht gefunden oder nicht zugänglich.')
         rows=(await self.db.execute(text(f'''SELECT {FIELDS} FROM {SOURCE} WHERE a.organization_id=:org AND a.logical_document_id=:logical
           AND (CAST(:before AS integer) IS NULL OR a.revision_number<:before) ORDER BY a.revision_number DESC LIMIT :take'''),
           {'org':self.auth.organization_id,'logical':logical,'before':before,'take':limit+1})).mappings().all()

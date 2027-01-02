@@ -469,6 +469,7 @@ class Property:
         return entries, paid, levy
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize("row", API_ROWS, ids=[row.id for row in API_ROWS])
 async def test_the_guard_rows_through_the_api(client_a_admin, seed_data, clock, row):
@@ -506,6 +507,7 @@ async def test_the_guard_rows_through_the_api(client_a_admin, seed_data, clock, 
         await check_show(house, show)
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_k1_a_payer_credited_in_full_through_the_catch_up_row_of_the_year_before(client_a_admin, seed_data, clock):
     """K1 (#917, #1119) on the real services: Anna sold the unit before 2025 and pays a share of 400,00 € on 15.12.2025 for January
@@ -530,6 +532,7 @@ async def test_k1_a_payer_credited_in_full_through_the_catch_up_row_of_the_year_
         await check_show(house, show)
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_4v_the_payment_of_a_buyer_that_2025_of_an_older_engine_did_not_credit_is_carried_by_2026_through_the_api(
         client_a_admin, seed_data, clock):
@@ -773,6 +776,7 @@ async def check_show(house, show):
                      ledger.get("opening_corrections", "0.00"))
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_statement_of_another_property_is_never_read(client_a_admin, seed_data, clock):
     """Row 17: the placement reads the payments and the statements of its own property and reserve only (#1118).
@@ -818,6 +822,7 @@ async def test_a_statement_of_another_property_is_never_read(client_a_admin, see
     assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["-600.00"]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_beside_it(client_a_admin, seed_data, clock):
     """Row 17 for #1122: two properties of one organization each finalize 2025 with eleven payments of 600,00 € (no November) on
@@ -855,7 +860,7 @@ async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_b
     assert finalized_2025[first["property"]] != finalized_2025[second["property"]]
     assert [row["paid_total"] for row in figures["first"]["paid_advances"]] == ["600.00"]
     assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["1200.00"]
-    shown = {key: (await api.get(f"/api/weg-settlements/{run}")).json()["owner_results"][0] for key, run in runs.items()}
+    shown = {key: (await api.get(f"/api/weg-settlements/{run}")).json()["block_results"][0] for key, run in runs.items()}
     assert "late_bookings" not in shown["first"]
     assert shown["second"]["late_bookings"] == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
                                                   "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
@@ -899,6 +904,7 @@ async def a_circle_apart(seed, w, closed_run) -> None:
         await engine.dispose()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_reader_of_one_abrechnungskreis_sees_the_late_line_without_the_period_of_a_statement_of_another(client_a_admin, seed_data, clock):
     """#1122, review round 1: the line of a late payment names the period of the statement that closed its year, read when the page is

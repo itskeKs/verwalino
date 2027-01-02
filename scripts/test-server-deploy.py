@@ -51,13 +51,27 @@ SITE_SHA = "1" * 40
 PREVIOUS_SITE_SHA = "2" * 40
 SITE_REPO = "ghcr.io/itskeks/verwalino-site"
 SITE_DIGEST = SITE_REPO + "@sha256:" + "d" * 64
+PUBLIC_CADDY_SNIPPETS = ("Caddyfile", "Caddyfile.staging", "Caddyfile.site")
 
-# One script serves as docker, git, curl, sleep and date; service calls are logged and fail on demand.
+# One script serves as docker, git, curl, sleep, date and chmod; service calls are logged and fail on demand.
 FAKE_TOOL = r'''#!/usr/bin/env python3
-import datetime, io, json, os, sys, tarfile, time
+import datetime, io, json, os, stat, sys, tarfile, time
 tool = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 env = os.environ
+public_caddy_snippets = env["FAKE_PUBLIC_CADDY_SNIPPETS"].split(",")
+if tool == "chmod":
+    # A restored checkout is where the mode of one public snippet can fail to be set.
+    if env.get("FAKE_CHMOD_FAILS_AFTER_RESTORE") and open(env["FAKE_STATE"] + "/HEAD").read() == "abc1234":
+        if any(path.endswith("/infra/" + env["FAKE_CHMOD_FAILS_AFTER_RESTORE"]) for path in args[1:]):
+            sys.exit(1)
+    # Most tests still run the script from the real worktree. Only the isolated
+    # checkout tests exercise actual mode changes to the public snippets.
+    worktree_snippets = {os.path.join(env["FAKE_ROOT"], "infra", name) for name in public_caddy_snippets}
+    paths = [path for path in args[1:] if path not in worktree_snippets]
+    if paths:
+        os.execv("/bin/chmod", ["chmod", args[0], *paths])
+    sys.exit(0)
 if tool == "date":
     assert len(args) == 2 and args[0] == "-u" and args[1] in (
         "+%Y%m%dT%H%M%SZ", "+%Y-%m-%dT%H:%M:%SZ"), args
@@ -114,6 +128,32 @@ if tool == "git":
         out("v0.0.9\n" if open(head).read() == "abc1234" else "v1.2.3\n")
     elif sub == "checkout":
         open(head, "w").write("0123456789abcdef" if rest[-1].startswith("refs/tags/") else rest[-1])
+        if env.get("FAKE_CHECKOUT_REWRITES"):
+            infra = env["FAKE_CHECKOUT_REWRITES"]
+            link_name, _, link_target = env.get("FAKE_TAG_SYMLINK", "").partition("=")
+            if os.path.islink(infra):
+                # A checkout replaces a symlink in the tree by the directory of the commit.
+                os.unlink(infra)
+                os.mkdir(infra)
+            elif rest[-1].startswith("refs/tags/") and env.get("FAKE_TAG_INFRA_SYMLINK"):
+                for name in public_caddy_snippets:
+                    os.unlink(os.path.join(infra, name))
+                os.rmdir(infra)
+                os.symlink(env["FAKE_TAG_INFRA_SYMLINK"], infra)
+                sys.exit(0)
+            for name in public_caddy_snippets:
+                path = os.path.join(infra, name)
+                if os.path.lexists(path):
+                    os.unlink(path)
+                if rest[-1].startswith("refs/tags/") and name == link_name:
+                    os.symlink(link_target, path)
+                    continue
+                if not rest[-1].startswith("refs/tags/") and name == env.get("FAKE_RESTORE_LACKS"):
+                    continue
+                # Git creates the rewritten checkout file under the caller's umask.
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "wb") as snippet:
+                    with open(os.path.join(env["FAKE_ROOT"], "infra", name), "rb") as source:
+                        snippet.write(source.read())
     elif sub == "status":
         out(env.get("FAKE_DIRTY", ""))
     elif sub == "merge-base" and env.get("FAKE_NOT_ON_MAIN"):
@@ -122,7 +162,13 @@ if tool == "git":
         if env.get("FAKE_REAL_ARCHIVE"):
             os.execv(env["REAL_GIT"], [env["REAL_GIT"], "-C", env["FAKE_ROOT"], "archive", "HEAD", *rest[2:]])
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+            link_name, _, link_target = env.get("FAKE_TAG_SYMLINK", "").partition("=")
             for name in rest[2:]:
+                if os.path.basename(name) == link_name:
+                    info = tarfile.TarInfo(name)
+                    info.type, info.linkname = tarfile.SYMTYPE, link_target
+                    archive.addfile(info)
+                    continue
                 data = open(os.path.join(env["FAKE_ROOT"], name), "rb").read()
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
@@ -175,6 +221,14 @@ if args[0] == "run" and args[-2:] == ["-c", "from app.deployment import TARGET; 
     out(env["FAKE_RELEASE_TARGET"] + "\n")
     sys.exit(0)
 if args[0] == "run" and "validate" in args:
+    if env.get("FAKE_VALIDATE_NEEDS_READABLE") == "1":
+        prefix = env["FAKE_CHECKOUT_REWRITES"] + "/"
+        for mount in args:
+            if mount.startswith("type=bind,src=" + prefix):
+                path = mount.split(",")[1].removeprefix("src=")
+                if not os.path.isfile(path) or not os.stat(path).st_mode & stat.S_IROTH:
+                    print(f"permission denied: {path}", file=sys.stderr)
+                    sys.exit(17)
     sys.exit(17 if "validate" in fail else 0)
 if args[0] == "image":
     if "verwalino-site:" in args[-1]:
@@ -257,7 +311,7 @@ class ServerCase(unittest.TestCase):
         (self.base / "state/HEAD").write_text(OLD_COMMIT)
         binary = self.base / "bin"
         binary.mkdir()
-        for tool in ("docker", "git", "curl", "sleep", "date"):
+        for tool in ("docker", "git", "curl", "sleep", "date", "chmod"):
             (binary / tool).write_text(FAKE_TOOL)
             (binary / tool).chmod(0o755)
         if sys.platform == "darwin":
@@ -270,6 +324,7 @@ class ServerCase(unittest.TestCase):
         self.env.update(PATH=f"{binary}:{os.environ['PATH']}", VERWALINO_SERVER_ROOT=str(self.srv),
                         VERWALINO_CONFIG=str(self.config), FAKE_LOG=str(self.log),
                         FAKE_STATE=str(self.base / "state"), FAKE_ROOT=str(ROOT),
+                        FAKE_PUBLIC_CADDY_SNIPPETS=",".join(PUBLIC_CADDY_SNIPPETS),
                         FAKE_DATE_EPOCH="1793553343", FAKE_RELEASE_TARGET=RELEASE_TARGET)  # 2026-11-01T17:15:43Z; override per call to advance
 
     def install_config(self, image=OLD_DIGEST):
@@ -1149,6 +1204,102 @@ class DeployTests(ServerCase):
         self.assertEqual(restored_call["site_image"], f"{SITE_REPO}:{PREVIOUS_SITE_SHA}@sha256:" + "c" * 64)
         self.assertTrue(any("app" == args[-1] and "up" in args for args in calls[:overlay]))
 
+    def public_caddy_release(self, **env):
+        checkout = self.base / "release"
+        (checkout / "scripts").mkdir(parents=True)
+        (checkout / "infra").mkdir()
+        for name in ("deploy-server.sh", "self-host.sh", "server-backup.sh"):
+            shutil.copy2(ROOT / "scripts" / name, checkout / "scripts" / name)
+        for name in PUBLIC_CADDY_SNIPPETS:
+            snippet = checkout / "infra" / name
+            shutil.copy2(ROOT / "infra" / name, snippet)
+            snippet.chmod(0o644)
+        (self.srv / "config/Caddyfile.hosted").write_text((ROOT / "infra/Caddyfile.hosted").read_text())
+        return self.run_script(checkout / "scripts/deploy-server.sh", self.TAG,
+                               FAKE_CHECKOUT_REWRITES=str(checkout / "infra"),
+                               FAKE_SITE_ENABLED="1", FAKE_FAIL="pull", **env)
+
+    def test_public_caddy_snippets_changed_by_the_tag_are_readable_when_the_hosted_proxy_is_validated(self):
+        result = self.public_caddy_release(FAKE_VALIDATE_NEEDS_READABLE="1")
+        self.assertNotIn("permission denied:", result.stdout + result.stderr)
+        checkout = self.first(lambda a: "checkout" in a and a[-1] == f"refs/tags/{self.TAG}")
+        validate = self.first(lambda a: "validate" in a)
+        pull = self.first(lambda a: a[0] == "pull")
+        self.assertLess(checkout, validate)
+        self.assertLess(validate, pull)
+
+    def test_failed_release_restores_the_checkout_and_leaves_the_public_caddy_snippets_readable(self):
+        result = self.public_caddy_release()
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                self.assertEqual(stat.S_IMODE((self.base / "release/infra" / name).stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_restore_to_a_commit_without_a_public_caddy_snippet_still_releases_the_lock(self):
+        result = self.public_caddy_release(FAKE_RESTORE_LACKS="Caddyfile.site")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn('FAILED at step "pull the image"', result.stdout)
+        self.assertNotIn("could not set the public Caddy snippet modes", result.stdout + result.stderr)
+        self.assertFalse((self.base / "release/infra/Caddyfile.site").exists())
+        for name in ("Caddyfile", "Caddyfile.staging"):
+            self.assertEqual(stat.S_IMODE((self.base / "release/infra" / name).stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_symlink_in_place_of_a_public_caddy_snippet_fails_the_release_without_touching_its_target(self):
+        secret = self.base / "private.env"
+        secret.write_text("SECRET=1\n")
+        secret.chmod(0o600)
+        result = self.public_caddy_release(FAKE_TAG_SYMLINK=f"Caddyfile.site={secret}")
+        self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o600)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Caddyfile.site is a symlink", result.stdout + result.stderr)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        self.assertFalse(any("validate" in call["args"] for call in self.calls("docker")))
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                snippet = self.base / "release/infra" / name
+                self.assertFalse(snippet.is_symlink())
+                self.assertEqual(stat.S_IMODE(snippet.stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_symlink_in_place_of_the_infra_directory_fails_the_release_without_touching_its_target(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        for name in PUBLIC_CADDY_SNIPPETS:
+            (outside / name).write_text("# outside the checkout\n")
+            (outside / name).chmod(0o600)
+        result = self.public_caddy_release(FAKE_TAG_INFRA_SYMLINK=str(outside))
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                self.assertEqual(stat.S_IMODE((outside / name).stat().st_mode), 0o600)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("release/infra is a symlink", result.stdout + result.stderr)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        self.assertFalse(any("validate" in call["args"] for call in self.calls("docker")))
+        self.assertFalse((self.base / "release/infra").is_symlink())
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                self.assertEqual(stat.S_IMODE((self.base / "release/infra" / name).stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_restore_reports_a_public_caddy_snippet_whose_mode_cannot_be_set_and_keeps_the_exit_code(self):
+        result = self.public_caddy_release(FAKE_CHMOD_FAILS_AFTER_RESTORE="Caddyfile")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn("could not set the public Caddy snippet modes", result.stdout + result.stderr)
+        self.assertIn('FAILED at step "pull the image"', result.stdout)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
     def test_missing_staging_proxy_network_refuses_hosted_release_before_side_effects(self):
         (self.srv / "config/Caddyfile.hosted").write_text("import /etc/caddy/Caddyfile.production\n")
         result = self.deploy(FAKE_MISSING_STAGING_NETWORK="1", FAKE_SITE_ENABLED="1")
@@ -1282,6 +1433,23 @@ class StagingDeployTests(ServerCase):
         self.assertEqual(self.staging.read_bytes(), before)
         self.assertEqual(self.config.read_bytes(), self.production)
         self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_symlink_in_the_staging_export_fails_the_deploy_without_touching_its_target(self):
+        secret = self.base / "private.env"
+        secret.write_text("SECRET=1\n")
+        secret.chmod(0o600)
+        before = self.staging.read_bytes()
+        for name in ("Caddyfile.site", "prod-init.sh"):
+            with self.subTest(name=name):
+                result = self.deploy(FAKE_TAG_SYMLINK=f"{name}={secret}")
+                self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o600)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{name} is a symlink", result.stdout + result.stderr)
+                self.assertIn('FAILED at step "export staging runtime files"', result.stdout)
+                self.assertEqual(self.calls("docker"), [])
+                self.assertEqual(self.staging.read_bytes(), before)
+                self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+                shutil.rmtree(self.srv / "staging")
 
     def test_staging_pins_main_image_and_runs_only_its_project_without_checkout_or_backup(self):
         result = self.deploy()
@@ -1669,10 +1837,16 @@ class WorkflowTests(unittest.TestCase):
         tag = triggers["workflow_dispatch"]["inputs"]["tag"]
         self.assertTrue(tag["required"])
         self.assertEqual(tag["type"], "string")
-        condition = " ".join(self.job["if"].split())
-        for expected in ("github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event == 'push'",
-                         "github.event.workflow_run.head_repository.full_name == github.repository"):
-            self.assertIn(expected, condition)
+        self.assertEqual(" ".join(self.job["if"].split()), (
+            "github.triggering_actor == github.repository_owner && "
+            "github.actor == github.repository_owner && "
+            "(github.event_name == 'workflow_dispatch' || "
+            "(github.event.workflow_run.triggering_actor.login == github.repository_owner && "
+            "github.event.workflow_run.actor.login == github.repository_owner && "
+            "github.event.workflow_run.conclusion == 'success' && "
+            "github.event.workflow_run.event == 'push' && "
+            "startsWith(github.event.workflow_run.head_branch, 'v') && "
+            "github.event.workflow_run.head_repository.full_name == github.repository))"))
 
     def test_token_is_read_only_and_deploys_never_overlap(self):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
@@ -1693,6 +1867,57 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(env["RUN_TAG"], "${{ github.event.workflow_run.head_branch }}")
         self.assertIn(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", self.steps["Validate release tag"]["run"])
 
+    def test_an_image_run_deploys_only_a_tag_that_is_the_commit_it_built(self):
+        self.assertEqual([step["name"] for step in self.job["steps"]],
+                         ["Validate release tag", "Check the tag of the image run", "Deploy over SSH", "Remove the key"])
+        step = self.steps["Check the tag of the image run"]
+        self.assertEqual(step["if"], "github.event_name == 'workflow_run'")
+        self.assertEqual(step["env"], {
+            "TAG": "${{ steps.release.outputs.tag }}",
+            "RUN_SHA": "${{ github.event.workflow_run.head_sha }}",
+            "TOKEN": "${{ github.token }}",
+            "REMOTE": "${{ github.server_url }}/${{ github.repository }}.git",
+        })
+        with tempfile.TemporaryDirectory() as remote:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+            def git(*args):
+                return subprocess.run(["git", "-C", remote, *args], env=env, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def check(tag, sha, url=remote):
+                return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                                      env={**env, "TAG": tag, "RUN_SHA": sha, "TOKEN": "t", "REMOTE": url},
+                                      capture_output=True, text=True, timeout=30).returncode
+
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "released")
+            released = git("rev-parse", "HEAD")
+            git("tag", "v1.0.0")
+            git("tag", "-a", "-m", "release", "v1.0.1")
+            git("commit", "-q", "--allow-empty", "-m", "later")
+            later = git("rev-parse", "HEAD")
+            # Branches that carry a tag's name; ls-remote also matches the second one for refs/tags/v1.0.2.
+            git("branch", "v1.0.2", released)
+            git("branch", "refs/tags/v1.0.2", released)
+            for tag in ("v1.0.0", "v1.0.1"):
+                with self.subTest(tag):
+                    self.assertEqual(check(tag, released), 0)
+            refused = {
+                "lightweight tag on another commit": ("v1.0.0", later),
+                "annotated tag on another commit": ("v1.0.1", later),
+                "the tag object instead of its commit": ("v1.0.1", git("rev-parse", "v1.0.1")),
+                "only a branch of that name": ("v1.0.2", released),
+                "no such ref": ("v9.9.9", released),
+                "no commit reported": ("v9.9.9", ""),
+                "unreadable repository": ("v1.0.0", released, remote + "/none"),
+            }
+            for name, args in refused.items():
+                with self.subTest(name):
+                    self.assertNotEqual(check(*args), 0)
+
     def test_ssh_sends_only_the_tag_with_a_private_key_file_and_pinned_host_key(self):
         script = self.steps["Deploy over SSH"]["run"]
         self.assertLess(script.index("umask 077"), script.index('> "$HOME/.ssh/deploy_key"'))
@@ -1701,7 +1926,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking=yes", script)
         self.assertIn("BatchMode=yes", script)
         ssh = script[script.index("ssh -T"):]
-        self.assertTrue(ssh.rstrip().endswith('"$DEPLOY_USER@$DEPLOY_HOST" "$TAG"'), ssh)
+        self.assertTrue(ssh.rstrip().endswith('-- "$DEPLOY_USER@$DEPLOY_HOST" "$TAG"'), ssh)
         self.assertEqual(self.steps["Deploy over SSH"]["env"]["TAG"], "${{ steps.release.outputs.tag }}")
         self.assertEqual(self.steps["Remove the key"]["if"], "always()")
 
@@ -1803,14 +2028,19 @@ class StagingLayoutTests(unittest.TestCase):
         })
         self.assertEqual(set(workflow["jobs"]), {"deploy"})
         deploy = workflow["jobs"]["deploy"]
-        for required in ("github.event.workflow_run.conclusion == 'success'",
-                         "github.event.workflow_run.event == 'push'",
-                         "github.event.workflow_run.head_repository.full_name == github.repository"):
-            self.assertIn(required, deploy["if"])
+        self.assertEqual(" ".join(deploy["if"].split()), (
+            "github.triggering_actor == github.repository_owner && "
+            "github.event.workflow_run.triggering_actor.login == github.repository_owner && "
+            "github.event.workflow_run.actor.login == github.repository_owner && "
+            "github.event.workflow_run.conclusion == 'success' && "
+            "github.event.workflow_run.event == 'push' && "
+            "github.event.workflow_run.head_branch == 'main' && "
+            "github.event.workflow_run.head_repository.full_name == github.repository"))
         self.assertEqual(deploy["steps"][0]["env"]["SHA"], "${{ github.event.workflow_run.head_sha }}")
         self.assertEqual(deploy["concurrency"], {"group": "deploy-hosted-staging", "cancel-in-progress": False})
         script = deploy["steps"][0]["run"]
-        for required in ('"staging $SHA"', "StrictHostKeyChecking=yes", "BatchMode=yes", "umask 077"):
+        for required in ('-- "$DEPLOY_USER@$DEPLOY_HOST" "staging $SHA"', "StrictHostKeyChecking=yes",
+                         "BatchMode=yes", "umask 077"):
             self.assertIn(required, script)
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         release = yaml.safe_load((ROOT / ".github/workflows/release-image.yaml").read_text())
@@ -2001,8 +2231,9 @@ class WebsiteWorkflowTests(unittest.TestCase):
         jobs = self.doc["jobs"]
         self.assertEqual(jobs["build-push"]["needs"], "build")
         self.assertEqual(jobs["deploy"]["needs"], "build-push")
-        for name in ("build-push", "deploy"):
-            self.assertEqual(jobs[name]["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        main_push = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        self.assertEqual(jobs["build-push"]["if"], main_push)
+        self.assertEqual(jobs["deploy"]["if"], f"github.triggering_actor == github.repository_owner && {main_push}")
         self.assertEqual([s["run"] for s in jobs["build"]["steps"] if "run" in s],
                          ["npm ci", "npm run check:i18n", "npm run lint", "npm run build", "npm run check:links"])
 
@@ -2024,14 +2255,14 @@ class WebsiteWorkflowTests(unittest.TestCase):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
         self.assertEqual(job["concurrency"], {"group": "deploy-hosted-site", "cancel-in-progress": False})
         self.assertEqual(self.doc["concurrency"]["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
-        self.assertNotIn("environment", job)
+        self.assertEqual(job["environment"], "deploy")
         self.assertNotIn("permissions", job)
         step, cleanup = job["steps"]
         self.assertEqual(set(step["env"]), {"SHA", "DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS"})
         for entry in job["steps"]:
             self.assertNotIn("${{", entry.get("run", ""))
             self.assertNotIn("uses", entry)
-        self.assertIn('"$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"', step["run"])
+        self.assertIn('-- "$DEPLOY_USER@$DEPLOY_HOST" "site $SHA"', step["run"])
         self.assertIn("StrictHostKeyChecking=yes", step["run"])
         self.assertIn("BatchMode=yes", step["run"])
         self.assertEqual(cleanup["if"], "always()")

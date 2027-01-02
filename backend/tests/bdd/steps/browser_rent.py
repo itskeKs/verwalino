@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, euro, field, ledger, ledger_row
+from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, euro, field, fill_date, ledger, ledger_row, value_cell
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 
@@ -19,7 +19,8 @@ async def record_change(browser_world):
     page = browser_world.page
     await page.get_by_role("button", name="Miete ändern ab", exact=False).click()
     dialog = page.get_by_role("dialog", name="Miete ändern", exact=True)
-    for label, value in (("Gültig ab", "2026-04-01"), ("Kaltmiete (EUR)", "750.00"), ("Betriebskosten-Vorauszahlung (EUR)", "150.00")):
+    await fill_date(field(dialog, "Gültig ab"), "2026-04-01")
+    for label, value in (("Kaltmiete (EUR)", "750.00"), ("Betriebskosten-Vorauszahlung (EUR)", "150.00")):
         await field(dialog, label).fill(value)
     await button(dialog, "Mietänderung speichern").click()
     await expect(dialog).not_to_be_visible()
@@ -31,11 +32,11 @@ async def history(browser_world):
     page = browser_world.page
     await page.reload()
     table = page.get_by_role("table", name="Miethistorie:", exact=False)
-    row = table.get_by_role("row").filter(has=page.get_by_role("cell", name="01.04.2026", exact=True))
+    row = table.get_by_role("row").filter(has=value_cell(page, "01.04.2026"))
     await expect(row.get_by_role("cell")).to_have_text(["01.04.2026", "750,00 €", "150,00 €", "0,00 €", "Mietänderung"])
-    original = page.get_by_role("row").filter(has=page.get_by_role("cell", name=browser_world.world.data["people"][0].name, exact=True))
-    await expect(original.get_by_role("cell", name="700,00 €", exact=True)).to_be_visible()
-    await expect(original.get_by_role("cell", name="150,00 €", exact=True)).to_be_visible()
+    original = page.get_by_role("row").filter(has=value_cell(page, browser_world.world.data["people"][0].name))
+    await expect(value_cell(original, "700,00 €")).to_be_visible()
+    await expect(value_cell(original, "150,00 €")).to_be_visible()
 
 
 @then("the annual rent account shows the old rent until March and the new rent from April")
@@ -44,7 +45,7 @@ async def changed_ledger(browser_world):
     await ledger(browser_world)
     await browser_world.row("Soll gesamt", "10.650,00 €")
     # Representative boundary months plus the full 24-row year.
-    for period, amount in (("2026/01", "700.00"), ("2026/03", "700.00"), ("2026/04", "750.00"), ("2026/12", "750.00")):
+    for period, amount in (("Januar 2026", "700.00"), ("März 2026", "700.00"), ("April 2026", "750.00"), ("Dezember 2026", "750.00")):
         await ledger_row(browser_world, period, "Kaltmiete", [amount, "0.00", amount])
         await ledger_row(browser_world, period, "Betriebskosten-Vorauszahlung", ["150.00", "0.00", "150.00"])
     table = browser_world.page.get_by_role("table").filter(has=browser_world.page.get_by_role("columnheader", name="Offen", exact=True))
@@ -71,7 +72,7 @@ async def open_deposits(browser_world):
 
 async def assert_deposit(browser, paid, refunded, held):
     page = browser.page
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name="Wohnung 1", exact=True))
+    row = page.get_by_role("row").filter(has=value_cell(page, "Wohnung 1"))
     await expect(row.get_by_role("cell")).to_have_text([
         f"{browser.world.data['people'][0].name}Mietvertrag ab 01.01.2026 (laufend)", browser.world.data["property"]["name"], "Wohnung 1",
         euro(1800), euro(paid), euro(refunded), euro(held),
@@ -114,16 +115,16 @@ async def deposit_payment(browser, direction, amount, day):
     await page.get_by_role("link", name="Zahlung erfassen", exact=True).click()
     await button(page, "+ Neue Zahlung").click()
     await browser.select("Bankkonto *", browser.world.data["account"]["id"])
-    await field(page, "Zahlungstyp *").select_option("KAUTION")
-    await field(page, "Richtung *").select_option(direction)
+    await choose(field(page, "Zahlungstyp *"), "KAUTION")
+    await choose(field(page, "Richtung *"), direction)
     await field(page, "Betrag *").fill(amount)
-    await field(page, "Wertstellungsdatum *").fill(day)
-    await browser.select("Mieter", browser.world.data["tenants"][0]["id"])
-    await browser.select("Mietvertrag", browser.world.data["leases"][0]["id"])
+    await fill_date(field(page, "Wertstellungsdatum *"), day)
+    await browser.select("Mieter *", browser.world.data["tenants"][0]["id"])
+    await browser.select("Mietvertrag *", browser.world.data["leases"][0]["id"])
     await button(page, "Anlegen").click()
     await browser.row("Status", "Entwurf")
-    page.once("dialog", lambda dialog: dialog.accept())
     await button(page, "Buchen").click()
+    await confirm_in_app(page, "Buchen")
     await browser.row("Status", "Gebucht")
     await browser.row("Richtung", "Eingang" if direction == "IN" else "Ausgang")
     await browser.row("Betrag", euro(amount))
@@ -173,8 +174,8 @@ async def record_combined_change(browser_world):
     page = browser_world.page
     await page.get_by_role("button", name="Miete ändern ab", exact=False).click()
     dialog = page.get_by_role("dialog", name="Miete ändern", exact=True)
-    await field(dialog, "Gültig ab").fill("2026-04-01")
-    await field(dialog, "Vorauszahlungsart").select_option("COMBINED")
+    await fill_date(field(dialog, "Gültig ab"), "2026-04-01")
+    await choose(field(dialog, "Vorauszahlungsart"), "COMBINED")
     await field(dialog, "Kaltmiete (EUR)").fill("750,00")
     await field(dialog, "Betriebskosten-Vorauszahlung inkl. Heizkosten (EUR)").fill("240,00")
     await expect(field(dialog, "Heizkosten-Vorauszahlung (EUR)")).to_have_count(0)
@@ -188,7 +189,7 @@ async def combined_history(browser_world):
     page = browser_world.page
     await page.reload()
     table = page.get_by_role("table", name="Miethistorie:", exact=False)
-    row = table.get_by_role("row").filter(has=page.get_by_role("cell", name="01.04.2026", exact=True))
+    row = table.get_by_role("row").filter(has=value_cell(page, "01.04.2026"))
     await expect(row.get_by_role("cell")).to_have_text([
         "01.04.2026", "750,00 €", "240,00 € inkl. Heizkosten", "—", "Mietänderung"])
 
@@ -198,8 +199,8 @@ async def combined_history(browser_world):
 async def combined_ledger(browser_world):
     await ledger(browser_world, start="2026-04-01", end="2026-04-30")
     await browser_world.row("Soll gesamt", "990,00 €")
-    await ledger_row(browser_world, "2026/04", "Kaltmiete", ["750.00", "0.00", "750.00"])
-    await ledger_row(browser_world, "2026/04", "Betriebskosten-Vorauszahlung inkl. Heizkosten",
+    await ledger_row(browser_world, "April 2026", "Kaltmiete", ["750.00", "0.00", "750.00"])
+    await ledger_row(browser_world, "April 2026", "Betriebskosten-Vorauszahlung inkl. Heizkosten",
         ["240.00", "0.00", "240.00"])
     table = browser_world.page.get_by_role("table").filter(
         has=browser_world.page.get_by_role("columnheader", name="Offen", exact=True))

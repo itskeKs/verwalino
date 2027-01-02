@@ -18,7 +18,7 @@ from tests.test_scope_grants import scope_fixture
 pytestmark = pytest.mark.asyncio
 
 
-async def statement_fixture(session, seed, kind, *, owns_unit=False):
+async def statement_fixture(session, seed, kind, *, owns_unit=False, scope_end=date(2025, 12, 31)):
     """The statement world of one scope; `owns_unit`: the owner of an owner world holds the unit (a unit account needs an owner, #1125)."""
     ids = await scope_fixture(session, seed)
     ids.update(person=uuid.uuid4(), profile=uuid.uuid4(), unit=uuid.uuid4(), lease=uuid.uuid4(),
@@ -27,7 +27,7 @@ async def statement_fixture(session, seed, kind, *, owns_unit=False):
         ids['scope'], ids['other_scope'] = ids['other_scope'], ids['scope']
     scope_type = 'MIET' if kind == 'lease' else 'WEG'
     ids['scope'] = uuid.uuid4()
-    await session.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,valid_to,whole_property,origin,created_by) VALUES (:scope,:org,:property,:kind,'Bounded report scope','2025-01-01','2025-12-31',:whole,'REVIEWED',:actor)"), {**ids, 'kind': scope_type, 'whole': kind != 'lease'})
+    await session.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,valid_to,whole_property,origin,created_by) VALUES (:scope,:org,:property,:kind,'Bounded report scope','2025-01-01',:scope_end,:whole,'REVIEWED',:actor)"), {**ids, 'kind': scope_type, 'whole': kind != 'lease', 'scope_end': scope_end})
     await session.execute(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) VALUES (:person,:org,'Statement','Person','','','')"), ids)
     profile_table = 'tenant_profile' if kind == 'lease' else 'owner_profile'
     await session.execute(text(f"INSERT INTO {profile_table}(id,organization_id,person_id,notes) VALUES (:profile,:org,:person,'')"), ids)

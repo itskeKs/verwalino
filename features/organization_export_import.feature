@@ -26,6 +26,13 @@ Feature: Organization export import
     And the archive is imported into an empty organization after its source organization was deleted
     Then the imported organization has equal entity counts and normalized content
 
+  @engine_m4_20
+  Scenario: The 2025 Jahresabrechnung keeps the WEG reserve movements and Endbestand after a restore
+    Given a separate organization has a finalized 2025 Jahresabrechnung with a reserve withdrawal on a corrected Kostenbeleg and a booked reserve payout
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported reserve ledger shows the same movements and Endbestand
+
   Scenario: A reversed payment and its Storno are restored linked and unchanged
     Given a separate organization has a booked payment and its Storno for export
     When its administrator downloads the organization archive
@@ -43,20 +50,20 @@ Feature: Organization export import
     Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization after its source organization was deleted
-    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden."
 
   Scenario: Records made in the property form and by the CSV import keep their deletion refusal when restored beside their source
     Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization
-    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden."
     And the restored receipts name the archived administrator's account, which cannot sign in, as their actor
 
   Scenario: Records a clerk made in the property form and by the CSV import keep their deletion refusal after a restore
     Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import that its clerk made for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization after its source organization was deleted
-    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden."
 
   Scenario: An organization whose tasks were created in the task form is restored beside its source
     Given a separate organization has a task on its property and a task without a property from the task form for export
@@ -93,11 +100,11 @@ Feature: Organization export import
       | before   |
       | after    |
 
-  Scenario: An organization whose owner contact has a data domain is restored with its label
+  Scenario: An organization whose owner contact has a data domain is restored with it
     Given a separate organization has an owner contact with a data domain for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization after its source organization was deleted
-    Then the imported owner contact shows its data domain labelled after the contact's imported identifier
+    Then the imported owner contact shows its data domain under the contact's name
 
   Scenario: A contact data domain and its grant that a second administrator made are restored with that administrator as creator and grantor
     Given a separate organization has a contact data domain and a grant to its administrator that a second administrator made for export

@@ -73,7 +73,7 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 
 `make help` lists every target.
 
-- **`make test`** — the whole run before a merge: agent-rule, scenario-filing, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
+- **`make test`** — the whole run before a merge: agent-rule, scenario-issue, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
   suite (including the BDD scenarios), frontend vitest and typecheck. Needs the test database.
 - **`make lint`** — ruff over the backend, eslint and `tsc` over the frontend.
 - **`make mail-previews`** — synthetic transactional mail gallery and 600/375 px light/dark PNGs;
@@ -83,8 +83,8 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   owns/stops its local API and Vite stack. See [browser setup and runner](features/README.md#browser-features).
 - **`make test-scenarios-report`** — all API/browser features on the local stack with JSON,
   Markdown and failure artifacts in `report/`. See [reports and external targets](features/README.md#scenario-reports-and-nightly-runs).
-- **`make screenshots`** — refreshes the DESIGN.md theme-table screenshots in
-  `docs/assets/design/` from synthetic records on the test database (browser scenario with
+- **`make screenshots`** — refreshes the DESIGN.md foundation screenshots in
+  `docs/assets/design/foundation/` from synthetic records on the test database (browser scenario with
   `VERWALINO_CAPTURE_DESIGN=1`, shared DB lock).
 - **`make test-agent-rules`** — paired bodies/activation, the `CLAUDE.md` symlink and Codex hook
   contracts; Python stdlib, no database or backend dependencies. Run after changing rules or the adapter.
@@ -99,19 +99,36 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   also run standalone with stdlib only. The self-host and install test runners stop their owned
   subprocess groups on Ctrl-C, SIGTERM or command timeout before removing their test directories.
   A SIGKILL delivered to the runner cannot run Python cleanup.
-- **`make test-scenario-issues`** — scenario failure fingerprints, deduplication and regression
-  filing; Python stdlib, fake GitHub, no network or database.
+- **`make test-scenario-issues`** — scenario failure fingerprints, the one collected nightly issue
+  (create, edit, close) and the canary issue; Python stdlib, fake GitHub, no network or database.
 - **`make test-record-finding`** — record-finding line format, duplicate skip, one comment per issue and refusals; Python stdlib, fake GitHub, no network or database.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
+- **`make test-clock TEST_DAY=2028-02-29`** — the backend test files whose tests name a year, run on that
+  day: `backend/tests/shifted_clock.py` moves the clocks of Python and of the test database (taking the
+  database lock) and empties the schema at the end. One test that rehearses a downgrade is deselected.
+- **`make test-ci-plan`** — when a CI run executes everything, when a push to `main` reuses a proven
+  full run, and the triggers, job wiring, shard matrices and test commands of the workflow
+  ([modes](#pull-requests)); a change to one of these in the workflow changes the contract too.
+  It also checks that every job of any workflow that reads a `DEPLOY_*` secret names the environment
+  `deploy` and runs for the [repository owner only](DEPLOY.md#who-can-deploy).
+  Python stdlib, fake GitHub, real git on sandbox repositories, no database.
 - **`make test-acceptance-handoff`** — the refusals and a capture → deliver round trip of the
   acceptance hand-off page script; Node's built-in test runner on a fake IndexedDB, URL, DOM and
   `DataTransfer`, no browser, dependency or database.
 - **`make review-worktree PR=<n>`** — first step of a fresh review: the detached worktree
-  `../verwalino-review-<n>` on the head of open PR `<n>`, the locked backend environment installed
-  (`uv sync --locked --extra dev --extra ops`), then the directory and the line that loads the
-  test environment. It refuses a directory that already exists (that PR is under review), a PR that is
-  not open and a PR from a fork (its head is not a branch of this repository). It takes no
+  `../verwalino-review-<n>` on the checked head commit of open PR `<n>`, the locked backend environment
+  installed (`uv sync --locked --extra dev --extra ops`), then the directory and the line that loads the
+  test environment. It refuses a directory that already exists (that PR is under review) and a PR that is
+  not open. The install runs the build code of that head on the reviewing machine, so it builds exactly
+  one commit, the head SHA it checked, of a PR from a branch of this repository that the repository owner
+  opened, and only when GitHub's list of pushes to that branch is a gapless chain from the creation of the
+  branch to the checked head and names only the owner (the branch's activity list, read in full; of a
+  branch deleted and made anew, from the newest creation on). The list says who moved the branch, not
+  whose commits a move carries: a branch the owner creates, restores or merges into at someone else's
+  commits passes. It trusts GitHub's list as far as the chain shows and does not cover someone who
+  controls the owner's account or token. A refused PR is read as its
+  diff, of which nothing runs here (`gh pr diff <n> -R itskeKs/verwalino`). It takes no
   test-database lock and runs no tests; frontend dependencies stay a review's own business.
   `make review-worktree-remove PR=<n>` is the last step: it removes that worktree only when its
   tree is clean and no process uses it, otherwise it says what keeps it.
@@ -184,8 +201,9 @@ Pytest includes these stderr diagnostics with the named failure; synthetic conte
 verify the dump, but do not identify the holder from the historical CI hangs.
 Keep targeted runs short (`timeout 1500 make test-backend PYTEST_ARGS="…"`); a legitimately
 longer test needs an explicit `@pytest.mark.timeout(...)` with a reason.
-CI runs eight backend shards with a 30-minute limit each, and the hosted API scenarios as four
-further jobs; local `make test` still runs the whole backend suite in one process.
+CI runs eight backend shards with a 30-minute limit each, the hosted API scenarios as four
+further jobs and the browser scenarios as eight ([below](#pull-requests)); local `make test` still runs
+the whole backend suite in one process.
 
 Hosted signup acceptance sends real SMTP to the local Mailpit inbox. Start it once with
 `docker compose -f infra/docker-compose.declaration-test.yml up -d mailpit` and leave it
@@ -218,8 +236,11 @@ If `frontend/node_modules` is missing, eslint is skipped with a message.
 ## Making a change
 
 1. **Start from an issue.** Every change has one, written as a spec with the
-   [task template](.github/ISSUE_TEMPLATE/task.md): What, Why it happens (file references checked
-   against `main`), Proposed change, Acceptance, Out of scope. Order: [docs/roadmap.md](docs/roadmap.md).
+   [task template](.github/ISSUE_TEMPLATE/task.md). Reproduce defects before explaining the cause
+   under "Why it happens", or document why reproduction was impossible. For a new capability,
+   start "Proposed change" with where it fits and what already works. Check file references
+   against `main`. Include acceptance criteria and scope exclusions. Follow the
+   [roadmap](docs/roadmap.md) for ordering.
 2. **Branch** from `main`: `<type>/<short-name>`, e.g. `feat/signup`, `fix/bank-import-dedup`.
 3. **Red first.** Write the scenario (happy path, `features/`) and the unit tests (edge and error
    cases, in the area's existing test file) and see them fail.
@@ -253,10 +274,13 @@ neither takes nor releases it. In order, the script
 3. merges `origin/main` into the branch in a temporary detached worktree under `/tmp`, stops on a
    conflict, and pushes the branch when that produced a commit (the only push, never to `main`);
 4. waits for CI on exactly that commit, in one bounded wait of 45 minutes: every check concluded
-   success or skipped; a failed or neutral check, a moved head or the end of the wait stops it;
+   success or skipped, and the job `Full run` of `Tests on PR` concluded success; a failed or neutral
+   check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
+   the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
-6. merges with a merge commit pinned to that commit (`gh pr merge --merge --delete-branch
-   --match-head-commit`; never squash, rebase or an admin override), verifies state `MERGED` and the
+6. merges with a merge commit pinned to that commit (`gh pr merge --merge --admin --delete-branch
+   --match-head-commit`; never squash or rebase; `--admin` is what lets the repository owner pass the ruleset
+   that reserves `main` for the owner, and the required status checks bind administrators too), verifies state `MERGED` and the
    merge commit on `origin/main`, and prints the merge commit;
 7. ticks the boxes of the `## Acceptance` section of the issues the PR closes (`Closes #N` means every
    box is done; with a box that has no proof, do not merge with `Closes`) and closes those that are
@@ -285,13 +309,27 @@ green:
 
 | Job | What it proves |
 |---|---|
+| `plan` (`Plan (full run or reuse)`) | picks the mode (below) with `scripts/ci_plan.py` and writes it with its reason to the job summary; when it fails, the result jobs are red |
 | `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
+| `backend-clock` | the test files whose tests name a year (`make test-clock`), one job a year ahead and one two years ahead |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
-| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs |
+| `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job, both clock jobs and `backend-checks` succeeded, including cancellation or skipped jobs; only a reused run expects them skipped |
 | `frontend` | eslint, TypeScript, vitest |
-| `browser` | locked Chromium, real UI journeys (`make test-browser`) |
-| `docs` | no broken relative links; paired rule parity and Codex hook contracts |
+| `browser-shards` | eight disjoint selections of the `@browser` scenarios (`make test-browser`), each with locked Chromium and its own Postgres, API and Vite stack |
+| `browser` (`Browser (Chromium features)`) | summary: fails unless every browser shard succeeded, with the same exception for a reused run |
+| `docs` | no broken relative links; paired rule parity and Codex hook contracts; CI plan contracts (`make test-ci-plan`) |
+| `full-run` (`Full run`) | the proof of a full run: succeeds only when every job of a PR run succeeded and the run tested exactly the tree of the PR's head, so it is skipped while the head does not contain `main`; `scripts/merge-pr.sh` does not merge without it |
+
+A run has one of two modes:
+
+- **`full`**: every job runs. Every pull request does this, whatever it changes, and so does
+  everything the plan cannot decide. No rule reads the changed paths.
+- **`reuse`**: only a push to `main`. When the merge commit has exactly the tree of the merged head and
+  the newest PR run of that head succeeded with its `Full run` job, the backend and browser jobs are
+  skipped and their result jobs are green on that proof; `frontend` and `docs` run again. The job
+  summary links the proving run. With another tree, no proof or no answer from GitHub, `main` runs
+  everything.
 
 Backend CI uses `pytest-split --splits 8 --group N --splitting-algorithm least_duration`
 (the hosted scenario jobs `--splits 4`) with committed timings in `backend/.test_durations`. Each matrix job runs on a separate
@@ -314,13 +352,13 @@ cd backend
 uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8
 ```
 
-Every successful CI run, including pushes to `main`, records setup/call/teardown timings
+Every successful full run records setup/call/teardown timings
 per shard and uploads the merged `backend-test-durations` artifact. Hosted BDD reruns use
 the original timings and do not overwrite those measurements. New tests use the mean
 stored duration until refreshed, so refresh the baseline after pull requests have added test
-files and whenever a shard job of a green main run takes more than 20 minutes (two thirds of
-its limit). Download the artifact from a successful main run and commit it as the refreshed
-baseline:
+files and whenever a shard job of a green full run takes more than 20 minutes (two thirds of
+its limit). Download the artifact from a successful full run, such as the last one of the pull
+request merged last (a reused run on `main` uploads none), and commit it as the refreshed baseline:
 
 ```sh
 gh run download RUN_ID -R itskeKs/verwalino -n backend-test-durations -D backend
@@ -339,13 +377,32 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `backend/migrations/versions/` | Alembic migrations; committed ones are never edited |
 | `backend/tests/` | unit and API tests; `bdd/` binds scenarios, `bdd/browser.py` owns browser fixtures, `bdd/report.py` writes reports, `bdd/steps/browser_*.py` shares browser steps |
 | `features/` | API and `@browser` Gherkin scenarios (executable specs) |
-| `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and deduplicated failure issues; [where each mode runs](features/README.md#deployment-modes) |
+The browser scenarios are split the same way, `--splits 8` with least duration, with committed
+timings of their own in `backend/.test_durations_browser` (the backend file holds them only as
+skipped tests). `backend_test_shards.py check 8 --browser` fails when a `@browser` scenario is in no
+shard or in two, and `scripts/test-backend-shards.py` fails when the workflow runs other groups than
+the checked ones. `make test-browser` without extra arguments still runs all of them in one process.
+To reproduce a shard, run it with the same committed timings:
+
+```sh
+make test-browser PYTEST_ARGS="-q -p no:randomly --splits 8 --group 3 --splitting-algorithm least_duration --durations-path .test_durations_browser"
+```
+
+Every successful full run uploads the merged `browser-test-durations` artifact. Refresh the baseline as
+above, when a browser shard of a green full run takes more than 15 minutes:
+
+```sh
+gh run download RUN_ID -R itskeKs/verwalino -n browser-test-durations -D backend
+git diff -- backend/.test_durations_browser
+```
+
+| `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
-| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |
+| `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key, for the [repository owner only](DEPLOY.md#who-can-deploy) |
 | `.github/workflows/canary.yaml`, `scripts/canary.py`, `scripts/test-canary.py` | 15-minute production API journey, sanitized reports, e-mail/issue alerts and fake HTTP contracts |
 | `frontend/src/` | `pages/`, `components/`, `api/`, `lib/` |
 | `website/` | bilingual static Astro site, checked multi-stage image and local Caddy file server |
-| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy |
+| `.github/workflows/website.yml` | website PR checks; main-push image publication/signing and forced-command site deploy (repository owner only) |
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
@@ -356,11 +413,12 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `.github/workflows/release-image.yaml` | stable tags only: publishes/signs release platforms and installer assets |
 | `infra/docker-compose.staging.yml`, `infra/Caddyfile.staging` | hosted staging project and crawler-blocking shared Caddy site; [operator runbook](docs/operations/staging-and-canary.md) |
 | `infra/docker-compose.hosted-proxy.yml`, `infra/Caddyfile.hosted` | opt-in shared wrapper; apply with the site overlay to preserve production, staging and website routing |
+| `scripts/ci_plan.py`, `scripts/test-ci-plan.py` | the mode of a CI run and the check of its result jobs ([above](#pull-requests)); fake `gh`, real git on sandbox repositories, no network |
 | `scripts/merge-pr.sh`, `scripts/test-merge-pr.py` | the merge of a reviewed PR under the merge lock ([above](#making-a-change)); fake `gh` and `lsof`, real git on local repositories, no network |
 | `scripts/deploy-server.sh`, `scripts/test-server-deploy.py` | strict production/staging/site forced-command targets and fake server contracts |
 | `.github/workflows/install-matrix.yaml` | nightly, manual and tag-triggered native install checks; reports retained for 90 days |
 | `scripts/` | dev, self-host, deploy, checks; `acceptance/` holds legacy browser scripts (being migrated, #54) |
-| `scripts/scenario_issues.py`, `scripts/test-scenario-issues.py` | stdlib report consumer and fake-GitHub filing contracts; `@known-flaky` failures are excluded |
+| `scripts/scenario_issues.py`, `scripts/test-scenario-issues.py` | stdlib report consumer that keeps the one collected nightly issue and the canary issue, and its fake-GitHub contracts; `@known-flaky` failures are excluded |
 | `scripts/record-finding.py`, `scripts/test-record-finding.py` | posts finding lines once per key on a bundle, inbox or task issue, and its fake-GitHub contracts |
 | `scripts/acceptance/handoff-export-archive.js`, `scripts/test-acceptance-handoff.cjs` | page script that hands an export archive to the import form in a blind browser run ([acceptance](docs/acceptance/README.md#handing-an-export-archive-to-the-import-form)), and its contracts on a fake IndexedDB and DOM, no browser |
 | `scripts/review-worktree.sh`, `scripts/test-review-worktree.py` | prepares and removes the review worktree of a PR (`make review-worktree`, `make review-worktree-remove`), and its contracts with fake `gh`, `uv` and `lsof` |

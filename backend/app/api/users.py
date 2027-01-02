@@ -28,7 +28,7 @@ from app.models.membership import Membership
 from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository as CanonicalAuditRepository
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -117,7 +117,7 @@ async def user_admin_db(
     # Acquire exclusive first: never upgrade a shared ACL lock after row locks.
     await require_live_principal(db, auth, writer=False, exclusive=True, administrator=True)
     if await validate_session_principal(db, auth.user_id, auth.organization_id, auth.session_version) is None:
-        raise HTTPException(401, "Not authenticated")
+        raise HTTPException(401, "Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
     return db
 
 
@@ -139,13 +139,13 @@ async def user_roles(db: AsyncSession, organization_id: uuid.UUID, users) -> dic
 async def locked_target(db: AsyncSession, auth: AuthContext, user_id: uuid.UUID):
     user = await UserRepository(db, auth.organization_id).get_by_id_for_update(user_id)
     if user is None:
-        raise HTTPException(404, "User not found")
+        raise HTTPException(404, "Benutzer nicht gefunden.")
     membership = await db.scalar(select(Membership).where(
         Membership.organization_id == auth.organization_id,
         Membership.user_id == user_id,
     ).with_for_update().execution_options(populate_existing=True))
     if membership is None:
-        raise HTTPException(404, "User not found")
+        raise HTTPException(404, "Benutzer nicht gefunden.")
     return user, membership
 
 
@@ -163,7 +163,7 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
 ):
     repo = UserRepository(db, auth.organization_id)
-    users = await repo.list_all()
+    users = await repo.list_all(german_order(User.display_name))
     roles = await user_roles(db, auth.organization_id, users)
     return [user_out(user, roles.get(user.id)) for user in users]
 
@@ -193,7 +193,7 @@ async def get_user(
     user = await repo.get_by_id(user_id)
     if user is None:
         # Return 404, not 403, to avoid revealing existence (architecture.md 7.4)
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="Benutzer nicht gefunden.")
     roles = await user_roles(db, auth.organization_id, [user])
     return user_out(user, roles.get(user.id))
 
@@ -310,7 +310,7 @@ async def create_user(
     """Create a user -- OWNER_ADMIN only."""
     # Validate role
     if body.role not in {r.value for r in Role}:
-        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+        raise HTTPException(status_code=422, detail="Die Rolle ist ungültig. Bitte wählen Sie eine der angebotenen Rollen.")
 
     attempt, wait = await admit_address_attempt(db, auth, throttle)
     if wait is not None:
@@ -348,7 +348,7 @@ async def update_user(
     if user_id == auth.user_id and (
         body.is_active is False or (body.role is not None and body.role != Role.OWNER_ADMIN)
     ):
-        raise HTTPException(409, "Cannot deactivate or demote yourself")
+        raise HTTPException(409, "Sie können Ihr eigenes Konto nicht deaktivieren und sich die Administratorrechte nicht selbst entziehen.")
     before = {"role": membership.role, "is_active": user.is_active}
     if body.role is not None:
         membership.role = body.role.value

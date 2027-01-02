@@ -61,7 +61,10 @@ def dashboard(browser_world, seed_data, width, tmp_path):
         await capture(b, tmp_path, f"list-objekte-{'360' if width == 360 else 'desktop'}")
         await b.visit("/")
         await expect(b.page.get_by_role("heading", level=1)).to_be_visible()
-        await expect(b.page.get_by_role("button", name="Aufgaben erneut laden", exact=True)).to_be_enabled()
+        queue = b.page.get_by_role("region", name="Fällige Aufgaben und Fristen", exact=True)
+        await expect(queue.get_by_role("link", name="Alle Aufgaben", exact=True)).to_be_visible()
+        await expect(queue.get_by_text("Wird geladen …", exact=True)).to_have_count(0)
+        await expect(queue.get_by_role("button", name="Erneut laden")).to_have_count(0)
         await expect(b.page.get_by_text("Lade…", exact=True)).to_have_count(0)
         await capture(b, tmp_path, f"navigation-dashboard-{width}")
     b.run(run())
@@ -86,7 +89,7 @@ def escape(browser_world, tmp_path):
 
     async def run():
         await b.page.get_by_role("button", name="Navigation umschalten", exact=True).click()
-        await expect(b.page.get_by_role("dialog", name="Navigation").get_by_role("link", name="Übersicht", exact=True)).to_be_in_viewport(ratio=1)
+        await expect(b.page.get_by_role("dialog", name="Navigation").get_by_role("link", name="Heute", exact=True)).to_be_in_viewport(ratio=1)
         await capture(b, tmp_path, "navigation-open-360")
         await b.page.keyboard.press("Escape")
     b.run(run())
@@ -132,7 +135,7 @@ def phone_controls(browser_world, tmp_path):
         await page.keyboard.press("Enter")
         await expect(toggle).to_be_focused()
         await page.keyboard.press("Enter")
-        await dialog.get_by_role("link", name="Objekte", exact=True).focus()
+        await dialog.get_by_role("link", name="Bestand", exact=True).focus()
         await page.keyboard.press("Enter")
         await expect(page).to_have_url("/objekte")
         await expect(page.get_by_role("heading", name="Objekte", exact=True)).to_be_visible()
@@ -147,14 +150,14 @@ def phone_controls(browser_world, tmp_path):
     b.run(run())
 
 
-@then("static navigation remains accessible when resizing across 768 pixels")
+@then("static navigation remains accessible when resizing across 900 pixels")
 def resizing(browser_world, tmp_path):
     b = browser_world
 
     async def desktop_navigation():
         page = b.page
         await expect(page.get_by_role("dialog")).to_have_count(0)
-        link = page.get_by_role("link", name="Objekte", exact=True)
+        link = page.get_by_role("link", name="Bestand", exact=True)
         await expect(link).to_be_visible()
         await link.focus()
         await visible_focus(page)
@@ -167,13 +170,13 @@ def resizing(browser_world, tmp_path):
         page = b.page
         await desktop_navigation()
         await capture(b, tmp_path, "list-objekte-desktop")
-        await page.set_viewport_size({"width": 767, "height": 900})
+        await page.set_viewport_size({"width": 899, "height": 900})
         toggle = page.get_by_role("button", name="Navigation umschalten", exact=True)
         await expect(toggle).to_be_focused()
         await expect(page.get_by_role("navigation", name="Hauptnavigation")).to_have_count(0)
         await toggle.press("Enter")
         await expect(page.get_by_role("dialog", name="Navigation", exact=True)).to_be_visible()
-        await page.set_viewport_size({"width": 768, "height": 900})
+        await page.set_viewport_size({"width": 900, "height": 900})
         await expect(page.get_by_role("dialog")).to_have_count(0)
         await visible_focus(page)
         await expect(page.locator("nav a:focus")).to_have_count(1)

@@ -17,14 +17,13 @@ marked provisional (WEG).
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 
 from fastapi import HTTPException
 from app.services.financial_scope_service import FinancialScopeService, ScopeRequired
 from app.core.temporal import db_exclusive_to_engine_inclusive
-from app.engine.booking_day import booking_year
 from app.engine.periods import period_for_date, period_label
-from app.engine.dunning import find_overdue_items
+from app.engine.dunning import UnknownDueDate, find_overdue_items
 from app.engine.fristen import (
     DeadlineItem,
     FiscalYearObligationInput,
@@ -34,7 +33,7 @@ from app.engine.fristen import (
     build_fristenmonitor,
 )
 from app.engine.mietkonto import PT_SONDERZAHLUNG
-from app.repositories.fristen_repo import FristenRepository
+from app.repositories.fristen_repo import FristenRepository, MonitorScopeRequired
 from app.services.payment_service import PaymentService
 
 
@@ -50,6 +49,20 @@ def _lease_overlaps(lease, period_start: date, period_end: date) -> bool:
 
 def _run_overlaps(run, period_start: date, period_end: date) -> bool:
     return run.period_start <= period_end and run.period_end >= period_start
+
+
+def _overdue_in(items, reference_date: date) -> int:
+    """How many items a dunning notice would demand as of `reference_date`, by the engine's one rule (`find_overdue_items`).
+
+    A refund without a year is one item per value date, as in the notice. Money booked without a year and without a
+    value date has no due date, so no notice can demand it (the notice is refused with `dunning_value_date_missing`); it is
+    still money someone owes, and the monitor is a reminder that counts rather than misses, so it counts it too. The answer is
+    never a 409 for the whole organization because one booking lacks a date.
+    """
+    try:
+        return len(find_overdue_items(list(items), reference_date, grace_days=0))
+    except UnknownDueDate as unknown:
+        return len(unknown.overdue) + len(unknown.undated)
 
 
 class FristenService:
@@ -73,11 +86,7 @@ class FristenService:
             return True
         try:
             await self._repo.require_complete_overview()
-        except HTTPException as exc:
-            if exc.status_code != 409 or exc.detail != (
-                'The organization-wide deadline monitor is unavailable for classified financial data; a scoped view is required'
-            ):
-                raise
+        except MonitorScopeRequired:
             return True
         return False
 
@@ -91,9 +100,9 @@ class FristenService:
         if sphere is None:
             await self._repo.require_complete_overview()
         elif sphere.scope_type not in ('MIET', 'WEG'):
-            raise HTTPException(422, 'Deadline monitor does not support this accounting scope type')
+            raise HTTPException(422, 'Der Fristenmonitor unterstützt diese Art von Abrechnungskreis nicht. Bitte wählen Sie einen Abrechnungskreis der Mietverwaltung oder der WEG.')
         elif reference_date < sphere.valid_from:
-            raise HTTPException(422, 'Reference date is before accounting scope')
+            raise HTTPException(422, 'Der Stichtag liegt vor dem Beginn des Abrechnungskreises. Bitte wählen Sie einen späteren Stichtag oder einen anderen Abrechnungskreis.')
         properties = await self._repo.list_properties(sphere.property_id if sphere else None)
         fiscal_obligations: list[FiscalYearObligationInput] = []
         wp_obligations: list[WirtschaftsplanObligationInput] = []
@@ -143,7 +152,7 @@ class FristenService:
             ps, pe = period_for_date(prop.fiscal_year_start_month, _to)
             label = period_label(ps, pe)
             if sphere and (ps < sphere.valid_from or sphere.valid_to is not None and pe > sphere.valid_to):
-                raise HTTPException(409, 'A partial fiscal-year scope requires reviewed deadline coverage before this overview is available')
+                raise HTTPException(409, 'Der Abrechnungskreis deckt ein Abrechnungsjahr des Objekts nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
             fy_map[label] = (ps, pe)
 
         if fy_map:
@@ -193,7 +202,7 @@ class FristenService:
                 if sphere.valid_to is not None and start > sphere.valid_to:
                     return
                 if start < sphere.valid_from or sphere.valid_to is not None and end > sphere.valid_to:
-                    raise HTTPException(409, 'A partial plan-year scope requires reviewed deadline coverage before this overview is available')
+                    raise HTTPException(409, 'Der Abrechnungskreis deckt das Wirtschaftsjahr nach dem Jahr des Stichtags nur teilweise ab. Die Fristenübersicht ist dafür nicht verfügbar.')
             finalized_years = await self._repo.finalized_plan_years(prop.id)
             wp_obligations.append(
                 WirtschaftsplanObligationInput(
@@ -205,7 +214,7 @@ class FristenService:
             )
 
     # ------------------------------------------------------------------
-    # Org-wide overdue open-item count (nachrichtlich; reuses the M6 engine).
+    # Org-wide overdue open-item count (one overdue row from one item on; reuses the M6 engine).
     # Tenant and owner paths both reuse the ledger's dates and dunning filter.
     # ------------------------------------------------------------------
     async def _overdue_count(self, reference_date: date, sphere=None) -> int:
@@ -216,22 +225,18 @@ class FristenService:
                 inc_to = db_exclusive_to_engine_inclusive(lease.valid_to)
                 period_start = max(lease.valid_from, sphere.valid_from) if sphere else lease.valid_from
                 period_end = min(reference_date, sphere.valid_to) if sphere and sphere.valid_to else reference_date
-                if inc_to is not None and inc_to < period_end:
-                    period_end = inc_to
-                if period_start > period_end:
+                # A lease ending within this scope can have a final claim due after it ends.
+                if period_start > period_end or (inc_to is not None and inc_to < period_start):
                     continue
                 result = await self._payments.tenant_statement_in_current_scope(
-                    lease, period_start, period_end, as_of=reference_date)
-                overdue = find_overdue_items(
-                    list(result.open_items), reference_date, grace_days=0, current_year=booking_year(datetime.now(timezone.utc))
-                )
-                total += len(overdue)
+                    lease, period_start, period_end, as_of=reference_date, for_dunning=True)
+                total += _overdue_in(result.open_items, reference_date)
             except HTTPException:
                 # Missing access is unknown, never a zero overdue count.
                 raise
             except Exception as error:
                 # A malformed input cannot be silently omitted from a total.
-                raise HTTPException(409, 'Deadline overview cannot calculate all lease inputs') from error
+                raise HTTPException(409, 'Die Fristenübersicht kann nicht berechnet werden, weil mindestens ein Mietvertrag nicht ausgewertet werden konnte. Bitte prüfen Sie die Mietverträge und Zahlungen. Besteht das Problem weiter, informieren Sie den Betreiber der Installation.') from error
         return total
 
     async def _owner_overdue_count(self, reference_date: date, sphere=None) -> int:
@@ -253,29 +258,34 @@ class FristenService:
         # together per unit so a monthly payment is applied oldest due first.
         # A unit is one account whoever owes it (#1125): a co-owned unit's overdue
         # month counts once, not once per co-owner.
-        current_year = booking_year(datetime.now(timezone.utc))
-        levy_months = {}
+        levy_positions = {}
         if sphere is not None:
             end = min(reference_date, sphere.valid_to) if sphere.valid_to else reference_date
             levy_starts = await self._repo.levy_unit_starts(
                 sphere.id, sphere.property_id, sphere.valid_from, end)
-            for unit, start in levy_starts.items():
-                result = await payments.unit_account(unit, None, start, end, sphere.id, as_of=reference_date)
+            for unit in levy_starts:
+                # A refund may precede the first levy due date. Read all claims within the scope.
+                result = await payments.unit_account(unit, None, sphere.valid_from, end, sphere.id,
+                                                     as_of=reference_date, for_dunning=True)
                 items = [item for item in result.open_items
                          if item.payment_type == PT_SONDERZAHLUNG and item.due_date is not None]
-                levy_months[unit] = {(item.period_year, item.period_month) for item in items}
-                total += len(find_overdue_items(items, reference_date, grace_days=0, current_year=current_year))
+                levy_positions[unit] = {(item.period_year, item.period_month, item.due_date) for item in items}
+                total += _overdue_in(items, reference_date)
 
+        # Each plan selects claims after the unit account settles yearless money within each debtor group (#1439).
         for plan in plans:
             for unit in await payments.plan_unit_ids(plan):
                 result = await payments.unit_account(unit, plan.id,
                     plan.period_start, min(reference_date, plan.period_end),
-                    sphere.id if sphere else None, as_of=reference_date)
+                    sphere.id if sphere else None, as_of=reference_date, for_dunning=True)
                 # A plan statement can also include levies or their payments.
                 # Those buckets already use the complete levy allocation above.
-                counted_months = levy_months.get(unit, ())
-                items = [item for item in result.open_items
-                         if item.payment_type != PT_SONDERZAHLUNG
-                         or (item.period_year, item.period_month) not in counted_months]
-                total += len(find_overdue_items(items, reference_date, grace_days=0, current_year=current_year))
+                counted_levies = levy_positions.get(unit, ())
+                items = []
+                for entry in result.items:
+                    item = entry.item
+                    if item.payment_type == PT_SONDERZAHLUNG and (item.period_year, item.period_month, item.due_date) in counted_levies:
+                        continue
+                    items.append(item)
+                total += _overdue_in(items, reference_date)
         return total

@@ -19,6 +19,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.weg_statement import statement_block
 from tests.bdd.steps.browser_common import browser_step
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.test_weg_standing_statement import (
@@ -269,7 +270,7 @@ def finalize_draft(world, weg):
 
 def paid_of(world, weg, run):
     shown = world.act('GET', f'/api/weg-settlements/{run}').json()
-    return Decimal(str(next(row['paid'] for row in shown['owner_results'] if row['owner_profile_id'] == weg['owner'])))
+    return Decimal(statement_block(shown, weg['owner'])['paid'])
 
 
 @then(parsers.parse('the correction shows paid {paid:d} euros and a reserve closing balance of {closing:d} euros'))

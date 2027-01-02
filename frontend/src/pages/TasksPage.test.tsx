@@ -1,5 +1,7 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
@@ -58,20 +60,67 @@ it("locks mutations synchronously and cannot cancel while saving", async () => {
   expect(screen.getByRole("button", { name: "Abbrechen" })).toBeDisabled();
   finish(task); await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+it("explains the free choice of an object only while a task is created, and keeps the buttons below the scrolling fields", async () => {
+  show(); await screen.findByText(task.title);
+  fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
+  const edit = screen.getByRole("dialog", { name: "Aufgabe bearbeiten" });
+  expect(edit).toHaveAccessibleDescription("Änderungen gelten erst nach dem Speichern.");
+  const save = within(edit).getByRole("button", { name: "Speichern" });
+  expect(save.closest(".dialog-footer")).not.toBeNull();
+  expect(save.closest(".dialog-body")).toBeNull();
+  fireEvent.click(within(edit).getByRole("button", { name: "Abbrechen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
+  expect(screen.getByRole("dialog", { name: "Aufgabe anlegen" })).toHaveAccessibleDescription("Aufgaben können auch ohne Objektbindung angelegt werden.");
+});
+
 it("renders notes as plaintext, completes, reopens and confirms deletion", async () => {
   show(); await screen.findByText(task.title); expect(screen.getByText(task.note)).toBeVisible();
+  // Controls stay disabled while a change is saved: each step waits for what only the reload after it shows.
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
-  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: true }));
-  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  await screen.findByText("Keine Aufgaben vorhanden.");
+  expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: true });
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, completed: true }], next_offset: null });
-  fireEvent.click(await screen.findByRole("button", { name: "Erneut laden" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Wiederöffnen" }));
-  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false }));
+  chooseOption(screen.getByLabelText("Status"), "completed");
+  const reopen = await screen.findByRole("button", { name: "Wiederöffnen" });
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task], next_offset: null });
+  fireEvent.click(reopen);
+  await screen.findByRole("button", { name: "Erledigen" });
+  expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false });
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(dialog).toHaveTextContent(task.title);
   expect(endpoints.deleteTask).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Aufgabe löschen" }));
   await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledWith(task.id));
+});
+it("keeps the delete dialog open with the refusal inside it, retries and forgets the refusal on „Abbrechen“", async () => {
+  vi.mocked(endpoints.deleteTask).mockRejectedValueOnce(new ApiError(409, "Die Aufgabe ist gesperrt."));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(1));
+  const dialog = await screen.findByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Die Aufgabe ist gesperrt.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(dialog).toContainElement(document.querySelector('[role="alert"]') as HTMLElement);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+  expect(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).queryByRole("alert")).toBeNull();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("keeps the delete dialog open for Escape and close while the request runs", async () => {
+  let finish!: () => void;
+  vi.mocked(endpoints.deleteTask).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).toBeVisible();
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 it("does not post on a context create link and refuses an unobserved parent", async () => {
   show("CLERK", "/aufgaben?property_id=foreign&unit_id=foreign-unit&create=1");
@@ -80,14 +129,24 @@ it("does not post on a context create link and refuses an unobserved parent", as
   expect(screen.queryByRole("button", { name: "Speichern" })).toBeNull();
 });
 
+it("lets the name of the property of a fixed context break in the sentence above the list", async () => {
+  const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name }] as never);
+  show("CLERK", "/aufgaben?property_id=p");
+  const token = await screen.findByText(`${name}.`, { selector: ".breakable-token" });
+  expect(token.closest("p")).toHaveTextContent(`Fester Kontext: ${name}. Bitte vor dem Speichern prüfen.`);
+  fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
+  expect(within(screen.getByRole("dialog")).getByText(`${name}.`, { selector: ".breakable-token" })).toBeVisible();
+});
+
 it("opens observed property/unit context with human names and no POST until explicit save", async () => {
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name: "Gartenhaus" }] as never);
   vi.mocked(endpoints.listUnits).mockResolvedValue([{ id: "u", property_id: "p", number: "42", location: "Dachgeschoss" }] as never);
   show("CLERK", "/aufgaben?property_id=p&unit_id=u&create=1");
   const dialog = await screen.findByRole("dialog", { name: "Aufgabe anlegen" });
   expect(within(dialog).getByText(/Fester Kontext: Gartenhaus · Einheit 42/)).toBeVisible();
-  expect(screen.getByLabelText("Objekt")).toHaveValue("p"); expect(screen.getByLabelText("Objekt")).toBeDisabled();
-  expect(screen.getByLabelText("Einheit")).toHaveValue("u"); expect(screen.getByLabelText("Einheit")).toBeDisabled();
+  expect(nativeSelect(screen.getByLabelText("Objekt"))).toHaveValue("p"); expect(screen.getByLabelText("Objekt")).toBeDisabled();
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveValue("u"); expect(screen.getByLabelText("Einheit")).toBeDisabled();
   expect(endpoints.createTask).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Titel *"), { target: { value: "Kontrolle" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
@@ -97,14 +156,90 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
   let finish!: (page: { items: Task[]; next_offset: number | null }) => void;
   vi.mocked(endpoints.listTasks).mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue({ items: [{ ...task, title: "Erledigte Kontrolle", completed: true }], next_offset: 50 });
   show(); await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledOnce());
-  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  chooseOption(screen.getByLabelText("Status"), "completed");
   await screen.findByText("Erledigte Kontrolle");
   await act(async () => finish({ items: [{ ...task, title: "Private alte Antwort" }], next_offset: null }));
   expect(screen.queryByText("Private alte Antwort")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
-  await waitFor(() => expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ completed: true, offset: 50, limit: 50 })));
+  // „Zurück“ is disabled until the second page has arrived; its row shows that it has.
+  await screen.findByText("Erledigte Kontrolle");
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ completed: true, offset: 50, limit: 50 }));
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
   await waitFor(() => expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 })));
+});
+it.each([{ items: [] }, { items: [task] }])("does not render paging controls on an unpaged task list ($items.length rows)", async ({ items }) => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items, next_offset: null });
+  show();
+  await screen.findByText(items.length ? task.title : "Keine Aufgaben vorhanden.");
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+});
+it("shows only available task pages, preserves clicked controls while loading and permits returning from a failed page", async () => {
+  const firstPage = { items: [task], next_offset: 50 };
+  const lastPage = { items: [{ ...task, id: "last", title: "Letzte Aufgabe" }], next_offset: null };
+  let finish!: (page: typeof lastPage) => void;
+  let fail!: (error: Error) => void;
+  vi.mocked(endpoints.listTasks)
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValue(firstPage);
+  show();
+  const next = await screen.findByRole("button", { name: "Weiter" });
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+  fireEvent.click(next);
+  expect(screen.getByRole("button", { name: "Weiter" })).toBe(next);
+  expect(next).toBeDisabled();
+  expect(screen.getByRole("heading", { name: "Aufgaben" })).toHaveFocus();
+  await act(async () => finish(lastPage));
+  await screen.findByText("Letzte Aufgabe");
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  const previous = screen.getByRole("button", { name: "Zurück" });
+  fireEvent.click(previous);
+  expect(screen.getByRole("button", { name: "Zurück" })).toBe(previous);
+  expect(previous).toBeDisabled();
+  await screen.findByText(task.title);
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  await act(async () => fail(new Error("Offline")));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Offline");
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  // The first page's rows are back before its reload has ended; „Weiter“ is enabled only afterwards.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Weiter" })).toBeEnabled());
+  expect(screen.getByText(task.title)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+});
+it("hides forward on refresh failure even when the last successful page had a next offset", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockRejectedValueOnce(new ApiError(503, "Service Unavailable"))
+    .mockResolvedValue({ items: [task], next_offset: 50 });
+  show();
+  await screen.findByRole("button", { name: "Weiter" });
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service Unavailable");
+  expect(screen.getByText(task.title)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Weiter" })).toBeEnabled();
+});
+it("offers a way back when completing the final task on a later page", async () => {
+  const last = { ...task, id: "last", title: "Letzte Aufgabe" };
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockResolvedValueOnce({ items: [last], next_offset: null })
+    .mockResolvedValueOnce({ items: [], next_offset: null })
+    .mockResolvedValue({ items: [task], next_offset: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
+  await screen.findByText(last.title);
+  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible();
+  expect(screen.queryByText(last.title)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  expect(await screen.findByText(task.title)).toBeVisible();
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
 });
 it("retains rows on refresh failure, displays the actual network error and retries", async () => {
   show(); await screen.findByText(task.title);
@@ -122,10 +257,10 @@ it("keeps an old inactive assignee while clearing the due date and all parents",
   vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "l", unit_id: "u", valid_from: "2025-01-01", valid_to: null }] as never);
   show(); await screen.findByText(task.title); await waitFor(() => expect(screen.getByRole("button", { name: "Bearbeiten" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByRole("option", { name: "Eva (bisherige Zuordnung)" })).toBeVisible();
-  expect(screen.getByRole("option", { name: "Mietvertrag ab 01.01.2025 (offen)" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Zuständig" })).toHaveTextContent("Eva (bisherige Zuordnung)");
+  expect(screen.getByRole("option", { hidden: true, name: "Mietvertrag ab 01.01.2025 (offen)" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Fällig am"), { target: { value: "" } });
-  fireEvent.change(screen.getByLabelText("Objekt"), { target: { value: "" } });
+  chooseOption(screen.getByLabelText("Objekt"), "");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, expect.objectContaining({ due_date: null, assigned_user_id: "inactive", property_id: null, unit_id: null, lease_agreement_id: null })));
 });
@@ -139,7 +274,7 @@ it("replaces private rows immediately when link context changes and ignores an o
   fireEvent.click(screen.getByRole("link", { name: "Kontext wechseln" }));
   expect(screen.queryByText(task.title)).toBeNull();
   await act(async () => finish({ ...task, completed: true }));
-  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
+  expect(await screen.findByText("Keine Aufgaben vorhanden.")).toBeVisible(); expect(screen.queryByText(task.title)).toBeNull();
 });
 it("keeps pending forms open for Escape and close, and retains contents after network failure", async () => {
   let fail!: (error: Error) => void;
@@ -152,13 +287,31 @@ it("keeps pending forms open for Escape and close, and retains contents after ne
   await act(async () => fail(new TypeError("offline")));
   expect(screen.getByRole("alert")).toHaveTextContent("offline"); expect(screen.getByLabelText("Titel *")).toHaveValue("Unverloren");
 });
-it("keeps exact native select names independent of their option text", async () => {
+it("keeps exact select names independent of their option text", async () => {
   show(); await screen.findByText(task.title);
   for (const label of ["Status", "Objektfilter", "Zuständigkeitsfilter"])
-    expect(screen.getByLabelText(label, { selector: "select" })).toHaveAttribute("aria-label", label);
+    expect(screen.getByLabelText(label, { selector: '[role="combobox"]' })).toHaveAttribute("aria-label", label);
   await waitFor(() => expect(screen.getByRole("button", { name: "Aufgabe anlegen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe anlegen" });
   for (const label of ["Zuständig", "Objekt", "Einheit", "Mietvertrag"])
-    expect(within(dialog).getByLabelText(label, { selector: "select" })).toHaveAttribute("aria-label", label);
+    expect(within(dialog).getByRole("combobox", { name: label })).toHaveAttribute("aria-label", label);
+});
+
+
+it("formats a lease task context with the date in German and the unit named once", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, property_name: "Haus", unit_number: "M1", lease_label: "Vertrag ab 2025-01-01 · Einheit M1" }], next_offset: null });
+  show();
+  expect(await screen.findByText("Haus · Einheit M1 · Vertrag ab 01.01.2025")).toBeVisible();
+});
+
+it("returns focus to task creation when dismissed", async () => {
+  const user = userEvent.setup();
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task, { ...task, id: "second", title: "Zähler ablesen" }], next_offset: null });
+  show(); await screen.findByText("Zähler ablesen");
+  const opener = screen.getByRole("button", { name: "Aufgabe anlegen" });
+  await user.click(opener);
+  expect(screen.getByRole("dialog", { name: "Aufgabe anlegen" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
 });

@@ -4,6 +4,9 @@ import { MeterPanel } from "./MeterPanel";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { Meter, MeterReading } from "../api/types";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../api/endpoints", () => ({ listMeters: vi.fn(), createMeter: vi.fn(), updateMeter: vi.fn(), listMeterReadings: vi.fn(), createMeterReading: vi.fn() }));
 const meter: Meter = { id: "meter", organization_id: "org", property_id: "property", unit_id: null, meter_number: "W-1", meter_type: "KALTWASSER", location: "Keller" };
@@ -60,6 +63,19 @@ it("creates only within the fixed unit using full known payload fields", async (
   }
   fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
   await waitFor(() => expect(endpoints.createMeter).toHaveBeenCalledWith({ property_id: "property", unit_id: "unit", meter_number: "NEW", meter_type: "KALTWASSER", location: "Bad" }));
+  expect(await screen.findByText("Zähler angelegt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  expect(screen.queryByText("Zähler angelegt.")).not.toBeInTheDocument();
+});
+it("puts the card header, the button of the card in it, and the confirmation of a reading into the card", async () => {
+  show(); await readingForm();
+  const card = screen.getByRole("region", { name: "Zähler" });
+  expect(card).toHaveClass("card");
+  expect(within(card.querySelector(".header-row")!).getByRole("button", { name: "Zähler anlegen" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zählerstand *", { exact: true }), { target: { value: "250,1250" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stand speichern" }));
+  expect(await within(card).findByText("Stand gespeichert.")).toBeVisible();
+  expect(within(card).getByRole("table", { name: "Zählerliste" }).closest(".table-wrap")).toHaveAttribute("data-static-rows");
 });
 it("posts a German reading as an exact decimal string", async () => {
   show(); await readingForm();
@@ -121,7 +137,7 @@ it.each(["decreasing", "duplicate-start"])("does not invent consumption for %s r
 it("makes list errors visible and retries the same context", async () => {
   vi.mocked(endpoints.listMeters).mockRejectedValueOnce(new ApiError(403, "Kein Zugriff"));
   show(); expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByText("W-1")).toBeVisible();
   expect(endpoints.listMeters).toHaveBeenLastCalledWith("property", undefined);
 });
@@ -162,6 +178,41 @@ it("ignores the previous meter's late history", async () => {
   expect(screen.getByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 1,0000");
   expect(screen.queryByText(/150,1250/)).not.toBeInTheDocument();
 });
+it("shows a stored meter type code in German and keeps any other text as it was typed", async () => {
+  vi.mocked(endpoints.listMeters).mockResolvedValue([{ ...meter }, { ...meter, id: "other", meter_number: "W-2", meter_type: "Zwischenzähler" }]);
+  show();
+  const table = within(await screen.findByRole("table", { name: "Zählerliste" }));
+  expect(table.getByRole("row", { name: /W-1/ })).toHaveTextContent("Kaltwasser");
+  expect(table.queryByText("KALTWASSER")).toBeNull();
+  expect(table.getByRole("row", { name: /W-2/ })).toHaveTextContent("Zwischenzähler");
+});
+it("opens the new meter without a prefilled type and offers a German example", async () => {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  const type = screen.getByLabelText("Zählertyp *", { exact: true });
+  expect(type).toHaveValue("");
+  expect(type).toHaveAttribute("placeholder", "z. B. Kaltwasser");
+});
+it("sends the stored type text of an edited meter until the type itself is edited", async () => {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler bearbeiten" }));
+  const type = screen.getByLabelText("Zählertyp *", { exact: true });
+  expect(type).toHaveValue("Kaltwasser");
+  fireEvent.change(type, { target: { value: "Warmwasser" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
+  await waitFor(() => expect(endpoints.updateMeter).toHaveBeenCalledWith("meter", { meter_number: "W-1", meter_type: "Warmwasser", location: "Keller" }));
+});
+it("closes a save confirmation with its button", async () => {
+  show(true, "unit"); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  for (const [label, value] of [["Zählernummer *", "NEW"], ["Zählertyp *", "Kaltwasser"]]) {
+    fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
+  expect(await screen.findByText("Zähler angelegt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(screen.queryByText("Zähler angelegt.")).not.toBeInTheDocument();
+});
 it("patches descriptors without reparenting or changing loaded readings", async () => {
   show(); await history();
   fireEvent.click(screen.getByRole("button", { name: "Zähler bearbeiten" }));
@@ -172,4 +223,90 @@ it("patches descriptors without reparenting or changing loaded readings", async 
   expect(endpoints.createMeterReading).not.toHaveBeenCalled();
   expect(await screen.findByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 150,1250");
   expect(endpoints.listMeterReadings).toHaveBeenCalledTimes(1);
+});
+
+async function newMeter() {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+}
+function type(label: string, value: string) { fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } }); }
+function saveMeter() { fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" })); }
+
+it.each([
+  ["", "", "Bitte geben Sie Zählernummer und Zählertyp an.", ["Zählernummer *", "Zählertyp *"]],
+  ["W-9", " ", "Bitte geben Sie den Zählertyp an.", ["Zählertyp *"]],
+  ["", "Kaltwasser", "Bitte geben Sie die Zählernummer an.", ["Zählernummer *"]],
+])("names only what is missing of number %o and type %o, and marks those fields", async (number, kind, message, marked) => {
+  await newMeter();
+  type("Zählernummer *", number); type("Zählertyp *", kind); saveMeter();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(message);
+  expect(alert).not.toHaveTextContent("maximal");
+  for (const label of ["Zählernummer *", "Zählertyp *", "Standort"]) {
+    const field = screen.getByLabelText(label, { exact: true });
+    expect(field.getAttribute("aria-invalid")).toBe(String(marked.includes(label)));
+    if (marked.includes(label)) expect(field).toHaveAccessibleDescription(message);
+  }
+  expect(endpoints.createMeter).not.toHaveBeenCalled();
+});
+
+it("names the limit only of the text that is too long", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9"); type("Zählertyp *", "Kaltwasser"); type("Standort", "x".repeat(256)); saveMeter();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Standort (maximal 255 Zeichen) prüfen.");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Zählernummer");
+  expect(screen.getByLabelText("Standort", { exact: true })).toHaveAttribute("aria-invalid", "true");
+});
+
+it("writes readings and consumption with the thousands dot and four decimals", async () => {
+  vi.mocked(endpoints.listMeterReadings).mockResolvedValue([
+    { ...readings[0], value: "1000.0000" }, { ...readings[1], value: "13345.0000" },
+  ]);
+  show(); await history();
+  expect(await screen.findByRole("cell", { name: "13.345,0000" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 12.345,0000");
+});
+
+it("keeps what was typed when the button of the open form is pressed again", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveValue("W-9");
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveFocus();
+});
+
+it("takes the mark and the words of a field away as soon as it is put right", async () => {
+  await newMeter();
+  saveMeter();
+  await screen.findByRole("alert");
+  type("Zählernummer *", "W-9");
+  expect(screen.getByLabelText("Zählernummer *", { exact: true })).toHaveAttribute("aria-invalid", "false");
+  expect(screen.getByRole("alert")).toHaveTextContent("Bitte geben Sie den Zählertyp an.");
+  expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  type("Zählertyp *", "Kaltwasser");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveAttribute("aria-invalid", "false");
+});
+
+it("keeps the server's refusal while the fields are edited", async () => {
+  vi.mocked(endpoints.createMeter).mockRejectedValue(new ApiError(409, "Diese Zählernummer ist bereits vergeben."));
+  await newMeter();
+  type("Zählernummer *", "W-1"); type("Zählertyp *", "Kaltwasser"); saveMeter();
+  await screen.findByRole("alert");
+  type("Zählernummer *", "W-2");
+  expect(screen.getByRole("alert")).toHaveTextContent("Diese Zählernummer ist bereits vergeben.");
+});
+
+it("focuses the first refused field of a meter", async () => {
+  await newMeter();
+  type("Zählernummer *", "W-9");
+  saveMeter();
+  await waitFor(() => expect(screen.getByLabelText("Zählertyp *", { exact: true })).toHaveFocus());
+});
+
+it("lists the row actions of the meters like the other lists: at the right edge, the column named for screen readers only", async () => {
+  show();
+  const action = await screen.findByRole("button", { name: "Verlauf anzeigen" });
+  expect(action.parentElement).toHaveClass("actions", "justify-end");
+  expect(within(action.closest("table")!).getByRole("columnheader", { name: "Aktionen" }).querySelector(".sr-only")).toHaveTextContent("Aktionen");
 });

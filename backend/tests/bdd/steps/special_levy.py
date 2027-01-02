@@ -12,7 +12,7 @@ from pytest_bdd import given, when, then, parsers
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, expect_date, fill_date, native, value_cell
 
 
 def create_owner(world, user, first):
@@ -292,7 +292,9 @@ def request_roof_levy(world):
 @then('the levy is refused because a unit has no owner on its due date')
 def levy_needs_due_date_owner(world):
     assert world.response.status_code == 422, world.describe_response()
-    assert world.response.json()['detail'] == 'Every unit needs positive MEA and due-date ownership'
+    assert world.response.json()['detail'] == (
+        'Für jede Einheit sind ein MEA-Anteil größer als 0 und ein Eigentümer am Fälligkeitsdatum erforderlich. '
+        'Bitte prüfen Sie den MEA der Einheiten auf der Seite des Objekts und die Eigentümer-Historie der Einheiten.')
 
 
 @then('the owner shares are 720 euros and 480 euros due on 1 July 2026')
@@ -383,7 +385,7 @@ async def prepare_levy_form(browser, width, with_scope=True):
     if with_scope:
         await browser.scope(scope=form, label='Abrechnungskreis der Sonderumlage')
     await form.get_by_label('Betrag (EUR) *', exact=True).fill('1200,00')
-    await form.get_by_label('Fällig am *', exact=True).fill('2026-07-01')
+    await fill_date(form.get_by_label('Fällig am *', exact=True), '2026-07-01')
     return form
 
 
@@ -404,9 +406,9 @@ async def browser_missing_resolution(browser_world, width):
 async def browser_missing_resolution_feedback(browser_world):
     browser = browser_world
     await expect(browser.page.get_by_role('alert')).to_have_text('Eine Sonderumlage braucht einen Beschluss.')
-    await expect(browser.page.get_by_label('Beschluss *', exact=True)).to_have_value('')
+    await expect(await native(browser.page.get_by_label('Beschluss *', exact=True))).to_have_value('')
     await expect(browser.page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('1200,00')
-    await expect(browser.page.get_by_label('Fällig am *', exact=True)).to_have_value('2026-07-01')
+    await expect_date(browser.page.get_by_label('Fällig am *', exact=True), '2026-07-01')
     assert browser.world.data['missing_resolution_posts'] == []
     await capture(browser, 'missing-reference')
 
@@ -429,9 +431,9 @@ async def browser_missing_scope(browser_world, width):
 async def browser_missing_scope_feedback(browser_world):
     browser = browser_world
     await expect(browser.page.get_by_role('alert')).to_have_text('Bitte den Abrechnungskreis der Sonderumlage wählen.')
-    await expect(browser.page.get_by_label('Beschluss *', exact=True)).to_have_value(browser.world.data['levy_resolution']['id'])
+    await expect(await native(browser.page.get_by_label('Beschluss *', exact=True))).to_have_value(browser.world.data['levy_resolution']['id'])
     await expect(browser.page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('1200,00')
-    await expect(browser.page.get_by_label('Fällig am *', exact=True)).to_have_value('2026-07-01')
+    await expect_date(browser.page.get_by_label('Fällig am *', exact=True), '2026-07-01')
     assert browser.world.data['missing_scope_posts'] == []
     await capture(browser, 'missing-scope')
 
@@ -448,7 +450,7 @@ async def browser_create_levy(browser_world, width):
     response = await pending.value
     assert response.status == 201, await response.text()
     browser.world.data['levy'] = await response.json()
-    await expect(browser.page.get_by_role('cell', name='Anna Berg', exact=True)).to_be_visible()
+    await expect(value_cell(browser.page, 'Anna Berg')).to_be_visible()
     await capture(browser, 'page')
 
 
@@ -482,7 +484,7 @@ async def browser_register_reference(browser_world):
     await expect(link).to_be_in_viewport()
     await capture(browser, 'register')
     await link.click()
-    await expect(browser.page.get_by_role('cell', name='720,00 €', exact=True)).to_be_visible()
+    await expect(value_cell(browser.page, '720,00 €')).to_be_visible()
 
 
 @when('Verwaltung Beta tries to create, read and link that special levy')

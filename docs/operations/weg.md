@@ -2,6 +2,14 @@
 
 Special levies and PDF invitations to owners' meetings.
 
+## Changing a Wirtschaftsplan
+
+Under „Wirtschaftspläne“, choose the property and both dates. The form links existing plans
+for that period across all loaded scopes until you select an „Abrechnungskreis“, then only
+for that scope. Open an existing „Entwurf“ to continue it. For a „Finalisiert“ plan, follow
+its link and choose „Korrektur erstellen“. „Anlegen“ can create another draft, but you
+cannot finalize a second plan for that period in the same scope.
+
 ## Assigning a unit to its owner
 
 The Wirtschaftsplan and the annual settlement need an owner of every unit with a MEA on the first day of
@@ -34,13 +42,81 @@ A missing economic-plan detail shows “Wirtschaftsplan nicht gefunden.”; a mi
 WEG settlement detail shows “WEG-Abrechnung nicht gefunden.”. The settlement's
 input-owner read uses the same explanation when its run is missing. These reads
 retain HTTP 404 and the existing `detail` string, including for foreign organizations.
-The plan and WEG list/create pages and detail views display `ApiError.message`,
-so the text appears without the technical “ApiError:” prefix. Existing German
-sign-in notices and non-API error fallbacks remain unchanged.
+The pages show German domain messages without the technical “ApiError:” prefix.
+The WEG review translates legacy English access and missing-record details,
+prompts for sign-in on 401 and offers „Erneut laden“ for failed loads.
 The [missing-record journey twin](../../features/journeys/missing_weg_objects.feature)
 checks the visible detail explanations at 1280 px and 360 px; the
 [organization-isolation feature](../../features/organization_isolation.feature)
 checks that foreign financial records remain indistinguishable from missing ones.
+
+## Review a selected unit's annual statement (#1406)
+
+Open „WEG-Abrechnungen“, select the year's „Details“ and choose „Einheit 1 · Anna Berg“
+under „Einzelabrechnungen“. The „Abrechnungskontext“ identifies association, period,
+unit, owner and actual status. The selected unit's costs, plan and provisional
+Abrechnungsspitze are distinct from the owner's Hausgeld and resulting payment.
+The owner-wide amounts remain owner-wide even when the owner has several units.
+For the example in [the WEG feature](../../features/weg_settlement.feature), compare
+7.200,00 € annual plan, 6.400,00 € costs, 6.600,00 € booked payments, 800,00 €
+assessment credit, 600,00 € Hausgeld arrears and a 200,00 € resulting credit.
+Choose „Kostenaufstellung ansehen“ to inspect the saved owner costs, then „Zurück
+zur Einzelabrechnung“ to return to the opener. „Zurück zur Auswahl“ returns to the
+unit list and hides the unit amounts. The annual-statement list shows the sum
+across all units. Reopening or reloading a statement restores its selection. Selection is scoped to user, organization, role and run.
+
+The actual status is „Entwurf“, „Finalisiert“ or „Beschlossen am TT.MM.JJJJ“. A
+finalized statement is immutable; only linking the accepted resolution identifies
+its day and allocates the frozen unit assessment to the owners of that day.
+The review and finalization preserve booked Hausgeld payments. Cancelling the
+finalization confirmation leaves the draft and unit selection intact. An absent
+plan directs an authorized writer to „Zu den Wirtschaftsplänen“, an absent
+resolution to „Zum Beschluss“ and, if none is available, „Zu den Versammlungen“.
+A refusal focuses the error and keeps the selected statement open. Reader accounts see results and the PDF
+without writing controls. The mobile review stacks the table rows with labels.
+See [the UI copy and behaviour](../../DESIGN.md#reviewing-a-selected-weg-unit-1406).
+
+The selected review uses these labels and messages.
+
+- „Abrechnungskontext“ contains „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
+  „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. Without a unit number the button shows only the owner’s name. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
+- „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“
+  The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig)“ with
+  „Guthaben“ or „Nachzahlung“ and the unsigned amount, or the resolution date as applicable.
+  The received assessment, Hausgeld, special levy and payment rows each end in
+  „ · {Name} · alle Einheiten“. The same scope appears on „Kostenaufstellung ·
+  {Name} · alle Einheiten“. „Rücklage des Objekts“ shows „—“ for unit and owner and
+  „Gespeicherte Positionen der Rücklage.“ above the reserve lines. For older owner
+  lines without results the introduction reads „Gespeicherte Positionen“.
+- „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung steht zur
+  Prüfung bereit.“. „Noch nicht berechnet. Klicken Sie „Berechnen“.“ (writers),
+  „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“ (readers).
+  „Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie
+  unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ The finalization
+  dialog reads „WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).
+  Gebuchte Zahlungen bleiben unverändert.“
+- „Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten
+  Wirtschaftsplan anlegen.“ The writer gets „Zu den Wirtschaftsplänen“. A blocked
+  input directs the administrator to „Zu den Bankkonten“ or „Bestand prüfen“, and
+  the data-basis refusal directs a writer to „Zur Datengrundlage“.
+- „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen
+  Beschluss der Eigentümerversammlung.“ The writer gets „Zu den Versammlungen“.
+  „Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und
+  die Prüfsumme bleiben unverändert.“ For a statement with unit results additionally
+  „Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am
+  Tag des Beschlusses zugeordnet.“
+- „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
+wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen werden.“ or „WEG-Abrechnung konnte nicht
+  geladen werden.“ followed by „Erneut laden“. „WEG-Abrechnung konnte nicht angelegt
+  werden.“ is the creation fallback. Only 409 and 422 responses add
+  „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
+  „Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
+„Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
+werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut
+versuchen.“, „Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.“,
+„Aktion fehlgeschlagen. Bitte erneut versuchen.“ „Zahlenstand konnte nicht geladen
+  werden. Bitte erneut versuchen.“ „Beschlüsse konnten nicht geladen werden. Bitte
+  erneut laden.“ and „Bitte laden Sie die Abrechnung erneut.“
 
 ## Taking a correction back: deleting the correction draft (#1116)
 
@@ -117,7 +193,7 @@ pays in the next year is credited to her and leaves the reserve whatever the tak
 Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
 year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
-The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
+The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ use the month credited on the unit, including the single open levy month described below, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
@@ -267,14 +343,37 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
   suggestion that names its unit) is credited in full to that unit.
 - A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
   on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
-  30,00 € each (the weight is what he owes, not what he paid). A Sonderzahlung without a period that is paid after the levy's
-  due month is credited by the levy the payer still has open and settles that levy: Bernd's 400,00 € on 15.07.2026 give
-  200,00 € to each unit, and with Carla's 200,00 € both levies show as paid; two levies paid late one after the other (15.07. and 15.10.) are
-  settled one after the other, the second payment settling the levy that is still open. Where levies of two different months are open at
-  once, such a payment settles neither and stays a credit until the owner decides which it settles. Where nothing is owed or no plan covers the month, the units he
-  owns are credited in proportion to their MEA. Name the unit when a transfer meant a different split.
-- A payment that is more than a unit owes is a credit („Guthaben“) of the owners who paid it; it is not set off against the
-  later claims of another owner of the unit (after a sale, the buyer starts with his own claims).
+  30,00 € each (the weight is what he owes, not what he paid). A late Sonderzahlung with no levy due in its month uses
+  the payer's own levies due by the value date on each unit. With a complete period the split stays
+  as before, deducting earlier Sonderzahlungen with a period. Without a complete period deduct only
+  earlier Sonderzahlungen assigned to a levy month the payer owes or applied to a levy before
+  settling refunds. Ignore leftover credit, Hausgeld payments and refunds without a year for this split.
+  If there are no weights, the split follows the units’ MEA.
+- Fill both „Periode Jahr“ and „Periode Monat“ to assign a payment. For a Sonderzahlung without a
+  unit or a levy in that month, the only open levy month the payer owes on a unit at the value date
+  gets its share. With zero or several open months the booked month stands.
+- Leave either period field blank and each unit's share first repays open refunds without a year
+  of the same type owed by the payer (the refund's debtors) in that accounting scope. A refund
+  after the account's reference date takes nothing yet. A receipt can predate the refund or fall
+  in another year. First count the group's overpayments on assigned charges across the unit's plans
+  and levies. Then use spare money, then money that paid a claim. For each, use the same group first
+  and the earliest receipts first. Without a plan a notice can still show the refund open by the
+  missing overpayment, but the same levies remain paid. The account page shows overpayments separately.
+  A claim reopens the day after a refund. An outgoing payment with a period counts in the total
+  regardless of the reference date and moves money on its value date for interest.
+- For example, Hausgeld of 400,00 € is due on 6 March. You refund 50,00 € on 10 March and receive 50,00 €
+  without a period on 18 March. At 9 March, March shows 350,00 € open. At 20 March the refund
+  is settled and the full 400,00 € of Hausgeld stays open.
+- If January and February Hausgeld of 100,00 € each were due on the sixth and paid without a period
+  on the tenth, a 100,00 € refund without a year on 01.12.2026 reopens February on 02.12.
+  At 31.12.2026 the notice demands 100,00 € for February and 0,57 € interest at 6,27 %.
+  Only 7–9 February and 2–31 December count.
+- Only the rest pays the oldest open instalment or levy the payer owes on that unit. Only claims due by
+  the value date count. Hausgeld comes before a levy due on the same day. Payments naming a month count
+  first, even if booked later. Each instalment or levy shows the amount paid in the month it was due.
+- For two open levies of 200,00 € each, 400,00 € settles both. With 150,00 € the older levy still shows
+  50,00 € open. With 500,00 € the remaining 100,00 € appears separately as „Offen“ −100,00 €.
+  A seller's receipt cannot settle a claim owed only by the buyer.
 - The Storno of a payment takes back exactly what the payment was credited to each unit.
 
 The deadline monitor counts an overdue month of a unit once, however many co-owners it has. „Hausgeld buchen“ offers one row per
@@ -307,6 +406,18 @@ entries of its own, also taken back, is not deleted (its page keeps the sentence
 Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
+
+„Korrektur zurücknehmen“ on a positive Sonstige Korrektur uses the largest of three limits.
+G is the current countable gross amount of the Kostenbeleg, or zero. For H, look at funding at each
+earlier step, capped at the withdrawals, negative corrections and payouts present then that still stand
+today, and take the highest result.
+Z is what the settled books hold: payouts and the entries of finalized statements, without any entry of a draft and
+without a payout that only a draft links; it counts only up to the larger of G and the gross amount of the item the
+adjustment names.
+If a later withdrawal used up the room, the message can read „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“
+Take back that later withdrawal first. With a withdrawal of 100,00 € and an adjustment of +30,00 €,
+even after a reduction of the Kostenbeleg to 80,00 €, take back the adjustment to restore 100,00 €
+and then the withdrawal to return to 0,00 €. Take back a later withdrawal before an earlier one.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
@@ -544,18 +655,19 @@ download and the SEPA routes ask it through `FinancialScopeService.report_source
 property they concern, the SEPA routes with the capability `read` and the property of the bank
 account. The downloads of the levy's own property and of a property that has classified finance or
 a scope of its own are refused without the scope as the reads are, and so are the SEPA routes of an
-account bound to no scope on such a property (404 „Complete rent sources not accessible“); an
+account bound to no scope on such a property (404 „Die Mietdaten dieses Objekts sind nicht vollständig zugänglich.“); an
 account that is bound to a scope is served through that scope, as before. The function still
 refuses an unscoped export that names no property, and the same holds for a SEPA call that would
 name none, though none exists: every SEPA route names one bank account, and a bank account always
 belongs to a property. A caller without access to the levy's scope gets no levy data from any SEPA
 route: the page, the preview and the file of an account without a scope hold only that account, its
-tenants and their mandates, and the account bound to the levy's scope is not found (404 „Bank
-account not accessible“). The levy itself is exported only
+tenants and their mandates, and the account bound to the levy's scope is not found (404
+„Bankkonto nicht gefunden oder nicht zugänglich.“). The levy itself is exported only
 through its scope, with export access to it and to its sources, so a caller without that access gets
-no levy data: without the export right on the scope the answer is 404 „Accounting scope not
-accessible“, and with it but without access to the scope's sources 404 „Complete report sources not
-exportable“ for the CSV exports and „Complete financial export sources not accessible“ for DATEV.
+no levy data: without the export right on the scope the answer is 404 „Abrechnungskreis nicht gefunden
+oder nicht zugänglich.“, and with it but without access to the scope's sources 404 „Sie dürfen nicht alle Daten
+dieser Auswertung exportieren.“ for the CSV exports and „Sie dürfen nicht alle dafür benötigten Finanzdaten
+exportieren.“ for DATEV.
 Reads with the levy's scope are unchanged. The Hausgeld account of the
 unit counts the levy once as `SONDERZAHLUNG` in the
 due month, even without an economic plan; regularly booked special payments
@@ -592,11 +704,13 @@ seller before this rule is not rewritten by the upgrade; the annual settlement r
 (`weg_levy_owner_mismatch`). Every write to the unit's ownership history runs the move, also a `PATCH`
 with an unchanged end date, and moves such a levy when the owners or shares of its due date differ.
 A draft owner dunning notice written before a move is refused at issue (409 `dunning_levy_moved`) when
-the Soll of one of its levy items differs from what the unit now holds of the levies due that day;
-levies the notice does not contain are not looked at. Delete the
+the Soll of one of its levy items differs from the unit's current share of that levy across all co-owners.
+An older draft without a levy reference compares the total due that day and can issue only
+if exactly one levy matches. Several matches with the same total give 409 `dunning_item_missing`. Delete the
 draft and create the notice again.
 Special levies become overdue only after their actual due date (plus grace period);
-payments of the same month are applied once to the oldest due date.
+payments of the same month settle the earliest due levy first. On one due date the levy
+recorded first is settled first. Each levy has its own dunning history.
 `features/special_levy.feature` exercises the ordinary API and browser flow at
 1280 and 360 px: 1,200 EUR split by 600/400 MEA yields 720/480 EUR, due 1 July 2026,
 with the adopted roof-repair resolution from 15 May under TOP 3. The earlier

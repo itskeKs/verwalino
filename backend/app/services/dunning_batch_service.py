@@ -12,7 +12,10 @@ from app.core.rbac import ScopeCapability
 from app.engine.dunning import DEFAULT_DUE_DAYS, MAX_LEVEL
 from app.models.dunning_batch import DunningBatch
 from app.models.dunning_notice import DunningNotice
+from app.models.lease_agreement import LeaseAgreement
+from app.repositories.lease_agreement_repo import tenant_name_order
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
+from app.repositories.person_repo import person_name
 from app.services.dunning_scope_service import DunningScopeService
 from app.services.dunning_service import DunningService
 
@@ -45,9 +48,9 @@ class DunningBatchService:
             body.period_start, body.period_end)
         # Same full lease/statement path as /payments/open-items. The complete
         # report-source check above precedes RLS enumeration; denials aren't skips.
-        leases = await self.dunning._leases.list_all()
+        leases = await self.dunning._leases.list_all(tenant_name_order(), LeaseAgreement.valid_from)
         candidates, sources = [], []
-        for lease in sorted(leases, key=lambda item: str(item.id)):
+        for lease in leases:
             if sphere is not None and not await self.session.scalar(text(
                     "SELECT unit_in_financial_context(:org,:unit)"),
                     {'org': self.org_id, 'unit': lease.unit_id}):
@@ -72,8 +75,7 @@ class DunningBatchService:
                 continue
             candidates.append({
                 'lease_agreement_id': str(lease.id), 'tenant_profile_id': str(tenant.id),
-                'person_name': person.company_name or ' '.join(part for part in
-                    (person.first_name, person.last_name) if part),
+                'person_name': person_name(person).label,
                 'unit_number': unit.number, 'property_name': prop.name,
                 'principal_amount': str(assembled.principal_amount),
                 'fee_amount': str(assembled.fee_amount),
@@ -81,7 +83,7 @@ class DunningBatchService:
                 'total_amount': str(assembled.total_amount), 'level': assembled.level,
             })
             if len(candidates) > 500:
-                raise HTTPException(422, 'Dunning preview exceeds 500 candidates; narrow the accounting scope or period')
+                raise HTTPException(422, 'Die Vorschau enthält mehr als 500 geeignete Rückstände. Bitte wählen Sie einen Abrechnungskreis mit weniger Mietverträgen, einen kürzeren Zeitraum oder einen höheren Mindestrückstand.')
         parameters = body.model_dump(mode='json', exclude={
             'lease_agreement_ids', 'expected_source_digest', 'request_id', 'base_interest_rate',
         })
@@ -98,11 +100,11 @@ class DunningBatchService:
         for result in results:
             notice = await self.dunning._repo.get_by_id(uuid.UUID(result['notice_id']))
             if notice is None:
-                raise HTTPException(404, 'Original dunning notice not accessible')
+                raise HTTPException(404, 'Mahnung aus dem ursprünglichen Mahnlauf nicht gefunden oder nicht zugänglich.')
             context = await self.context.enter(notice, ScopeCapability.PREPARE)
             lease_id = uuid.UUID(result['lease_agreement_id'])
             if context is not None and context.lease_agreement_id != lease_id:
-                raise HTTPException(409, 'Original dunning source differs from batch')
+                raise HTTPException(409, 'Eine Mahnung passt nicht mehr zum ursprünglichen Mahnlauf.')
             await self.dunning.require_tenant_sources(lease_id, notice.tenant_profile_id, context)
             notices.append(notice)
         return notices
@@ -126,7 +128,7 @@ class DunningBatchService:
             if not legacy_rate_supplied:
                 matching_digests.add(request_digest)
             if batch.request_digest not in matching_digests:
-                raise HTTPException(409, 'Request ID already used with a different payload')
+                raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet.')
             return await self._authorize_results(batch.result)
         if legacy_rate_supplied:
             raise HTTPException(422, {
@@ -136,10 +138,10 @@ class DunningBatchService:
 
         preview = await self.preview(body)
         if preview['source_digest'] != body.expected_source_digest:
-            raise HTTPException(409, 'Dunning sources changed; refresh the preview')
+            raise HTTPException(409, 'Die Daten für diese Mahnungen haben sich inzwischen geändert.')
         eligible = {row['lease_agreement_id']: row for row in preview['candidates']}
         if any(str(lease_id) not in eligible for lease_id in body.lease_agreement_ids):
-            raise HTTPException(404, 'Selected lease is not an eligible dunning candidate')
+            raise HTTPException(404, 'Ein ausgewählter Mietvertrag hat in dieser Vorschau keinen geeigneten Rückstand.')
         results = []
         args = self._arguments(body)
         for lease_id in body.lease_agreement_ids:

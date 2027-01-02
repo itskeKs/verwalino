@@ -46,6 +46,7 @@ async def finance_seeded(sweep, worker_tenant, scope_seed, store, migrator_sessi
         return answer.json()
 
     await _create_run(api, rental, "lease_a", "600.00")
+    await _create_run(api, rental, "lease_b", "600.00")
     plan = await _create_and_finalize_plan(api, weg)
     period = {"period_start": "2025-01-01", "period_end": "2025-12-31"}
     weg_run = await post("/api/weg-settlements", json={"property_id": weg["property"], "economic_plan_id": plan, **period})
@@ -252,6 +253,15 @@ PROBES: dict[str, Probe] = {
               '"lease_agreement" x JOIN unit u ON u.id = x.unit_id AND u.organization_id = x.organization_id'),
         body={"property_id": "{property_id}", "lease_agreement_id": "{lease_agreement_id}", **PERIOD}),
     "POST /api/settlements/batch": Probe(PROPERTY, body={"property_id": "{property_id}", **PERIOD}),
+    "POST /api/settlements/correction-group/preview": Probe(
+        other("x.id AS run_id, s.id AS second_run_id", '"settlement_run" x JOIN "settlement_run" s ON s.organization_id = x.organization_id AND s.id <> x.id',
+              "AND x.run_type = 'BK_MIETER' AND s.run_type = 'BK_MIETER'"), body={
+        "members": [{"run_id": "{run_id}"}, {"run_id": "{second_run_id}"}]}),
+    "POST /api/settlements/correction-group/finalize": Probe(
+        other("x.id AS run_id, s.id AS second_run_id", '"settlement_run" x JOIN "settlement_run" s ON s.organization_id = x.organization_id AND s.id <> x.id',
+              "AND x.run_type = 'BK_MIETER' AND s.run_type = 'BK_MIETER'"), body={
+        "members": [{"run_id": "{run_id}"}, {"run_id": "{second_run_id}"}],
+        "preview_digest": "0" * 64}),
     "POST /api/settlements/{run_id}/advance-proposal": Probe(run(BK), body={"valid_from": "2025-01-01"}),
     "POST /api/settlements/{run_id}/compute": Probe(run(BK)),
     "POST /api/settlements/{run_id}/correction": Probe(run(BK)),

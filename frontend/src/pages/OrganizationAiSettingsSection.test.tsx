@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { api, ApiError } from "../api/client";
@@ -20,7 +21,7 @@ it("refuses to store a new key without the provider confirmation and stores it w
     .mockRejectedValueOnce(new ApiError(422,
       "Bitte bestätigen Sie vor dem Speichern, dass Ihre Organisation den Anbieter selbst beauftragt hat.",
       "ORGANIZATION_AI_CONFIRMATION_REQUIRED"))
-    .mockImplementation(async (_url, body) => ({ ...settings, ...(body as object), key_set: true }) as never);
+    .mockImplementation(async (_url, body) => ({ ...settings, ...(body as object), confirmation, key_set: true }) as never);
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
   const keyInput = await screen.findByLabelText("API-Schlüssel");
@@ -36,6 +37,10 @@ it("refuses to store a new key without the provider confirmation and stores it w
   expect(await screen.findByText(/KI-Einstellungen gespeichert/)).toBeVisible();
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ api_key: "sk-neu", confirmation: true }));
   expect(keyInput).toHaveValue("");
+  // The confirmation stands at the button that saved, below the last field, so that the page does not jump up to it.
+  const confirmed = screen.getByRole("status");
+  expect(screen.getByLabelText("Monatliches Limit in USD (optional)").compareDocumentPosition(confirmed)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(confirmed.compareDocumentPosition(screen.getByRole("button", { name: "KI-Einstellungen speichern" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("refuses a legacy stored key saved without the tick, with the message at the field and no success message", async () => {
@@ -92,27 +97,28 @@ it("offers one provider model list for reading and extraction and keeps the othe
 
   const reading = await screen.findByLabelText("Dokumente einlesen");
   const extraction = screen.getByLabelText("Informationen extrahieren");
-  expect(reading).toHaveValue("reading-model");
-  expect(extraction).toHaveValue("evaluated-model");
+  expect(nativeSelect(reading)).toHaveValue("reading-model");
+  expect(nativeSelect(extraction)).toHaveValue("evaluated-model");
   fireEvent.click(screen.getByRole("button", { name: "Modelle laden" }));
-  await within(reading).findByRole("option", { name: "future-model" });
+  await within(nativeSelect(reading)).findByRole("option", { hidden: true, name: "future-model" });
   for (const select of [reading, extraction]) {
-    expect(within(select).getAllByRole("option").map(option => option.textContent)).toEqual(
+    expect(within(nativeSelect(select)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(
       expect.arrayContaining(["evaluated-model · geprüft", "reading-model", "future-model"]));
   }
 
-  fireEvent.change(reading, { target: { value: "future-model" } });
+  chooseOption(reading, "future-model");
   fireEvent.click(screen.getByRole("button", { name: "KI-Einstellungen speichern" }));
   await screen.findByText(/KI-Einstellungen gespeichert/);
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ model: "evaluated-model", document_model: "future-model" }));
 
-  fireEvent.change(extraction, { target: { value: "reading-model" } });
+  chooseOption(extraction, "reading-model");
   fireEvent.click(screen.getByRole("button", { name: "KI-Einstellungen speichern" }));
   await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ model: "reading-model", document_model: "future-model" }));
 
   // The same model may serve both roles.
-  fireEvent.change(reading, { target: { value: "reading-model" } });
+  await vi.waitFor(() => expect(reading).toBeEnabled());
+  chooseOption(reading, "reading-model");
   fireEvent.click(screen.getByRole("button", { name: "KI-Einstellungen speichern" }));
   await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(3));
   expect(put).toHaveBeenLastCalledWith("/api/organizations/org-1/ai-settings", expect.objectContaining({ model: "reading-model", document_model: "reading-model" }));
@@ -127,9 +133,9 @@ it("states the price status of the reading model apart from the extraction model
   expect(screen.queryByText(/Für das Modell „Informationen extrahieren“ ist kein Preis bekannt/)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Modelle laden" }));
-  await within(screen.getByLabelText("Dokumente einlesen")).findByRole("option", { name: "future-model" });
-  fireEvent.change(screen.getByLabelText("Dokumente einlesen"), { target: { value: "reading-model" } });
-  fireEvent.change(screen.getByLabelText("Informationen extrahieren"), { target: { value: "future-model" } });
+  await within(nativeSelect(screen.getByLabelText("Dokumente einlesen"))).findByRole("option", { hidden: true, name: "future-model" });
+  chooseOption(screen.getByLabelText("Dokumente einlesen"), "reading-model");
+  chooseOption(screen.getByLabelText("Informationen extrahieren"), "future-model");
   expect(screen.queryByText(/Für das Modell „Dokumente einlesen“ ist kein Preis bekannt/)).not.toBeInTheDocument();
   expect(screen.getByText(/Für das Modell „Informationen extrahieren“ ist kein Preis bekannt/)).toBeVisible();
 });
@@ -138,7 +144,7 @@ it("explains in German that the import needs the reading model while it is not c
   vi.spyOn(api, "get").mockResolvedValue({ ...settings, import_enabled: true, document_model: null, document_price_known: false } as never);
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
-  expect(await screen.findByLabelText("Dokumente einlesen")).toHaveValue("");
+  expect(nativeSelect(await screen.findByLabelText("Dokumente einlesen"))).toHaveValue("");
   expect(screen.getByText(/Für den Import von Teilungserklärungen fehlt noch ein Modell unter „Dokumente einlesen“/)).toBeVisible();
   fireEvent.click(screen.getByLabelText("Teilungserklärungen importieren sowie Rechnungen und Dokumente im Posteingang auswerten"));
   expect(screen.queryByText(/fehlt noch ein Modell unter „Dokumente einlesen“/)).not.toBeInTheDocument();
@@ -148,9 +154,9 @@ it("clears both model choices when the provider or the endpoint changes", async 
   vi.spyOn(api, "get").mockResolvedValue(settings as never);
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
-  fireEvent.change(await screen.findByLabelText("Anbieter"), { target: { value: "openai_compatible" } });
-  expect(screen.getByLabelText("Dokumente einlesen")).toHaveValue("");
-  expect(screen.getByLabelText("Informationen extrahieren")).toHaveValue("");
+  chooseOption(await screen.findByLabelText("Anbieter"), "openai_compatible");
+  expect(nativeSelect(screen.getByLabelText("Dokumente einlesen"))).toHaveValue("");
+  expect(nativeSelect(screen.getByLabelText("Informationen extrahieren"))).toHaveValue("");
 });
 
 it("says that the switch, its description and the confirmation cover invoices and the documents of the inbox", async () => {
@@ -224,7 +230,7 @@ it("claims nothing about invoices or the inbox before the settings say what this
   vi.spyOn(api, "get").mockReturnValue(new Promise(() => {}) as never);
   const { container } = render(<OrganizationAiSettingsSection organizationId="org-1" />);
 
-  expect(await screen.findByRole("status")).toHaveTextContent("KI-Einstellungen werden geladen");
+  expect(await screen.findByRole("status")).toHaveTextContent("Wird geladen");
   expect(container).toHaveTextContent("Bei aktivierten Funktionen werden die benötigten Dokumentinhalte");
   expect(container).not.toHaveTextContent(/Rechnung|Posteingang/);
 });
@@ -305,4 +311,29 @@ it("shows the invoice wording again once the settings say that invoices are proc
   render(<OrganizationAiSettingsSection organizationId="org-1" />);
   expect(await screen.findByLabelText("Teilungserklärungen importieren sowie Rechnungen und Dokumente im Posteingang auswerten")).toBeInTheDocument();
   expect(screen.getByLabelText(/Dokumente \(Teilungserklärungen, Rechnungen und Dokumente im Posteingang\) und extrahierte Texte/)).toBeInTheDocument();
+});
+
+it("asks to load the models only until a list was loaded, then names the empty entry after what saving does with it", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, model: null, document_model: null, qa_enabled: false } as never);
+  vi.spyOn(api, "post").mockResolvedValue(listed as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  const reading = await screen.findByLabelText("Dokumente einlesen");
+  const extraction = screen.getByLabelText("Informationen extrahieren");
+  const empty = (select: HTMLElement) => nativeSelect(select).options[0].textContent;
+  expect([empty(reading), empty(extraction)]).toEqual(["Bitte Modelle laden und auswählen", "Bitte Modelle laden und auswählen"]);
+  fireEvent.click(screen.getByRole("button", { name: "Modelle laden" }));
+  await within(nativeSelect(reading)).findByRole("option", { hidden: true, name: "future-model" });
+  // With every function off the settings save without a model.
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Kein Modell"]);
+  // A switched-on function is refused without the extraction model (write_settings), not without the reading model.
+  fireEvent.click(screen.getByLabelText("Fragen zum Objektwissen"));
+  expect([empty(reading), empty(extraction)]).toEqual(["Kein Modell", "Bitte wählen"]);
+});
+
+it("names the address field and shows a neutral example with its hint", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ ...settings, provider: "openai_compatible", base_url: null } as never);
+  render(<OrganizationAiSettingsSection organizationId="org-1" />);
+  const address = await screen.findByLabelText("Adresse des Anbieters");
+  expect(address).toHaveAttribute("placeholder", "https://api.example.com/v1");
+  expect(address).toHaveAccessibleDescription(/^Die Adresse der Schnittstelle, zum Beispiel https:\/\/…\/v1\./);
 });

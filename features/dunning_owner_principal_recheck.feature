@@ -35,8 +35,7 @@ Feature: Owner dunning draft re-read when it is issued
     Then the notice is issued with the 400.00 euros the draft demanded
 
   Scenario: Refunds that name no period do not stop the notice of an owner without an accounting scope
-    Given today is 25 March 2026
-    And Anna owns a unit in Gartenstraße 5 with a Hausgeld of 400 euros a month and no accounting scope
+    Given Anna owns a unit in Gartenstraße 5 with a Hausgeld of 400 euros a month and no accounting scope
     And Anna was refunded 50 euros of the Hausgeld without a period on 10 March 2026
     And Anna was refunded 30 euros of the Hausgeld without a period on 10 June 2026
     And the manager prepared a notice for Anna's Hausgeld of March 2026 as of 20 March 2026 and did not issue it

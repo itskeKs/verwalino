@@ -6,11 +6,14 @@ from playwright.async_api import expect
 from pytest_bdd import given, then, when
 
 from tests.bdd.steps.browser_common import (
+    fill_date,
     button,
+    choose,
     expect_reply_replay,
     field,
     lose_first_committed_reply,
     signed_in_client,
+    value_cell,
     wait_scope_usable,
 )
 from tests.bdd.steps.browser_setup import create
@@ -46,8 +49,8 @@ def create_scope(browser_world):
         await field(page, "Objekte durchsuchen").fill(home["name"])
         await browser_world.select("Objekt", home["id"])
         await field(page, "Bezeichnung").fill(browser_world.world.data["scope_label"])
-        await page.get_by_role("combobox", name="Verwaltungsart", exact=True).select_option("MIET")
-        await field(page, "Gültig ab").fill("2025-01-01")
+        await choose(page.get_by_role("combobox", name="Verwaltungsart", exact=True), "MIET")
+        await fill_date(field(page, "Gültig ab"), "2025-01-01")
         state = {"count": 0}
         handler = lose_first_committed_reply(page, state, "/api/accounting-scopes", "Gespeichert, Antwort unterbrochen")
         await page.route("**/api/accounting-scopes", handler)
@@ -72,7 +75,7 @@ def grant_scope(browser_world, seed_data):
         world = browser_world.world
         scope = world.data["scope"]
         await page.get_by_role("link", name=f"{scope['label']} – Teamrechte verwalten", exact=True).click()
-        await expect(page.get_by_role("heading", name=f"{scope['label']} (MIET)", exact=True)).to_be_visible()
+        await expect(page.get_by_role("heading", name=f"{scope['label']} (Mietobjekt)", exact=True)).to_be_visible()
         await field(page, "Teammitglied suchen").fill(CLERK[0])
         await browser_world.select("Teammitglied", str(seed_data["user_a_clerk_id"]))
         await field(page, "Vorbereiten").check()
@@ -84,7 +87,7 @@ def grant_scope(browser_world, seed_data):
         await button(page, "Freigabe erteilen").click()
         grant = await expect_reply_replay(page, state, path, "Freigabe erteilen")
         assert grant["id"] == state["result"]["id"], "the retry must return the first committed grant"
-        await expect(page.get_by_role("cell", name="Clerk Alpha", exact=True)).to_be_visible()
+        await expect(value_cell(page, "Clerk Alpha")).to_be_visible()
     browser_world.run(run())
 
 
@@ -104,7 +107,8 @@ def revoke_grant(browser_world):
     async def run():
         page = browser_world.page
         await button(page, "Widerrufen").click()
-        await expect(page.get_by_role("cell", name="Widerrufen", exact=True)).to_be_visible()
+        await expect(button(page, "Widerrufen")).to_have_count(0)
+        await expect(value_cell(page, "Widerrufen")).to_be_visible()
     browser_world.run(run())
 
 
@@ -122,7 +126,8 @@ def clerk_blocked(browser_world):
 @then("the grant history shows the revocation")
 def grant_history(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_role("cell", name="Widerrufen", exact=True)).to_be_visible()
+        await expect(button(browser_world.page, "Widerrufen")).to_have_count(0)
+        await expect(value_cell(browser_world.page, "Widerrufen")).to_be_visible()
     browser_world.run(run())
 
 

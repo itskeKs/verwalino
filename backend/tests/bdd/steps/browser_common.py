@@ -4,13 +4,61 @@ from datetime import date
 from decimal import Decimal
 import json
 import os
+import re
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.async_api import expect
+from playwright.async_api import Locator, expect
 
 from tests.bdd.browser import VIEWPORT, hosted_stack
+
+
+NAVIGATION_SOURCE = Path(__file__).resolve().parents[4] / "frontend/src/components/navigation.ts"
+
+
+async def native(field: Locator) -> Locator:
+    """Return the value carrier for a shared or native select."""
+    if await field.evaluate("element => element.tagName === 'SELECT'"):
+        return field
+    return field.locator("..").locator("select")
+
+
+async def choose(field: Locator, value: str | None = None, *, label: str | None = None,
+                 index: int | None = None) -> None:
+    """Choose through the visible list of a shared select, or the native picker."""
+    carrier = await native(field)
+    if await field.evaluate("element => element.tagName === 'SELECT'"):
+        await field.select_option(value=value, label=label, index=index)
+        return
+    if index is None:
+        # Wait for the option data to arrive, just as a native select_option does.
+        handle = await carrier.element_handle()
+        assert handle is not None
+        found = await field.page.wait_for_function(
+            """([select, value, label]) => {
+                const option = Array.from(select.options).find(row =>
+                    value !== null ? row.value === value : row.label === label);
+                return option ? option.index + 1 : 0;
+            }""",
+            arg=[handle, value, label],
+        )
+        index = await found.json_value() - 1
+        await found.dispose()
+        await handle.dispose()
+    if await field.get_attribute("aria-expanded") != "true":
+        await field.click()
+    await field.locator("..").get_by_role("listbox").get_by_role("option").nth(index).click()
+
+
+def navigation_bar_width():
+    """The width from which the frame shows its navigation bar: ``TODAY_BAR_MIN_WIDTH`` of components/navigation.ts.
+
+    Read from that source, so these browser tests follow the one constant instead of keeping a copy.
+    """
+    found = re.search(r"export const TODAY_BAR_MIN_WIDTH = (\d+);", NAVIGATION_SOURCE.read_text())
+    assert found, f"TODAY_BAR_MIN_WIDTH is not declared in {NAVIGATION_SOURCE}"
+    return int(found.group(1))
 
 
 def euro(amount):
@@ -23,6 +71,24 @@ def euro(amount):
 def german_date(iso):
     """A plain ISO date as the UI shows it (DESIGN.md formats): TT.MM.JJJJ."""
     return date.fromisoformat(iso).strftime("%d.%m.%Y")
+
+
+async def fill_date(field: Locator, iso: str):
+    await field.fill(german_date(iso) if iso else "")
+
+
+async def expect_date(field: Locator, iso: str):
+    await expect(field).to_have_value(german_date(iso) if iso else "")
+
+
+async def pick_date(field: Locator, iso: str):
+    day = date.fromisoformat(iso)
+    wrapper = field.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' ui-date ')][1]")
+    await wrapper.get_by_role("button", name="Kalender öffnen").click()
+    calendar = wrapper.get_by_role("dialog", name="Datum wählen")
+    await choose(calendar.get_by_role("combobox", name="Jahr"), str(day.year))
+    await choose(calendar.get_by_role("combobox", name="Monat"), index=day.month - 1)
+    await calendar.get_by_role("gridcell").filter(has_text=re.compile(f"^{day.day}$")).click()
 
 
 def browser_step(function):
@@ -124,8 +190,28 @@ async def sign_in_context(browser_world, email, password):
         await page.get_by_label("E-Mail", exact=True).fill(email)
         await page.get_by_label("Passwort", exact=True).fill(password)
         await page.get_by_role("button", name="Anmelden", exact=True).click()
-    await expect(page.get_by_role("link", name="Objekte", exact=True)).to_be_visible()
+    await expect(page.get_by_role("link", name="Bestand", exact=True)).to_be_visible()
     return context, page
+
+
+# Touch-target requirement: whatever a user presses must be at least 44 x 44 px. A checkbox or radio is drawn as a 20 px
+# shape that sits in its label; a press anywhere on the label (row, padding included) toggles it, so that label is the
+# area to measure. Every other control is its own target. In-page JS expression for the element held in `variable`.
+def pressed_box(variable="el"):
+    return (f"({variable}.matches('input[type=checkbox], input[type=radio]') ? {variable}.labels[0] ?? {variable} : {variable})"
+            ".getBoundingClientRect()")
+
+
+def hung_table() -> str:
+    """JavaScript: true for a wrapper `el` inside a card that is exceeded only by its stacked table, which hangs 12 px into the
+    padding of the card (`ui/table.css`). The card itself is no such wrapper, so a table that leaves its card still fails."""
+    return """(el.parentElement.closest('.card') && el.querySelector('.table-wrap') && !el.closest('.table-wrap')
+        && el.scrollWidth <= el.clientWidth + 13)"""
+
+
+async def assert_touch_target(control: Locator):
+    box = await control.evaluate(f"el => {{ const box = {pressed_box()}; return {{width: box.width, height: box.height}}; }}")
+    assert round(box["width"]) >= 44 and round(box["height"]) >= 44, f"Touch target below 44 px: {box}"
 
 
 async def assert_fits_mobile(page):
@@ -142,18 +228,15 @@ async def assert_fits_mobile(page):
 async def resize_window(page, width, height):
     """Resize the window and wait until the app frame has followed.
 
-    The frame swaps the desktop sidebar and the drawer in script, a task after the media queries of the stylesheet
-    apply. A measurement taken right after ``set_viewport_size`` can still see the sidebar beside a phone-wide page.
-    The frame says which of the two it shows in ``data-navigation``; its breakpoint depends on the personal design
-    (768 px for Klar, 1024 px for Warm), so only the widths below the smaller and from the larger one are waited for.
+    React swaps the desktop row and the drawer after the CSS media query changes.
     A page without the frame (sign-in, setup) has nothing to follow.
     """
     await page.set_viewport_size({"width": width, "height": height})
     await page.wait_for_function(
-        "(width) => { const frame = document.querySelector('[data-navigation]'); if (!frame) return true;"
+        "({width, bar}) => { const frame = document.querySelector('[data-navigation]'); if (!frame) return true;"
         " const shown = frame.getAttribute('data-navigation');"
-        " return width < 768 ? shown === 'mobile' : width >= 1024 ? shown === 'desktop' : true; }",
-        arg=width)
+        " return shown === (width < bar ? 'mobile' : 'desktop'); }",
+        arg={"width": width, "bar": navigation_bar_width()})
 
 
 async def capture_amount_form(page, form, width, card=None):
@@ -286,6 +369,26 @@ def field(scope, name):
     return scope.get_by_label(name, exact=True)
 
 
+def month_year(month, year):
+    months = "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split()
+    return f"{months[month - 1]} {year}"
+
+
+def value_cell(scope, text):
+    """The cell whose own text is `text`, in the table and in the stacked layout of a phone.
+
+    A stacked cell shows its heading through `::before`, which Chromium counts into the accessible name
+    (`get_by_role("cell", name=...)` then reads „Periode Januar 2026“); the text of the cell stays the value.
+    """
+    return scope.get_by_role("cell").filter(has_text=re.compile(rf"^{re.escape(text)}$"))
+
+
+def german_share(share):
+    """A MEA share as the pages write it (`formatMeaNumber` in lib/mea.ts): no trailing zeros, comma decimals, dot thousands."""
+    text = f"{Decimal(str(share)):,f}".translate(str.maketrans(",.", ".,"))
+    return text.rstrip("0").rstrip(",") if "," in text else text
+
+
 async def submit(browser, name, path, *, scope=None, status=201):
     page = browser.page
     async with page.expect_response(lambda response: response.request.method == "POST" and urlsplit(response.url).path == path) as pending:
@@ -299,18 +402,24 @@ async def ledger(browser, *, start="2026-01-01", end="2026-12-31"):
     await browser.visit("/mietkonto")
     await browser.select("Mietvertrag *", browser.world.data["leases"][0]["id"])
     await browser.scope()
-    await field(browser.page, "Zeitraum von *").fill(start)
-    await field(browser.page, "Zeitraum bis *").fill(end)
+    await fill_date(field(browser.page, "Zeitraum von *"), start)
+    await fill_date(field(browser.page, "Zeitraum bis *"), end)
     await button(browser.page, "Abrufen").click()
-    await expect(browser.page.get_by_role("cell", name="Soll gesamt", exact=True)).to_be_visible()
+    await expect(browser.page.get_by_role("rowheader", name="Soll gesamt", exact=True)).to_be_visible()
 
 
 async def ledger_row(browser, period, kind, expected):
     page = browser.page
     row = page.get_by_role("row").filter(has=page.get_by_text(period, exact=True)).filter(
-        has=page.get_by_role("cell", name=kind, exact=True))
+        has=value_cell(page, kind))
     cells = row.get_by_role("cell")
     await expect(cells).to_have_count(5)
     await expect(cells.nth(0).get_by_text(period, exact=True)).to_be_visible()
     for index, value in enumerate([kind, *[euro(value) for value in expected]], start=1):
         await expect(cells.nth(index)).to_have_text(value)
+
+
+async def confirm_in_app(page, action: str, *, accept: bool = True):
+    dialog = page.get_by_role("dialog")
+    await dialog.get_by_role("button", name=action if accept else "Abbrechen", exact=True).click()
+    await expect(dialog).to_be_hidden()

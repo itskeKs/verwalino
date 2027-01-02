@@ -19,6 +19,7 @@ async def asset_draft(api, world, year=2020):
     return response.json()['id']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('asset_report', [False, True])
 async def test_tenant_advance_routes_preserve_other_computed_drafts(
@@ -106,6 +107,7 @@ async def test_deleting_stray_asset_draft_unblocks_the_first_real_opening_import
     assert (await api.get(f'/api/weg-settlements/{real}/reserve-ledger')).json()['opening_balance'] == '12500.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('source,code,message', [
     ('payment', 'SETTLEMENT_DELETE_HAS_BOOKINGS', 'Entwürfe mit Buchungen können nicht gelöscht werden.'),

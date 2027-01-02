@@ -1,3 +1,6 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
+import { nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -9,7 +12,7 @@ const costs = [{ category_id: "historical-id", category_code: "OLD", label: "His
 const draft = { id: "new", property_id: "p", status: "draft", plan_year: 2027, period_start: "2027-01-01", period_end: "2027-12-31", reserve_contribution_total: "6200.20", lines: [], draft_inputs: { planned_costs: costs, reserve_contribution_total: "6200.20" } };
 const auth = { loading: false, session: { organization_id: "o", user_id: "u", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() } as AuthContextValue;
 function show(role = "CLERK") {
-  return render(<AuthCtx.Provider value={{ ...auth, session: { ...auth.session!, role } as AuthContextValue["session"] }}><MemoryRouter initialEntries={["/wirtschaftsplaene/new"]}><Routes><Route path="/wirtschaftsplaene/:planId" element={<EconomicPlanDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  return render(<ConfirmProvider><AuthCtx.Provider value={{ ...auth, session: { ...auth.session!, role } as AuthContextValue["session"] }}><MemoryRouter initialEntries={["/wirtschaftsplaene/new"]}><Routes><Route path="/wirtschaftsplaene/:planId" element={<EconomicPlanDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider></ConfirmProvider>);
 }
 function mocks(plan: object = draft) {
   vi.spyOn(api, "get").mockImplementation(async path => {
@@ -31,7 +34,13 @@ it("names the rule that moves a due date below the plan's due day", async () => 
 it("rehydrates uncomputed stored rows and reserve on reload and computes exact category IDs/strings", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue(draft);
   let view = show(); await screen.findByDisplayValue("7.100,10");
-  expect(screen.getByRole("option", { name: /OLD Historische Heizung/ })).toBeDisabled();
+  const category = screen.getByRole("combobox", { name: "Kategorie 1" });
+  expect(screen.getByText("Miteigentumsanteile")).toBeVisible();
+  expect(category).not.toHaveTextContent(/OLD|historical-id/);
+  expect(category).toHaveTextContent(/Historische Heizung \(historische Kategorie\)/);
+  fireEvent.keyDown(category, { key: "Enter" });
+  expect(screen.getByRole("option", { name: /Historische Heizung \(historische Kategorie\)/ })).toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(category, { key: "Escape" });
   expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.200,20");
   view.unmount(); view = show(); await screen.findByDisplayValue("7.100,10");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
@@ -67,6 +76,10 @@ async function showManualDraft() {
   fireEvent.click(screen.getByRole("button", { name: "+ Position" }));
   return post;
 }
+it("puts the lone button of the cost editor in an actions row, so it fills the row on a phone like its neighbours", async () => {
+  await showManualDraft();
+  expect(screen.getByRole("button", { name: "+ Position" }).parentElement).toHaveClass("actions");
+});
 it.each([[" 7200.00 ", "7200.00"], ["7200,00", "7200.00"], ["7.200,00", "7200.00"], ["7200", "7200.00"]])("computes a new zero-reserve draft with typed cost %j as %s", async (enteredAmount, sent) => {
   const post = await showManualDraft();
   fireEvent.change(screen.getByLabelText("Position – Jahresbetrag"), { target: { value: enteredAmount } });
@@ -85,7 +98,7 @@ it.each(["7200.000", "7200.", "7.200", "12000,0x", ""])("keeps the typed cost %j
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Position – Jahresbetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
-  expect(alert).not.toHaveTextContent(/planned_amount|Invalid decimal/);
+  expect(alert).not.toHaveTextContent(/planned_amount|kein gültiger Betrag/);
   expect(field).toHaveValue(enteredAmount);
   expect(field).toHaveAttribute("aria-invalid", "true");
   expect(post).not.toHaveBeenCalled();
@@ -109,7 +122,6 @@ it.each([
 ])("rejects %s with reserve '%s' and preserves edited costs", async (button, invalid) => {
   mocks();
   const post = vi.spyOn(api, "post").mockResolvedValue(draft);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show();
   const amount = await screen.findByDisplayValue("7.100,10");
   fireEvent.change(amount, { target: { value: "7200.00" } });
@@ -122,10 +134,11 @@ it.each([
   expect(reserve).toHaveAccessibleDescription(message);
   expect(amount).toHaveValue("7200.00");
   expect(post).not.toHaveBeenCalled();
-  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.change(reserve, { target: { value: "0,00" } });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: button }));
+  if (button === "Finalisieren") await confirmInApp("Finalisieren");
   await screen.findByRole("button", { name: "Berechnen" });
   expect(post).toHaveBeenCalledWith(
     `/api/economic-plans/new/${button === "Berechnen" ? "compute" : "finalize"}`,
@@ -138,9 +151,9 @@ it("hydrates the next plan on route changes without leaking active edits", async
     if (path === "/api/economic-plans/next") return { ...draft, id: "next", plan_year: 2028, draft_inputs: { planned_costs: [{ ...costs[0], planned_amount: "8100.01" }], reserve_contribution_total: "6400.10" } } as never;
     return [] as never;
   });
-  render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/wirtschaftsplaene/new"]}><Link to="/wirtschaftsplaene/next">Nächster Plan</Link><Routes><Route path="/wirtschaftsplaene/:planId" element={<EconomicPlanDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<ConfirmProvider><AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/wirtschaftsplaene/new"]}><Link to="/wirtschaftsplaene/next">Nächster Plan</Link><Routes><Route path="/wirtschaftsplaene/:planId" element={<EconomicPlanDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider></ConfirmProvider>);
   const amount = await screen.findByDisplayValue("7.100,10");
-  expect(screen.getByText(/Kategorie-ID: historical-id/)).toBeInTheDocument();
+  expect(screen.queryByText(/historical-id|Kategorie-ID/)).not.toBeInTheDocument();
   fireEvent.change(amount, { target: { value: "7777.77" } }); fireEvent.click(screen.getByRole("link", { name: "Nächster Plan" }));
   await screen.findByDisplayValue("8.100,01"); expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.400,10");
   expect(screen.queryByDisplayValue("7777.77")).not.toBeInTheDocument();
@@ -170,6 +183,17 @@ function advanceMocks(status: string, units: object[] | Error) {
     return [] as never;
   });
 }
+it("keeps the existing plan when the correction dialog is cancelled", async () => {
+  advanceMocks("finalized", []);
+  const post = vi.spyOn(api, "post");
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Korrektur erstellen" }));
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("Korrektur-Wirtschaftsplan anlegen?");
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Der bestehende Plan bleibt erhalten.");
+  await confirmInApp("Abbrechen");
+  expect(post).not.toHaveBeenCalled();
+});
+
 it.each(["draft", "finalized"])("associates each unit with its own stored advance amounts in the %s view", async status => {
   advanceMocks(status, [
     { id: "unit-01", number: "01", location: "Vorderhaus" },
@@ -182,6 +206,8 @@ it.each(["draft", "finalized"])("associates each unit with its own stored advanc
   }
   for (const [label, annual, monthly] of [["01 – Vorderhaus", "300,00 €", "25,00 €"], ["02 – Hinterhaus", "900,00 €", "75,00 €"]]) {
     const labelCell = await screen.findByText(`Einheit ${label}`, { exact: true });
+    // `break-words` would keep a unit number without a space as the column's minimum width and widen the table past its card.
+    expect(labelCell).not.toHaveClass("break-words");
     const row = within(labelCell.closest("tr")!);
     expect(row.getByText("Friedrich-Wilhelm Muster-Beispielhausen")).toBeInTheDocument();
     expect(row.getByText(annual, { exact: true })).toBeInTheDocument();
@@ -197,8 +223,8 @@ it.each(["draft", "finalized"])("shows an uneven annual advance as its installme
   mocks({ ...draft, status, plan_year: 2026, period_start: "2026-01-01", period_end: "2026-12-31", lines });
   show();
   const uneven = within((await screen.findByText("1.000,00 €", { exact: true })).closest("tr")!);
-  expect(uneven.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Jan–Apr)");
-  expect(uneven.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Mai–Dez)");
+  expect(uneven.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Januar–April)");
+  expect(uneven.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Mai–Dezember)");
   const even = within(screen.getByText("1.200,00 €", { exact: true }).closest("tr")!);
   expect(even.getByText("100,00 €", { exact: true })).toHaveTextContent(/^100,00 €$/);
 });
@@ -207,8 +233,8 @@ it("counts the installment months from the plan's first month", async () => {
   mocks({ ...draft, status: "finalized", plan_year: 2026, period_start: "2026-07-01", period_end: "2027-06-30", lines: [line] });
   show();
   const row = within((await screen.findByText("1.000,00 €", { exact: true })).closest("tr")!);
-  expect(row.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Jul–Okt)");
-  expect(row.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Nov–Jun)");
+  expect(row.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Juli–Oktober)");
+  expect(row.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (November–Juni)");
 });
 it.each([
   ["a plan shorter than twelve months", "2026-07-01", "2026-09-30", "Vorschuss im Zeitraum"],
@@ -230,8 +256,8 @@ it.each([
   ["lookup failure", new Error("Synthetic lookup failure")],
 ])("keeps stored amounts visible with an explicit unit-label fallback for %s", async (_reason, units) => {
   advanceMocks("finalized", units as object[] | Error); show();
-  const fallback = await screen.findByText("Einheit (Bezeichnung nicht verfügbar; ID: unit-01)", { exact: true });
-  expect(within(fallback.closest("tr")!).getByText("300,00 €", { exact: true })).toBeInTheDocument();
+  const fallbacks = await screen.findAllByText("Einheit (Bezeichnung nicht verfügbar)", { exact: true });
+  expect(fallbacks.some(fallback => within(fallback.closest("tr")!).queryByText("300,00 €", { exact: true }))).toBe(true);
 });
 it("distinguishes an absent unit reference from an unavailable current label", async () => {
   mocks({ ...draft, lines: [{ ...advanceLines[0], unit_id: null }] }); show();
@@ -250,7 +276,7 @@ it("shows the frozen plan addressee and the plan-start date", async () => {
 it.each([
   [new ApiError(404, "Wirtschaftsplan nicht gefunden."), "Wirtschaftsplan nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new Error("Synthetic network failure"), "Synthetic network failure"],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -337,12 +363,12 @@ it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s w
     if (path === "/api/economic-plans/new") return { ...draft, lines: refused ? [] : [advance] } as never;
     return [] as never;
   });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.spyOn(api, "post").mockImplementation(async () => { refused = true; throw new ApiError(422, message, "weg_co_owner_shares_mismatch"); });
   try {
     show();
     expect(await screen.findByRole("cell", { name: "600,00 €" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: button }));
+    if (button === "Finalisieren") await confirmInApp("Finalisieren");
     const banner = await screen.findByText(/Fehler:/);
     expect(banner.parentElement).toHaveTextContent(message);
     expect(screen.getByDisplayValue("7.100,10")).toBeInTheDocument();
@@ -351,8 +377,41 @@ it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s w
     expect(screen.queryByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" })).not.toBeInTheDocument();
     // The message is brought into view: it sits above the table, out of view of the button.
     expect(scroll).toHaveBeenCalled();
-    expect(scroll.mock.contexts[0]).toBe(banner.parentElement);
+    expect(scroll.mock.contexts[0]).toBe(banner.closest(".weg-action-error"));
   } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+const periodRefusal = "Für diesen Zeitraum ist bereits der Wirtschaftsplan 2027 dieses Objekts finalisiert. Änderungen sind nur über eine Korrektur dieses Plans möglich.";
+it("links the plan named by the period refusal and opens it without the refusal", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return draft as never;
+    if (path === "/api/economic-plans/old") return { ...draft, id: "old", status: "finalized", draft_inputs: null } as never;
+    return [] as never;
+  });
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, periodRefusal, "plan_period_conflict", undefined,
+    { code: "plan_period_conflict", message: periodRefusal, existing_plan_id: "old", existing_plan_name: "Wirtschaftsplan 2027" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Finalisieren" }));
+  await confirmInApp("Finalisieren");
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent(`Fehler: ${periodRefusal}`);
+  const link = within(refusal).getByRole("link", { name: "Wirtschaftsplan 2027" });
+  expect(link).toHaveAttribute("href", "/wirtschaftsplaene/old");
+  fireEvent.click(link);
+  expect(await screen.findByRole("heading", { name: "Wirtschaftsplan 2027 Finalisiert" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+it("shows a period refusal that carries no plan as the sentence alone", async () => {
+  const message = "Der Zeitraum überschneidet einen finalisierten Wirtschaftsplan dieses Objekts.";
+  mocks();
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, "plan_period_conflict", undefined,
+    { code: "plan_period_conflict", message }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Finalisieren" }));
+  await confirmInApp("Finalisieren");
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent(`Fehler: ${message}`);
+  expect(within(refusal).queryByRole("link")).not.toBeInTheDocument();
 });
 
 it("keeps the stored result visible when the failed request left it on the server", async () => {
@@ -363,4 +422,39 @@ it("keeps the stored result visible when the failed request left it on the serve
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
   expect(await screen.findByText(/Fehler:/)).toBeVisible();
   expect(screen.getByRole("cell", { name: "600,00 €" })).toBeVisible();
+});
+
+it("keeps the title and the way back around a lost read and names the unreachable server", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  try {
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(screen.getByRole("heading", { level: 1, name: "Wirtschaftsplan" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "← Alle Wirtschaftspläne" })).toHaveAttribute("href", "/wirtschaftsplaene");
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("asks for the category without dashes, breaks long names and names an unknown status in German", async () => {
+  const long = "P".repeat(60);
+  const line = { id: "advance", owner_profile_id: "op", unit_id: "unit", planned_amount: "12.00", monthly_amount: "1.00" };
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return { ...draft, draft_inputs: null, lines: [line], status: "archived" } as never;
+    if (path === "/api/properties") return [{ id: "p", name: long }] as never;
+    if (path === "/api/owner-profiles") return [{ id: "op", person_id: "person" }] as never;
+    if (path === "/api/persons") return [{ id: "person", first_name: "Ada", last_name: long }] as never;
+    if (path.startsWith("/api/units")) return [{ id: "unit", number: long }] as never;
+    return [] as never;
+  });
+  const view = show();
+  await screen.findByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" });
+  expect(Array.from(view.container.querySelectorAll(".breakable-token"), token => token.textContent)).toEqual([long, long, long]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Unbekannter Status");
+  view.unmount();
+  mocks({ ...draft, draft_inputs: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Position" }));
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Kategorie 1" })).options[0].text).toBe("Kategorie wählen");
 });

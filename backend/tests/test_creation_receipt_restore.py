@@ -2,7 +2,8 @@
 
 A property made in the property form keeps a `property_creation_receipt`, a CSV master-data import keeps a
 `master_import_batch` and a receipt for each property it made, and the source refuses to delete a property, unit or person
-one of them names: 409 "An immutable creation or import receipt retains this record.". The import left both tables out, so
+one of them names: 409 "Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen
+Eintrag fest. Er kann deshalb nicht gelöscht werden.". The import left both tables out, so
 the same records could be deleted in the restored organization (204). Their insert policies bind `actor_user_id` to the
 signed-in user, and the archived actor is an inactive placeholder whenever the importing administrator does not carry the
 archived actor's address. The import names the very row it restores and its archived actor in a transaction-local setting,
@@ -33,7 +34,7 @@ from tests.test_organization_export import export_store as export_store, unpack
 from tests.test_organization_import import import_target as import_target, repack, source_organization_deleted
 from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world  # noqa: F401
 
-RECEIPT = 'An immutable creation or import receipt retains this record.'
+RECEIPT = 'Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.'
 MARKERS = {'property_creation_receipt': 'app.organization_import_property_creation_receipt',
            'master_import_batch': 'app.organization_import_master_import_batch'}
 FORM_PROPERTY = {'name': 'Formhaus', 'street': 'Formweg 3', 'zip_code': '12345', 'city': 'Teststadt',

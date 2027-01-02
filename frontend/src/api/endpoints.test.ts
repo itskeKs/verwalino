@@ -25,8 +25,6 @@ const callCases: CallCase[] = [
   { name: "saveAiSettings", run: () => endpoints.saveAiSettings("org-1", BODY), method: "put", args: ["/api/organizations/org-1/ai-settings", BODY] },
   { name: "listAiModels without options", run: () => endpoints.listAiModels("org-1"), method: "post", args: ["/api/organizations/org-1/ai-settings/models", {}] },
   { name: "listAiModels with key, provider and base URL", run: () => endpoints.listAiModels("org-1", "sk-test", "openai" as never, "https://llm.example"), method: "post", args: ["/api/organizations/org-1/ai-settings/models", { api_key: "sk-test", provider: "openai", base_url: "https://llm.example" }] },
-  { name: "getPreferences", run: () => endpoints.getPreferences(), method: "get", args: ["/api/auth/preferences", { signal: undefined }] },
-  { name: "updatePreferences", run: () => endpoints.updatePreferences("klar" as never), method: "patch", args: ["/api/auth/preferences", { design_theme: "klar" }, { signal: undefined }] },
   { name: "getReserveLedger", run: () => endpoints.getReserveLedger("run-1"), method: "get", args: ["/api/weg-settlements/run-1/reserve-ledger"] },
   { name: "addReserveOverride", run: () => endpoints.addReserveOverride("run-1", BODY), method: "post", args: ["/api/weg-settlements/run-1/reserve-ledger/overrides", BODY] },
   { name: "reduceReserveContribution", run: () => endpoints.reduceReserveContribution("run-1", "entry-1", "12.00", "Korrektur"), method: "post", args: ["/api/weg-settlements/run-1/reserve-ledger/overrides/entry-1/reduce", { reduced_to: "12.00", reason: "Korrektur" }] },
@@ -48,7 +46,6 @@ const callCases: CallCase[] = [
   { name: "archiveMandateDocument", run: () => endpoints.archiveMandateDocument("m1", "d1", "Falschablage"), method: "post", args: ["/api/mandates/m1/documents/d1/archive", { reason: "Falschablage" }] },
   { name: "deleteMandateDocument", run: () => endpoints.deleteMandateDocument("m1", "d1"), method: "delete", args: ["/api/mandates/m1/documents/d1"] },
   { name: "listMandates", run: () => endpoints.listMandates(), method: "get", args: ["/api/mandates"] },
-  { name: "listProperties", run: () => endpoints.listProperties(), method: "get", args: ["/api/properties"] },
   { name: "getProperty", run: () => endpoints.getProperty("p1"), method: "get", args: ["/api/properties/p1"] },
   { name: "createProperty without idempotency key", run: () => endpoints.createProperty(BODY), method: "post", args: ["/api/properties", BODY, undefined] },
   { name: "createProperty with idempotency key", run: () => endpoints.createProperty(BODY, "key-1"), method: "post", args: ["/api/properties", BODY, KEY_HEADERS] },
@@ -132,6 +129,8 @@ callCases.push(
   { name: "computeSettlement without body posts null", run: () => endpoints.computeSettlement("s1"), method: "post", args: ["/api/settlements/s1/compute", null] },
   { name: "previewSettlement with body", run: () => endpoints.previewSettlement("s1", BODY), method: "post", args: ["/api/settlements/s1/preview", BODY] },
   { name: "finalizeSettlement without body posts null", run: () => endpoints.finalizeSettlement("s1"), method: "post", args: ["/api/settlements/s1/finalize", null] },
+  { name: "previewSettlementCorrectionGroup", run: () => endpoints.previewSettlementCorrectionGroup(BODY), method: "post", args: ["/api/settlements/correction-group/preview", BODY] },
+  { name: "finalizeSettlementCorrectionGroup", run: () => endpoints.finalizeSettlementCorrectionGroup(BODY), method: "post", args: ["/api/settlements/correction-group/finalize", BODY] },
   { name: "createSettlementCorrection", run: () => endpoints.createSettlementCorrection("s1"), method: "post", args: ["/api/settlements/s1/correction"] },
   { name: "deleteSettlement", run: () => endpoints.deleteSettlement("s1"), method: "delete", args: ["/api/settlements/s1"] },
   { name: "listEconomicPlans filtered by property", run: () => endpoints.listEconomicPlans("p1"), method: "get", args: ["/api/economic-plans?property_id=p1"] },
@@ -319,6 +318,14 @@ describe("uploads", () => {
   });
 });
 
+it("sorts the full property list by German name and numeric suffix", async () => {
+  const records = ["Zentrum", "Ähre 10", "Ähre 2"].map(name => ({ name }));
+  (api.get as unknown as Mock).mockResolvedValueOnce(records);
+  expect((await endpoints.listProperties()).map(item => item.name)).toEqual(["Ähre 2", "Ähre 10", "Zentrum"]);
+  expect(api.get).toHaveBeenCalledWith("/api/properties");
+  expect(records[0].name).toBe("Zentrum");
+});
+
 describe("listTaskAssignees", () => {
   it("follows the cursor until the last page and concatenates the users", async () => {
     const anna = { id: "user-anna" };
@@ -386,6 +393,7 @@ describe("coverage", () => {
       ...callCases.map(c => c.name),
       ...urlCases.map(c => c.name),
       ...uploadCases.map(c => c.name),
+      "listProperties",
       "listTaskAssignees",
       "pollDeclarationImport",
       "terminalDeclarationImportStatuses",

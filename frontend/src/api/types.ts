@@ -1047,6 +1047,22 @@ export interface CommercialPreallocationIn {
   commercial_reason: string | null;
 }
 
+export interface CorrectionGroupRequest {
+  members: {
+    run_id: string;
+    manual_amounts?: ManualAmountIn[] | null;
+    external_amounts?: ExternalAmountIn[] | null;
+  }[];
+}
+
+export interface CorrectionGroupResult {
+  members: { run_id: string; total_cost: string; balance: string }[];
+}
+
+export interface CorrectionGroupPreview extends CorrectionGroupResult {
+  preview_digest: string;
+}
+
 export interface ComputeRequest {
   external_amounts: ExternalAmountIn[];
   manual_amounts: ManualAmountIn[];
@@ -1083,6 +1099,7 @@ export interface DocumentAddressee {
 }
 
 export interface EconomicPlan {
+  accounting_scope_id?: string | null;
   addressees?: DocumentAddressee[];
   id: string;
   organization_id: string;
@@ -1509,6 +1526,11 @@ export interface DunningIncludedItem {
   soll: string;
   ist: string;
   open_amount: string;
+  /**
+   * Stored with the item when it has one. An item without a year at all (`period_year` null: a refund or payout) is due on its
+   * value date, one item per date; a notice issued before #1187 stored the year 0 and the first of January instead.
+   */
+  due_date?: string;
 }
 
 export interface DunningCreateTenant {
@@ -2178,8 +2200,6 @@ export interface SettlementPeriod {
   period_start: string;
   period_end: string;
 }
-export type DesignTheme = "klar" | "warm";
-export interface UserPreferences { design_theme: DesignTheme }
 
 export interface UnitHouseholdRow {
   valid_from: string;

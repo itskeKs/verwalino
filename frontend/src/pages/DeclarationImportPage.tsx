@@ -1,3 +1,7 @@
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { FileField } from "../components/ui/file-field";
+import { Select } from "../components/ui/select";
 import { DeclarationImportStatus, DeclarationImportTarget } from "../components/declarations/DeclarationImportStatus";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
 import { useMeldungen } from "../components/meldungen/useMeldungen";
@@ -22,6 +26,7 @@ import type {
   DeclarationImportMode,
   DeclarationImportStatus as ImportStatus,
 } from "../api/types";
+import { BreakableText } from "../components/ui/BreakableText";
 
 // An import that finishes while its page shows the steps stays on that page this long, so that the user sees every
 // step done, and then continues to the review.
@@ -55,6 +60,8 @@ const FAILURE_MESSAGES: Record<string, string> = {
   PROVIDER_IMAGE_INPUT_UNSUPPORTED: `Das Modell unter „Dokumente einlesen“ kann keine Bilder lesen, deshalb konnten die Seiten nicht eingelesen werden. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_READING_MODEL}, das Bilder lesen kann.`,
   OPENAI_REQUEST_FAILED: `Die Anfrage an den Anbieter ist fehlgeschlagen. ${ORIGINAL_KEPT} Die Administration kann in den Einstellungen die gewählten Modelle unter „Dokumente einlesen“ und „Informationen extrahieren“ prüfen.`,
   PROVIDER_REFUSAL: `Das Modell hat sich geweigert, das Dokument zu verarbeiten. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
+  PROVIDER_INCOMPLETE: `Die Antwort des Modells war länger als erlaubt und wurde abgeschnitten. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
+  PROVIDER_RESERVATION_ESTIMATE_INVALID: `Der Umfang einer Anfrage an das Modell konnte nicht berechnet werden. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
   PROVIDER_SCHEMA_FAILURE: `Das Modell hat keine auswertbare Antwort geliefert. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
   IMPORT_TOKEN_BUDGET_EXCEEDED: `Das Tokenlimit für diesen Import ist erreicht. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen. ${ORIGINAL_KEPT} ${SMALLER_IMPORT}`,
   IMPORT_COST_BUDGET_EXCEEDED: `Das Kostenlimit für diesen Import ist erreicht. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen. ${ORIGINAL_KEPT} ${SMALLER_IMPORT}`,
@@ -377,33 +384,36 @@ export function DeclarationImportPage() {
   const targetPropertyId = item?.target_property_id ?? propertyId;
 
   const documentTitles = documents.filter((document) => document.status === "uploaded").map((document) => document.title);
+  // The chooser is emptied once the files are staged; its status names the files of the list below instead of saying none is chosen.
+  const heldNames = documents.map((document) => document.file?.name ?? document.document?.original_filename ?? document.title);
+  const heldStatus = heldNames.length > 1 ? `${heldNames.length} Dateien ausgewählt` : heldNames[0];
   const heading = (
     <div className="declaration-import-heading">
-      <div>
+      <div className="[&>*]:!my-0">
         <h1>Teilungserklärung einlesen</h1>
         <p className="empty-hint">Der Import erstellt zunächst nur einen prüfbaren Entwurf. Daten werden erst nach fachlicher Freigabe übernommen.</p>
       </div>
-      {item && <span className="badge badge--draft">{item.status_label}</span>}
+      {/* The badge is the one place that says the status; as a status region it also announces a change. */}
+      {item && <span className="badge badge--draft" role="status">{item.status_label}</span>}
     </div>
   );
-  const errorLine = statusError && <p className="error-text" role="alert">{statusError}</p>;
+  const errorLine = statusError && <Notice tone="error">{statusError}</Notice>;
 
   // An address of a started import that has not been read yet shows neither the form nor a step.
   if (importId && !item) {
     return (
-      <main className="declaration-import-page">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
-        {errorLine || <p className="declaration-import-live" role="status">Import wird geladen…</p>}
-      </main>
+        <ListState loading={!statusError} error={statusError} retry={() => navigate(0)} empty={null} />
+      </div>
     );
   }
 
   if (item && item.status !== "DRAFT") {
     return (
-      <main className="declaration-import-page">
+      <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
         {errorLine}
-        <p className="declaration-import-live" aria-live="polite">{`Importstatus: ${item.status_label}.`}</p>
         <DeclarationImportStatus
           item={item}
           documentTitles={documentTitles}
@@ -414,44 +424,39 @@ export function DeclarationImportPage() {
           onRetry={() => void retryImport()}
         />
         <DeclarationRunBudget runs={item.runs ?? []} />
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="declaration-import-page">
+    <div className="declaration-import-page grid gap-6 [&>*]:!my-0">
       {heading}
-      {errorLine}
-      <p className="declaration-import-live" aria-live="polite">
-        {creating ? "Importentwurf wird vorbereitet." : item ? `Importstatus: ${item.status_label}.` : "Importentwurf wird vorbereitet."}
-      </p>
+      {errorLine || (creating || !item) && <p className="declaration-import-live" aria-live="polite">Importentwurf wird vorbereitet.</p>}
 
       <DeclarationRunBudget runs={item?.runs ?? []} />
 
-      <ol className="declaration-import-steps" aria-label="Importschritte">
+      <ol className="declaration-import-steps !gap-2" aria-label="Importschritte">
         <li>Ziel</li><li>Dokumente</li><li>Verarbeitung</li><li>Ergebnis</li>
       </ol>
 
-      <section className="card declaration-import-section" aria-labelledby="declaration-target-heading">
+      <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-target-heading">
         <h2 id="declaration-target-heading">1. Ziel</h2>
         <DeclarationImportTarget mode={targetMode} propertyId={targetPropertyId} />
       </section>
 
-      <section className="card declaration-import-section" aria-labelledby="declaration-documents-heading">
+      <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-documents-heading">
         <h2 id="declaration-documents-heading">2. Dokumente</h2>
         <fieldset disabled={!activeImportId || creating || !draftEditable}>
-          <legend>PDF-Dateien auswählen</legend>
-          <label htmlFor="declaration-files">PDF-Dateien auswählen</label>
-          <input id="declaration-files" aria-label="PDF-Dateien auswählen" type="file" accept="application/pdf,.pdf" multiple onChange={selectFiles} />
+          <FileField aria-label="PDF-Dateien auswählen" id="declaration-files" accept="application/pdf,.pdf" multiple onChange={selectFiles} heldStatus={heldStatus} />
           <p className="empty-hint">Erlaubt sind PDFs bis maximal {formatUploadLimit(maxUploadBytes)} pro Datei. Die serverseitige Prüfung bleibt maßgeblich.</p>
         </fieldset>
-        {selectionError && <p className="error-text" role="alert">{selectionError}</p>}
+        {selectionError && <Notice tone="error"><BreakableText>{selectionError}</BreakableText></Notice>}
 
         {documents.length > 0 && (
-          <div className="declaration-document-list" aria-label="Ausgewählte Dokumente">
+          <div className="declaration-document-list !gap-4" aria-label="Ausgewählte Dokumente">
             {documents.map((document, index) => (
-              <article key={document.localId} className="declaration-document-item">
-                <div className="declaration-document-main">
+              <article key={document.localId} className="declaration-document-item grid gap-4 [&>*]:!my-0">
+                <div className="select-caption-grid grid gap-4 sm:grid-cols-2">
                   <label>
                     Dokumenttitel
                     <input
@@ -463,7 +468,7 @@ export function DeclarationImportPage() {
                   </label>
                   <label>
                     Dokumenttyp
-                    <select
+                    <Select
                       aria-label="Dokumenttyp"
                       value={document.role}
                       disabled={document.status !== "uploaded" || !draftEditable}
@@ -473,11 +478,11 @@ export function DeclarationImportPage() {
                       <option value="AMENDMENT">Nachtrag</option>
                       <option value="ANNEX">Anlage</option>
                       <option value="OTHER">Sonstiges</option>
-                    </select>
+                    </Select>
                   </label>
                 </div>
-                <p className="empty-hint" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
-                <div className="form-actions declaration-document-actions">
+                <p className="empty-hint empty-hint--flush" aria-live="polite"><BreakableText>{`${uploadStatusLabel(document.status)}${document.error ? `: ${document.error}` : ""}`}</BreakableText></p>
+                <div className="actions">
                   {document.status === "ready" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.filter((candidate) => candidate.localId !== document.localId))}>Vor Upload entfernen</button>}
                   {document.status === "error" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.map((candidate) => candidate.localId === document.localId ? { ...candidate, status: "ready", error: undefined } : candidate))}>Upload erneut vorbereiten</button>}
                   <button type="button" className="btn btn--small" disabled={!draftEditable || reordering || index === 0 || document.status !== "uploaded" || documents[index - 1]?.status !== "uploaded"} aria-label={`${document.title} nach oben verschieben`} onClick={() => void reorderDocuments(document.localId, -1)}>Nach oben</button>
@@ -487,24 +492,26 @@ export function DeclarationImportPage() {
             ))}
           </div>
         )}
-        <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
-          {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={!draftEditable || uploadingBatch || !documents.some((document) => document.status === "ready") || !activeImportId} onClick={() => void uploadReadyDocuments()}>
+            {uploadingBatch ? "PDFs werden hochgeladen…" : "Ausgewählte PDFs hochladen"}
+          </button>
+        </div>
       </section>
 
-      <section className="card declaration-import-section" aria-labelledby="declaration-processing-heading">
+      <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-processing-heading">
         <h2 id="declaration-processing-heading">3. Verarbeitung</h2>
         <p>Für die Extraktion werden die benötigten Dokumentabschnitte vom KI-Anbieter Ihrer Organisation verarbeitet. Die Originaldateien bleiben dem Importentwurf zugeordnet und werden nicht automatisch als Stammdaten übernommen.</p>
-        {!canStart && item?.status === "DRAFT" && <p className="empty-hint">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
-        <button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
+        {!canStart && item?.status === "DRAFT" && <p className="empty-hint empty-hint--flush">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
+        <div className="actions"><button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
           {starting ? "Import wird gestartet…" : "Import starten"}
-        </button>
+        </button></div>
       </section>
 
-      <section className="card declaration-import-section" aria-labelledby="declaration-result-heading">
+      <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
-        <p className="empty-hint">Noch kein abschließendes Ergebnis.</p>
+        <p className="empty-hint empty-hint--flush">Kein abschließendes Ergebnis vorhanden.</p>
       </section>
-    </main>
+    </div>
   );
 }

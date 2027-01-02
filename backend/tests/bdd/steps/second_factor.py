@@ -20,7 +20,7 @@ from app import admin_cli
 from app.models.audit_event import AuditEvent
 from tests.bdd.steps.password import CURRENT_PASSWORD, _sign_in
 
-GENERIC_INVALID_MESSAGE = "Invalid credentials"
+GENERIC_INVALID_MESSAGE = "Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut."
 OPERATOR_REASON = "Lost phone and recovery codes; confirmed through the second contact of the legal notice"
 
 

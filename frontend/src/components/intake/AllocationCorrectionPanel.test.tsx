@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AllocationCorrectionPanel } from './AllocationCorrectionPanel';
@@ -43,11 +44,11 @@ it('requires explicit successor IDs and prevents selections that overfill a prop
   const first = screen.getByRole('combobox', { name: /Nachfolger für Teil 1/ });
   const second = screen.getByRole('combobox', { name: /Nachfolger für Teil 2/ });
   expect(confirm).toBeDisabled();
-  fireEvent.change(first, { target: { value: 'line-2' } });
-  fireEvent.change(second, { target: { value: 'line-2' } });
+  chooseOption(first, 'line-2');
+  chooseOption(second, 'line-2');
   expect(confirm).toBeDisabled();
   expect(screen.getByRole('alert')).toHaveTextContent('übersteigen den Betrag');
-  fireEvent.change(second, { target: { value: 'line-1' } });
+  chooseOption(second, 'line-1');
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
   await waitFor(() => expect(requests[0]).toMatchObject({ bank_coverage_successors: { 'old-1': 'line-2', 'old-2': 'line-1' } }));
@@ -78,6 +79,19 @@ it.each([403, 409])('clears rejected confirmation and requires a fresh preview a
   fireEvent.click(screen.getByRole('button', { name: 'Gesamte Aufteilung verbindlich korrigieren' })); await screen.findByRole('alert');
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument(); expect(screen.queryByText('Dieselbe Korrektur erneut senden')).not.toBeInTheDocument();
   await complete(); expect(screen.getByRole('button', { name: 'Gesamte Aufteilung verbindlich korrigieren' })).toBeEnabled();
+});
+it('loads a fresh preview that is asked for the moment a rejection is shown', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => options.method === 'POST' ? json({}, 409) : json(preview)));
+  render(<AllocationCorrectionPanel {...props} />); await complete();
+  // Clicks right after the commit that shows the alert, before React's next task, in every run and not only on a slow machine.
+  const observer = new MutationObserver(() => {
+    if (!screen.queryByRole('alert')) return;
+    observer.disconnect();
+    fireEvent.click(screen.getByRole('button', { name: 'Korrekturvorschau laden' }));
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Gesamte Aufteilung verbindlich korrigieren' }));
+  expect(await screen.findByLabelText('Begründung der Korrektur')).toBeInTheDocument();
 });
 it('hides retained receipt and cancels the confirmation when parent authority is being refreshed', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json(preview)));

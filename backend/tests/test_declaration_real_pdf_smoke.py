@@ -29,8 +29,7 @@ def _synthetic_pipeline_provider(document_key: str, *, invented_quote: bool = Fa
         DocumentInventoryOutput,
         FactPayload,
         IntegerValue,
-        MeaFraction,
-        ReconciliationOutput,
+        ReconciliationAnswer,
         RuleExtractionOutput,
         TargetedRecheckOutput,
         TextValue,
@@ -60,22 +59,6 @@ def _synthetic_pipeline_provider(document_key: str, *, invented_quote: bool = Fa
             confidence=0.99,
             evidence=evidence,
         ),
-        FactPayload(
-            subject_key="unit:one",
-            field="number",
-            raw_value="1",
-            normalized_value=TextValue(kind="TEXT", value="1"),
-            confidence=0.99,
-            evidence=evidence,
-        ),
-        FactPayload(
-            subject_key="unit:one",
-            field="mea",
-            raw_value="1/1",
-            normalized_value=MeaFraction(kind="MEA", numerator=1, denominator=1),
-            confidence=0.99,
-            evidence=evidence,
-        ),
     ]
 
     class _RecordingFakeProvider(FakeDeclarationProvider):
@@ -90,10 +73,10 @@ def _synthetic_pipeline_provider(document_key: str, *, invented_quote: bool = Fa
                         }
                     ]
                 ),
-                core_output=CoreExtractionOutput(facts=facts),
+                core_output=CoreExtractionOutput(facts=facts, units=[dict(number="1", usage_type="WOHNUNG", share="1/1", confidence=.99, evidence=evidence)]),
                 rules_output=RuleExtractionOutput(rules=[]),
-                reconciliation_output=ReconciliationOutput(
-                    facts=facts, rules=[], mea_set_status="COMPLETE"
+                reconciliation_output=ReconciliationAnswer(
+                    facts=facts, rules=[]
                 ),
                 recheck_output=TargetedRecheckOutput(),
             )

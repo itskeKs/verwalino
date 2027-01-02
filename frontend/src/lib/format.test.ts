@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, directedMoney, formatBalance, formatDirectedMoney, OPEN_BALANCE_WORDS, OWED_PLAIN_WORDS, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -72,6 +72,10 @@ describe("formatDateTime", () => {
 
   it("uses the Berlin date and time for a UTC instant near midnight", () => {
     expect(formatDateTime("2026-11-01T23:30:00Z")).toBe("02.11.2026, 00:30 Uhr");
+  });
+
+  it("reads a timestamp that the API wrote with a space and microseconds", () => {
+    expect(formatDateTime("2026-12-24 18:15:40.073756+00:00")).toBe("24.12.2026, 19:15 Uhr");
   });
 
   it("zero-pads single-digit day, month, hour and minute", () => {
@@ -148,5 +152,52 @@ describe("formatElapsed", () => {
 describe("countOf", () => {
   it.each([[0, "0 Kontakte"], [1, "1 Kontakt"], [2, "2 Kontakte"]])("writes %i with its noun in the right number", (count, shown) => {
     expect(countOf(count, "Kontakt", "Kontakte")).toBe(shown);
+  });
+});
+
+describe("formatFileSize", () => {
+  it.each([
+    [0, "0 B"], [512, "512 B"], [1023, "1023 B"], [1024, "1 KB"], [12345, "12 KB"], [1047552, "1.023 KB"],
+    [1048064, "1,0 MB"], [1572864, "1,5 MB"], [26214400, "25,0 MB"], [1572864000, "1.500,0 MB"],
+  ])("writes %i bytes as %s, number and unit joined by a non-breaking space", (bytes, text) => {
+    expect(formatFileSize(bytes)).toBe(text.replace(" ", "\u00a0"));
+  });
+});
+
+describe("directedMoney", () => {
+  const words = { positive: "Nachzahlung", negative: "Guthaben", zero: "Saldo" };
+  it("names the direction of a balance by a word and shows the amount without a sign", () => {
+    expect(directedMoney(-14460n, words)).toEqual({ word: "Guthaben", amount: "144,60 €" });
+    expect(directedMoney(14460n, words)).toEqual({ word: "Nachzahlung", amount: "144,60 €" });
+    expect(directedMoney(0n, words)).toEqual({ word: "Saldo", amount: "0,00 €" });
+    expect(directedMoney(-1n, words)).toEqual({ word: "Guthaben", amount: "0,01 €" });
+    expect(directedMoney(-123456789n, words).amount).toBe("1.234.567,89 €");
+  });
+});
+
+describe("formatBalance", () => {
+  it("reads what is owed as Rückstand and a credit as Guthaben, both without a sign, and zero as a plain amount", () => {
+    expect(formatBalance(50000n)).toBe("Rückstand 500,00 €");
+    expect(formatBalance(-50000n)).toBe("Guthaben 500,00 €");
+    expect(formatBalance(0n)).toBe("0,00 €");
+    expect(formatBalance(-123456789n)).toBe("Guthaben 1.234.567,89 €");
+  });
+});
+
+describe("OWED_PLAIN_WORDS and OPEN_BALANCE_WORDS", () => {
+  it("names a credit by the word and the unsigned amount, never by a minus", () => {
+    expect(formatDirectedMoney(-14460n, OWED_PLAIN_WORDS)).toBe("Guthaben 144,60 €");
+    expect(formatDirectedMoney(-273000n, OPEN_BALANCE_WORDS)).toBe("Guthaben 2.730,00 €");
+  });
+
+  it("keeps an owed amount plain where the label says it is owed, and names it where the word is true", () => {
+    expect(formatDirectedMoney(273000n, OWED_PLAIN_WORDS)).toBe("2.730,00 €");
+    expect(formatDirectedMoney(273000n, OPEN_BALANCE_WORDS)).toBe("Offen 2.730,00 €");
+    expect(formatBalance(14460n)).toBe("Rückstand 144,60 €");
+  });
+
+  it("prints zero plain", () => {
+    expect(formatDirectedMoney(0n, OWED_PLAIN_WORDS)).toBe("0,00 €");
+    expect(formatDirectedMoney(0n, OPEN_BALANCE_WORDS)).toBe("0,00 €");
   });
 });

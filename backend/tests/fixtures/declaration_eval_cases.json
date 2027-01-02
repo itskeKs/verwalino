@@ -18,6 +18,13 @@
     "rules": []
   }],
   "fixed_core_contract": {
+    "model_prefixes": ["property", "legal_reference", "assignment"],
+    "unit_readings": [
+      {"number":"1", "usage_type":"WOHNUNG", "location":"Erdgeschoss", "share":"450/1.000"},
+      {"number":"2", "usage_type":"WOHNUNG", "location":"Obergeschoss", "share":"45/100"},
+      {"number":"2", "usage_type":"WOHNUNG", "location":"Obergeschoß", "share":"450,00/1.000stel"},
+      {"number":"G1", "usage_type":"STELLPLATZ", "share":"100"}
+    ],
     "usage_type_values": ["WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"],
     "fields_by_prefix": {
       "property": ["name", "street", "zip_code", "city", "management_type", "mea_denominator"],

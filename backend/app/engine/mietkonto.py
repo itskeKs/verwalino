@@ -244,6 +244,7 @@ class ExpectedCharge:
     days_in_month: int | None = None
     due_date: date | None = None
     combined_advance: bool = False
+    special_levy_id: uuid.UUID | None = None
 
 
 def special_levy_expected_charges(
@@ -522,7 +523,7 @@ def owner_expected_charges(
 # ===========================================================================
 @dataclass(frozen=True)
 class OpenItem:
-    """The DERIVED saldo per (period, type, optional due date) -- m6 section 1.4 / 3.
+    """The DERIVED saldo per (period, type, optional due date and levy) -- m6 section 1.4 / 3.
 
     open = Soll - zugeordnetes Ist.
       open > 0 -> Rückstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
@@ -539,9 +540,12 @@ class OpenItem:
     open_amount: Decimal  # soll - ist
     due_date: date | None = None
     is_due: bool | None = None
+    # The dated changes of Ist of the position (the value date and the signed amount of each payment), kept with
+    # `include_payment_dates` and always for a booking without a year, whose value dates are its due dates (#1187).
     payment_changes: tuple[tuple[date, Decimal], ...] = ()
     combined_advance: bool = False
     reconciled_advance: bool = False
+    special_levy_id: uuid.UUID | None = None
 
     @property
     def is_arrears(self) -> bool:
@@ -557,7 +561,7 @@ class MietkontoResult:
     """Soll/Ist/Saldo over a period (m6 section 3.1).
 
     `open_items` is one row per (period_year, period_month, payment_type), with
-    separate due dates for frozen one-off obligations. Totals are cent-exact
+    separate due dates for one-off obligations and separate levies for dunning. Totals are cent-exact
     sums (no re-round).
     `balance` = soll_total - ist_total (>0 = owes; <0 = overpaid/credit).
     `other_scope_ist` is the part of `ist_total` that came from payments marked `other_scope`
@@ -759,7 +763,8 @@ def account_statement(
     the (year, None) bucket (a Pauschalzahlung for the whole period).
 
     Dated one-off charges retain their due dates; each monthly payment bucket
-    is applied once, oldest due first. Recurring monthly charges are unchanged.
+    is applied once, oldest due first. Charges on one day merge unless they
+    name separate levies for dunning. Those keep their input order (recorded first).
     Deterministic order: by (year, month-or-0, payment_type, due_date).
     With as_of, partition the signed open amounts by their existing due dates,
     inclusive of the cutoff. Undated buckets fall back to their period start;
@@ -839,24 +844,26 @@ def account_statement(
 
     # Aggregate Soll per key.
     soll_by_key: dict[tuple[int | None, int | None, str], Decimal] = {}
-    dated_soll: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
+    dated_soll: dict[tuple[int | None, int | None, str], dict[tuple[date, uuid.UUID | None], Decimal]] = {}
     combined_keys = {(c.period_year, c.period_month, c.payment_type) for c in expected_charges if c.combined_advance}
     for c in expected_charges:
         key = (c.period_year, c.period_month, c.payment_type)
         soll_by_key[key] = soll_by_key.get(key, Decimal("0.00")) + _money(c.amount)
         if c.due_date is not None:
             dates = dated_soll.setdefault(key, {})
-            dates[c.due_date] = dates.get(c.due_date, Decimal("0.00")) + _money(c.amount)
+            position = (c.due_date, c.special_levy_id)
+            dates[position] = dates.get(position, Decimal("0.00")) + _money(c.amount)
 
     # Dunning can retain the dates of the same allocations for interest.
     # Neither the allocation order nor the resulting open balances change.
-    # The set-off needs them too: it places a payment without a year by its value date.
+    # The set-off needs them too: it places a payment without a year by its value date, and a dunning notice dates
+    # such a booking by it, so a booking without a year always keeps them (#1187).
     dated_ist: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
     # Aggregate Ist per key (booked, not reversed, not a reversal-of -> net).
     ist_by_key: dict[tuple[int | None, int | None, str], Decimal] = {}
     for p in payments:
         key = _ist_key(p)
-        if (include_payment_dates or set_off_surplus) and p.value_date is not None:
+        if (include_payment_dates or set_off_surplus or p.period_year is None) and p.value_date is not None:
             daily = dated_ist.setdefault(key, {})
             daily[p.value_date] = daily.get(p.value_date, Decimal("0")) + p.signed_amount
         ist_by_key[key] = ist_by_key.get(key, Decimal("0.00")) + p.signed_amount
@@ -879,13 +886,12 @@ def account_statement(
             # arrears, and surplus credit remains on the last dated position
             # (until `_set_off_surplus` moves it, where the statement asks for that).
             remaining = ist
-            dated_amounts = sorted(dates.items())
             undated = soll - sum(dates.values(), Decimal("0.00"))
             if undated:
-                fallback = date(key[0], key[1] or 1, 1)
-                dates = {**dates, fallback: dates.get(fallback, Decimal("0.00")) + undated}
-                dated_amounts = sorted(dates.items())
-            for index, (due, amount) in enumerate(dated_amounts):
+                fallback = (date(key[0], key[1] or 1, 1), None)
+                dates[fallback] = dates.get(fallback, Decimal("0.00")) + undated
+            dated_amounts = sorted(dates.items(), key=lambda pair: pair[0][0])
+            for index, ((due, levy_id), amount) in enumerate(dated_amounts):
                 last = index == len(dated_amounts) - 1
                 paid = remaining if last else min(remaining, amount)
                 remaining -= paid
@@ -906,7 +912,7 @@ def account_statement(
                     allocated = next_allocated
                 changes = remainder_changes
                 items.append(OpenItem(period_year=key[0], period_month=key[1], payment_type=key[2],
-                    soll=amount, ist=paid, open_amount=_money(amount - paid), due_date=due,
+                    soll=amount, ist=paid, open_amount=_money(amount - paid), due_date=due, special_levy_id=levy_id,
                     payment_changes=tuple(paid_changes), combined_advance=key in combined_keys,
                     reconciled_advance=key in combined_keys and key[:2] in reconciled_periods))
         else:
@@ -921,7 +927,8 @@ def account_statement(
     if set_off_surplus:
         items = _set_off_surplus(items, as_of)
         if not include_payment_dates:
-            items = [replace(item, payment_changes=()) for item in items]
+            # A booking without a year keeps its dates: they are its due dates in a dunning (`dated_positions`, #1187).
+            items = [item if item.period_year is None else replace(item, payment_changes=()) for item in items]
     if period is not None:
         # A position of money outside the period is no row of it; one that holds nothing any more (its money settled
         # other positions) changes no figure and stays listed, as it always was.

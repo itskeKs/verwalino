@@ -2,7 +2,7 @@ from decimal import Decimal
 import subprocess
 from pytest_bdd import given, when, then, parsers
 from tests.commercial_preallocation_support import commercial_property, commercial_rule, REASON
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, choose
 from tests.bdd.report import artifact_directory, attach_artifact
 from playwright.async_api import expect
 
@@ -76,7 +76,7 @@ async def commercial_draft_form(browser_world, request):
 @browser_step
 async def commercial_fill_form(browser_world):
     page = browser_world.page
-    await page.get_by_label('Vorwegabzug', exact=True).select_option('percent')
+    await choose(page.get_by_label('Vorwegabzug', exact=True), 'percent')
     await page.get_by_label('Gewerbeanteil (%)', exact=True).fill('50')
     await page.get_by_label('Begründung', exact=True).fill(' ')
     await page.get_by_role('button', name='Berechnen', exact=True).click()

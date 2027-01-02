@@ -1,9 +1,13 @@
+import { ListState } from "../ui/list-state";
+import { ShortHash } from "../ShortHash";
+import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
+import { countOf, centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
 import { allocationAdoptionsApi, visualAllocationApi, type VisualAdoptionCommand, type VisualAdoptionPreview } from '../../api/allocationAdoptions';
 import { visualExtractApi, type VisualExtract } from '../../api/visualExtracts';
 import { visualDisclosureApi, type VisualDisclosure } from '../../api/visualDisclosures';
+import { BreakableText } from "../ui/BreakableText";
 
 export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, parentBusy, generation, onPending, onConfirmed }: {
   logicalId: string; reviewId: string | null; enabled: boolean; parentBusy: boolean; generation: number;
@@ -93,32 +97,47 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
     } finally { if (alive.current && commandEpoch.current === epoch) setSending(false); }
   }
   const available = disclosures.filter(item => item.receipt.id === item.current.id && item.receipt.kind === 'published' && item.current.available && item.current.can_download);
-  return <div hidden={!enabled} className="min-w-0 space-y-3" aria-label="Auszug als Finanzbeleg">
+  return <div hidden={!enabled} className="min-w-0 grid gap-4" aria-label="Auszug als Finanzbeleg">
     <p>Wählen Sie einen bereits geprüften und für den Zielbereich freigegebenen Auszug. Er wird bei der Kostenübernahme dauerhaft als Finanzbeleg aufbewahrt. Ein späterer Widerruf der vorübergehenden Freigabe entfernt diesen Finanzbeleg nicht.</p>
-    <button className="btn" disabled={busy || sending || parentBusy} onClick={() => setRefresh(value => value + 1)}>Auszüge neu laden</button>
-    {(busy || sending) && <p role="status">Prüfe Auszug und Kostenübernahme…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <div className="actions">
+      <button className="btn" disabled={busy || sending || parentBusy} onClick={() => setRefresh(value => value + 1)}>Auszüge neu laden</button>
+    </div>
+    <ListState flush loading={busy || sending} error={error} retry={() => setRefresh(value => value + 1)}
+      empty={null} />
     {!unknown && authorized && <>
-      <label className="block">Geprüfter Auszug<select className="block w-full min-w-0" value={artifact} disabled={blocked} onChange={event => {
+      <label className="select-caption-stack">Geprüfter Auszug<Select className="w-full min-w-0" value={artifact} disabled={blocked} onChange={event => {
         const id = event.target.value; setArtifact(id); setDisclosure(''); setDisclosures([]); setDisclosureCursor(null); setPreview(null); if (id) void load('disclosures', id);
-      }}><option value="">Auszug auswählen</option>{artifacts.map(item => <option key={item.id} value={item.id}>Seiten {item.page_start}–{item.page_end} · {formatDateTime(item.created_at)} · {item.content_sha256.slice(0, 12)}</option>)}</select></label>
-      {artifactCursor && <button className="btn" disabled={blocked} onClick={() => void load('artifacts', artifact, artifactCursor)}>Weitere Auszüge laden</button>}
+      }}><option value="">Auszug auswählen</option>{artifacts.map(item => <option key={item.id} value={item.id}>Seiten {item.page_start}–{item.page_end} · {formatDateTime(item.created_at)} · {item.content_sha256.slice(0, 12)}</option>)}</Select></label>
+      {artifacts.filter(item => item.id === artifact).map(item => <ShortHash key={item.id} value={item.content_sha256} />)}
+      {artifactCursor && <div className="actions">
+        <button className="btn" disabled={blocked} onClick={() => void load('artifacts', artifact, artifactCursor)}>Weitere Auszüge laden</button>
+      </div>}
       {artifact && <>
-        <label className="block">Freigabe im Abrechnungskreis<select className="block w-full min-w-0" value={disclosure} disabled={blocked} onChange={event => { setDisclosure(event.target.value); setPreview(null); setCosts(false); setRetained(false); }}><option value="">Freigabe auswählen</option>{available.map(item => <option key={item.receipt.id} value={item.receipt.id}>{item.destination?.label ?? 'Freigegebener Abrechnungskreis'} · {formatDateTime(item.receipt.created_at)}</option>)}</select></label>
-        {disclosureCursor && <button className="btn" disabled={blocked} onClick={() => void load('disclosures', artifact, disclosureCursor)}>Weitere Freigaben laden</button>}
-        {!busy && !available.length && <p>Keine nutzbare Freigabe geladen. Prüfen Sie die Freigaben dieses Auszugs.</p>}
+        <label className="select-caption-stack">Freigabe im Abrechnungskreis<Select className="w-full min-w-0" value={disclosure} disabled={blocked} onChange={event => { setDisclosure(event.target.value); setPreview(null); setCosts(false); setRetained(false); }}><option value="">Freigabe auswählen</option>{available.map(item => <option key={item.receipt.id} value={item.receipt.id}>{item.destination?.label ?? 'Freigegebener Abrechnungskreis'} · {formatDateTime(item.receipt.created_at)}</option>)}</Select></label>
+        {disclosureCursor && <div className="actions">
+          <button className="btn" disabled={blocked} onClick={() => void load('disclosures', artifact, disclosureCursor)}>Weitere Freigaben laden</button>
+        </div>}
+        <ListState flush loading={false} error={null} retry={() => setRefresh(value => value + 1)}
+          empty={!busy && !error && !available.length ? "Keine nutzbare Freigabe geladen. Prüfen Sie die Freigaben dieses Auszugs." : null} />
       </>}
-      {disclosure && <><a className="block underline" href={visualDisclosureApi.content(disclosure)} target="_blank" rel="noopener noreferrer">Genau diesen freigegebenen Auszug öffnen</a><button className="btn" disabled={blocked} onClick={() => void load('preview')}>Übernahme mit Auszug prüfen</button></>}
+      {disclosure && <><a className="link" href={visualDisclosureApi.content(disclosure)} target="_blank" rel="noopener noreferrer">Genau diesen freigegebenen Auszug öffnen</a><div className="actions">
+        <button className="btn" disabled={blocked} onClick={() => void load('preview')}>Übernahme mit Auszug prüfen</button>
+      </div></>}
       {preview && !preview.can_adopt && <p role="status">Übernahme derzeit nicht möglich. Aktuelle Freigabe, vollständige Kostenprüfung und Belegkonflikte prüfen.</p>}
       {preview?.can_adopt && <>
-        <p>Abrechnungskreis: {preview.scope_label} · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'} · {preview.output_page_count} Belegseiten</p>
-        <fieldset className="space-y-3" disabled={blocked}>
+        <p>Abrechnungskreis: <BreakableText>{preview.scope_label ?? ''}</BreakableText> · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'}{preview.output_page_count != null && ` · ${countOf(preview.output_page_count, 'Belegseite', 'Belegseiten')}`}</p>
+        <fieldset className="grid gap-4" disabled={blocked}>
           <label className="block">Begründung der Übernahme mit Auszug<textarea className="block w-full min-w-0" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setCosts(false); setRetained(false); }} /></label>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={retained} onChange={event => setRetained(event.target.checked)} />Genau diesen Auszug geöffnet und geprüft; dauerhafte Aufbewahrung als Finanzbeleg für diesen Abrechnungskreis bestätigen.</label>
+          <label className="choice-hang"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} /><span>Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</span></label>
+          <label className="choice-hang"><input type="checkbox" checked={retained} onChange={event => setRetained(event.target.checked)} /><span>Genau diesen Auszug geöffnet und geprüft; dauerhafte Aufbewahrung als Finanzbeleg für diesen Abrechnungskreis bestätigen.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || !costs || !retained || !reason.trim()} onClick={() => void save()}>Teilkosten bestätigen und Auszug aufbewahren</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || !costs || !retained || !reason.trim()} onClick={() => void save()}>Teilkosten bestätigen und Auszug aufbewahren</button>
+        </div>
       </>}
     </>}
-    {unknown && <button className="btn" disabled={busy || sending || parentBusy || !authorized} onClick={() => void save()}>Dieselbe Übernahme mit Auszug erneut senden</button>}
+    {unknown && <div className="actions">
+      <button className="btn" disabled={busy || sending || parentBusy || !authorized} onClick={() => void save()}>Dieselbe Übernahme mit Auszug erneut senden</button>
+    </div>}
   </div>;
 }

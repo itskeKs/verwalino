@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -115,6 +116,12 @@ it("opens a credentialed same-origin API URL, not fetched HTML, and escapes orig
   expect(screen.queryByLabelText("Dokumentdatei")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Archivieren" })).not.toBeInTheDocument();
 });
+it("shows a document size as the mandate page does", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [{ ...document, content_byte_size: 1572864 }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite={false} />);
+  expect(await screen.findByText(/1,5 MB/)).toBeVisible();
+  expect(screen.queryByText(/Bytes/)).not.toBeInTheDocument();
+});
 it("archives with a required reason, synchronous lock and blocked pending dismissal, preserving originals", async () => {
   vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document], next_offset: null });
   const pending = deferred<Attachment>(); vi.mocked(endpoints.archiveAttachment).mockReturnValue(pending.promise);
@@ -145,11 +152,11 @@ it.each([403, 404, 409, 413, 422, "network"])("keeps archive reason and dialog o
 });
 it("lists person documents across properties but requires a real human-readable upload property selection", async () => {
   render(<AttachmentsPanel personId="person" canWrite />); await screen.findByText("Keine Dokumente vorhanden.");
-  await screen.findByRole("option", { name: /Haus am See/ });
+  await screen.findByRole("option", { hidden: true, name: /Haus am See/ });
   expect(endpoints.listAttachments).toHaveBeenCalledWith(expect.objectContaining({ person_id: "person" }));
   expect(vi.mocked(endpoints.listAttachments).mock.calls[0][0]).not.toHaveProperty("property_id");
   await draft(); fireEvent.submit(screen.getByRole("button", { name: "Dokument hochladen" }).closest("form")!); expect(endpoints.uploadAttachment).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "p2" } });
+  chooseOption(screen.getByLabelText("Objekt *"), "p2");
   fireEvent.click(screen.getByRole("button", { name: "Dokument hochladen" })); await screen.findByText("Dokument hochgeladen.");
   expect(endpoints.uploadAttachment).toHaveBeenCalledWith(file, { property_id: "p2", person_id: "person", title: "Mein Vertrag" });
   expect(endpoints.listAttachments).toHaveBeenLastCalledWith(expect.not.objectContaining({ property_id: expect.anything() }));
@@ -157,7 +164,7 @@ it("lists person documents across properties but requires a real human-readable 
 it("retries failed list/property requests and paginates without losing earlier documents", async () => {
   vi.mocked(endpoints.listAttachments).mockRejectedValueOnce(new ApiError(403, "denied")).mockResolvedValueOnce({ items: [document], next_offset: 50 }).mockResolvedValue({ items: [{ ...document, id: "next", title: "Weiterer Vertrag" }], next_offset: null });
   render(<AttachmentsPanel propertyId="property" canWrite={false} />); await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" })); await screen.findByText("Vertrag");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" })); await screen.findByText("Vertrag");
   fireEvent.click(screen.getByRole("button", { name: "Weitere Dokumente laden" })); await screen.findByText("Weiterer Vertrag"); expect(screen.getByText("Vertrag")).toBeVisible();
   expect(endpoints.listAttachments).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
 });
@@ -177,7 +184,7 @@ it("discards late mutations and drafts on parent changes and unmount", async () 
 it("retries property choices independently without narrowing the person list", async () => {
   vi.mocked(endpoints.listProperties).mockRejectedValueOnce(new TypeError("offline"));
   render(<AttachmentsPanel personId="person" canWrite />); await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Objekte erneut laden" })); await screen.findByRole("option", { name: /Haus am See/ });
+  fireEvent.click(screen.getByRole("button", { name: "Objekte erneut laden" })); await screen.findByRole("option", { hidden: true, name: /Haus am See/ });
   expect(endpoints.listAttachments).toHaveBeenCalledTimes(1);
 });
 it("keeps archived originals readable and never offers another archive mutation", async () => {
@@ -192,10 +199,10 @@ it("does not let a late person property choice response leak into the next conta
   const view = render(<AttachmentsPanel personId="old-person" canWrite />);
   expect(screen.getByText("Lade Objekte…")).toBeVisible();
   view.rerender(<AttachmentsPanel personId="new-person" canWrite />);
-  await screen.findByRole("option", { name: "Neues Haus" });
+  await screen.findByRole("option", { hidden: true, name: "Neues Haus" });
   await act(async () => old.resolve([{ id: "old-property", name: "Altes Haus" }] as Property[]));
-  expect(screen.queryByRole("option", { name: "Altes Haus" })).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Objekt *")).toHaveValue("");
+  expect(screen.queryByRole("option", { hidden: true, name: "Altes Haus" })).not.toBeInTheDocument();
+  expect(nativeSelect(screen.getByLabelText("Objekt *"))).toHaveValue("");
   expect(endpoints.listAttachments).toHaveBeenLastCalledWith(expect.objectContaining({ person_id: "new-person" }));
 });
 it("ignores a late list when its parent changes", async () => {
@@ -216,8 +223,8 @@ it("does not refresh or announce an upload after unmount", async () => {
 });
 it("blocks changing the upload file, title and property during a pending mutation", async () => {
   const pending = deferred<Attachment>(); vi.mocked(endpoints.uploadAttachment).mockReturnValue(pending.promise);
-  render(<AttachmentsPanel personId="person" canWrite />); await screen.findByRole("option", { name: /Haus am See/ });
-  fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "p1" } }); await draft();
+  render(<AttachmentsPanel personId="person" canWrite />); await screen.findByRole("option", { hidden: true, name: /Haus am See/ });
+  chooseOption(screen.getByLabelText("Objekt *"), "p1"); await draft();
   fireEvent.click(screen.getByRole("button", { name: "Dokument hochladen" }));
   expect(screen.getByLabelText("Objekt *")).toBeDisabled(); expect(screen.getByLabelText("Dokumentdatei")).toBeDisabled(); expect(screen.getByLabelText("Dokumenttitel")).toBeDisabled();
   expect(screen.getByLabelText("Archivierte anzeigen")).toBeDisabled();
@@ -232,4 +239,22 @@ it("clears old file errors and success when another file is selected", async () 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument(); expect(screen.getByLabelText("Dokumenttitel")).toHaveValue("Mein Vertrag");
   fireEvent.click(screen.getByRole("button", { name: "Dokument hochladen" })); await screen.findByText("Dokument hochgeladen.");
   await userEvent.upload(screen.getByLabelText("Dokumentdatei"), file); expect(screen.queryByText("Dokument hochgeladen.")).not.toBeInTheDocument();
+});
+
+it("lists two documents as separate entries on the 16 px scale, each with its own actions", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document, { ...document, id: "doc/two", title: "Mietvertrag" }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite />);
+  const list = await screen.findByRole("list", { name: "Dokumentenliste" });
+  // The gap is part of the list: the actions of one entry never touch the title of the next.
+  expect(list).toHaveClass("grid", "gap-4");
+  const entries = within(list).getAllByRole("listitem");
+  expect(entries).toHaveLength(2);
+  for (const entry of entries) expect(within(entry).getByRole("button", { name: /Archivieren/ })).toBeVisible();
+});
+
+it("hangs the archive choice into the card and keeps the upload button at its own width", async () => {
+  render(<AttachmentsPanel propertyId="property" canWrite />);
+  await screen.findByText("Keine Dokumente vorhanden.");
+  expect(screen.getByRole("checkbox", { name: "Archivierte anzeigen" }).closest("label")).toHaveClass("choice-hang");
+  expect(screen.getByRole("button", { name: "Dokument hochladen" }).parentElement).toHaveClass("actions", "form-full-width");
 });

@@ -72,7 +72,8 @@ when the input changes or a previous command has completed successfully. Member
 selection uses `GET /api/users/page?eligible_for_scope=true`, excluding inactive
 and unassigned users. Scope, mandate, owner and unit choices use bounded searches.
 The new `/api/mandates/page` and `/api/owner-profiles/page` contracts share the
-existing 50-default/200-maximum actor/query/filter-bound cursor semantics.
+existing 50-default/200-maximum actor/query/filter-bound cursor semantics and
+[German alphabetical order with UUID ties](selector-pages.md#bounded-master-data-selectors).
 
 ## Concurrency and rollback
 
@@ -378,6 +379,15 @@ call is required to review or activate protection.
    effective audiences and findings. Follow each remediation link. Check the full
    stand and save its review. If it is stale, capture a new stand after completing
    the changes. Proposed grants require separate explicit acceptance.
+   Entries name their records as the pages do (property, unit, contact, lease,
+   payment and so on); originals by type, upload day and property, never by title
+   or file name; team members by the names of the user list, one line each. The
+   names are read when shown, with your own rights: a record you may not read shows
+   „Bezeichnung nicht verfügbar“. While the team names cannot be read, the stand
+   cannot be marked as checked. To accept a grant proposal or save the legacy
+   decision, load all pages of the stand and the names of the referenced team
+   members. Each proposed area must be present. A loaded record marked
+   „Bezeichnung nicht verfügbar“ counts as present.
 7. In **Entscheidung über Altbestände und Teamzuordnung**, choose
    **Entscheidungsgrundlage erneut laden** after the stand review and load every entry.
    Resolve blocking findings and running work through their normal workflows.
@@ -390,7 +400,7 @@ call is required to review or activate protection.
    assessment and absence of blocking/active work under the existing lock. A conflict
    requires reloading and reviewing fresh evidence, never weakening a gate.
 9. Confirm the current display is **Zugriffsregeln aktiv** after its separate status
-   read. Return to **Übersicht** and refresh. In the staff session, verify that an
+   read. Return to **Heute** and refresh. In the staff session, verify that an
    ungranted property's sources and financial account are not found; with explicit
    matching grants verify the intended data and original bytes. Check representative
    normal work, exports and background jobs for the intended team capabilities.

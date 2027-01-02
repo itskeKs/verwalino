@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, refusalMessage } from "../api/client";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 import { Button } from "../components/ui/button";
 import { PublicAuthLayout, PublicAuthMessage } from "../components/PublicAuthLayout";
@@ -23,12 +23,15 @@ export function SignupPage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The same mismatch twice in a row is one batched state change: the count makes it a new message, which takes the focus.
+  const [attempt, setAttempt] = useState(0);
   const inFlight = useRef(false);
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     if (inFlight.current) return;
     setError(null);
+    setAttempt(value => value + 1);
     if (!receipt && password !== repeat) {
       setError("Die Passwörter stimmen nicht überein. Bitte prüfen Sie Ihre Eingabe.");
       return;
@@ -56,7 +59,7 @@ export function SignupPage() {
         const payload = failure.payload as { field?: string } | undefined;
         setAssentError({ field: payload?.field === "av_version" ? "av" : "terms", message: failure.message });
       } else {
-        setError(failure instanceof ApiError ? failure.message : "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut.");
+        setError(refusalMessage(failure, "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut."));
       }
     } finally {
       inFlight.current = false;
@@ -68,33 +71,33 @@ export function SignupPage() {
   if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
   const legalDocuments = deployment.legalDocuments;
   return <PublicAuthLayout title="Konto erstellen" description="Registrieren Sie Ihre Organisation. Bestätigen Sie anschließend Ihre E-Mail-Adresse über den Link in der E-Mail.">
-    {error && <PublicAuthMessage id="signup-error">{error}</PublicAuthMessage>}
+    {error && <PublicAuthMessage key={attempt} id="signup-error">{error}</PublicAuthMessage>}
     {receipt ? <>
       <PublicAuthMessage role="status">{receipt}</PublicAuthMessage>
       <p className="public-auth-note">Bitte prüfen Sie auch Ihren Spam-Ordner. „Erneut senden“ fordert frühestens 10 Minuten nach der letzten E-Mail einen neuen Link an. Auch eine erneute Registrierung mit derselben Adresse sendet in dieser Zeit keine weitere E-Mail.</p>
       <Button variant="outline" className="w-full" disabled={busy} onClick={() => void submit()}>{busy ? "Anfrage läuft …" : "Erneut senden"}</Button>
     </> : <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "signup-error" : undefined}>
-      <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <div className="public-auth-field"><Label htmlFor="signup-org">Organisation</Label><Input id="signup-org" className="h-11" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" /></div>
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0 [&>*]:!my-0">
+        <div className="grid gap-2 [&>*]:!my-0"><div className="public-auth-field"><Label htmlFor="signup-org">Organisation</Label><Input id="signup-org" className="h-11" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" /></div>
         <div className="public-auth-field"><Label htmlFor="signup-name">Name</Label><Input id="signup-name" className="h-11" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} required autoComplete="name" /></div>
         <div className="public-auth-field"><Label htmlFor="signup-email">E-Mail</Label><Input id="signup-email" className="h-11" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} required autoComplete="email" /></div>
-        <div className="public-auth-field"><Label htmlFor="signup-password">Passwort</Label><Input id="signup-password" className="h-11" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="signup-password-help" /><p id="signup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
+        <div className="public-auth-field"><Label htmlFor="signup-password">Passwort</Label><Input id="signup-password" className="h-11" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="signup-password-help" /></div><p id="signup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
         <div className="public-auth-field"><Label htmlFor="signup-repeat">Passwort wiederholen</Label><Input id="signup-repeat" className="h-11" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" /></div>
         <div className="hidden" aria-hidden="true"><Label htmlFor="signup-website">Website</Label><Input id="signup-website" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" /></div>
-        {legalDocuments && <div className="public-auth-field space-y-2" data-testid="signup-assent">
+        {legalDocuments && <div className="grid min-w-0 gap-2 [&>*]:!my-0" data-testid="signup-assent">
           {([["terms", termsAccepted, setTermsAccepted, "Nutzungsbedingungen", "die", "diese", "signup-terms"],
              ["av_vertrag", avAccepted, setAvAccepted, "Auftragsverarbeitungsvertrag", "den", "diesen", "signup-av"]] as const).map(([key, checked, setChecked, label, article, pronoun, id]) => (
-            <div key={key}>
-              <div className="flex items-start gap-2">
-                <input id={id} type="checkbox" className="mt-1 h-4 w-4 shrink-0"
+            <div key={key} className="grid gap-2 [&>*]:!my-0">
+              <label htmlFor={id} className="text-sm leading-snug">
+                <input id={id} type="checkbox"
                        checked={checked} onChange={(e) => { setAssentError(null); setChecked(e.target.checked); }} />
-                <label htmlFor={id} className="text-sm leading-snug">
+                <span>
                   Ich habe {article} <a className="link" href={legalDocuments[key].url} target="_blank" rel="noreferrer">{label}</a>{" "}
                   (Version {legalDocuments[key].version}) gelesen und akzeptiere {pronoun}.
-                </label>
-              </div>
+                </span>
+              </label>
               {assentError?.field === (key === "terms" ? "terms" : "av") &&
-                <p role="alert" className="mt-1 text-sm text-destructive">{assentError.message}</p>}
+                <p role="alert" className="text-sm text-destructive">{assentError.message}</p>}
             </div>
           ))}
         </div>}
@@ -142,7 +145,7 @@ export function SignupConfirmPage({ onComplete = () => window.location.replace("
         sessionStorage.removeItem(CONFIRM_TOKEN_KEY);
         setToken("");
       }
-      setError(failure instanceof ApiError ? failure.message : "Bestätigung derzeit nicht verfügbar. Bitte versuchen Sie es erneut.");
+      setError(refusalMessage(failure, "Bestätigung derzeit nicht verfügbar. Bitte versuchen Sie es erneut."));
     } finally {
       inFlight.current = false;
       setBusy(false);

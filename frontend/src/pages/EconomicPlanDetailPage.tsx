@@ -1,11 +1,20 @@
+import { useConfirm } from "../components/ui/useConfirm";
+import { DataTable } from "../components/ui/table";
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow } from "../lib/utils";
+import { categoryLabel, distributionLabel } from "../lib/domainLabels";
+import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
+import { PlanPeriodRefusal } from "../components/ExistingPlanNotice";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { HausgeldBooking } from "../components/HausgeldBooking";
+import { personName } from "../lib/personName";
 /**
  * Wirtschaftsplan detail (M4): planned-cost editor, compute (per-owner monthly
  * Hausgeld), finalize, PDF, correction.
  */
-import { useEffect, useState, useCallback, useContext, useRef } from "react";
+import { useEffect, useState, useCallback, useContext, useRef, type ReactNode } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getEconomicPlan,
@@ -30,7 +39,8 @@ import type {
   Unit,
 } from "../api/types";
 import { AuthCtx } from "../auth/useAuth";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
+import { BreakableText } from "../components/ui/BreakableText";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
 import { formatMeaFraction } from "../lib/mea";
@@ -82,6 +92,7 @@ function calculationKey(rows: CostRow[], reserve: string) {
 }
 
 export function EconomicPlanDetailPage() {
+  const confirm = useConfirm();
   const { planId } = useParams<{ planId: string }>();
   const navigate = useNavigate();
   const auth = useContext(AuthCtx);
@@ -98,7 +109,7 @@ export function EconomicPlanDetailPage() {
   const [amountError, setAmountError] = useState<AmountRefusal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<ReactNode>(null);
   const actionErrorCard = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -112,6 +123,8 @@ export function EconomicPlanDetailPage() {
     let current = true;
     setLoading(true);
     setError(null);
+    // A link to another plan keeps this page mounted: the refusal belongs to the plan it was raised on.
+    setActionError(null);
     Promise.all([
       getEconomicPlan(planId).then(async pl => ({ pl, units: await listUnits(pl.property_id).catch(() => []) })),
       listProperties(), listCostCategories(), listOwnerProfiles(), listPersons(),
@@ -134,7 +147,7 @@ export function EconomicPlanDetailPage() {
         setComputedKey(stored && pl.lines.length > 0 ? calculationKey(savedRows, savedReserve) : null);
         setAmountError(null);
       })
-      .catch((err) => { if (current) setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)); })
+      .catch((err) => { if (current) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : errorMessage(err)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [planId]);
@@ -147,19 +160,17 @@ export function EconomicPlanDetailPage() {
   }, [actionError]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
   function ownerName(opId: string | null): string {
     if (!opId) return "—";
     const op = ownerProfiles.find((o) => o.id === opId);
-    const per = op ? persons.find((p) => p.id === op.person_id) : undefined;
-    if (!per) return opId.slice(0, 8);
-    return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
+    return personName(persons.find((p) => p.id === op?.person_id));
   }
   function unitLabel(unitId: string | null): string {
     if (!unitId) return "Einheit nicht zugeordnet";
     const unit = units.find(u => u.id === unitId);
-    if (!unit?.number.trim()) return `Einheit (Bezeichnung nicht verfügbar; ID: ${unitId})`;
+    if (!unit?.number.trim()) return "Einheit (Bezeichnung nicht verfügbar)";
     return `Einheit ${unit.number}${unit.location ? ` – ${unit.location}` : ""}`;
   }
 
@@ -214,7 +225,8 @@ export function EconomicPlanDetailPage() {
       // A refused calculation discards the draft's stored result on the server: show what it holds now.
       const stored = planId ? await getEconomicPlan(planId).catch(() => null) : null;
       if (stored) setPlan(stored);
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(err instanceof ApiError && err.code === "plan_period_conflict"
+        ? <PlanPeriodRefusal error={err} /> : errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -240,114 +252,135 @@ export function EconomicPlanDetailPage() {
     if (!planId || needsRecompute) return;
     const request = checkedRequest();
     if (!request) return;
-    if (!window.confirm("Wirtschaftsplan finalisieren? Danach unveränderbar (GoBD); Änderung nur als Korrektur.")) return;
+    if (!await confirm({
+      title: "Wirtschaftsplan finalisieren?",
+      description: "Danach unveränderbar (GoBD); Änderung nur als Korrektur.",
+      action: "Finalisieren",
+      destructive: true,
+    })) return;
     await run(() => finalizeEconomicPlan(planId, request));
   }
 
   async function handleCorrection() {
     if (!planId) return;
-    if (!window.confirm("Korrektur-Wirtschaftsplan anlegen? Der bestehende Plan bleibt erhalten.")) return;
+    if (!await confirm({
+      title: "Korrektur-Wirtschaftsplan anlegen?",
+      description: "Der bestehende Plan bleibt erhalten.",
+      action: "Korrektur anlegen",
+    })) return;
     setBusy(true);
     try {
       const n = await createEconomicPlanCorrection(planId);
       navigate(`/wirtschaftsplaene/${n.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (!plan) return <p className="error-text">{error ?? "Wirtschaftsplan nicht gefunden."}</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  const back = <p><Link to="/wirtschaftsplaene" className="list-back-link link">&larr; Alle Wirtschaftspläne</Link></p>;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!plan) return (
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      {back}
+      <h1>Wirtschaftsplan</h1>
+      <ListState flush loading={false} error={error ?? "Wirtschaftsplan nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const editor = buildRequest();
   const ownerLines = plan.lines.filter((l) => l.owner_profile_id);
   const costLines = plan.lines.filter((l) => !l.owner_profile_id);
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/wirtschaftsplaene" className="link">&larr; Alle Wirtschaftspläne</Link>
-      </p>
-      <h1 style={{ marginTop: 0 }}>
-        Wirtschaftsplan {plan.plan_year}{" "}
-        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
-          {STATUS_LABELS[plan.status] ?? plan.status}
-        </span>
-      </h1>
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      {back}
+      <div className={headerRow}>
+        <h1>
+          Wirtschaftsplan {plan.plan_year}{" "}
+          <span className={`badge align-middle ${STATUS_CSS[plan.status] ?? ""}`}>
+            {STATUS_LABELS[plan.status] ?? "Unbekannter Status"}
+          </span>
+        </h1>
+        {isFinalized && !plan.superseded_by_id && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
+            <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
+          </div>
+        )}
+      </div>
       <p>{hausgeldDueDayLabel(plan.monthly_due_day)}</p>
       <p className="muted">{HAUSGELD_DUE_DATE_RULE}</p>
 
       {actionError && (
-        <div ref={actionErrorCard} className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
-          <strong>Fehler:</strong> {actionError}
+        <div ref={actionErrorCard} tabIndex={-1} className="weg-action-error">
+          <Notice tone="error">
+            <strong>Fehler:</strong> {actionError}
+          </Notice>
         </div>
       )}
 
       {isFinalized && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
+        <Notice tone="warning">
           <strong>GoBD:</strong> Finalisiert und unveränderbar. Änderungen nur als Korrektur.
           {plan.snapshot_sha256 && (
-            <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>Snapshot SHA-256: <code className="break-all">{plan.snapshot_sha256}</code></div>
+            <div className="text-sm">Snapshot SHA-256: <code className="break-all">{plan.snapshot_sha256}</code></div>
           )}
-        </div>
+        </Notice>
       )}
       {plan.superseded_by_id && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#f3e5f5", borderColor: "#ce93d8" }}>
+        <Notice tone="info">
           Ersetzt durch <Link to={`/wirtschaftsplaene/${plan.superseded_by_id}`} className="link">Korrektur</Link>.
-        </div>
+        </Notice>
       )}
 
       <DocumentAddressees addressees={plan.addressees} />
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
-        <table className="info-table"><tbody>
-          <tr><td>Objekt</td><td><Link to={`/objekte/${plan.property_id}`} className="link">{propName(plan.property_id)}</Link></td></tr>
-          <tr><td>Zeitraum</td><td>{formatDate(plan.period_start)} bis {formatDate(plan.period_end)}</td></tr>
-          {!needsRecompute && <tr><td>Rücklagenzuführung</td><td style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(plan.reserve_contribution_total))}</td></tr>}
-          <tr><td>Engine-Version</td><td><code>{plan.engine_version}</code></td></tr>
-          {plan.finalized_at && <tr><td>Finalisiert am</td><td>{formatDateTime(plan.finalized_at)}</td></tr>}
-        </tbody></table>
+        <DataTable><tbody>
+          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${plan.property_id}`} className="link"><BreakableText>{propName(plan.property_id)}</BreakableText></Link></td></tr>
+          <tr><th scope="row">Zeitraum</th><td>{formatDate(plan.period_start)} bis {formatDate(plan.period_end)}</td></tr>
+          {!needsRecompute && <tr><th scope="row">Rücklagenzuführung</th><td>{formatMoney(centsFromDecimal(plan.reserve_contribution_total))}</td></tr>}
+          {plan.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(plan.finalized_at)}</td></tr>}
+        </tbody></DataTable>
       </div>
 
       {isDraft && canWrite && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Geplante Kosten</h2>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          {rows.length > 0 && <DataTable>
               <thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Geplant (Jahr)</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r, idx) => (
                   <tr key={idx}>
                     <td>
-                      <select aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
-                        <option value="">-- Kategorie --</option>
+                      <Select className="planned-cost-category" aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
+                        <option value="">Kategorie wählen</option>
                         {r.category_code && !categories.some(c => c.code === r.category_code && (!r.category_id || c.id === r.category_id)) && (
-                          <option value={r.category_code} disabled>{r.category_code} {r.label} (historische Kategorie · {r.category_id})</option>
+                          <option value={r.category_code} disabled>{categoryLabel(r)} (historische Kategorie)</option>
                         )}
-                        {categories.filter(c => c.code !== r.category_code || !r.category_id || c.id === r.category_id).map((c) => <option key={c.id} value={c.code}>{c.code} {c.label}</option>)}
-                      </select>
-                      {r.category_id && <div>{r.label} · Kategorie-ID: {r.category_id}</div>}
+                        {categories.filter(c => c.code !== r.category_code || !r.category_id || c.id === r.category_id).map((c) => <option key={c.id} value={c.code}>{categoryLabel(c)}</option>)}
+                      </Select>
                     </td>
-                    <td>{r.distribution_key}</td>
+                    <td>{distributionLabel(r.distribution_key)}</td>
                     <td>
-                      <input aria-label={positionLabel(r)} type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
+                      <input aria-label={positionLabel(r)} className="planned-cost-amount" type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
                         aria-invalid={amountError?.field === positionLabel(r)}
                         aria-describedby={amountError?.field === positionLabel(r) ? "economic-plan-amount-error" : undefined}
                         onChange={(e) => { setAmountError(null); setRowAmount(idx, e.target.value); }} />
                     </td>
-                    <td><button className="btn btn--small" onClick={() => removeRow(idx)}>×</button></td>
+                    <td><button className="btn btn--small" aria-label="Position entfernen" onClick={() => removeRow(idx)}>×</button></td>
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-          <div style={{ marginTop: "0.5rem" }}>
+            </DataTable>}
+          <div className="actions">
             <button className="btn btn--small" onClick={addRow}>+ Position</button>
           </div>
-          <div className="form-grid" style={{ marginTop: "1rem" }}>
+          <div className="form-grid">
             <div>
               <label>
                 {RESERVE_LABEL}
@@ -360,45 +393,37 @@ export function EconomicPlanDetailPage() {
           </div>
           {amountError && <p id="economic-plan-amount-error" role="alert" className="error-text">{amountError.message}</p>}
       {plan.status === "draft" && <FinancialCoverageReview kind="economic_plan" subjectId={plan.id} values={editor.request} blocked={editor.refusal?.message} />}
-          {needsRecompute && <p role="status">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</p>}
-          <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={handleCompute}>
+          {needsRecompute && <Notice tone="warning">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</Notice>}
+          <div className="actions">
+            <button className="btn" disabled={busy} onClick={handleCompute}>
               {busy ? "Berechnen…" : "Berechnen"}
             </button>
-            <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy || needsRecompute} onClick={handleFinalize}>
+            <button className="btn btn--primary" disabled={busy || needsRecompute} onClick={handleFinalize}>
               Finalisieren
             </button>
           </div>
         </div>
       )}
 
-      {isFinalized && !plan.superseded_by_id && (
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
-          <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
-          <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
-        </div>
-      )}
-
-      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} ownerLabel={ownerName} unitLabel={unitLabel} />}
+      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} owners={ownerProfiles} ownerLabel={ownerName} unitLabel={unitLabel} />}
 
       {!needsRecompute && ownerLines.length > 0 && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Hausgeld-Vorschüsse je Eigentümer</h2>
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th style={{ textAlign: "right" }}>{planAdvanceLabel(plan.period_start, plan.period_end)}</th><th style={{ textAlign: "right" }}>monatlich</th></tr></thead>
+          <DataTable>
+              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th className="numeric">{planAdvanceLabel(plan.period_start, plan.period_end)}</th><th className="numeric">monatlich</th></tr></thead>
               <tbody>
                 {ownerLines.map((l: EconomicPlanLine) => (
                   <tr key={l.id}>
-                    <td className="whitespace-normal">
-                      <div>{ownerName(l.owner_profile_id)}</div>
-                      <div className="break-words text-sm text-muted-foreground">{unitLabel(l.unit_id)}</div>
+                    <td>
+                      <div><BreakableText>{ownerName(l.owner_profile_id)}</BreakableText></div>
+                      <div className="text-sm text-muted-foreground"><BreakableText>{unitLabel(l.unit_id)}</BreakableText></div>
                     </td>
-                    <td style={{ fontFamily: "var(--mono)" }}>
+                    <td>
                       {l.distribution_base_share != null && l.distribution_base_total != null ? formatMeaFraction(l.distribution_base_share, l.distribution_base_total) : "—"}
                     </td>
-                    <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
-                    <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", fontWeight: 600 }}>
+                    <td className="numeric">{formatMoney(centsFromDecimal(l.planned_amount))}</td>
+                    <td className="numeric">
                       {hausgeldInstallmentRuns(l.planned_amount, plan.period_start, plan.period_end).map((run) => (
                         <div key={`${run.cents}-${run.months}`}>
                           {formatMoney(run.cents)}
@@ -409,28 +434,25 @@ export function EconomicPlanDetailPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         </div>
       )}
 
       {!needsRecompute && costLines.length > 0 && (
-        <div className="card">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Geplante Kosten (berechnet)</h2>
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead><tr><th>Position</th><th>Verteilerschlüssel</th><th style={{ textAlign: "right" }}>Geplant</th></tr></thead>
+          <DataTable>
+              <thead><tr><th>Position</th><th>Verteilerschlüssel</th><th className="numeric">Geplant</th></tr></thead>
               <tbody>
                 {costLines.map((l) => (
                   <tr key={l.id}>
-                    <td className="whitespace-normal">{l.label}{l.note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}</td>
-                    <td>{l.distribution_key ?? "—"}</td>
-                    <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
+                    <td>{l.label}{l.note ? <div className="text-sm text-muted-foreground italic">{l.note}</div> : null}</td>
+                    <td>{distributionLabel(l.distribution_key)}</td>
+                    <td className="numeric">{formatMoney(centsFromDecimal(l.planned_amount))}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         </div>
       )}
     </div>

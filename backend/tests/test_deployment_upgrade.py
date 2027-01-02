@@ -49,7 +49,7 @@ async def test_advance_mode_downgrade_refuses_to_erase_dated_meaning(rent_world)
 def test_eligible_reserve_erasure_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0161')
     assert revision.down_revision == '0160'
-    assert deployment.TARGET == '0244'
+    assert deployment.TARGET == '0256'
 
 
 @pytest.mark.asyncio
@@ -211,9 +211,10 @@ def test_reject_unknown_or_ambiguous_database_version(heads):
         deployment.supported_schema(heads)
 
 
+@pytest.mark.no_db
 def test_release_graph_is_exact_and_linear(tmp_path):
     graph = ScriptDirectory('migrations')
-    assert deployment.release_head(graph) == '0244'
+    assert deployment.release_head(graph) == '0256'
     (tmp_path / 'versions').mkdir()
     (tmp_path / 'versions' / 'unexpected.py').write_text(
         "revision='0156'\ndown_revision=None\nbranch_labels=None\ndepends_on=None\n")
@@ -221,7 +222,8 @@ def test_release_graph_is_exact_and_linear(tmp_path):
         deployment.release_head(ScriptDirectory(str(tmp_path)))
 
 
-@pytest.mark.parametrize('schema', ['0028', '0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244'])  # accepted sources plus target
+@pytest.mark.no_db
+@pytest.mark.parametrize('schema', ['0028', '0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253', '0254', '0255', '0256'])  # accepted sources plus target
 def test_measured_release_schema_is_a_supported_upgrade_source(schema):
     assert deployment.supported_schema((schema,)) == schema
 
@@ -346,7 +348,7 @@ def rehearse_initial_upgrade(starting_schema='0122'):
     _, _, url = require_disposable_database_settings(settings)
     engine = create_engine(url)
     graph = ScriptDirectory('migrations')
-    revisions = list(graph.iterate_revisions('0244', starting_schema))
+    revisions = list(graph.iterate_revisions('0256', starting_schema))
     try:
         with engine.connect() as connection:
             transaction = connection.begin()
@@ -392,6 +394,16 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                         VALUES (:org,:failed,'FAILED','synthetic','synthetic','v1','v1','v1',
                                 'SYNTHETIC_FAILURE',now())"""),
                         {'org': org, 'failed': failed})
+                if starting_schema == '0254':
+                    job = str(uuid.uuid4())
+                    connection.execute(text("""INSERT INTO declaration_import
+                        (id,organization_id,mode,status,initiated_by,max_cost_usd)
+                        VALUES (:job,:org,'NEW_PROPERTY','NEEDS_REVIEW',:actor,1)"""),
+                        {'job': job, 'org': org, 'actor': actor})
+                    connection.execute(text("""INSERT INTO declaration_candidate_issue
+                        (organization_id,import_id,code,severity,message,resolution_status,resolved_by,resolved_at)
+                        VALUES (:org,:job,'EVIDENCE_QUOTE_NOT_FOUND','BLOCKER','Synthetic','RESOLVED',:actor,now())"""),
+                        {'job': job, 'org': org, 'actor': actor})
                 if starting_schema == '0149':
                     legacy_split, legacy_parent = seed_pre_split_upgrade(connection, org, actor)
                 if starting_schema in ('0163', '0164'):
@@ -422,10 +434,22 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     table = frozen_id_upgrade[1]
                     guard_lookup = {'signature': f'public.trg_{table}_immutability()', 'table': f'public.{table}'}
                     previous_guard = connection.execute(guard, guard_lookup).one()
+                # The column of the retired design choice, which 0253 drops (#1577).
+                design_column = text("""SELECT is_nullable,character_maximum_length,column_default
+                    FROM information_schema.columns
+                    WHERE table_schema='public' AND table_name='user' AND column_name='design_theme'""")
+                design_check = text("""SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                    WHERE conrelid='public."user"'::regclass AND conname='ck_user_design_theme'""")
+                design_value = text('SELECT design_theme FROM public."user" WHERE id=:id')
+                if starting_schema == '0252':
+                    connection.execute(text("""UPDATE public."user" SET design_theme='warm' WHERE id=:id"""), {'id': actor})
                 # Compare every old column of every pre-upgrade table, including
                 # seeded users/memberships/mandates/audit, without normalizing data.
+                # Only the dropped `user.design_theme` is left out, by name.
                 tables = connection.scalars(text("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")).all()
                 columns = {table: connection.scalars(text("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=:table ORDER BY ordinal_position"), {'table': table}).all() for table in tables}
+                if 'design_theme' in columns['user']:
+                    columns['user'].remove('design_theme')
                 quote = connection.dialect.identifier_preparer.quote
                 def old_rows():
                     return {table: connection.scalars(text(
@@ -576,7 +600,104 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                             FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)""")
                         previous_lookup = connection.execute(lookup_acl, lookup_signature).one()
                         assert previous_lookup[5:] == (True, True, False)
+                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247'), ('0247', '0248'), ('0249', '0250'), ('0250', '0251')):
+                        plan_signature = {'signature': 'public.organization_retention_plan(uuid)'}
+                        plan_contract = text("""SELECT pg_get_functiondef(oid),oid,proowner,proacl::text,prosecdef,
+                            proconfig,provolatile,pg_get_function_result(oid),
+                            has_function_privilege('public',oid,'EXECUTE'),has_function_privilege('app_rw',oid,'EXECUTE'),
+                            has_function_privilege('app_worker',oid,'EXECUTE'),has_function_privilege('app_review',oid,'EXECUTE')
+                            FROM pg_proc WHERE oid=to_regprocedure(:signature)""")
+                        previous_plan = connection.execute(plan_contract, plan_signature).one()
+                        if revision.revision == '0246':
+                            assert all(before in previous_plan[0] for _, _, before, _, _ in revision.module.EDGES)
+                        elif revision.revision == '0250':
+                            assert revision.module.ANCHOR in previous_plan[0] and revision.module.EDGE not in previous_plan[0]
+                        elif revision.revision == '0251':
+                            assert revision.module.PLAN_ANCHOR in previous_plan[0] and revision.module.PLAN_EDGE not in previous_plan[0]
+                        else:
+                            assert revision.module.BEFORE in previous_plan[0]
+                    if (starting_schema, revision.revision) == ('0244', '0245'):
+                        reader_signature = {'signature': revision.module.SIGNATURE}
+                        reader_contract = text("""SELECT pg_get_functiondef(oid),oid,proowner,proacl::text,prosecdef,
+                            proconfig,provolatile,pg_get_function_result(oid),
+                            has_function_privilege('public',oid,'EXECUTE'),has_function_privilege('app_rw',oid,'EXECUTE'),
+                            has_function_privilege('app_worker',oid,'EXECUTE'),has_function_privilege('app_review',oid,'EXECUTE')
+                            FROM pg_proc WHERE oid=to_regprocedure(:signature)""")
+                        previous_reader = connection.execute(reader_contract, reader_signature).one()
+                        assert revision.module.ONE_DIGIT_MINOR in previous_reader[0]
+                    if (starting_schema, revision.revision) == ('0252', '0253'):
+                        previous_design = (connection.execute(design_column).one(), connection.scalar(design_check))
+                        assert connection.scalar(design_value, {'id': actor}) == 'warm'
+                    if (starting_schema, revision.revision) == ('0255', '0256'):
+                        reserve_guards = text('''SELECT pg_get_functiondef(oid) FROM pg_proc
+                            WHERE oid IN ('public.guard_reserve_ledger()'::regprocedure,
+                                          'public.guard_reserve_payment_evidence()'::regprocedure)
+                            ORDER BY oid''')
+                        previous_reserve = connection.scalars(reserve_guards).all()
+                        reserve_triggers = text("""SELECT tgrelid::regclass::text FROM pg_trigger
+                            WHERE tgname IN ('zzz_stamp_updated_row','guard_cost_chain_funding') ORDER BY 1""")
+                    if (starting_schema, revision.revision) == ('0254', '0255'):
+                        def review_contract():
+                            return connection.execute(text("""SELECT pg_get_functiondef(oid),oid,proowner,
+                                proacl::text,prosecdef,proconfig,provolatile,pg_get_function_result(oid),
+                                has_function_privilege('public',oid,'EXECUTE'),has_function_privilege('app_rw',oid,'EXECUTE'),
+                                has_function_privilege('app_worker',oid,'EXECUTE'),has_function_privilege('app_review',oid,'EXECUTE')
+                                FROM pg_proc WHERE oid IN (
+                                    'public.apply_declaration_issue_revalidation(uuid,uuid,integer,jsonb)'::regprocedure,
+                                    'public.apply_declaration_review_before_context(uuid,uuid,integer,uuid[],text,jsonb,text,boolean)'::regprocedure
+                                ) ORDER BY oid""")).all()
+
+                        previous_review = review_contract()
+                        assert len(previous_review) == 2
+                        assert before['declaration_candidate_issue']
                     revision.module.upgrade()
+                    if (starting_schema, revision.revision) == ('0253', '0254'):
+                        assert connection.scalar(text("SELECT count(*) FROM base_interest_rate")) == 51
+                        revision.module.downgrade()
+                        assert old_rows() == before
+                        revision.module.upgrade()
+                    if (starting_schema, revision.revision) == ('0254', '0255'):
+                        upgraded_review = review_contract()
+                        assert len(upgraded_review) == 2
+                        anchor = "'DUPLICATE_RULE_SUBJECT',"
+                        additions = (
+                            "'EVIDENCE_QUOTE_NOT_FOUND','EVIDENCE_PAGE_OUT_OF_RANGE',"
+                            "'UNKNOWN_RULE_RELATION_TARGET','EFFECTIVE_RULE_CONFLICT_UNRESOLVED',"
+                            "'ASSIGNMENT_UNIT_REFERENCE_INVALID','AMBIGUOUS_UNIT_MATCH',"
+                            "'MEA_CANONICAL_SCALE_UNCONFIRMED','VISION_RENDER_UNAVAILABLE',"
+                        )
+                        for previous, upgraded in zip(previous_review, upgraded_review, strict=True):
+                            assert previous[0].count(anchor) == 1
+                            assert upgraded[0] == previous[0].replace(anchor, anchor + additions)
+                            assert upgraded[1:] == previous[1:]
+                        assert old_rows() == before
+                        revision.module.downgrade()
+                        assert review_contract() == previous_review
+                        assert old_rows() == before
+                        revision.module.upgrade()
+                        assert review_contract() == upgraded_review
+                    if (starting_schema, revision.revision) == ('0255', '0256'):
+                        restored = connection.scalars(reserve_guards).all()
+                        assert len(restored) == 2 and all('import_restores_reserve_row' in body for body in restored)
+                        guarded = connection.scalars(reserve_triggers).all()
+                        assert guarded == ['cost_entry', 'property']
+                        revision.module.downgrade()
+                        assert connection.scalars(reserve_guards).all() == previous_reserve
+                        assert connection.scalars(reserve_triggers).all() == []
+                        revision.module.upgrade()
+                        assert connection.scalars(reserve_guards).all() == restored
+                        assert connection.scalars(reserve_triggers).all() == guarded
+                    if (starting_schema, revision.revision) == ('0252', '0253'):
+                        # The stored „Warm“ is discarded without a refusal and every other column stays;
+                        # the downgrade brings column and check back, and the account reads the default.
+                        assert connection.execute(design_column).one_or_none() is None
+                        assert connection.scalar(design_check) is None
+                        assert old_rows() == before
+                        revision.module.downgrade()
+                        assert (connection.execute(design_column).one(), connection.scalar(design_check)) == previous_design
+                        assert connection.scalar(design_value, {'id': actor}) == 'klar'
+                        assert old_rows() == before
+                        revision.module.upgrade()
                     if (starting_schema, revision.revision) == ('0242', '0243'):
                         upgraded_extract = connection.execute(extract_contract).one()
                         assert upgraded_extract[0] == previous_extract[0].replace(
@@ -605,6 +726,29 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                         revision.module.upgrade()
                         assert connection.execute(lookup_acl, lookup_signature).one() == upgraded_lookup
                         assert connection.execute(administrator_lookup).one() == administrator_expected
+                    if (starting_schema, revision.revision) == ('0244', '0245'):
+                        # Only the pattern that reads the engine minor changes; the function keeps its identity, owner,
+                        # grants, security settings and result type, and the downgrade restores the 0244 text exactly.
+                        upgraded_reader = connection.execute(reader_contract, reader_signature).one()
+                        assert upgraded_reader[0] == previous_reader[0].replace(
+                            revision.module.ONE_DIGIT_MINOR, revision.module.ANY_DIGIT_MINOR)
+                        assert upgraded_reader[0] != previous_reader[0]
+                        assert upgraded_reader[1:] == previous_reader[1:]
+                        revision.module.downgrade()
+                        assert connection.execute(reader_contract, reader_signature).one() == previous_reader
+                        revision.module.upgrade()
+                        assert connection.execute(reader_contract, reader_signature).one() == upgraded_reader
+                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247'), ('0247', '0248'), ('0249', '0250'), ('0250', '0251')):
+                        # The retention plan keeps its identity, owner, grants, security settings and result type;
+                        # the downgrade restores the previous definition exactly.
+                        upgraded_plan = connection.execute(plan_contract, plan_signature).one()
+                        assert upgraded_plan[0] == revision.module.patched(previous_plan[0])
+                        assert upgraded_plan[0] != previous_plan[0]
+                        assert upgraded_plan[1:] == previous_plan[1:]
+                        revision.module.downgrade()
+                        assert connection.execute(plan_contract, plan_signature).one() == previous_plan
+                        revision.module.upgrade()
+                        assert connection.execute(plan_contract, plan_signature).one() == upgraded_plan
                     if revision.revision == '0242' and starting_schema == '0241':
                         signature = {'signature': revision.module.SIGNATURE}
                         function = text("SELECT to_regprocedure(:signature) IS NOT NULL")
@@ -940,9 +1084,15 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     assert connection.scalar(nullable) == 'NO'
                     revision.upgrade()
                     assert connection.scalar(nullable) == 'YES'
-            assert old_rows() == before
+            assert connection.execute(design_column).one_or_none() is None
+            assert connection.scalar(design_check) is None
+            after = old_rows()
+            if 'base_interest_rate' in after and starting_schema not in ('0254', '0255'):
+                # The only extra row in an existing table, ordered by valid_from; 0254 and later already hold it.
+                assert after['base_interest_rate'].pop() == '{"valid_from":"2027-01-01","rate_percent":2.02}'
+            assert after == before
             after_security = connection.execute(text("SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY(:tables) ORDER BY c.relname"), {'tables': tables}).all()
-            if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243'):  # accepted sources
+            if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253', '0254', '0255'):  # accepted sources
                 assert after_security == expected_security
             else:
                 before_by_name = {row.relname: row for row in security}
@@ -964,16 +1114,16 @@ def rehearse_initial_upgrade(starting_schema='0122'):
         engine.dispose()
 
 
-@pytest.mark.parametrize('starting_schema', ['0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0239', '0240', '0241', '0242', '0243'])  # accepted sources
-def test_upgrade_to_0244_preserves_existing_rows_and_security(run_migrations, starting_schema):
+@pytest.mark.parametrize('starting_schema', ['0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253', '0254', '0255'])  # accepted sources
+def test_upgrade_to_0256_preserves_existing_rows_and_security(run_migrations, starting_schema):
     # The actual rehearsal ran before any retained domain-test originals existed.
     # Its SQL/data/security assertions fail fixture setup if preservation fails.
-    assert run_migrations[f'upgrade_{starting_schema}_to_0244_tables'] > 50
-    assert deployment.database_check('preflight') == '0244'
+    assert run_migrations[f'upgrade_{starting_schema}_to_0256_tables'] > 50
+    assert deployment.database_check('preflight') == '0256'
 
 
-def test_upgrade_0028_to_0244_preserves_existing_rows_and_rls(run_migrations):
-    assert run_migrations['upgrade_0028_to_0244_tables'] > 20
+def test_upgrade_0028_to_0256_preserves_existing_rows_and_rls(run_migrations):
+    assert run_migrations['upgrade_0028_to_0256_tables'] > 20
 
 
 def test_document_archive_restore_is_exact_and_refuses_overwrite(tmp_path):
@@ -1086,7 +1236,7 @@ def test_cli_preflight_and_actual_runtime_credentials_are_read_only():
            'CI', 'HV_DECLARATION_TEST_DATABASE_PROFILE') if name in os.environ}
     env['HV_DATABASE_URL_WORKER'] = runtime.set(username='app_worker', password='worker_secret').render_as_string(hide_password=False)
     env.setdefault('HV_DATABASE_URL_REVIEW', runtime.set(username='app_review', password='review_secret').render_as_string(hide_password=False))
-    for arguments, expected in [(['preflight'], '0244'), (['runtime', 'app_rw'], ''),
+    for arguments, expected in [(['preflight'], '0256'), (['runtime', 'app_rw'], ''),
                                 (['runtime', 'app_review'], ''), (['runtime', 'app_worker'], '')]:
         result = subprocess.run([sys.executable, '-m', 'app.deployment', *arguments],
                                 env=env, capture_output=True, text=True)
@@ -1124,7 +1274,7 @@ def test_quiescence_rejects_another_database_client():
 def test_report_recipients_are_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0162')
     assert revision.down_revision == '0161'
-    assert deployment.TARGET == '0244'
+    assert deployment.TARGET == '0256'
 
 
 def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reversible(run_migrations):
@@ -1166,8 +1316,16 @@ def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reve
                         connection.execute(text("UPDATE settlement_run SET snapshot_payload=snapshot_payload-'addressees' WHERE id=ANY(:ids)"),
                                            {'ids': addressed_reports})
                         connection.execute(text('ALTER TABLE settlement_run ENABLE TRIGGER USER'))
-                    # This projection describes 0162's bodies: peel off what 0235 (the resolution date), 0233 (the equality
-                    # join), 0230 (owners of a unit notice), 0218 (recipients of a Spitze) and 0171 added, newest first.
+                    # This projection describes 0162's bodies: peel off what 0250 (allocation costs), 0248 (snapshot rows),
+                    # 0247 (content raises), 0246 (edges in the loop), 0235 (resolution date), 0233 (equality join),
+                    # 0230 (owners of a unit notice), 0218 (recipients of a Spitze) and 0171 added, newest first.
+                    from tests.migration_rehearsal import project_legacy_settlement_block_addresses
+                    project_legacy_settlement_block_addresses(connection)
+                    import_module('migrations.versions.0251_settlement_line_unit').downgrade()
+                    import_module('migrations.versions.0250_retention_cost_links_follow_their_invoice').downgrade()
+                    import_module('migrations.versions.0248_retention_snapshot_rows').downgrade()
+                    import_module('migrations.versions.0247_retention_statement_content').downgrade()
+                    import_module('migrations.versions.0246_retention_edges_follow_their_reader').downgrade()
                     import_module('migrations.versions.0235_retention_resolution_date').downgrade()
                     import_module('migrations.versions.0233_retention_plan_equality_join').downgrade()
                     import_module('migrations.versions.0230_dunning_notice_unit').retention(reverse=True)
@@ -1194,7 +1352,7 @@ def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reve
 def test_dated_successor_dunning_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0163')
     assert revision.down_revision == '0162'
-    assert deployment.TARGET == '0244'
+    assert deployment.TARGET == '0256'
 
 
 @pytest.mark.parametrize('column', ['distribution_base_total', 'distribution_base_share'])
@@ -1277,7 +1435,7 @@ async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservation
     run_migrations, client_a_admin, seed_data, migrator_session, discard_extraction_runs,
 ):
     from app.models.declaration_import import DeclarationExtractionRun
-    assert run_migrations['upgrade_0178_to_0244_tables'] > 50
+    assert run_migrations['upgrade_0178_to_0256_tables'] > 50
     org = seed_data['org_a_id']
     path = f"/api/organizations/{org}/ai-settings"
     assert (await client_a_admin.put(path,json={'api_key':'synthetic-key','model':'gpt-5.6-luna','document_model':'gpt-5.4-mini','import_enabled':True,'confirmation':True})).status_code == 200
@@ -1309,7 +1467,7 @@ async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservation
 def test_planned_reserve_line_constraint_upgrades_and_downgrades(run_migrations):
     revision = ScriptDirectory('migrations').get_revision('0181')
     assert revision.down_revision == '0180'
-    assert run_migrations['upgrade_0180_to_0244_tables'] > 50
+    assert run_migrations['upgrade_0180_to_0256_tables'] > 50
 
 
 @pytest.mark.asyncio
@@ -1340,11 +1498,11 @@ async def test_planned_reserve_downgrade_refuses_retained_lines(rent_world):
 def test_global_signin_email_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0183')
     assert revision.down_revision == '0182'
-    assert deployment.TARGET == '0244'
+    assert deployment.TARGET == '0256'
 
 
 def test_global_signin_email_constraint_upgrades_and_downgrades(run_migrations):
-    assert run_migrations['upgrade_0182_to_0244_tables'] > 50
+    assert run_migrations['upgrade_0182_to_0256_tables'] > 50
 
 
 def test_global_signin_email_upgrade_refuses_cross_organization_duplicates(run_migrations):
@@ -1467,5 +1625,5 @@ def test_global_signin_email_duplicates_are_resolved_by_the_documented_statement
 def test_settlement_period_guard_upgrades_from_0181(run_migrations):
     revision = ScriptDirectory('migrations').get_revision('0182')
     assert revision.down_revision == '0181'
-    assert ScriptDirectory('migrations').get_heads() == ['0244']
-    assert run_migrations['upgrade_0181_to_0244_tables'] > 50
+    assert ScriptDirectory('migrations').get_heads() == ['0256']
+    assert run_migrations['upgrade_0181_to_0256_tables'] > 50

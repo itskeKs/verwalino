@@ -197,6 +197,11 @@ async def test_an_unknown_finalization_time_does_not_exclude_a_possible_prior_wi
     ('m3.5.0', '0.03', '0.01', 'incomplete'),
     ('m3.5.0', '0.04', '0.02', 'unchanged'),
     ('m3.6.0', '0.03', '0.01', 'unchanged'),
+    ('m3.6.0', '0.04', '0.01', 'changed'),
+    # From m3.6.0 on only the all-scope basis is read, whatever the number of digits of the minor.
+    ('m3.10.0', '0.03', '0.01', 'unchanged'),
+    ('m3.10.0', '0.04', '0.01', 'changed'),
+    ('m3.12.0', '0.03', '0.01', 'unchanged'),
 ])
 async def test_historical_scope_bases_must_agree_on_whether_the_frozen_cent_changes(
         migrator_session, scope_seed, monkeypatch, engine, receipt, refund, status):
@@ -221,6 +226,24 @@ async def test_historical_scope_bases_must_agree_on_whether_the_frozen_cent_chan
         message = answer.json()['detail']['message']
         assert 'vom 02.10.2025 bis 16.10.2025' in message
         assert ('Buchungshistorie' in message) is (status == 'incomplete')
+
+
+@pytest.mark.parametrize('version,minor', [('m3.9.0', 9), ('m3.10.0', 10), ('m3.12.0', 12), ('m3.123.0', 123)])
+async def test_the_reader_reads_an_engine_minor_of_any_number_of_digits(migrator_session, scope_seed, version, minor):
+    # The pattern of 0242 matched one digit, so m3.10.0 read as an unknown minor and every edit was refused (#1367).
+    ids = await world(migrator_session, scope_seed, 'second_scope', engine_version=version)
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("SELECT set_config('app.current_org_id',:org,true), "
+                                          "set_config('app.current_user_id',:actor,true)"),
+                                     {key: str(ids[key]) for key in ('org', 'actor')})
+            assert (await connection.execute(text("SELECT DISTINCT engine_minor FROM lease_end_credit_inputs("
+                ":org,:lease,DATE '2025-09-30')"), ids)).scalars().all() == [minor]
+    finally:
+        await engine.dispose()
+    answer = await patch_end(ids, 'actor', '2025-09-30')
+    assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
 
 
 async def test_heating_and_operating_credits_share_a_historical_scope_basis(migrator_session, scope_seed):

@@ -267,6 +267,7 @@ def _chain_0131_projection(head):
     return projected
 
 
+@pytest.mark.engine_m4_19
 async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf(rent_world, rent_db, client_a_admin, seed_data, monkeypatch):
     """Rollback-only whole-chain rehearsal, not a production downgrade strategy."""
     import json
@@ -285,7 +286,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     from tests.conftest import MIGRATOR_SYNC_URL
     from tests.migration_rehearsal import (
         lock_for_rehearsal, project_dunning_periods, project_legacy_advance_modes, project_payment_units,
-        project_reserve_take_backs, project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units)
+        project_reserve_take_backs, project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units,
+        project_legacy_settlement_block_addresses, project_legacy_declaration_passes)
     from tests.test_letters import contract_body, create_template, issue_body
     from tests.test_reserve_ledger import reserve_world, finalize
     from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
@@ -401,7 +403,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     config.set_main_option('script_location', str(Path(__file__).parents[1] / 'migrations'))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [TARGET]
-    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244']
+    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249', '0250', '0251', '0252', '0253', '0254', '0255', '0256']
     assert [r.revision for r in scripts.iterate_revisions(TARGET, '0131')] == expected_ancestry[:0:-1]
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
@@ -460,14 +462,18 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     return projected
 
                 assert version() == (TARGET,)
-                for table in ('settlement_run_recipient', 'settlement_run_resolution'):
-                    if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
-                        # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
-                        # its recipients (#901), which 0214 and 0218 refuse to discard (tests/test_weg_statement_resolution.py,
-                        # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
-                        connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
-                        connection.execute(text(f'DELETE FROM public.{table}'))
-                        connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
+
+                def project_statement_links():
+                    for table in ('settlement_run_recipient', 'settlement_run_resolution'):
+                        if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
+                            # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
+                            # its recipients (#901), which 0214 and 0218 refuse to discard (tests/test_weg_statement_resolution.py,
+                            # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
+                            connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
+                            connection.execute(text(f'DELETE FROM public.{table}'))
+                            connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
+
+                project_statement_links()
                 # Earlier scenarios of the session committed payments that name a unit (#1124); 0226 refuses to discard
                 # them and no older schema can hold them. The final rollback restores them.
                 project_payment_units(connection)
@@ -479,6 +485,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 project_weg_dunning_fees(connection)
                 # Nor the notices of a unit (#1127).
                 project_dunning_units(connection)
+                project_legacy_settlement_block_addresses(connection)
+                project_legacy_declaration_passes(connection)
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
                 # The downgrades below pass revisions that probe their tables with NOWAIT (0224, 0225, 0227, ...): wait for a
@@ -520,10 +528,6 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     project_legacy_advance_modes(connection)
                     # Compare the subsequent full chain with a projected head.
                     migrate(TARGET, downgrade=False)
-                # Historical schemas have no design column. The final
-                # rollback comparison retains the original preferences.
-                connection.execute(text("""UPDATE public."user"
-                    SET design_theme='klar' WHERE design_theme<>'klar'"""))
                 # The removed columns have no pre-bank representation.
                 # Keep the original rows and every other field in this rollback-only projection.
                 if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM cost_entry WHERE bank_coverage_successor_id IS NOT NULL)')):
@@ -773,6 +777,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                                 migrate('0131', downgrade=True)
                         assert _chain_snapshot(connection) == guarded
                         scenario.rollback()
+                # The stamp of 0256 would change updated_at, which the comparison covers.
+                connection.execute(text('ALTER TABLE public.property DISABLE TRIGGER zzz_stamp_updated_row'))
                 connection.execute(text('UPDATE public.property SET construction_year=NULL,total_area=NULL '
                                         'WHERE construction_year IS NOT NULL OR total_area IS NOT NULL'))
                 for table in ('bank_account', 'vendor'):
@@ -780,6 +786,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 connection.execute(text('TRUNCATE public.sepa_mandate,public.sepa_creditor,'
                                         'public.master_import_batch,public.dunning_batch'))
                 connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                connection.execute(text('ALTER TABLE public.property ENABLE TRIGGER zzz_stamp_updated_row'))
                 with_letters = _chain_snapshot(connection)
                 with pytest.raises(DBAPIError, match='Cannot remove populated letter tables'):
                     with connection.begin_nested():
@@ -805,12 +812,15 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
             # The rollback also restored the units of the payments, which `retained` was taken without (#1124).
             restored = connection.begin()
             try:
+                project_statement_links()
                 project_payment_units(connection)
                 project_reserve_take_backs(connection)
                 project_dunning_periods(connection)
                 project_weg_dunning_fees(connection)
                 # Nor the notices of a unit (#1127).
                 project_dunning_units(connection)
+                project_legacy_settlement_block_addresses(connection)
+                project_legacy_declaration_passes(connection)
                 assert _chain_snapshot(connection) == retained
             finally:
                 restored.rollback()

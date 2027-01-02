@@ -19,10 +19,10 @@ What exists today: [feature-status.md](feature-status.md).
   `outcome:<id>` on the issues; the lines under an outcome are the rules for its issues.
 - Read one issue with `gh issue view N -R itskeKs/verwalino`; list a milestone with
   `gh issue list -R itskeKs/verwalino --milestone "<title>"`.
-- Failing scenarios, evals and install checks are filed as issues with the label `scenario`
-  ([template](../.github/ISSUE_TEMPLATE/scenario-failure.md)). Nightly scenario reports
-  deduplicate by fingerprint and reopen closed failures as `regression`; `@known-flaky`
-  scenarios are excluded ([filing rules](../features/README.md#failure-issues)).
+- Failing nightly scenarios are listed in one collected issue with the label `scenario`, rewritten
+  by every run and closed when no mode lists a failure any more; `@known-flaky` scenarios are excluded
+  ([rules](../features/README.md#failure-issues)). The hosted canary has an issue of its own
+  ([template](../.github/ISSUE_TEMPLATE/scenario-failure.md)).
 
 ## Milestones
 
@@ -111,9 +111,10 @@ Each item becomes an issue only when the owner picks it up:
 
 ## Outcomes
 
-### selfhost-install: An operator installs Verwalino on their own server or laptop with one command, creates the first organization in the browser, keeps the data in a host directory they can back up, and receives password-reset and invitation mails. [release-critical]
+### selfhost-install: An operator installs Verwalino on their own server or laptop with one command, creates the first organization in the browser, keeps the data in a host directory they can back up, and receives password-reset and invitation mails.
 
 - #6 requires #63
+- hold until the owner resumes the self-hosting work
 
 ### org-lifecycle: An administrator exports the organization's data, restores it on another installation however large the archive is, and has the organization erased on leaving, with retention and erasure dates that hold across the turn of the year. [release-critical]
 
@@ -155,7 +156,8 @@ Each item becomes an issue only when the owner picks it up:
 - #459 reconcile
 - #484 reconcile
 - #487 reconcile
-- #488 requires #489 #490
+- #1596 requires #1594 #1593
+- #1597 requires #1594
 
 ### tenant-settlement: A manager calculates, finalizes and corrects the operating-cost statements of tenants with every share and cent right, and the rent account agrees with them. [release-critical]
 
@@ -184,7 +186,6 @@ Each item becomes an issue only when the owner picks it up:
 ### dunning: A manager sends tenants and owners a reminder with the right level, fee, interest and payment destination, and the notice names exactly what is overdue. [release-critical]
 
 - #331 reconcile
-- hold #415 until the Bundesbank publishes the base rate valid from 01.01.2027
 
 ### inbox-invoices: A manager drops invoices into the inbox, sees what was read and what a restart can do, and confirms the cost.
 
@@ -236,6 +237,11 @@ Each item becomes an issue only when the owner picks it up:
 - #1327 requires #1323 #1326
 - #1328 requires #1320 #1322
 - #1329 requires #1324 #1327
+
+### ai-assistance: A manager gets proposals from documents and from last year's figures (a task with its deadline from a letter or contract, a tenancy from a lease contract, an agenda and old resolutions for a meeting, deviations before a cost or statement is confirmed), and nothing is saved before the manager confirms it.
+
+- #1587 requires #1585
+- #1588 requires #1585 #1098
 
 ## Open decisions
 

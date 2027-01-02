@@ -8,9 +8,11 @@
  * probe can say the session ended instead of showing a plain sign-in (issue #779).
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { isStandaloneAuthPath } from "./publicAuthPaths";
 import { AuthCtx, type AuthState } from "./useAuth";
 
 const HELD_SESSION_KEY = "verwalino.session-held";
@@ -40,6 +42,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session: null,
   });
 
+  // The router applies a navigation as a React transition. A session that ends sets its state in the
+  // same transition: set outside, it is shown first, while the ended session's address is still current.
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const leaveEndedSession = useEffectEvent(() => {
+    if (!isStandaloneAuthPath(pathname) && pathname !== "/setup") {
+      navigate("/", { replace: true, state: null });
+    }
+  });
+
   // On mount: probe the backend to see if the session cookie is still valid.
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +65,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         // 401 means not authenticated -- that is expected.
         if (!cancelled) {
-          setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
+          const sessionEnded = refusedSession(err);
+          startTransition(() => {
+            if (sessionEnded) leaveEndedSession();
+            setState({ loading: false, session: null, sessionEnded });
+          });
         }
         // Rethrow unexpected errors so they surface.
         if (err instanceof ApiError && err.status !== 401) {
@@ -88,8 +104,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutFn = useCallback(async () => {
     await endpoints.logout();
     noteSession(false);
-    setState({ loading: false, session: null });
-  }, []);
+    startTransition(() => {
+      navigate("/", { replace: true, state: null });
+      setState({ loading: false, session: null });
+    });
+  }, [navigate]);
 
   const reloadSessionFn = useCallback(async () => {
     try {
@@ -97,9 +116,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       noteSession(true);
       setState({ loading: false, session });
     } catch (err) {
-      setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
+      const sessionEnded = refusedSession(err);
+      startTransition(() => {
+        navigate("/", { replace: true, state: null });
+        setState({ loading: false, session: null, sessionEnded });
+      });
     }
-  }, []);
+  }, [navigate]);
 
   return (
     <AuthCtx.Provider

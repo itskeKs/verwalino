@@ -16,12 +16,23 @@ Feature: Maintenance reserve ledger
   restoration cannot exceed the original correction or its currently booked backing.
   finalization freezes them. A positive remainder stays within its new booked limit.
 
+  @engine_m4_20
   Scenario: Split Hausgeld and reserve receipts fund the planned reserve exactly once
     Given Anna and Bernd have a 7000 euro cost plan and a 6000 euro reserve plan
     When Anna pays 4200 euros Hausgeld and 3600 euros reserve and Bernd pays 5200 euros Hausgeld
     Then Anna has 3600 euros reserve and Bernd has 2400 euros reserve with nothing payable
     And the total reserve contribution and closing balance are both 6000 euros
 
+  Scenario: A half-year asset report counts the reserve part of the Hausgeld once
+    Given Anna and Bernd have a 7000 euro cost plan and a 6000 euro reserve plan
+    And Anna paid 4200 euros Hausgeld and 3600 euros reserve on 1 February
+    When I open the asset report of January to June
+    Then it takes 1938.46 euros out of the reserve and closes at 3600 euros
+    When I finalize it and open the asset report of July to December
+    Then that report opens and closes at 3600 euros
+    And it can be finalized with the shown opening typed in
+
+  @engine_m4_20
   Scenario: Booked reserve contributions fund the annual reserve development
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     When I review its reserve ledger and record the imported opening balance
@@ -36,6 +47,7 @@ Feature: Maintenance reserve ledger
     Then the asset report shows four plain reserve labels and every amount in German format on desktop and mobile
 
   @browser
+  @engine_m4_20
   Scenario: Late closed-year cash is visible in the next open reserve period
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     When I review its reserve ledger and record the imported opening balance
@@ -70,6 +82,7 @@ Feature: Maintenance reserve ledger
     Then payment and correction forms require cost receipt and resolution on desktop and mobile
 
   @browser
+  @engine_m4_19
   Scenario: Computed reserve drafts and opening corrections use accurate wording
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     Then draft reserve captions and opening corrections remain accurate after computation
@@ -91,6 +104,7 @@ Feature: Maintenance reserve ledger
     When I correct the unit contribution by 300 euros
     Then I can restore an accidental reduction and see when nothing remains to delete on both reserve pages
 
+  @engine_m4_20
   Scenario: The correction draft of a finalized year takes back its own corrections with counter-entries
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     When I finalize the annual statement and begin a correction of it
@@ -98,6 +112,16 @@ Feature: Maintenance reserve ledger
     Then the correction draft closes 150 euros below the finalized statement
     When I take back the adjustment and then the withdrawal correction with a reason
     Then each is reversed by one counter-entry and the correction draft closes like the finalized statement
+
+  @engine_m4_20
+  Scenario: A take-back cannot raise withdrawals above what the cost record held
+    Given a finalized annual statement closing at zero and a correction draft with a confirmed receipt of 1000 euros
+    When I record withdrawal corrections of 500 and 400 euros with a positive adjustment of 400 euros between them
+    And I correct and confirm the receipt at 100 euros
+    Then the correction draft closes at minus 500 euros
+    When I take back the positive adjustment of 400 euros with a reason
+    Then the take-back is refused because the remaining amount for the receipt is 0,00 €
+    And the correction draft closes at minus 500 euros
 
   Scenario: A positive adjustment only reduces existing receipt withdrawals
     Given a WEG with a finalized reserve plan and a booked reserve contribution
@@ -150,12 +174,14 @@ Feature: Maintenance reserve ledger
     And the backing Hausgeld is reversed
     Then keeping 100 euros directs me to delete the correction on desktop and mobile
 
+  @engine_m4_19
   Scenario: A retained repayment recipient remains identifiable after a deletion request
     Given a retained repayment to Anna and an incidental 300 euro reserve note about Eva
     When I request deletion of the actual repayment recipient Anna
     Then Anna remains identifiable and the repayment evidence and reserve rows stay unchanged
     And the complete finalized statement and its original digest remain identical
 
+  @engine_m4_19
   Scenario: Erasing an unbound incidental contact cleans only the reserve reason copies
     Given a retained repayment to Anna and an incidental 300 euro reserve note about Eva
     When I request deletion of the genuinely unbound incidental contact Eva

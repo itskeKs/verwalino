@@ -33,7 +33,7 @@ class AuthorizationService:
             "NULLIF(current_setting('app.current_user_id',true),'')::uuid AS actor"
         ))).one()
         if context.org != self.auth.organization_id or context.actor != self.auth.user_id:
-            raise HTTPException(403, "Authenticated scope context required")
+            raise HTTPException(403, "Die Anfrage konnte Ihrer Anmeldung nicht zugeordnet werden.")
         lock = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
         await self.session.execute(text(
             f"SELECT {lock}(hashtextextended('scope-acl:' || CAST(:org AS text),0))"
@@ -46,45 +46,45 @@ class AuthorizationService:
         ), {"org": self.auth.organization_id, "scope": scope_id, "capability": capability.value})
         if not allowed:
             # Do not reveal whether a foreign/inaccessible scope exists.
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         scope = await self.session.scalar(select(AccountingScope).where(
             AccountingScope.organization_id == self.auth.organization_id,
             AccountingScope.id == scope_id,
         ))
         if scope is None:
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         return scope
 
     async def _require_administration(self) -> None:
         await self._lock(exclusive=True)
         role = await self.session.scalar(text("SELECT scope_actor_role(:org)"), {"org": self.auth.organization_id})
         if role != "OWNER_ADMIN":
-            raise HTTPException(403, "Scope administration requires an active administrator")
+            raise HTTPException(403, "Dafür ist ein aktives Konto mit Administratorrechten erforderlich.")
 
     async def grant(self, scope_id: uuid.UUID, user_id: uuid.UUID,
                     capabilities: set[ScopeCapability], reason: str,
                     expires_at: datetime | None = None, *, grant_id: uuid.UUID | None = None) -> ScopeGrant:
         await self._require_administration()
         if not reason.strip() or ScopeCapability.READ not in capabilities:
-            raise HTTPException(422, "A reason and read capability are required")
+            raise HTTPException(422, "Bitte geben Sie eine Begründung an und erteilen Sie mindestens das Recht „Lesen“.")
         scope = await self.session.scalar(select(AccountingScope).where(
             AccountingScope.organization_id == self.auth.organization_id,
             AccountingScope.id == scope_id,
         ))
         if scope is None:
-            raise HTTPException(404, "Accounting scope not accessible")
+            raise HTTPException(404, "Abrechnungskreis nicht gefunden oder nicht zugänglich.")
         if not await self.session.scalar(text(
             'SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.id=m.user_id '
             'AND u.organization_id=m.organization_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'
         ), {"org": self.auth.organization_id, "user": user_id}):
-            raise HTTPException(404, "Team member not found")
+            raise HTTPException(404, "Teammitglied nicht gefunden.")
         existing = await self.session.scalar(select(ScopeGrant).where(
             ScopeGrant.organization_id == self.auth.organization_id,
             ScopeGrant.scope_id == scope_id, ScopeGrant.user_id == user_id,
             ScopeGrant.revoked_at.is_(None),
         ))
         if existing is not None:
-            raise HTTPException(409, "Revoke the previous grant before replacing it")
+            raise HTTPException(409, "Für dieses Teammitglied gibt es bereits eine nicht widerrufene Freigabe. Bitte widerrufen Sie diese, bevor Sie eine neue erteilen.")
         grant = ScopeGrant(id=grant_id or uuid.uuid4(), organization_id=self.auth.organization_id, scope_id=scope_id,
                            user_id=user_id, capabilities=sorted(c.value for c in capabilities),
                            granted_by=self.auth.user_id, reason=reason.strip(), expires_at=expires_at)
@@ -103,7 +103,7 @@ class AuthorizationService:
             ScopeGrant.id == grant_id,
         ).with_for_update())
         if grant is None:
-            raise HTTPException(404, "Grant not found")
+            raise HTTPException(404, "Freigabe nicht gefunden.")
         if grant.revoked_at is not None:
             return
         await self.session.execute(text(

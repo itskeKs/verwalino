@@ -11,7 +11,7 @@ from app.core.security import hash_password
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, sign_in_identity
+from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose, expect_date, fill_date, native, sign_in_identity
 from tests.bdd.steps.browser_setup import create
 from tests.conftest import _api_test_client
 from tests.financial_coverage_helpers import attest_fixture
@@ -86,8 +86,7 @@ async def capture(page, name, width, present, state=None, anchor=None):
     if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
         state = state or ('after' if await present.count() else 'before')
         if anchor is not None:
-            # Below the sticky receipt line, which would otherwise hide the heading.
-            await anchor.evaluate("element => { element.style.scrollMarginTop = '56px'; element.scrollIntoView({block: 'start'}); }")
+            await anchor.evaluate("element => element.scrollIntoView({block: 'start'})")
         await page.screenshot(path=str(ROOT / f'docs/assets/design/unit-ownership-entry/{state}-{name}-{width}.png'))
 
 
@@ -101,10 +100,10 @@ async def save_ownership(b, owner, valid_from, shot):
     await expect(date_field if not owner else selection).to_be_focused()
     await capture(page, shot, page.viewport_size['width'], None, state='after')  # the form, as the entry left it
     if owner:
-        await selection.select_option(label=owner)
-    await expect(selection.locator('option:checked')).to_have_text('Anna Beispiel')
-    await expect(date_field).to_have_value('')
-    await date_field.fill(valid_from)
+        await choose(selection, label=owner)
+    await expect((await native(selection)).locator('option:checked')).to_have_text('Anna Beispiel')
+    await expect_date(date_field, '')
+    await fill_date(date_field, valid_from)
     await button(page, 'Speichern').click()
     await expect(page.get_by_role('status').filter(has_text='Eigentum gespeichert.')).to_be_visible()
 
@@ -124,7 +123,8 @@ async def from_person_page(browser_world, number, width):
         await expect(hint).to_be_visible()  # loaded: the picture shows the card, not its loading line
     await capture(page, 'person', width, card, anchor=page.get_by_role('heading', name='Rollen / Profile', exact=True))
     await expect(hint).to_be_visible()
-    await card.get_by_role('combobox', name='Einheit *', exact=True).select_option(label=f'Einheit {number}')
+    # The option names the property after the unit, like the person page's own table does.
+    await choose(card.get_by_role('combobox', name='Einheit *', exact=True), label=f"Einheit {number} · {b.world.data['entry_property']['name']}")
     await button(card, 'Eigentum zuordnen').click()
     await save_ownership(b, None, '2020-01-01', 'form-from-person')
 
@@ -157,7 +157,7 @@ async def person_lists_unit(browser_world, number, name):
 
 @then(parsers.parse('the Hausgeld plan of "{name}" for {year:d} can be calculated'))
 def plan_computes(world, name, year):
-    """Without an owner of every unit the plan stops with "No owner for unit ... at plan start"."""
+    """Without an owner of every unit the plan stops with "Einheit ... hat zum Planbeginn am ... keinen Eigentümer"."""
     plan = create(world, '/api/economic-plans', {'property_id': world.data['entry_property']['id'], 'plan_year': year})
     inputs = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Garten', 'planned_amount': '1200.00'}],
               'reserve_contribution_total': '0.00'}

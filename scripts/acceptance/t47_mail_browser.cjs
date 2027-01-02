@@ -5,6 +5,7 @@
  * Requires Chrome, Playwright, uv and pdftotext. No fixtures or API mutations.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -52,14 +53,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -183,7 +183,7 @@ let browser;
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Mailweg 47'],
@@ -300,11 +300,11 @@ let browser;
   const [settingsResponse] = await Promise.all([page.waitForResponse(isApi('GET', '/api/dunning/settings')),
     button(page, '+ Neue Mahnung').click()]);
   const settings = await successfulJson(settingsResponse);
-  await selectLabel(page, 'Empfaengertyp *', 'Mieter');
+  await selectLabel(page, 'Empfängertyp *', 'Mieter');
   await selectId(page, 'Mieter *', tenant.id);
   await selectId(page, 'Mietvertrag *', lease.id);
   for (const [label, value] of [['Zeitraum von *', '2026-01-01'], ['Zeitraum bis *', '2026-01-31'],
-    ['Stichtag', '2026-03-02'], ['Karenzzeit (Tage)', '0'], ['Mahngebuehr (Override)', '0']]) await field(page, label).fill(value);
+    ['Stichtag', '2026-03-02'], ['Karenzzeit (Tage)', '0'], ['Mahngebühr (abweichend)', '0']]) await field(page, label).fill(value);
   await field(page, 'Abrechnungskreis suchen').fill(scopeName);
   await selectId(page, 'Abrechnungskreis', scope.id);
   const basis = field(page, 'Basiszinssatz (%)');
@@ -314,7 +314,7 @@ let browser;
   for (const value of ['', 'keine-zahl']) {
     await basis.fill(value);
     const writes = actualWrites.length;
-    const submit = button(page, 'Mahnung erstellen');
+    const submit = button(page, 'Entwurf anlegen');
     if (await submit.isEnabled()) await submit.click();
     else assert.equal(await submit.isDisabled(), true);
     await page.waitForTimeout(300);
@@ -324,7 +324,7 @@ let browser;
   }
   await basis.fill('2,50');
   const { json: notice, payload } = await uiWrite('POST', '/api/dunning/tenant',
-    () => button(page, 'Mahnung erstellen').click());
+    () => button(page, 'Entwurf anlegen').click());
   assert.equal(payload.tenant_profile_id, tenant.id);
   assert.equal(payload.lease_agreement_id, lease.id);
   assert.equal(payload.accounting_scope_id, scope.id);
@@ -364,24 +364,21 @@ let browser;
   const draft = await detailSnapshot('draft');
   assert.deepEqual(draft, notice, 'Reload preserves complete draft DTO and frozen interest');
   let confirmedIssue = false;
-  page.once('dialog', async dialog => {
-    try {
-      assert.equal(dialog.type(), 'confirm');
-      assert.equal(dialog.message(), 'Mahnung ausgeben? Nach der Ausgabe ist die Mahnung unveraenderbar (GoBD). '
-        + 'Der Entwurf wird endgültig als Mahnung gespeichert. Die Ausstellung weist keine Zustellung nach.');
-      confirmedIssue = true;
-      await dialog.accept();
-    } catch (error) { errors.push(`Issue dialog: ${error.message}`); await dialog.dismiss(); }
-  });
-  const { json: issued } = await uiWrite('POST', `/api/dunning/${notice.id}/issue`,
-    () => button(page, 'Mahnung ausgeben').click(), 200);
+  const { json: issued } = await uiWrite('POST', `/api/dunning/${notice.id}/issue`, async () => {
+    await button(page, 'Mahnung ausgeben').click();
+    const dialog = page.getByRole('dialog', { name: 'Mahnung ausgeben?', exact: true });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText('Nach der Ausgabe ist die Mahnung unveränderbar (GoBD).', { exact: false }).count(), 1);
+    confirmedIssue = true;
+    await dialog.getByRole('button', { name: 'Mahnung ausgeben', exact: true }).click();
+  }, 200);
   assert.equal(confirmedIssue, true);
   assertNotice(issued, 'issued');
   assert.deepEqual(issued.interest_snapshot, draft.interest_snapshot, 'Issuance does not recalculate interest');
   assert.ok(issued.issued_at);
   const panel = page.getByRole('region', { name: 'E-Mail-Versand', exact: true });
-  await panel.getByText('Noch keine Versandversuche.', { exact: true }).waitFor();
-  await field(panel, 'E-Mail-Empfänger').selectOption(person.id);
+  await panel.getByText('Keine Versandversuche vorhanden.', { exact: true }).waitFor();
+  await choose(field(panel, 'E-Mail-Empfänger'), person.id);
   await panel.getByText('E-Mail: tenant@example.invalid', { exact: true }).waitFor();
   page.once('dialog', async dialog => {
     assert.equal(dialog.type(), 'confirm'); assert.ok(dialog.message().includes('tenant@example.invalid'));

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.payment_placement import TAKEN_BACK, berlin_day
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+from app.services.weg_owner_balance import entry_key
 
 SONDERZAHLUNG = "SONDERZAHLUNG"
 
@@ -43,8 +44,8 @@ def refund_takeback_entries(payload: dict | None) -> list[dict]:
 
 def takeback_lines(
     entries: Iterable[dict], stornos: Mapping[str, tuple[date, datetime]], runs: Mapping[str, tuple[date, date]],
-) -> dict[str, list[dict]]:
-    """The lines per owner, in the order of the record (`entries` are rows of its payload).
+) -> dict[str | tuple[str, str], list[dict]]:
+    """The lines per owner or block, in the order of the record (`entries` are rows of its payload).
 
     `stornos` gives, per Storno, the value date of the payment it reverses and its own booking time; `runs` the period of each
     statement. The amount is what the entry takes back, the `paid` of a Hausgeld payment or a reserve share (not its cash: a share is
@@ -53,14 +54,14 @@ def takeback_lines(
     back, its entry names no statement (`Placement.credited_by`) and so has none. A statement that cannot be read is left out of the
     years of its line, and an entry whose Storno cannot be read has no line.
     """
-    found: dict[str, list[dict]] = {}
+    found: dict[str | tuple[str, str], list[dict]] = {}
     for entry in entries:
         facts = stornos.get(entry.get("movement_id") or "")
         if entry.get("role") != TAKEN_BACK or not entry.get("credited_by") or facts is None:
             continue
         value_date, booked_at = facts
         amount = Decimal(entry["levy"] if entry["type"] == SONDERZAHLUNG else entry["paid"])
-        found.setdefault(entry["owner_profile_id"], []).append({
+        found.setdefault(entry_key(entry), []).append({
             "payment_type": entry["type"],
             "value_date": value_date.isoformat(),
             "reversed_on": berlin_day(booked_at).isoformat(),
@@ -73,7 +74,7 @@ def takeback_lines(
 
 async def takeback_lines_of(
     session: AsyncSession, organization_id: uuid.UUID, runs: Sequence,
-) -> dict[uuid.UUID, dict[str, list[dict]]]:
+) -> dict[uuid.UUID, dict[str | tuple[str, str], list[dict]]]:
     """The lines of the take-backs of each statement of `runs` that has any, by run id: one batch of reads for all of them, none for a
     statement that names no crediting statement."""
     entries = {run.id: takeback_entries(run.snapshot_payload) for run in runs}
@@ -87,8 +88,8 @@ async def takeback_lines_of(
     return {run_id: found for run_id, found in lines.items() if found}
 
 
-def refund_takeback_lines(entries: Iterable[dict], stornos: Mapping[str, tuple[date, datetime]]) -> dict[str, list[dict]]:
-    """The lines of the refunds given back per owner, in the order of the record (`entries` are rows of its payload).
+def refund_takeback_lines(entries: Iterable[dict], stornos: Mapping[str, tuple[date, datetime]]) -> dict[str | tuple[str, str], list[dict]]:
+    """The lines of the refunds given back per owner or block, in the order of the record (`entries` are rows of its payload).
 
     `stornos` gives, per Storno, the value date of the refund it reverses and its own booking time. The amount is what the entry gives
     back, the `paid` of a Hausgeld refund or a reserve share (not its cash: a share gives back what its cover charged) and the `levy` of
@@ -96,7 +97,7 @@ def refund_takeback_lines(entries: Iterable[dict], stornos: Mapping[str, tuple[d
     that gives back nothing (a share whose cover charged 0,00) has no line, so a line of 0,00 never appears, and an entry whose Storno
     cannot be read has none.
     """
-    found: dict[str, list[dict]] = {}
+    found: dict[str | tuple[str, str], list[dict]] = {}
     for entry in entries:
         facts = stornos.get(entry.get("movement_id") or "")
         if entry.get("role") != TAKEN_BACK or not entry.get("charged_by") or facts is None:
@@ -105,7 +106,7 @@ def refund_takeback_lines(entries: Iterable[dict], stornos: Mapping[str, tuple[d
         amount = abs(Decimal(entry["levy"] if entry["type"] == SONDERZAHLUNG else entry["paid"]))
         if amount == 0:
             continue
-        found.setdefault(entry["owner_profile_id"], []).append({
+        found.setdefault(entry_key(entry), []).append({
             "payment_type": entry["type"],
             "value_date": value_date.isoformat(),
             "reversed_on": berlin_day(booked_at).isoformat(),
@@ -116,7 +117,7 @@ def refund_takeback_lines(entries: Iterable[dict], stornos: Mapping[str, tuple[d
 
 async def refund_takeback_lines_of(
     session: AsyncSession, organization_id: uuid.UUID, runs: Sequence,
-) -> dict[uuid.UUID, dict[str, list[dict]]]:
+) -> dict[uuid.UUID, dict[str | tuple[str, str], list[dict]]]:
     """The lines of the refunds given back of each statement of `runs` that has any, by run id: one batch of reads for all of them, none
     for a statement that names no charging statement."""
     entries = {run.id: refund_takeback_entries(run.snapshot_payload) for run in runs}

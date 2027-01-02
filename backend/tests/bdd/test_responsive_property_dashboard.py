@@ -1,6 +1,7 @@
 """Real geometry and interactions for the two narrow-screen page regressions."""
 import hashlib
 import os
+import re
 from datetime import date
 from pathlib import Path
 
@@ -74,9 +75,10 @@ def open_pages(browser_world, width, tmp_path):
         table = page.get_by_role("table").filter(has=page.get_by_role("columnheader", name="Gebäudeteil", exact=True))
         await table.evaluate("e => e.scrollIntoView({block: 'start'})")
         await capture("detail-objekt")
-        scroll = await table.evaluate("e => {const p = e.parentElement; p.scrollLeft = 200; return {left: p.scrollLeft, overflow: getComputedStyle(p).overflowX}}")
-        if width == 360 and (scroll["left"] == 0 or scroll["overflow"] != "auto"):
-            failures.append(f"Units do not scroll locally: {scroll}")
+        # Below 1024 px the unit rows stack (`<DataTable wide>`, ui/table.css): nothing scrolls inside the card.
+        scroll = await table.evaluate("e => {const p = e.parentElement; p.scrollLeft = 200; return {left: p.scrollLeft, display: getComputedStyle(e).display}}")
+        if width == 360 and (scroll["left"] != 0 or scroll["display"] != "block"):
+            failures.append(f"Units do not stack: {scroll}")
         upload = page.get_by_role("button", name="Dokument hochladen", exact=True)
         await upload.scroll_into_view_if_needed()
         await capture("detail-upload")
@@ -86,7 +88,7 @@ def open_pages(browser_world, width, tmp_path):
         await expect(page.get_by_role("alert").filter(has_text="Bitte eine nicht leere Dokumentdatei auswählen.")).to_be_visible()
 
         await b.visit("/")
-        region = page.get_by_role("region", name="Fällige Aufgaben", exact=True)
+        region = page.get_by_role("region", name="Fällige Aufgaben und Fristen", exact=True)
         task_row = region.get_by_role("listitem").filter(has_text=d["responsive_task"]["title"])
         await expect(task_row).to_be_visible()
         await page.get_by_role("region", name="Mietkennzahlen", exact=True).scroll_into_view_if_needed()
@@ -94,19 +96,40 @@ def open_pages(browser_world, width, tmp_path):
         await region.scroll_into_view_if_needed()
         await capture("dashboard")
         await check_width("Dashboard")
-        for name in ("Aufgaben erneut laden", "Erledigen", "Vorherige Aufgaben", "Weitere Aufgaben"):
-            buttons = region.get_by_role("button", name=name, exact=True)
-            if not await buttons.first.evaluate("e => e.classList.contains('btn')"):
-                failures.append(f"Task button lacks shared style: {name}")
-        await task_row.get_by_role("button", name="Erledigen", exact=True).click()
-        await expect(task_row).to_have_count(0)
-        await region.get_by_role("button", name="Aufgaben erneut laden", exact=True).click()
-        await expect(region.get_by_role("button", name="Aufgaben erneut laden", exact=True)).to_be_enabled()
+        search = region.get_by_role("searchbox", name="Vorgänge suchen", exact=True)
+        await region.get_by_role("button", name="Meine Aufgaben", exact=True).click()
+        await search.fill("Dachflächenfensterinstandsetzungsbesprechung")
+        row_button = task_row.get_by_role("button")
+        await row_button.click()
+        dossier = page.get_by_role("region", name="Vorgangsakte", exact=True)
+        await expect(dossier.get_by_text(d["responsive_task"]["title"], exact=True)).to_be_visible()
+        await check_width("Work dossier")
+        if width == 360:
+            await expect(region).to_have_count(0)
+            await dossier.get_by_role("button", name="Zurück zur Arbeitsübersicht").click()
+            await expect(search).to_have_value("Dachflächenfensterinstandsetzungsbesprechung")
+            await expect(region.get_by_role("button", name="Meine Aufgaben", exact=True)).to_have_attribute("aria-pressed", "true")
+            await expect(row_button).to_be_focused()
+            await row_button.click()
+        else:
+            assert await region.evaluate(
+                "e => e.getBoundingClientRect().top === e.nextElementSibling.getBoundingClientRect().top"
+            ), "Desktop queue and dossier have different top edges"
+        complete = page.get_by_role("button", name=re.compile(r"^Erledigen: "))
+        assert await complete.evaluate("e => e.classList.contains('btn')")
+        async with page.expect_response(
+            lambda response: response.request.method == "GET" and "/api/tasks?" in response.url
+        ) as refresh:
+            await complete.click()
+        assert (await refresh.value).ok
+        await expect(region).to_be_visible()
+        await expect(region.get_by_text("Keine passenden Vorgänge vorhanden.", exact=True)).to_be_visible()
+        await expect(region.get_by_role("button", name="Erneut laden")).to_have_count(0)
         await expect(task_row).to_have_count(0)
     b.run(run())
     d["responsive_failures"] = failures
 
 
-@then("the page stays within its width and its local controls remain usable")
+@then("the page stays within its width and the manager can find, inspect and complete the task")
 def contained_pages(world):
     assert not world.data["responsive_failures"], "\n".join(world.data["responsive_failures"])

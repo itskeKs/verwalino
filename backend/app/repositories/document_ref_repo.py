@@ -11,7 +11,7 @@ class DocumentRefRepository:
 
     async def page(self,query,source_kind=None,source_id=None):
         if query.q:
-            raise HTTPException(422,'Original registry does not search protected content')
+            raise HTTPException(422,'In den Originalen kann nicht gesucht werden, weil ihre Inhalte geschützt sind.')
         filters=[]
         if source_kind: filters.append(DocumentRef.source_kind==source_kind)
         if source_id:
@@ -21,5 +21,5 @@ class DocumentRefRepository:
 
     async def get(self,ref_id):
         row=await self.session.scalar(select(DocumentRef).where(DocumentRef.organization_id==self.auth.organization_id,DocumentRef.id==ref_id))
-        if row is None: raise HTTPException(404,'Original reference not accessible')
+        if row is None: raise HTTPException(404,'Original nicht gefunden oder nicht zugänglich.')
         return row

@@ -1,6 +1,18 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { focusPageHeading } from "./page-focus";
+import { forgetRecentControl, recentControl, returnOptions } from "./focus-return";
+
+const dialogSelector = "dialog, [role=dialog], [role=alertdialog]";
+
+function restoreFocus(target: HTMLElement | null) {
+  // Restore only when focus fell back to the body after the dialog detached.
+  if (document.activeElement !== document.body) return;
+  target?.focus(returnOptions());
+  if (document.activeElement === target) return;
+  focusPageHeading();
+}
 
 const Dialog = DialogPrimitive.Root;
 
@@ -12,7 +24,7 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={`fixed inset-0 z-50 bg-black/50 ${className || ""}`}
+    className={`fixed inset-0 z-50 dialog-overlay ${className || ""}`}
     {...props}
   />
 ));
@@ -21,22 +33,59 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-  <DialogPortal>
+>(({ className, children, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
+  const opener = React.useRef<HTMLElement | null>(null);
+
+  // Bare titles and descriptions are also used without a DialogHeader.
+  const header: React.ReactNode[] = [];
+  const body: React.ReactNode[] = [];
+  const footer: React.ReactNode[] = [];
+  for (const child of React.Children.toArray(children)) {
+    const type = React.isValidElement(child) ? child.type : null;
+    if (type === DialogHeader || type === DialogTitle || type === DialogDescription) header.push(child);
+    else if (type === DialogFooter) footer.push(child);
+    else body.push(child);
+  }
+
+  return <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
-      className={`fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 sm:rounded-lg ${className || ""}`}
+      className={`dialog-content fixed z-50 ${className || ""}`}
       {...props}
+      onEscapeKeyDown={event => {
+        onEscapeKeyDown?.(event);
+        if (document.activeElement?.closest(".ui-select-trigger[aria-expanded=true], .ui-date-calendar")) event.preventDefault();
+      }}
+      onOpenAutoFocus={event => {
+        const active = document.activeElement;
+        opener.current = active === document.body ? recentControl()
+          : active instanceof HTMLElement && !active.closest(dialogSelector) ? active : null;
+        onOpenAutoFocus?.(event);
+      }}
+      onCloseAutoFocus={event => {
+        const target = opener.current;
+        opener.current = null;
+        onCloseAutoFocus?.(event);
+        if (!event.defaultPrevented) {
+          // Radix has no registered trigger for our controlled dialogs.
+          event.preventDefault();
+          restoreFocus(target);
+        }
+        // The restoration itself may have generated focusin. Forget that interaction too.
+        forgetRecentControl(target);
+      }}
     >
-      {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
-        <X className="h-4 w-4" />
+      {header.length > 0 && <div className="dialog-heading">{header}</div>}
+      {body.length > 0 && <div className="dialog-body">{body}</div>}
+      {footer}
+      <DialogPrimitive.Close className="dialog-close">
+        <X size={18} />
         <span className="sr-only">Schließen</span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
-  </DialogPortal>
-));
+  </DialogPortal>;
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = React.forwardRef<
@@ -45,7 +94,7 @@ const DialogHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={`flex flex-col space-y-1.5 text-center sm:text-left border-b pb-3 ${className || ""}`}
+    className={`flex flex-col gap-2 ${className || ""}`}
     {...props}
   />
 ));
@@ -57,7 +106,7 @@ const DialogFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={`flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 ${className || ""}`}
+    className={`dialog-footer actions sticky bottom-0 ${className || ""}`}
     {...props}
   />
 ));
@@ -69,7 +118,7 @@ const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={`text-lg font-semibold leading-none tracking-tight ${className || ""}`}
+    className={`m-0 text-lg font-semibold leading-none tracking-tight ${className || ""}`}
     {...props}
   />
 ));

@@ -45,6 +45,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -117,6 +118,35 @@ describe('T14: Password Change Dialog', () => {
     });
   });
 
+  async function submitPasswords(confirm: string) {
+    renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Passwort ändern' }));
+    fireEvent.change(screen.getByLabelText('Aktuelles Passwort'), { target: { value: 'currentPass123' } });
+    fireEvent.change(screen.getByLabelText('Neues Passwort'), { target: { value: 'NewPassword456!' } });
+    fireEvent.change(screen.getByLabelText('Neues Passwort bestätigen'), { target: { value: confirm } });
+    fireEvent.click(screen.getByRole('button', { name: 'Passwort ändern' }));
+  }
+
+  // A notice above the fields would push them down under the cursor: it stands between the last field and the buttons.
+  it('puts a refusal after the last field and before the buttons', async () => {
+    mockChangePassword.mockRejectedValue(new ApiError(401, 'unauthorized'));
+    await submitPasswords('NewPassword456!');
+    const notice = await screen.findByRole('alert');
+    const repeat = screen.getByLabelText('Neues Passwort bestätigen');
+    const footer = screen.getByRole('button', { name: 'Abbrechen' });
+    expect(repeat.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(repeat).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('marks the repeat field while the passwords do not match', async () => {
+    await submitPasswords('differentPass789!');
+    const repeat = screen.getByLabelText('Neues Passwort bestätigen');
+    expect(repeat).toHaveAttribute('aria-invalid', 'true');
+    expect(repeat).toHaveAccessibleDescription('Neue Passwörter stimmen nicht überein.');
+    expect(screen.getByLabelText('Neues Passwort')).not.toHaveAttribute('aria-invalid');
+  });
+
   it.each([
     [new ApiError(422, 'validation failed'), 'Neues Passwort erfüllt die Anforderungen nicht.'],
     [new TypeError('Failed to fetch'), 'Passwort konnte nicht geändert werden. Bitte erneut versuchen.'],
@@ -133,6 +163,9 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should call changePassword API with correct parameters', async () => {
+    // A successful change logs out 1500 ms later and nothing cancels that timer. On a fake clock it
+    // ends with this test instead of calling logout in a later one.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     mockChangePassword.mockResolvedValue(undefined);
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
@@ -166,10 +199,12 @@ describe('T14: Password Change Dialog', () => {
         new_password: 'newPass456!',
       });
     });
+    // The success path signs out after 1.5 s: wait for it, or the timer reaches the next test.
+    await waitFor(() => expect(mockLogout).toHaveBeenCalled(), { timeout: 3000 });
   });
 
   it('should handle API 401 error gracefully', async () => {
-    mockChangePassword.mockRejectedValue(new ApiError(401, 'Invalid credentials'));
+    mockChangePassword.mockRejectedValue(new ApiError(401, 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.'));
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
 
@@ -203,6 +238,7 @@ describe('T14: Password Change Dialog', () => {
   });
 
   it('should call logout on successful password change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     mockChangePassword.mockResolvedValue(undefined);
 
     renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
@@ -230,9 +266,8 @@ describe('T14: Password Change Dialog', () => {
       fireEvent.click(saveButton);
     });
 
-    // Wait for success and logout (1500ms delay in implementation)
-    await waitFor(() => {
-      expect(mockLogout).toHaveBeenCalledTimes(1);
-    }, { timeout: 3000 });
+    // The logout follows the success message after 1500 ms.
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 });

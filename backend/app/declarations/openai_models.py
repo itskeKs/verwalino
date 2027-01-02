@@ -16,7 +16,7 @@ async def list_models(api_key: str, *, provider='openai', base_url=None, timeout
         try:
             return await client.list_models(timeout=endpoint_request_timeout(provider, timeout_seconds) or 15)
         except Exception:
-            raise HTTPException(503, 'Die Modellliste konnte nicht geladen werden. Bitte prüfen Sie Anbieter, Basis-URL und Schlüssel.') from None
+            raise HTTPException(503, 'Die Modellliste konnte nicht geladen werden. Bitte prüfen Sie Anbieter, Adresse und Schlüssel.') from None
         finally:
             await client.close()
     import openai

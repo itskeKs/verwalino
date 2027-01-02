@@ -24,9 +24,9 @@ def test_special_levy_dunning_respects_exact_due_date():
         [(date(2026, 6, 15), Decimal('3000.00'))], owner_id,
         date(2026, 6, 1), date(2026, 6, 30))
     statement = account_statement(charges, [])
-    assert not find_overdue_items(list(statement.open_items), date(2026, 6, 14), current_year=2026)
-    assert not find_overdue_items(list(statement.open_items), date(2026, 6, 15), current_year=2026)
-    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 16), current_year=2026)
+    assert not find_overdue_items(list(statement.open_items), date(2026, 6, 14))
+    assert not find_overdue_items(list(statement.open_items), date(2026, 6, 15))
+    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 16))
     assert sum(item.open_amount for item in overdue) == Decimal('3000.00')
 
 
@@ -134,7 +134,7 @@ async def test_levy_without_plan_real_dunning_payment_issue_pdf(levy_db, levy_fi
             due_today = await monitor_open_items(reader, ids, '2026-06-15')
             assert due_today['status'] == 'OK'
             overdue = await monitor_open_items(reader, ids, '2026-06-16')
-            assert overdue['status'] == 'DUE'
+            assert overdue['status'] == 'OVERDUE'
             assert overdue['detail'].startswith('3 '), overdue
         for day in ('2026-06-14', '2026-06-15'):
             before = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date=day))
@@ -193,11 +193,11 @@ def test_multiple_levy_dates_apply_monthly_payment_once_and_keep_types_separate(
     assert statement.soll_total == Decimal('1090.00')
     assert statement.ist_total == Decimal('100.00')
     assert statement.balance == Decimal('990.00')
-    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 16), current_year=2026)
+    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 16))
     assert {(item.payment_type, item.open_amount) for item in overdue} == {
         ('SONDERZAHLUNG', Decimal('200.00')), ('HAUSGELD_VORSCHUSS', Decimal('90.00'))}
-    assert not find_overdue_items([item for item in statement.open_items if item.payment_type == 'SONDERZAHLUNG'], date(2026, 6, 17), grace_days=2, current_year=2026)
-    assert sum(item.open_amount for item in find_overdue_items(list(statement.open_items), date(2026, 6, 26), current_year=2026)) == Decimal('990.00')
+    assert not find_overdue_items([item for item in statement.open_items if item.payment_type == 'SONDERZAHLUNG'], date(2026, 6, 17), grace_days=2)
+    assert sum(item.open_amount for item in find_overdue_items(list(statement.open_items), date(2026, 6, 26))) == Decimal('990.00')
 
 
 async def book_payment(api, ids, amount, *, payment_type='SONDERZAHLUNG', owner=None, **extra):
@@ -246,6 +246,22 @@ async def test_monitor_refuses_adjacent_plans_using_the_same_monthly_payment(lev
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('with_plan', [False, True])
+async def test_the_monitor_counts_two_levies_on_one_day_for_each_unit(levy_fixture, with_plan):
+    ids = levy_fixture
+    if with_plan:
+        await add_monitor_plan({**ids, 'profile': ids['owners'][0], 'unit': ids['units'][0]},
+                               'scope', amount='0.00', start='2026-06-01', end='2026-06-30')
+    async with client(ids) as api:
+        for _ in range(2):
+            await create(api, ids, due_date='2026-06-05')
+    async with client(ids, 'readonly') as reader:
+        overdue = await monitor_open_items(reader, ids, '2026-06-06')
+        assert overdue['status'] == 'OVERDUE'
+        assert overdue['detail'].startswith('6 '), overdue
+
+
+@pytest.mark.asyncio
 async def test_monitor_counts_frozen_levies_across_a_plan_boundary_once(levy_fixture):
     ids = {**levy_fixture, 'profile': levy_fixture['owners'][0], 'unit': levy_fixture['units'][0]}
     await add_monitor_plan(ids, 'scope', amount='0.00', start='2025-07-16')
@@ -260,7 +276,7 @@ async def test_monitor_counts_frozen_levies_across_a_plan_boundary_once(levy_fix
         due_today = await monitor_open_items(reader, ids, '2025-07-17')
         assert due_today['status'] == 'OK'
         overdue = await monitor_open_items(reader, ids, '2025-08-15')
-        assert overdue['status'] == 'DUE'
+        assert overdue['status'] == 'OVERDUE'
         assert overdue['detail'].startswith('1 '), overdue
 
 
@@ -310,7 +326,6 @@ async def test_multiple_levies_and_actual_payment_matching(levy_db, levy_fixture
         await book_payment(api, ids, '8000.00', owner=ids['owners'][1])
         await book_payment(api, ids, '9000.00', payment_type='HAUSGELD_VORSCHUSS')
         await book_payment(api, ids, '7000.00', payment_type='RUECKLAGENANTEIL')
-        await book_payment(api, ids, '6000.00', period_month=5)
         draft_payment = await api.post('/api/payments', json={'bank_account_id': str(ids['bank']), 'amount': '5000.00', 'direction': 'IN', 'value_date': '2026-06-15', 'payment_type': 'SONDERZAHLUNG', 'owner_profile_id': str(ids['owners'][0]), 'period_year': 2026, 'period_month': 6})
         assert draft_payment.status_code == 201, draft_payment.text
         early = await api.post('/api/dunning/owner', json=dunning_body(ids))
@@ -320,6 +335,17 @@ async def test_multiple_levies_and_actual_payment_matching(levy_db, levy_fixture
         assert late.status_code == 201, late.text
         assert late.json()['principal_amount'] == '2600.00'
         assert {item['due_date'] for item in late.json()['included_items']} == {'2026-06-15', '2026-06-25'}
+        # No levy is due in May. The unit credit therefore names the only open levy month
+        # on the value date (June). Both windows see that credit against the June claims.
+        await book_payment(api, ids, '6000.00', period_month=5)
+        for start in ('2026-05-01', '2026-06-01'):
+            settled = await api.post('/api/dunning/owner', json=dunning_body(
+                ids, period_start=start, reference_date='2026-06-26'))
+            assert settled.status_code == 422, settled.text
+            assert settled.json()['detail'] == (
+                'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum '
+                'zum Stichtag keine überfälligen Beträge.'
+            )
 
 
 @pytest.mark.asyncio
@@ -712,10 +738,7 @@ async def test_a_share_correction_between_co_owners_moves_no_amount_of_the_units
 
 
 @pytest.mark.asyncio
-async def test_a_draft_is_refused_at_issue_when_another_levy_fell_due_on_its_day_and_raised_the_units_soll(levy_db, levy_fixture):
-    """The draft demands the 3000.00 of the levy due 15.06.2026 (10000.00 by the MEA 300 of 1000 of unit 1). A second levy of
-    5000.00 due the same day gives the unit 1500.00 more, so its Soll of that day is 4500.00 and the draft no longer says
-    what the unit owes: the issue is refused with the code of the levy guard (#681, #1127), the draft stays a draft."""
+async def test_a_draft_still_issues_when_another_levy_falls_due_on_its_day(levy_db, levy_fixture):
     ids = levy_fixture
     await draft_dunning_grants(levy_db, ids)
     async with client(ids, 'actor') as api:
@@ -723,17 +746,82 @@ async def test_a_draft_is_refused_at_issue_when_another_levy_fell_due_on_its_day
         draft = (await api.post('/api/dunning/owner', json=dunning_body(ids))).json()
         assert (draft['principal_amount'], draft['included_items'][0]['soll']) == ('3000.00', '3000.00')
         await create(api, ids, due_date='2026-06-15', amount='5000.00')
-        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert refused.status_code == 409, refused.text
-        detail = refused.json()['detail']
-        assert detail['code'] == 'dunning_levy_moved'
-        assert '15.06.2026' in detail['message'] and '3.000,00' in detail['message'] and '4.500,00' in detail['message']
-        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
-        # The draft made after the second levy demands what the unit owes now and is issued.
-        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200 and issued.json()['principal_amount'] == '3000.00', issued.text
         fresh = await api.post('/api/dunning/owner', json=dunning_body(ids))
         assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '4500.00', fresh.text
+        assert [row['soll'] for row in fresh.json()['included_items']] == ['3000.00', '1500.00']
         assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('paid', [False, True])
+async def test_issuing_two_levies_checks_each_open_amount_against_the_current_account(levy_db, levy_fixture, paid):
+    ids = levy_fixture
+    await draft_dunning_grants(levy_db, ids)
+    async with client(ids, 'actor') as api:
+        levies = [await create(api, ids, due_date='2026-06-05') for _ in range(2)]
+        created = await api.post('/api/dunning/owner', json=dunning_body(ids))
+        assert created.status_code == 201, created.text
+        draft = created.json()
+        assert draft['principal_amount'] == '6000.00'
+        assert '_dunning_special_levy_id' not in created.text
+        stored = await levy_db.scalar(text("SELECT included_items FROM dunning_notice WHERE id=:id"), {'id': draft['id']})
+        assert [row['_dunning_special_levy_id'] for row in stored] == [levy['id'] for levy in levies]
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={
+            **query(ids), 'period_start': '2026-06-01', 'period_end': '2026-06-30'})
+        assert statement.status_code == 200, statement.text
+        assert [row['soll'] for row in statement.json()['open_items']] == ['6000.00']
+        assert statement.json()['balance'] == draft['principal_amount']
+
+        if paid:
+            await book_payment(api, ids, '3000.00')
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        if paid:
+            assert issued.status_code == 409, issued.text
+            detail = issued.json()['detail']
+            assert detail['code'] == 'dunning_principal_changed'
+            assert '3.000,00 €' in detail['message'] and '0,00 € offen' in detail['message']
+            assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        else:
+            assert issued.status_code == 200, issued.text
+            assert issued.json()['principal_amount'] == '6000.00'
+            assert '_dunning_special_levy_id' not in issued.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('before, after, error', [
+    (1, 0, None), (2, 0, 'dunning_item_missing'), (1, 1, 'dunning_levy_moved'),
+])
+async def test_a_legacy_draft_needs_one_unambiguous_levy_on_its_due_date(levy_db, levy_fixture, before, after, error):
+    ids = levy_fixture
+    await draft_dunning_grants(levy_db, ids)
+    async with client(ids, 'actor') as api:
+        for _ in range(before):
+            await create(api, ids, due_date='2026-06-05')
+        created = await api.post('/api/dunning/owner', json=dunning_body(ids))
+        assert created.status_code == 201, created.text
+        draft = created.json()
+        # Reproduce the old single row for the whole due date, retaining the notice metadata.
+        await levy_db.execute(text("""
+            UPDATE dunning_notice SET included_items = jsonb_build_array(
+                ((included_items->0) - '_dunning_special_levy_id') ||
+                jsonb_build_object('soll', principal_amount::text, 'open_amount', principal_amount::text))
+            WHERE id=:id
+        """), {'id': draft['id']})
+        await levy_db.commit()
+        for _ in range(after):
+            await create(api, ids, due_date='2026-06-05')
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        if error is None:
+            assert issued.status_code == 200 and issued.json()['principal_amount'] == '3000.00', issued.text
+        else:
+            assert issued.status_code == 409, issued.text
+            detail = issued.json()['detail']
+            assert detail['code'] == error
+            if after:
+                assert '3.000,00' in detail['message'] and '6.000,00' in detail['message']
+            assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
 
 
 async def hausgeld_draft(levy_db, levy_fixture, amount='400.00'):
@@ -829,3 +917,15 @@ async def test_a_draft_is_issued_when_only_a_levy_it_does_not_contain_moved(levy
         assert issued.status_code == 200, issued.text
         assert (issued.json()['status'], issued.json()['principal_amount']) == ('issued', '3000.00')
 
+
+@pytest.mark.asyncio
+async def test_a_credited_yearless_levy_payment_after_the_reference_date_settles_the_claim(levy_fixture):
+    ids = levy_fixture
+    async with client(ids) as api:
+        await create(api, ids, due_date='2026-06-15', amount='1000.00')
+        # With no July levy, the credit names the only open levy month (June).
+        await book_payment(api, ids, '300.00', period_year=None, period_month=None, value_date='2026-07-20')
+        settled = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date='2026-06-18'))
+        assert settled.status_code == 422, settled.text
+        assert settled.json()['detail'] == (
+            'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')

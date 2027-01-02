@@ -32,6 +32,12 @@ def lock_for_rehearsal(db, *tables):
         db.execute(text(f'LOCK TABLE {relations} IN ACCESS EXCLUSIVE MODE'))
 
 
+def project_legacy_declaration_passes(connection):
+    """Omit synthetic pass records that cannot cross 0196 or 0178 in a rollback-only rehearsal."""
+    connection.execute(text("""DELETE FROM public.declaration_import_pass
+        WHERE safe_metadata->>'pass_id'='read_page' OR safe_metadata->>'reasoning_effort'='default'"""))
+
+
 def project_payment_units(connection):
     """Clear `payment.unit_id` for a rollback-only historical projection (#1124).
 
@@ -346,8 +352,23 @@ _GRAPH_TABLES = (
 )
 
 
+def project_legacy_settlement_block_addresses(connection):
+    """Project block addresses out of a rollback-only historical test transaction."""
+    if not connection.in_transaction():
+        raise RuntimeError('Settlement block projection requires a rollback-only transaction')
+    with connection.connection.cursor() as cursor:
+        require_disposable_rehearsal_cursor(cursor)
+    if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM settlement_line WHERE addressee_unit_id IS NOT NULL)')):
+        connection.execute(text('ALTER TABLE settlement_line DISABLE TRIGGER USER'))
+        connection.execute(text('UPDATE settlement_line SET addressee_unit_id=NULL,addressee_since=NULL WHERE addressee_unit_id IS NOT NULL'))
+        connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+        connection.execute(text('ALTER TABLE settlement_line ENABLE TRIGGER USER'))
+
+
 def downgrade_rehearsal_revision(revision):
     """Use the same constraint naming convention as migrations/env.py."""
+    if revision.revision == '0251':
+        project_legacy_settlement_block_addresses(op.get_bind())
     options = op.get_context().opts
     previous = options.get("target_metadata")
     options["target_metadata"] = Base.metadata

@@ -17,7 +17,8 @@
 # from Caddy over the internal site network. No checkout, backup, migration or config write.
 # The previous site's SHA is printed for an explicit "site <previous-sha>" rollback.
 #
-# Steps: fetch tags and check out the tag -> validate optional hosted proxy/app overlays ->
+# Steps: fetch tags and check out the tag -> set the tag's three public Caddy snippets to 0644 ->
+# validate optional hosted proxy/app overlays ->
 # pull ghcr.io/itskeks/verwalino:TAG and resolve its digest -> backup (server-backup.sh) -> pin
 # the digest in the installer config ->
 # "self-host.sh start", or managed start with base + hosted-app + optional hosted-proxy/site
@@ -149,6 +150,7 @@ main() {
         local rc=$?
         if [[ "$rc" != 0 && "$checked_out" = 1 && "$pinned" = 0 ]]; then
             git_app checkout --quiet --detach "$prev_commit" || printf 'deploy: could not restore checkout %s.\n' "$prev_commit" >&2
+            normalise_public_caddy_modes || printf 'deploy: could not set the public Caddy snippet modes in %s.\n' "$APP/infra" >&2
         fi
         if [[ "$locked" = 1 ]]; then rmdir "$LOGS/.deploy.lock"; fi
         if [[ "$rc" != 0 && "$target" = site ]]; then
@@ -239,10 +241,10 @@ main() {
         git_app archive "$staging_sha" infra/docker-compose.staging.yml infra/db/prod-init.sh \
             infra/Caddyfile infra/Caddyfile.staging infra/Caddyfile.site | tar -x -C "$ROOT/staging"
         # Postgres runs init scripts as another uid; undo the deploy user's umask.
-        chmod 755 "$ROOT/staging/infra/db" "$ROOT/staging/infra/db/prod-init.sh"
+        chmod 755 "$ROOT/staging/infra/db"
+        set_regular_file_modes 755 "$ROOT/staging/infra/db" prod-init.sh || exit 1
         # The isolated Caddy validator cannot bypass the operator-owned files' modes.
-        chmod 644 "$ROOT/staging/infra/Caddyfile" "$ROOT/staging/infra/Caddyfile.staging" \
-            "$ROOT/staging/infra/Caddyfile.site"
+        set_regular_file_modes 644 "$ROOT/staging/infra" Caddyfile Caddyfile.staging Caddyfile.site || exit 1
         if [[ -f "$ROOT/config/Caddyfile.hosted" ]]; then
             step='validate hosted proxy extension'
             validate_hosted_proxy "$ROOT/staging/infra"
@@ -369,6 +371,32 @@ main() {
                 hosted_app_compose up -d --no-deps caddy
             fi
         )
+    }
+
+    # Sets the mode of the named files below a directory of the tag. chmod follows a symlink, so a symlink in
+    # place of a file or of the directory itself would change a file outside the tree, which the proxy would
+    # mount: that fails the call. A file the tree lacks is skipped; every file is tried.
+    set_regular_file_modes() {
+        local mode=$1 dir=$2 name status=0
+        shift 2
+        if [[ -L "$dir" ]]; then
+            printf 'deploy: %s is a symlink; it must be a real directory.\n' "$dir" >&2
+            return 1
+        fi
+        for name in "$@"; do
+            if [[ -L "$dir/$name" ]]; then
+                printf 'deploy: %s is a symlink; it must be a regular file.\n' "$dir/$name" >&2
+                status=1
+            elif [[ -f "$dir/$name" ]]; then
+                chmod "$mode" "$dir/$name" || status=1
+            fi
+        done
+        return "$status"
+    }
+
+    normalise_public_caddy_modes() {
+        # Git writes changed files as 0640 under umask 027, which the isolated Caddy validator cannot read.
+        set_regular_file_modes 644 "$APP/infra" Caddyfile Caddyfile.staging Caddyfile.site
     }
 
     validate_hosted_proxy() {
@@ -526,6 +554,7 @@ except Exception as error:
     git_app merge-base --is-ancestor "refs/tags/$TAG^{commit}" refs/remotes/origin/main || die "tag $TAG is not on main."
     git_app checkout --quiet --detach "refs/tags/$TAG"
     checked_out=1
+    normalise_public_caddy_modes || exit 1
 
     # Fail before pulling, backup or installer reconciliation can change the running stack.
     if [[ -f "$ROOT/config/Caddyfile.hosted" ]]; then

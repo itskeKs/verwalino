@@ -41,7 +41,8 @@ That is the cause of the wrong amounts of #916 and #1002.
   decided by later engines on top of this record, not here.
 - **One function builds it, one reads for it.** `app.engine.payment_record.build_payment_record` is the only place that
   derives which payments a statement counts; `WegPaymentYearRepository.payment_record` loads the booked owner payments of
-  a property in one read (a constant number of statements however many owners and payments there are) and calls it. The
+  a property in one read (a constant number of statements however many owners and payments there are) and calls it. `plan_year_record` of the same
+  repository builds the record of a whole plan year for the reserve (#466); no other module calls the builder. The
   paid figures of the statement and of `/paid-advances-derived`, the levy figures, the statement roster and its coverage
   check read the output of that function. `backend/tests/test_weg_payment_record_guard.py` fails when one of them
   derives payments on its own again. The reserve ledger kept its own reading until the engine that makes it read the record
@@ -571,3 +572,88 @@ the oldest lines, not off the lines it charged. The sum stayed within the gross 
   force never charge more than the lines assigned where `main`'s do not, that a run which read a position without a list freezes
   none, and that a run which read only lists charges what the rule by line ids says; it fails when a room is read from the lines
   assigned today and when a list is frozen from a reading by sums.
+
+## Block-keyed record (engine m4.20.0, #1128)
+
+Parts E2 and E3a prepare this format. It remains dormant at `m4.19.0` until E3c2. The numeric version gate leaves earlier
+records, snapshots and their hashes unchanged. The coverage roster still reads payers.
+
+- A block identifies a unit and the first day of one continuous stretch of the same owners.
+  The record settles the scope's unit credits at period end. A part follows its explicit
+  settlement group day, then its claim's due date, then the earliest matching claim owed by
+  the payer for a booked month without a due date. Otherwise it follows the payer on the
+  value date, the last day held before it or the first day held afterwards. A repayment
+  follows the refund's group. Reversed pairs use the original allocation and its negative.
+- The first finalized block record holding either half of a pair fixes the credits and
+  Hausgeld reserve parts, including across corrections. Each entry freezes `unit_id`,
+  `since`, the payer and the existing cash and payment figures. A movement freezes its
+  whole `credit` in each block, even where its remaining cash is zero, and its Hausgeld
+  `reserve` where assigned. A rounding entry has neither amount field. Within the statement's
+  Abrechnungskreis, choose the payer's lowest unit ID on the first day of the period,
+  falling back to the last holding day before it, then the first after it. The WEG
+  service enters the bound scope of the draft, or of the plan where advances are derived from a plan, through
+  `FinancialScopeService.enter`.
+  `PaymentService.record_blocks` reads the organization’s property units through
+  `unit_in_financial_context` in that transaction. Filter the ownership history to
+  those units before choosing a day. Whole-property and unscoped statements retain
+  the property’s units. A missing holding or block means HTTP 422
+  (`weg_payment_unit_unknown`).
+- Placement still decides which statement counts a movement. Subtract other standing
+  block holdings exactly and distribute older owner holdings by absolute credit, with
+  largest remainders in unit and start-date order. A reversal mirrors held amounts.
+  Pins and paid-only take-backs read older paid, levy and out separately. Deferral and
+  mismatched remainders retain the existing movement rules.
+- Each unit's due-day blocks receive its instalments and planned reserve. Compute exact
+  reserve parts on whole unit credits, using the instalment rule or the annual unit ratio.
+  Prorate across the unit's blocks before rounding the movement once. Distribute that
+  total, an assignment or the earliest frozen ledger total by exact parts, falling back
+  to absolute credits when all weights vanish. A movement without a plan share or
+  assignment remains unassigned.
+- Pool Hausgeld and reserve shares within each block. Freeze the Soll, planned reserve,
+  actual Hausgeld reserve share and full-credit decision in `inputs.payment_record_blocks`
+  for blocks with entries. Omit the key when empty. Split rows carry the block without
+  an owner. Pinned rows keep the payer and add the block. Cash, counter and kept rows
+  retain their previous keys. The invariants check the frozen decisions, cash, reversal
+  and ledger sums and reproduce the split at the statement's original granularity.
+- A missing owner on an instalment date refuses computation with `weg_unit_owners_unknown`.
+  A payment without a block or with a credit outside the scope refuses computation with
+  `weg_payment_unit_unknown`. A property with more than `MAX_RECORD_PAYMENTS` (50,000) booked
+  owner payments refuses computation with `weg_payment_record_too_large`. All three return
+  HTTP 422. Import remaps the unit UUIDs and
+  preserves the dates when recomputing the snapshot digest.
+
+### Statement results by unit and ownership group (#1128 E3a, dormant)
+
+With block inputs the engine freezes `result.blocks` in unit number, unit ID and start
+date order. Each block contains the sorted owner IDs. Its lines address the unit and
+start date together, so retention can identify the group even after an ownership
+correction. For a start absent from current history, use the earliest finalized block
+statement in the same reserve that names it. Refuse an unknown group with
+`weg_unit_owners_unknown`. Object-wide lines have no addressee.
+
+The record and statement assign each Hausgeld instalment to the group on its due
+date through `block_soll`. Each levy allocation follows its due date. Only the group
+at period end receives the unit's cost lines, planned reserve and Abrechnungsspitze.
+The unit result freezes that group's start and no recipients. The key-date group with the full Abrechnungsspitze is the block of that start, because no amount is divided among co-owners (owner decision of 2026-12-01 on #1051).
+Co-owner shares still undergo validation. They divide no statement amount.
+
+For reserve paid, count only in-period `CONTRIBUTION` rows. A split row belongs to the block it names. A cash row of 0,00 adds nothing. Any other cash row is the whole reserve cash of its movement, because the ledger lists a movement's reserve cash once or not at all. Each block of the movement's decided credits then receives the movement's decided reserve there: the reserve per block of a Hausgeld payment, the credit per block of a Rücklagenanteil, negated for a Storno. This holds with or without a record entry. The ledger also lists cash that a finalized member of the statement's own chain listed, and cash of a movement the record counts without an entry. Such cash lands where the movement's credits are decided, in a group that includes the payer. A movement whose credits no unit of the statement can take refuses with `weg_payment_unit_unknown`. A cash row that differs from its movement's decided reserve is an internal error. The block figures equal the ledger rows to the cent by construction. Earlier statements retain their per-owner snapshots and hashes.
+
+## Amendment 2026-12-29: an asset report against whole plan years (engine m4.19.1, #466)
+
+A Vermögensbericht whose period is not the period of a plan found no Soll and counted a split payment twice. Owner decision of
+2026-12-29 on #466: correct it only where the history of the reserve is plain, and keep today's figures everywhere else.
+
+- **Overlay, not a new computation.** The ledger of rules 1 to 4 is computed first. The rule only adds `SPLIT_RESERVE` rows
+  marked `plan_year`, from a payment record of the whole plan year up to the report's end.
+- **Histories read the periods.** A frozen ledger with such rows keeps `period_only` (opening and closing without them, the
+  amount held out per owner). `frozen_ledger`, the one reader every history goes through, drops the rows and reads those
+  balances. No statement, correction or later report computes from the rule of an earlier one.
+- **Plain history.** The conditions are in [M4 §2.4](../m4-weg-abrechnung.md#24-origin-of-expected-advances-booked-hausgeld-and-the-payment-amount).
+  A condition that cannot be judged (a missing time, a plan whose dues cannot be followed) means not plain. The typed opening
+  counts as real money, since it cannot be changed once the first ledger is final; every other hand entry means not plain.
+- **Binding on block ledgers.** The rule reads the split per owner. The release that activates `m4.20.0` has to carry it to the
+  split per block first.
+- **Alternatives.** Measuring against the dues up to the report's last day was rejected: a report of January to June counts
+  the split payment twice again. Correcting every history was tried and refuted in review, because the split of one plan year
+  is spread over several ledgers.

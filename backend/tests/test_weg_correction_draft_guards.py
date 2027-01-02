@@ -46,6 +46,7 @@ async def reason(session, seed, run):
     return await session.scalar(text('SELECT weg_draft_delete_reason(:org,:run)'), {'org': seed['org_a_id'], 'run': uuid.UUID(run)})
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('kind', [WEG, REPORT])
 async def test_the_rule_of_the_database_lets_a_correction_draft_pass_with_its_working_data(
         client_a_admin, app_rw_session, migrator_session, seed_data, kind):
@@ -58,6 +59,7 @@ async def test_the_rule_of_the_database_lets_a_correction_draft_pass_with_its_wo
     assert await reason(app_rw_session, seed_data, original) == 'SETTLEMENT_DELETE_NOT_DRAFT'
 
 
+@pytest.mark.engine_m4_20
 async def test_a_run_that_something_other_than_a_finalized_statement_of_its_kind_names_is_no_correction_draft(
         client_a_admin, app_rw_session, migrator_session, seed_data):
     api = client_a_admin
@@ -77,6 +79,7 @@ async def test_a_run_that_something_other_than_a_finalized_statement_of_its_kind
 ROLES = ['runtime', 'migrator', 'migrator with the marker set by hand', 'runtime with the marker set by hand']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('role', ROLES)
 @pytest.mark.parametrize('table', list(DELETES))
 @pytest.mark.parametrize('target', ['original', 'draft that stays'])
@@ -97,6 +100,7 @@ async def test_a_direct_delete_of_evidence_is_refused_for_the_original_and_for_a
     assert (await frozen(migrator_session, original), await working_data(migrator_session, draft)) == before
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('role', ['runtime', 'migrator'])
 async def test_nothing_of_a_finalized_statement_can_be_deleted_in_one_statement_with_a_deletable_correction_draft(
         client_a_admin, migrator_session, app_rw_session, seed_data, role):
@@ -116,6 +120,7 @@ async def test_nothing_of_a_finalized_statement_can_be_deleted_in_one_statement_
 # ---------------------------------------------------------------------------
 # The deletion through the database alone
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_deleting_a_correction_draft_through_the_database_removes_its_data_and_clears_the_pointer(
         client_a_admin, migrator_session, app_rw_session, seed_data):
     """The rule lives in the database: the same deletion without the application's help (which deletes the lines first)."""
@@ -140,6 +145,7 @@ async def test_deleting_a_correction_draft_through_the_database_removes_its_data
     assert after[1:] == before[1:], 'the other chain is untouched'
 
 
+@pytest.mark.engine_m4_20
 async def test_deleting_a_correction_draft_through_the_database_removes_its_assignment_and_nothing_of_the_original(
         client_a_admin, migrator_session, app_rw_session, seed_data):
     api = client_a_admin
@@ -155,6 +161,7 @@ async def test_deleting_a_correction_draft_through_the_database_removes_its_assi
     assert await frozen(migrator_session, original) == {**before, 'run': {**before['run'], 'superseded_by_id': None}}
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('role', ['runtime', 'migrator'])
 async def test_the_database_refuses_a_correction_draft_that_has_ledger_entries_or_a_payment(
         client_a_admin, migrator_session, app_rw_session, seed_data, role):
@@ -167,6 +174,7 @@ async def test_the_database_refuses_a_correction_draft_that_has_ledger_entries_o
     assert (await working_data(migrator_session, draft), await pointer(migrator_session, original)) == before
 
 
+@pytest.mark.engine_m4_20
 async def test_a_finalized_correction_is_refused_by_the_database(client_a_admin, migrator_session, app_rw_session, seed_data):
     from tests.test_reserve_ledger import finalize
     api = client_a_admin
@@ -183,6 +191,7 @@ async def test_a_finalized_correction_is_refused_by_the_database(client_a_admin,
 # ---------------------------------------------------------------------------
 # The retention catalog of organization erasure
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_the_retention_catalog_classifies_a_correction_draft_as_deletable_and_what_is_finalized_as_retained(
         client_a_admin, migrator_session, seed_data):
     api = client_a_admin

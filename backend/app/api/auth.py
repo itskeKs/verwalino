@@ -5,11 +5,10 @@ from __future__ import annotations
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +20,7 @@ from app.core.auth_db import (
     validate_session_principal,
 )
 from app.core.deployment_policy import get_deployment_policy
-from app.core.live_principal import get_live_member_db, require_live_principal
+from app.core.live_principal import require_live_principal
 from app.core.config import settings
 from app.core.db import get_session_factory, set_tenant_context
 from app.core.security import (
@@ -29,7 +28,7 @@ from app.core.security import (
     create_session_token,
     hash_password,
     normalize_email,
-    read_session_token,
+    read_session_token_for_sign_out,
     validate_new_password,
     verify_password,
 )
@@ -40,7 +39,6 @@ from app.models.user import User
 from app.models.user_recovery_code import UserRecoveryCode
 from app.models.user_second_factor import UserSecondFactor
 from app.services import second_factor_service
-from app.services.user_preferences_service import UserPreferencesService
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 _DUMMY_PASSWORD_HASH = hash_password("runtime-auth-dummy-password")
@@ -77,31 +75,6 @@ class LoginResponse(BaseModel):
     pending_token: str | None = None
 
 
-class UserPreferences(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    design_theme: Literal['klar', 'warm']
-
-
-@router.get('/preferences', response_model=UserPreferences)
-async def preferences(
-    auth: AuthContext = Depends(get_current_user),
-    db: AsyncSession = Depends(get_live_member_db),
-):
-    return await UserPreferencesService(db, auth).get()
-
-
-@router.patch('/preferences', response_model=UserPreferences)
-async def update_preferences(
-    body: UserPreferences,
-    auth: AuthContext = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db, scope="function"),
-):
-    # Every user UPDATE acquires the exclusive ACL lock (migration 0138).
-    # Acquire it before any user row lock, including for personal read-only users.
-    await require_live_principal(db, auth, writer=False, exclusive=True)
-    return await UserPreferencesService(db, auth).update(body.design_theme)
-
-
 class PasswordChangeRequest(BaseModel):
     old_password: str
     new_password: str
@@ -113,7 +86,7 @@ class PasswordChangeRequest(BaseModel):
 
 
 def _invalid_credentials() -> HTTPException:
-    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Eingaben oder versuchen Sie es später erneut.")
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -381,11 +354,12 @@ async def current_session(request: Request, auth: AuthContext = Depends(get_curr
 async def logout(request: Request, response: Response, background: BackgroundTasks):
     """End the presented session on the server, then clear the cookie (issue #741).
 
-    Idempotent and public like before: a missing, malformed, foreign-signed or expired cookie names no session and is
-    answered 204 as well, and so is a second sign-out of the same session. A failure to record the revocation is
-    not hidden: the answer is an error and the cookie stays, so the user is never told a session ended that did not.
+    Idempotent and public: a missing or unusable cookie (malformed, foreign-signed, future-dated or older than
+    the 30-day ceiling) names no session and is answered 204 as well, and so is a second sign-out of the same
+    session. A failure to record the revocation is not hidden: the answer is an error and the cookie stays,
+    so the user is never told a session ended that did not.
     """
-    session_token = read_session_token(request.cookies.get(settings.session_cookie_name) or "")
+    session_token = read_session_token_for_sign_out(request.cookies.get(settings.session_cookie_name) or "")
     if session_token is not None:
         async with get_session_factory()() as session:
             async with session.begin():
@@ -491,7 +465,8 @@ async def start_second_factor_enrolment(
     await require_live_principal(db, auth, writer=False, exclusive=True)
     factor = await _own_factor(db, auth)
     if factor is not None and factor.confirmed:
-        raise HTTPException(409, {"code": "second_factor_already_enrolled"})
+        raise HTTPException(409, {"code": "second_factor_already_enrolled",
+            "message": "Der zweite Faktor ist bereits eingerichtet. Um ihn neu einzurichten, muss er zuerst von der Administration zurückgesetzt werden."})
     secret = second_factor_service.generate_secret()
     if factor is None:
         factor = UserSecondFactor(
@@ -535,14 +510,15 @@ async def confirm_second_factor_enrolment(
     await require_live_principal(db, auth, writer=False, exclusive=True)
     factor = await _own_factor(db, auth)
     if factor is None or factor.confirmed:
-        raise HTTPException(409, {"code": "second_factor_no_pending_enrolment"})
+        raise HTTPException(409, {"code": "second_factor_no_pending_enrolment",
+            "message": "Es gibt keine offene Einrichtung des zweiten Faktors. Bitte laden Sie die Seite neu."})
 
     secret = second_factor_service.decrypt_secret(auth.organization_id, factor.secret_encrypted)
     if secret is None:
-        raise _invalid_credentials()
+        raise HTTPException(401, "Die Einrichtung des zweiten Faktors kann nicht abgeschlossen werden. Bitte laden Sie die Seite neu und starten Sie die Einrichtung erneut.")
     accepted, used_step = second_factor_service.verify_totp(secret, body.code, time.time(), None)
     if not accepted:
-        raise _invalid_credentials()
+        raise HTTPException(401, "Der Code ist ungültig. Bitte geben Sie den aktuellen Code aus Ihrer Authenticator-App ein.")
 
     codes = second_factor_service.generate_recovery_codes()
     await db.execute(

@@ -1,3 +1,5 @@
+import { ListState } from "../ui/list-state";
+import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
@@ -63,19 +65,25 @@ export function AllocationReplacementPanel({ reviewId, enabled, parentBusy, gene
     } finally { if (alive.current) setSending(false); }
   }
   if (!enabled && !unknown && !sending) return null;
-  return <section className="min-w-0 space-y-3 border-t border-input pt-4" aria-label="Geänderten Beleg ersetzen">
+  return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Geänderten Beleg ersetzen">
     <h3>Geänderten Beleg als Ersatz übernehmen</h3>
     <p>Für bereits bestätigte Kosten: Wählen Sie den bisherigen Beleg desselben Abrechnungskreises. Beide Originale und alle früheren Kosten bleiben erhalten.</p>
-    <button className="btn" disabled={!enabled || !reviewId || busy || sending || unknown || parentBusy} onClick={() => void load()}>Bisherigen Beleg suchen</button>
-    {busy && <p role="status">Prüfe zugängliche bisherige Belege…</p>}{sending && <p role="status">Bestätige Belegersetzung…</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {unknown && <button className="btn" disabled={busy || sending || parentBusy} onClick={() => void send()}>Dieselbe Belegersetzung erneut senden</button>}
-    {!unknown && !sending && loaded && items.length === 0 && <p>Keine zugänglichen bestätigten Belege mit diesem Lieferanten und dieser Rechnungsnummer gefunden.</p>}
-    {!!items.length && !unknown && <label className="block">Bisheriger Beleg<select className="block w-full min-w-0" value={selected?.id ?? ''} disabled={busy || sending || parentBusy} onChange={event => { setSelected(items.find(item => item.id === event.target.value) ?? null); setError(null); }}>
+    <div className="actions">
+      <button className="btn" disabled={!enabled || !reviewId || busy || sending || unknown || parentBusy} onClick={() => void load()}>Bisherigen Beleg suchen</button>
+    </div>
+    {sending && <p role="status">Bestätige Belegersetzung…</p>}
+    <ListState flush loading={busy} error={error} retry={() => void load()}
+      empty={!unknown && !sending && loaded && items.length === 0 ? "Keine zugänglichen bestätigten Belege mit diesem Lieferanten und dieser Rechnungsnummer gefunden." : null} />
+    {unknown && <div className="actions">
+      <button className="btn" disabled={busy || sending || parentBusy} onClick={() => void send()}>Dieselbe Belegersetzung erneut senden</button>
+    </div>}
+    {!!items.length && !unknown && <label className="select-caption-stack">Bisheriger Beleg<Select className="w-full min-w-0" value={selected?.id ?? ''} disabled={busy || sending || parentBusy} onChange={event => { setSelected(items.find(item => item.id === event.target.value) ?? null); setError(null); }}>
       <option value="">Beleg auswählen</option>{items.map(item => <option key={item.id} value={item.id}>{item.seller_name} · {item.document_number} · {formatMoney(centsFromDecimal(item.gross_amount))} · {formatDateTime(item.confirmed_at)}</option>)}
-    </select></label>}
-    {after && !unknown && <button className="btn" disabled={busy || sending || parentBusy} onClick={() => void load(true)}>Weitere bisherige Belege laden</button>}
-    {selected && !unknown && <><a className="block underline" href={`/belege/${selected.source_document_id}`} target="_blank" rel="noreferrer">Bisheriges aufbewahrtes Original öffnen</a>
+    </Select></label>}
+    {after && !unknown && <div className="actions">
+      <button className="btn" disabled={busy || sending || parentBusy} onClick={() => void load(true)}>Weitere bisherige Belege laden</button>
+    </div>}
+    {selected && !unknown && <><a className="link" href={`/belege/${selected.source_document_id}`} target="_blank" rel="noreferrer">Bisheriges aufbewahrtes Original öffnen</a>
       <AllocationCorrectionPreview replacement onDenied={() => {
         epoch.current++; pending.current = null; setUnknown(false); setSelected(null); setItems([]); setAfter(null); setLoaded(false); onPending(false);
         setError('Berechtigung für den bisherigen Beleg nicht mehr vorhanden.');

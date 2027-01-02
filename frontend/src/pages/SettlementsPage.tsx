@@ -1,3 +1,11 @@
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { runLabel } from "../lib/domainLabels";
+import { DateField } from "../components/ui/date-field";
+import { Select } from "../components/ui/select";
 /**
  * Settlement runs list page -- Abrechnungen (BK) with filter by property and status.
  *
@@ -5,6 +13,10 @@
  * Status badges: Entwurf (draft) / Finalisiert (finalized).
  */
 
+import { useListReturnState } from "../lib/listNavigation";
+import "./SettlementJourney.css";
+import { SettlementContext } from "../components/SettlementContext";
+import { settlementContext, settlementResult } from "../lib/settlementContext";
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useLocation, useSearchParams, useNavigate } from "react-router-dom";
@@ -29,8 +41,8 @@ import type {
   TenantProfile,
   Person,
 } from "../api/types";
-import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { ApiError, errorMessage } from "../api/client";
+import { countOf, formatDate } from "../lib/format";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { parseGermanAmount } from "../lib/germanAmount";
@@ -64,16 +76,17 @@ function makeEmptyForm(): SettlementRunCreate {
 }
 
 export function SettlementsPage() {
+  const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
   // The result of a deletion on a detail page arrives with the navigation and is not kept in the history entry.
-  const [notice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
+  const [notice, setNotice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
   useEffect(() => {
     if (location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [location, navigate]);
   const { session } = useAuth();
-  const canBatch = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const [showBatch, setShowBatch] = useState(false);
   const [batchForm, setBatchForm] = useState<SettlementBatchCreate>({ property_id: "", period_start: "", period_end: "", accounting_scope_id: null });
   const [batchResult, setBatchResult] = useState<SettlementBatchResult | null>(null);
@@ -94,6 +107,7 @@ export function SettlementsPage() {
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [persons, setPersons] = useState<Person[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<SettlementRunCreate>(makeEmptyForm());
@@ -130,7 +144,7 @@ export function SettlementsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -150,39 +164,18 @@ export function SettlementsPage() {
     setSearchParams(next, { replace: true });
   }
 
-  function getPropertyName(id: string): string {
-    const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+  const records = { properties, leases, units, tenantProfiles, persons };
+  const formContext = settlementContext(form, records);
+  function leaseLabel(context: ReturnType<typeof settlementContext>): string {
+    return `${context.unit} — ${context.tenant} (${context.occupancy})`;
   }
+  const leaseContext = (id: string) => settlementContext({ property_id: "", lease_agreement_id: id, period_start: "", period_end: "" }, records);
 
-  function getTenantName(tenantProfileId: string): string {
-    const tp = tenantProfiles.find((t) => t.id === tenantProfileId);
-    if (!tp) return "—";
-    const person = persons.find((p) => p.id === tp.person_id);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
-  }
-
-  function getUnitLabel(unitId: string): string {
-    const unit = units.find((u) => u.id === unitId);
-    if (!unit) return unitId.slice(0, 8);
-    return unit.location ? `${unit.number} ${unit.location}` : unit.number;
-  }
-
-  function getLeaseLabel(id: string): string {
-    const lease = leases.find((l) => l.id === id);
-    if (!lease) return id.slice(0, 8);
-    const unitLabel = getUnitLabel(lease.unit_id);
-    const tenantName = getTenantName(lease.tenant_profile_id);
-    const period = `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
-    return `${unitLabel} — ${tenantName} (${period})`;
-  }
-
-  // All leases are shown when a property is selected; the backend validates
-  // the property<->lease relationship on create.
+  const propertyUnits = new Set(units.filter(unit => unit.property_id === form.property_id).map(unit => unit.id));
+  const propertyLeases = form.property_id ? leases.filter(lease => propertyUnits.has(lease.unit_id)) : [];
 
   function openCreate() {
+    setCreateError(null);
     if (batchLock.current) return;
     batchGeneration.current += 1;
     setShowBatch(false);
@@ -193,7 +186,7 @@ export function SettlementsPage() {
   }
 
   function openBatch() {
-    if (!canBatch || batchLock.current || saving) return;
+    if (!canWrite || batchLock.current || saving) return;
     batchGeneration.current += 1;
     setShowForm(false);
     setBatchForm({ property_id: properties.some(p => p.id === propertyFilter) ? propertyFilter : "", period_start: "", period_end: "", accounting_scope_id: null });
@@ -212,7 +205,7 @@ export function SettlementsPage() {
 
   async function handleBatchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canBatch || batchLock.current) return;
+    if (!canWrite || batchLock.current) return;
     if (!properties.some(p => p.id === batchForm.property_id) || !batchForm.period_start || !batchForm.period_end) {
       setBatchError("Bitte Objekt und Zeitraum vollständig angeben.");
       return;
@@ -237,7 +230,7 @@ export function SettlementsPage() {
       reload();
     } catch (err) {
       if (!mounted.current || generation !== batchGeneration.current) return;
-      setBatchError(err instanceof Error ? err.message : String(err));
+      setBatchError(errorMessage(err));
     } finally {
       batchLock.current = false;
       if (mounted.current) setBatchSaving(false);
@@ -246,6 +239,10 @@ export function SettlementsPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.property_id || !form.lease_agreement_id || !form.period_start || !form.period_end) {
+      setCreateError("Bitte wählen Sie Objekt, Mietvertrag und Abrechnungszeitraum.");
+      return;
+    }
     const operating = form.advance_payments_total == null ? null : parseGermanAmount(form.advance_payments_total);
     const heating = form.heating_advance_payments_total == null ? null : parseGermanAmount(form.heating_advance_payments_total);
     const errors = {
@@ -255,7 +252,7 @@ export function SettlementsPage() {
     setAdvanceErrors(errors);
     if (errors.operating || errors.heating) return;
     setSaving(true);
-    setError(null);
+    setCreateError(null);
     try {
       const created = await createSettlement({ ...form,
         advance_payments_total: operating,
@@ -264,61 +261,45 @@ export function SettlementsPage() {
       setShowForm(false);
       navigate(`/abrechnungen/${created.id}`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setCreateError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="min-w-0 [&_select]:max-w-full">
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Abrechnungen</h1>
-        <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
-          + Neue Abrechnung
-        </button>
-        {canBatch && <button className="btn btn--primary" onClick={openBatch} disabled={batchSaving || saving}>BK-Sammellauf</button>}
-      </div>
+    <div className="today settlement-journey min-w-0">
+      <header className={headerRow}>
+        <h1>Abrechnungen</h1>
+        {canWrite && <div className="actions">
+          <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
+            + Neue Abrechnung
+          </button>
+          <button className="btn" onClick={openBatch} disabled={batchSaving || saving}>BK-Sammellauf</button>
+        </div>}
+      </header>
+
+      {!loading && !error && !properties.length && <Notice tone="info">Keine Objekte vorhanden. Legen Sie unter „Objekte“ ein Objekt an.</Notice>}
 
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
-        <select
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select
           aria-label="Statusfilter"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="w-full"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="w-full"
         >
           <option value="">Alle Objekte</option>
           {properties.map((p) => (
@@ -326,34 +307,33 @@ export function SettlementsPage() {
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <Notice tone="success" confirmation onClose={() => setNotice(null)}>{notice}</Notice>}
 
-      {showBatch && canBatch && (
-        <section aria-label="BK-Sammellauf" className="card" style={{ marginBottom: "1rem" }}>
+      {showBatch && canWrite && (
+        <section aria-label="BK-Sammellauf" className="card">
           <h2>BK-Sammellauf</h2>
           <form onSubmit={handleBatchSubmit} noValidate>
-            <fieldset disabled={batchSaving} className="form-grid [&>*]:min-w-0 [&_select]:w-full" style={{ border: 0, padding: 0, margin: 0 }}>
+            <fieldset disabled={batchSaving} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full [&>*]:!my-0">
               <label>
                 Objekt *
-                <select aria-label="Objekt *" required value={batchForm.property_id} onChange={e => {
+                <Select aria-label="Objekt *" required value={batchForm.property_id} onChange={e => {
                   setBatchScopeValid(true);
                   changeBatchForm({ ...batchForm, property_id: e.target.value, accounting_scope_id: null, period_start: "", period_end: "" });
                 }}>
-                  <option value="">-- Objekt wählen --</option>
+                  <option value="">Objekt wählen</option>
                   {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                </Select>
               </label>
               <SettlementPeriodSelect key={`period-${batchForm.property_id}`} propertyId={batchForm.property_id}
                 start={batchForm.period_start} end={batchForm.period_end}
                 onSelect={period => changeBatchForm({ ...batchForm, period_start: period.period_start, period_end: period.period_end })} />
-              <label>Zeitraum von *<input type="date" required value={batchForm.period_start} onChange={e => changeBatchForm({ ...batchForm, period_start: e.target.value })} /></label>
-              <label>Zeitraum bis *<input type="date" required value={batchForm.period_end} onChange={e => changeBatchForm({ ...batchForm, period_end: e.target.value })} /></label>
+              <label>Zeitraum von *<DateField required value={batchForm.period_start} onChange={e => changeBatchForm({ ...batchForm, period_start: e.target.value })} /></label>
+              <label>Zeitraum bis *<DateField required value={batchForm.period_end} onChange={e => changeBatchForm({ ...batchForm, period_end: e.target.value })} /></label>
               <AccountingScopeSelector key={batchForm.property_id} propertyId={batchForm.property_id} kind="MIET" value={batchForm.accounting_scope_id} onChange={id => changeBatchForm({ ...batchForm, accounting_scope_id: id })} onValidityChange={setBatchScopeValid} />
-              <div className="form-actions">
+              <div className="actions form-full-width">
                 <button type="submit" className="btn btn--primary" disabled={batchSaving}>Entwürfe anlegen</button>
                 <button type="button" className="btn" disabled={batchSaving} onClick={() => {
                   batchGeneration.current += 1;
@@ -364,21 +344,22 @@ export function SettlementsPage() {
               </div>
             </fieldset>
           </form>
-          {batchError && <p role="alert" className="error-text">{batchError}</p>}
-          {batchResult && <p role="status">{batchResult.created.length} Entwürfe angelegt · {batchResult.skipped.length} bereits vorhanden</p>}
-          {batchResult?.errors?.map(item => <p role="alert" className="error-text" key={item.lease_agreement_id}>
-            {getLeaseLabel(item.lease_agreement_id)}: {item.error}
-          </p>)}
+          {batchError && <Notice tone="error">{batchError}</Notice>}
+          {batchResult && <Notice tone="success" confirmation onClose={() => setBatchResult(null)}>{countOf(batchResult.created.length, "Entwurf angelegt", "Entwürfe angelegt")} · {batchResult.skipped.length} bereits vorhanden</Notice>}
+          {batchResult?.errors?.map(item => <Notice tone="error" key={item.lease_agreement_id}>
+            <BreakableText>{`${leaseLabel(leaseContext(item.lease_agreement_id))}: ${item.error}`}</BreakableText>
+          </Notice>)}
         </section>
       )}
 
-      {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+      {showForm && canWrite && (
+        <div className="card">
           <h2>Neue Abrechnung anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
+          {createError && <Notice tone="error">{createError}</Notice>}
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full [&>*]:!my-0">
             <label>
               Objekt *
-              <select
+              <Select
                 aria-label="Objekt *"
                 required
                 value={form.property_id}
@@ -386,17 +367,17 @@ export function SettlementsPage() {
                   setForm({ ...form, accounting_scope_id: null, property_id: e.target.value, lease_agreement_id: "", period_start: "", period_end: "" })
                 }
               >
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Mietvertrag *
-              <select
+              <Select
                 aria-label="Mietvertrag *"
                 required
                 value={form.lease_agreement_id}
@@ -404,22 +385,22 @@ export function SettlementsPage() {
                   setForm({ ...form, lease_agreement_id: e.target.value, period_start: "", period_end: "" })
                 }
               >
-                <option value="">-- Mietvertrag wählen --</option>
-                {(form.property_id ? leases : []).map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {getLeaseLabel(l.id)}
-                  </option>
-                ))}
-              </select>
+                <option value="">Mietvertrag wählen</option>
+                {propertyLeases.map((l) => {
+                  const { tenant, unit, occupancy } = leaseContext(l.id);
+                  // The tenant's name first: the leases come in its order.
+                  return <option key={l.id} value={l.id}>{`${tenant} — ${unit} (${occupancy})`}</option>;
+                })}
+              </Select>
             </label>
+            {form.property_id && !propertyLeases.length && <Notice tone="info">Keine Mietverträge vorhanden. Legen Sie in der Einheit einen Mietvertrag an.</Notice>}
             <SettlementPeriodSelect key={`period-${form.property_id}-${form.lease_agreement_id}`} propertyId={form.property_id}
-              lease={leases.find(lease => lease.id === form.lease_agreement_id)}
+              lease={propertyLeases.find(lease => lease.id === form.lease_agreement_id)}
               start={form.period_start} end={form.period_end}
               onSelect={period => setForm(current => ({ ...current, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
               Abrechnungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.period_start}
                 onChange={(e) =>
@@ -429,8 +410,7 @@ export function SettlementsPage() {
             </label>
             <label>
               Abrechnungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.period_end}
                 onChange={(e) =>
@@ -438,6 +418,7 @@ export function SettlementsPage() {
                 }
               />
             </label>
+            {form.property_id && <div className="settlement-form-context"><SettlementContext context={formContext} /></div>}
             <label>
               Betriebskosten-Vorauszahlung (EUR)
               <input
@@ -468,7 +449,7 @@ export function SettlementsPage() {
               <input type="text" value="BK (Betriebskosten)" disabled />
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="MIET" />
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -488,50 +469,48 @@ export function SettlementsPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade…</p>
-      ) : runs.length === 0 ? (
-        <p className="empty-hint">Keine Abrechnungen vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
+      <div className="card">
+        <ListState flush loading={loading} error={error} retry={reload}
+          empty={runs.length === 0 ? "Keine Abrechnungen vorhanden." : null} />
+        {!loading && !error && runs.length > 0 && (
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Zeitraum</th>
                 <th>Objekt</th>
                 <th>Mietvertrag</th>
                 <th>Typ</th>
-                <th>Ergebnis</th>
+                <th className="numeric">Ergebnis</th>
                 <th>Status</th>
-                <th></th>
+                <th>Aktion</th>
               </tr>
             </thead>
             <tbody>
               {runs.map((run) => (
                 <tr key={run.id}>
-                  <td>
+                  <td data-label="Zeitraum">
                     {formatDate(run.period_start)} bis {formatDate(run.period_end)}
                   </td>
-                  <td>{getPropertyName(run.property_id)}</td>
-                  <td>
-                    {run.lease_agreement_id
-                      ? getLeaseLabel(run.lease_agreement_id)
-                      : "—"}
+                  <td data-label="Objekt"><BreakableText>{settlementContext(run, records).property}</BreakableText></td>
+                  <td data-label="Mietvertrag">
+                    <BreakableText>{run.lease_agreement_id
+                      ? leaseLabel(settlementContext(run, records))
+                      : "—"}</BreakableText>
                   </td>
-                  <td>{run.run_type}</td>
-                  <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
-                    {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
+                  <td data-label="Typ">{runLabel(run.run_type)}</td>
+                  <td data-label="Ergebnis" className="numeric">
+                    {settlementResult(run.balance ?? null).text}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${STATUS_CSS[run.status] ?? ""}`}
                     >
-                      {STATUS_LABELS[run.status] ?? run.status}
+                      {STATUS_LABELS[run.status] ?? "Unbekannter Status"}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Aktion">
                     <Link
-                      to={`/abrechnungen/${run.id}`}
+                      to={`/abrechnungen/${run.id}`} state={listReturnState}
                       className="btn btn--small"
                     >
                       Details
@@ -540,9 +519,9 @@ export function SettlementsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
-      )}
+          </DataTable>
+        )}
+      </div>
     </div>
   );
 }

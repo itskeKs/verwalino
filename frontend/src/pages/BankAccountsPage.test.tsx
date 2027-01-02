@@ -1,5 +1,7 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { BankAccountsPage } from "./BankAccountsPage";
@@ -49,19 +51,19 @@ it("clears incompatible scope when switching between deposit and reserve account
   }));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
-  await screen.findAllByRole("option", { name: /Testhaus/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property" } });
-  await screen.findByRole("option", { name: /Bereich WEG/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "WEG" } });
-  fireEvent.change(screen.getByLabelText(/Kontotyp/), { target: { value: "KAUTION" } });
-  await screen.findByRole("option", { name: /Bereich MIET/ });
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
-  expect(screen.queryByRole("option", { name: /Bereich WEG/ })).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "MIET" } });
-  fireEvent.change(screen.getByLabelText(/Kontotyp/), { target: { value: "RUECKLAGE" } });
-  await screen.findByRole("option", { name: /Bereich WEG/ });
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
-  expect(screen.queryByRole("option", { name: /Bereich MIET/ })).toBeNull();
+  await screen.findAllByRole("option", { hidden: true, name: /Testhaus/ });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property");
+  await screen.findByRole("option", { hidden: true, name: /Bereich WEG/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "WEG");
+  chooseOption(screen.getByLabelText(/Kontotyp/), "KAUTION");
+  await screen.findByRole("option", { hidden: true, name: /Bereich MIET/ });
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("");
+  expect(screen.queryByRole("option", { hidden: true, name: /Bereich WEG/ })).toBeNull();
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "MIET");
+  chooseOption(screen.getByLabelText(/Kontotyp/), "RUECKLAGE");
+  await screen.findByRole("option", { hidden: true, name: /Bereich WEG/ });
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("");
+  expect(screen.queryByRole("option", { hidden: true, name: /Bereich MIET/ })).toBeNull();
 });
 
 it("explicitly names the account type select for exact browser label lookup", async () => {
@@ -73,14 +75,14 @@ it("explicitly names the account type select for exact browser label lookup", as
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
   const label = Array.from(document.querySelectorAll("label")).find(item => item.firstChild?.textContent?.trim() === "Kontotyp *");
-  const select = label?.querySelector("select");
+  const select = label?.querySelector<HTMLButtonElement>('[role="combobox"]');
   expect(select).toHaveAttribute("aria-label", "Kontotyp *");
   expect(screen.getByLabelText("Kontotyp *", { exact: true })).toBe(select);
   expect(select).toHaveAccessibleName("Kontotyp *");
-  fireEvent.change(select!, { target: { value: "KAUTION" } });
-  expect(select).toHaveValue("KAUTION");
-  fireEvent.change(select!, { target: { value: "LAUFEND" } });
-  expect(select).toHaveValue("LAUFEND");
+  chooseOption(select!, "KAUTION");
+  expect(nativeSelect(select!)).toHaveValue("KAUTION");
+  chooseOption(select!, "LAUFEND");
+  expect(nativeSelect(select!)).toHaveValue("LAUFEND");
   await screen.findByText("Keine Bankkonten vorhanden.");
 });
 
@@ -139,6 +141,16 @@ it("lists the accounts without an Abrechnungskreis behind the overview link", as
   expect(screen.getByRole("checkbox", { name: "Nur Konten ohne Abrechnungskreis" })).toBeChecked();
 });
 
+it("names the Abrechnungskreis of an account under its property, in one column", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([openAccount, filedAccount]) : json({ items: [], next_cursor: null })));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await screen.findByText("Girokonto Testhaus");
+  // Six columns, so that the words of the names stay whole inside the card from 1280 px.
+  expect(screen.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Bezeichnung", "Objekt und Abrechnungskreis", "Kontotyp", "IBAN", "Bank", "Aktionen"]);
+  const places = screen.getAllByRole("row").slice(1).map(row => row.querySelector('td[data-label="Objekt und Abrechnungskreis"]')!.textContent);
+  expect(places).toEqual(["TesthausNicht zugeordnet", "TesthausWEG Testhaus"]);
+});
+
 it("says so when every account has an Abrechnungskreis", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts") ? json([filedAccount]) : json({ items: [], next_cursor: null })));
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/bankkonten?ohne_abrechnungskreis=1"]}><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
@@ -163,8 +175,8 @@ it("assigns an Abrechnungskreis to an existing account with a reason", async () 
   await screen.findByText("Girokonto Testhaus");
   fireEvent.click(screen.getByRole("button", { name: "Abrechnungskreis zuordnen" }));
   expect(screen.getByRole("button", { name: "Zuordnung speichern" })).toBeDisabled();
-  await screen.findByRole("option", { name: /WEG Testhaus/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await screen.findByRole("option", { hidden: true, name: /WEG Testhaus/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.change(screen.getByLabelText("Begründung *"), { target: { value: "Konto der Eigentümergemeinschaft" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Abrechnungskreis zugeordnet.");
@@ -176,7 +188,7 @@ it("assigns an Abrechnungskreis to an existing account with a reason", async () 
 it("keeps the dialog open with a German refusal when the assignment is not accepted", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const url = new URL(input, "http://test");
-    if (options?.method === "POST") return new Response(JSON.stringify({ detail: "Original type, mandate or period conflicts with the selected accounting scope" }), { status: 422, headers: { "Content-Type": "application/json" } });
+    if (options?.method === "POST") return new Response(JSON.stringify({ detail: "Der Datensatz kann diesem Abrechnungskreis nicht zugeordnet werden. Bitte prüfen Sie Art, Mandat, Zeitraum und Einheit sowie die Zuordnung zugehöriger Wirtschaftspläne, Korrekturen, Bankkonten und Kostenpositionen. Für die Sondereigentumsverwaltung (SEV) ist die Zuordnung noch nicht verfügbar." }), { status: 422, headers: { "Content-Type": "application/json" } });
     if (url.pathname === "/api/bank-accounts") return json([openAccount]);
     if (url.pathname === "/api/accounting-scopes/page") return json({ items: [{ id: "scope", property_id: "property", label: "WEG Testhaus", scope_type: "WEG", valid_from: "2025-01-01", valid_to: null }], next_cursor: null });
     return json({ items: [], next_cursor: null });
@@ -184,8 +196,8 @@ it("keeps the dialog open with a German refusal when the assignment is not accep
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
   await screen.findByText("Girokonto Testhaus");
   fireEvent.click(screen.getByRole("button", { name: "Abrechnungskreis zuordnen" }));
-  await screen.findByRole("option", { name: /WEG Testhaus/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await screen.findByRole("option", { hidden: true, name: /WEG Testhaus/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.change(screen.getByLabelText("Begründung *"), { target: { value: "Konto der Eigentümergemeinschaft" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung speichern" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Der Abrechnungskreis passt nicht zu Objekt, Kontotyp oder Mandat dieses Bankkontos.");
@@ -208,9 +220,9 @@ it("lets a 255-character account label wrap inside the assignment dialog", async
   await screen.findByText(label);
   fireEvent.click(screen.getByRole("button", { name: "Abrechnungskreis zuordnen" }));
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText(label).className).toContain("[overflow-wrap:anywhere]");
-  // A long dialog scrolls inside the screen instead of running off it.
-  expect(dialog.className).toContain("overflow-y-auto");
+  expect(dialog.querySelector(".breakable-token")).toHaveTextContent(label);
+  // The dialog body scrolls; the dialog itself carries no second scroll area.
+  expect(dialog.className).not.toContain("overflow-y-auto");
   expect(within(dialog).getByRole("button", { name: "Zuordnung speichern" })).toBeInTheDocument();
 });
 
@@ -218,8 +230,8 @@ const REFUSAL = "Ein laufendes Konto braucht eine IBAN.";
 
 async function openNewAccountForm() {
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
-  await screen.findAllByRole("option", { name: /Testhaus/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property" } });
+  await screen.findAllByRole("option", { hidden: true, name: /Testhaus/ });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property");
 }
 
 function stubCreate(answer: Response | null, bodies: unknown[] = []) {
@@ -237,12 +249,12 @@ it("marks the IBAN as required for a Laufendes Konto only", async () => {
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
   await openNewAccountForm();
   expect(screen.getByLabelText("IBAN *", { exact: true })).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "RUECKLAGE" } });
+  chooseOption(screen.getByLabelText("Kontotyp *"), "RUECKLAGE");
   expect(screen.getByLabelText("IBAN", { exact: true })).toBeVisible();
   expect(screen.queryByLabelText("IBAN *", { exact: true })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "KAUTION" } });
+  chooseOption(screen.getByLabelText("Kontotyp *"), "KAUTION");
   expect(screen.getByLabelText("IBAN", { exact: true })).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "LAUFEND" } });
+  chooseOption(screen.getByLabelText("Kontotyp *"), "LAUFEND");
   expect(screen.getByLabelText("IBAN *", { exact: true })).toBeVisible();
 });
 
@@ -316,4 +328,59 @@ it("shows the refusal of an emptied IBAN in the edit dialog, keeps the stored IB
   expect(await screen.findByRole("status")).toHaveTextContent("Bankkonto gespeichert.");
   expect(bodies[1]).toEqual({ iban: "DE02120300000000202051", bank_name: "Postbank" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["Bankkonto bearbeiten", "Abrechnungskreis zuordnen"])("returns focus to the second account's %s action after dismissal", async action => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts")
+    ? json([openAccount, { ...openAccount, id: "second", label: "Zweites Konto" }])
+    : json({ items: [], next_cursor: null })));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  const row = await screen.findByRole("row", { name: /Zweites Konto/ });
+  const opener = within(row).getByRole("button", { name: action });
+  await user.click(opener);
+  const dialog = screen.getByRole("dialog", { name: action });
+  await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
+it("keeps the typed account and focuses its first field when „+ Neues Bankkonto“ is pressed again", async () => {
+  stubCreate(null);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
+    expect(screen.getByLabelText("Bezeichnung *")).toHaveValue("Girokonto Mietobjekt");
+    const first = within(screen.getByRole("button", { name: "Speichern" }).closest("form")!).getByLabelText("Objekte durchsuchen");
+    expect(first).toHaveFocus();
+    expect(scroll.mock.contexts).toEqual([first]);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+it.each(["Abbrechen", "Speichern"])("returns the focus to „+ Neues Bankkonto“ after „%s“", async action => {
+  stubCreate(null);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  fireEvent.change(screen.getByLabelText("IBAN *", { exact: true }), { target: { value: "DE89370400440532013000" } });
+  if (action === "Speichern") fireEvent.submit(screen.getByRole("button", { name: action }).closest("form")!);
+  else fireEvent.click(screen.getByRole("button", { name: action }));
+  const opener = screen.getByRole("button", { name: "+ Neues Bankkonto" });
+  await waitFor(() => expect(opener).toHaveFocus());
+  // A phone stands scrolled at the form, far below the button: the focus scrolls the button into view.
+  expect(focus.mock.calls[focus.mock.contexts.lastIndexOf(opener)]).toEqual([]);
+});
+
+it("names an unreachable server in German, not in the words of the browser", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  // The list and the property filter each say it at their own place.
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  for (const alert of screen.getAllByRole("alert")) expect(alert).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });

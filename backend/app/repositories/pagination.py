@@ -8,11 +8,18 @@ from typing import Generic, TypeVar
 from fastapi import HTTPException, Query
 from itsdangerous import BadData, URLSafeTimedSerializer
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import collate, func, select, tuple_
 
 from app.core.config import settings
+from app.repositories.search_fold import matches
 
 T = TypeVar("T")
+GERMAN_COLLATION = "de-DE-x-icu"
+
+
+def german_order(column):
+    """ORDER BY key of a text column in German alphabetical order; a missing value sorts first."""
+    return collate(func.coalesce(column, ""), GERMAN_COLLATION)
 
 
 class Page(BaseModel, Generic[T]):
@@ -34,17 +41,15 @@ def page_query(limit: int = Query(50, ge=1, le=200), q: str = Query("", max_leng
 
 async def page_rows(session, auth, model, sort_column, search_columns, query: PageQuery,
                     *, filters=(), context: str = "", joins=()):
-    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v1")
+    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v2")
     scope = [str(auth.organization_id), str(auth.user_id), model.__tablename__, query.q, context]
-    order = func.lower(func.coalesce(sort_column, ""))
+    order = german_order(sort_column)
     statement = select(model, order.label("page_order")).where(
         model.organization_id == auth.organization_id, *filters)
     for target, condition in joins:
         statement = statement.join(target, condition)
     if query.q:
-        # Escape SQL wildcards: a user's % or _ is literal search input.
-        escaped = query.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(or_(*(column.ilike(f"%{escaped}%", escape="\\") for column in search_columns)))
+        statement = statement.where(matches(search_columns, query.q))
     if query.cursor:
         try:
             payload = signer.loads(query.cursor, max_age=86400)
@@ -52,7 +57,7 @@ async def page_rows(session, auth, model, sort_column, search_columns, query: Pa
                 raise ValueError("Cursor context mismatch")
             last_id = uuid.UUID(payload["id"])
         except (BadData, ValueError, TypeError, KeyError):
-            raise HTTPException(422, "Invalid or expired page cursor") from None
+            raise HTTPException(422, "Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.") from None
         statement = statement.where(tuple_(order, model.id) > tuple_(payload["order"], last_id))
     rows = (await session.execute(statement.order_by(order, model.id).limit(query.limit + 1))).all()
     visible = rows[:query.limit]

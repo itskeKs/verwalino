@@ -1,7 +1,9 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import {
   approveDeclarationImport,
   bulkReviewDeclarationCandidates,
@@ -10,13 +12,15 @@ import {
   listDeclarationCandidates,
   listDeclarationDocuments,
 } from "../api/endpoints";
-import type { DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
+import type { CandidateIssue, DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { ApprovalSummary } from "../components/declarations/ApprovalSummary";
 import type { DecisionLock } from "../components/declarations/CandidateDecision";
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
+import { candidateView, unitNameLookup } from "../lib/candidateDisplay";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const GROUPS = [
   ["Stammdaten", "master"],
@@ -37,7 +41,41 @@ function groupFor(candidate: DeclarationCandidate): GroupKey {
 }
 
 function readableError(error: unknown): string {
-  return error instanceof Error ? error.message : "Die Review-Daten konnten nicht geladen werden.";
+  return error instanceof Error ? errorMessage(error) : "Die Review-Daten konnten nicht geladen werden.";
+}
+
+function focusCandidate(candidateId: string) {
+  const heading = document.getElementById(candidateId);
+  heading?.scrollIntoView?.({ block: "start" });
+  heading?.focus({ preventScroll: true });
+}
+
+function ApprovalBlockers({ pendingCount, hints, headings }: {
+  pendingCount: number;
+  hints: CandidateIssue[];
+  headings: ReadonlyMap<string, string>;
+}) {
+  const pending = pendingCount > 0 ? `Es ${pendingCount === 1 ? "ist noch 1 Vorschlag" : `sind noch ${pendingCount} Vorschläge`} ohne Entscheidung` : null;
+  // Only a blocker is a „gesperrter Hinweis“; a rule that needs clarification is a warning, and its line says what it is.
+  const blocked = hints.some((issue) => issue.severity === "BLOCKER");
+  const lead = pending && blocked ? `${pending} und es gibt gesperrte Hinweise:`
+    : pending ? `${pending}.`
+    : blocked ? "Es gibt gesperrte Hinweise:"
+    : hints.length > 0 ? "" : "Es gibt gesperrte Hinweise.";
+  return <>
+    <p>Die Freigabe ist noch nicht möglich:{lead && ` ${lead}`}</p>
+    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => {
+      const id = issue.candidate_id;
+      const heading = id && headings.get(id);
+      return <li key={issue.id}>
+        {id && heading && <>
+          <button type="button" className="link-button max-w-full text-left" aria-controls={id}
+            onClick={() => focusCandidate(id)}><BreakableText>{heading}</BreakableText></button>:{" "}
+        </>}
+        <BreakableText>{issue.message}</BreakableText>
+      </li>;
+    })}</ul>}
+  </>;
 }
 
 export function DeclarationReviewPage() {
@@ -62,8 +100,6 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const reloadGeneration = useRef(0);
   const hasLoaded = useRef(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const approvalTriggerRef = useRef<HTMLButtonElement>(null);
   const openingConfirmation = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const approvalInFlight = useRef(false);
@@ -71,6 +107,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const bulkInFlight = useRef(false);
   const decisionInFlight = useRef(false);
   const [decisionPending, setDecisionPending] = useState(false);
+  const returnFocus = useRef<{ id: string; pointer: boolean } | null>(null);
   const submittedApproval = useRef<DeclarationApprovalRequest | null>(null);
   const [audienceEnabled, setAudienceEnabled] = useState(false);
   const [audienceLabel, setAudienceLabel] = useState("Gebäudedaten");
@@ -111,28 +148,29 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     return () => { current = false; };
   }, [importId]);
 
-  useEffect(() => {
-    if (!showConfirmation) return;
-    const dialog = dialogRef.current;
-    const trigger = approvalTriggerRef.current;
-    if (!dialog) return;
-    try {
-      if (!dialog.open) dialog.showModal();
-    } catch {
-      dialog.setAttribute("open", "");
-    }
-    return () => {
-      if (dialog.open) dialog.close?.();
-      trigger?.focus();
-    };
-  }, [showConfirmation]);
-
   const documentTitles = useMemo(() => new Map(documents.map((document) => [document.id, document.title])), [documents]);
-  // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
+  // Every open line of the preview, warning or blocker, is a notice once: on the card of its proposal when that card shows it,
+  // otherwise under „Hinweise zum Import“, whatever its id looks like and whether the import stored it. A card shows the open
+  // notices stored for its proposal, so a line the server only derives (the share total, a refusal of the approval) can name a
+  // proposal and still be on no card. „Übernahme“ below is no place for notices: it names again what keeps the approval closed.
   const importHints = useMemo(
-    () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
+    () => (preview?.issues ?? []).filter((line) => line.resolution_status === "OPEN"
+      && !candidates.some((candidate) => candidate.id === line.candidate_id && candidate.issues.some(
+        (issue) => issue.resolution_status === "OPEN" && issue.code === line.code && issue.severity === line.severity))),
+    [candidates, preview],
+  );
+  // What keeps the approval closed, as far as the preview says: proposals without a decision, the open blocking hints and the rules
+  // that need clarification, each by its message. The preview names such a rule with a row of its own while the rule is not rejected
+  // or cleared; the warning the reading stored under the same code stays open after that and closes nothing.
+  const approvalBlockers = useMemo(
+    () => (preview?.issues ?? []).filter((issue) => issue.resolution_status === "OPEN"
+      && (issue.severity === "BLOCKER" || issue.id.startsWith("preview-rule-needs-clarification:"))),
     [preview],
   );
+  const unitName = useMemo(() => unitNameLookup(candidates), [candidates]);
+  const candidateHeadings = useMemo(() => new Map(
+    candidates.map(candidate => [candidate.id, candidateView(candidate, documentTitles, unitName).heading]),
+  ), [candidates, documentTitles, unitName]);
   const grouped = useMemo(() => {
     const initial: Record<GroupKey, DeclarationCandidate[]> = { master: [], units: [], assignments: [], rules: [], clarifications: [] };
     for (const candidate of candidates) initial[groupFor(candidate)].push(candidate);
@@ -145,6 +183,13 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
 
   // Every decision changes the draft revision, so the next one may be sent only once the page has reloaded the revision this one produced.
   const decisionLock = useMemo<DecisionLock>(() => ({
+    keepFocus: (id, pointer) => { returnFocus.current = { id, pointer }; },
+    takeFocus: id => {
+      const kept = returnFocus.current;
+      if (kept?.id !== id) return null;
+      returnFocus.current = null;
+      return kept;
+    },
     pending: decisionPending,
     acquire: () => {
       if (decisionInFlight.current) return null;
@@ -232,28 +277,29 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     }
   };
 
-  if (!importId) return <main className="declaration-review-page"><p className="error-text">Die Import-ID fehlt.</p></main>;
+  if (!importId) return <div className="declaration-review-page grid gap-6 [&>*]:!my-0"><Notice tone="error">Die Import-ID fehlt.</Notice></div>;
 
   return (
-    <main className="declaration-review-page">
+    <div className="declaration-review-page grid gap-6 [&>*]:!my-0">
       <div className="declaration-review-heading">
-        <div>
+        <div className="[&>*]:!my-0">
           <h1>Teilungserklärung prüfen</h1>
           <p className="empty-hint">Jede Übernahme bleibt mit ihrer Quelle verbunden. Für risikoreiche Vorschläge ist eine Einzelprüfung erforderlich.</p>
         </div>
         {preview && <span className="badge badge--review">Entwurfsstand {preview.draft_revision}</span>}
       </div>
-      {budgetError && <p role="alert">Der Verbrauch konnte nicht geladen werden.</p>}
+      {!loading && importHints.length > 0 && (
+        <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-import-hints-heading">
+          <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
+          <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>
+        </section>
+      )}
+      {budgetError && <Notice tone="error">Der Verbrauch konnte nicht geladen werden.</Notice>}
       <DeclarationRunBudget runs={importDetails?.runs ?? []} />
-      {error && <p className="error-text" role="alert">{error}</p>}
-      {loading ? <p aria-live="polite">Review-Daten werden geladen.</p> : (
+      <ListState flush loading={loading} error={error} retry={() => void reload()}
+        empty={candidates.length ? null : "Es liegen keine Vorschläge zur Prüfung vor."} />
+      {!loading && preview && (
         <>
-          {importHints.length > 0 && (
-            <section className="declaration-review-group card" aria-labelledby="declaration-import-hints-heading">
-              <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
-              <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>
-            </section>
-          )}
           {GROUPS.map(([title, key]) => grouped[key].length > 0 && preview && (
             <ReviewGroup
               key={key}
@@ -263,17 +309,17 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               draftRevision={preview.draft_revision}
               decisionLock={decisionLock}
               documentTitles={documentTitles}
+              unitName={unitName}
               onSaved={handleSaved}
               onStale={reload}
               onBulkAccept={handleBulkAccept}
               bulkPending={bulkPending}
             />
           ))}
-          {candidates.length === 0 && <p className="empty-hint">Es liegen keine Vorschläge zur Prüfung vor.</p>}
-          <section className="card declaration-approval-panel" aria-labelledby="declaration-approval-heading">
+          <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
-            {preview && !preview.can_approve && <p>Die Freigabe ist noch nicht möglich: noch {preview.pending_candidate_ids.length} offene Vorschläge oder gesperrte Hinweise.</p>}
-            <button ref={approvalTriggerRef} type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>
+            {!preview.can_approve && <ApprovalBlockers pendingCount={preview.pending_candidate_ids.length} hints={approvalBlockers} headings={candidateHeadings} />}
+            <div className="actions"><button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button></div>
           </section>
         </>
       )}
@@ -286,14 +332,13 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           onConfirm={() => void applyApproval()}
           onClose={closeConfirmation}
           error={approvalError}
-          dialogRef={dialogRef}
           confirmationBlocked={audienceInvalid}
         >
-          {canPrepareAudience && <fieldset className="declaration-publication-audience" disabled={approvalPending || approvalAttempted}>
+          {canPrepareAudience && <fieldset className="declaration-publication-audience !pt-4 !my-0 !gap-4 [&>*]:!my-0" disabled={approvalPending || approvalAttempted}>
             <legend>Gebäudedatenrechte vorbereiten</legend>
             <p>Die Rechte werden mit der Übernahme gespeichert.</p>
             <SourceSecurityNotice key={session.organization_id} />
-            <label className="declaration-publication-choice"><input type="checkbox" checked={audienceEnabled} onChange={(event) => setAudienceEnabled(event.target.checked)} /><span>Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten</span></label>
+            <label><input type="checkbox" checked={audienceEnabled} onChange={(event) => setAudienceEnabled(event.target.checked)} /><span>Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten</span></label>
             {audienceEnabled && <>
               <div className="declaration-publication-field"><label htmlFor="publication-audience-label">Bezeichnung</label><input id="publication-audience-label" value={audienceLabel} maxLength={255} onChange={(event) => setAudienceLabel(event.target.value)} /></div>
               <div className="declaration-publication-field"><label htmlFor="publication-audience-reason">Begründung</label><textarea id="publication-audience-reason" value={audienceReason} maxLength={2000} onChange={(event) => setAudienceReason(event.target.value)} /></div>
@@ -303,6 +348,6 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           {approvalAttempted && approvalError && <p>Ein erneuter Versuch verwendet dieselbe Bestätigung. Für Änderungen brechen Sie ab und öffnen die Übernahme erneut.</p>}
         </ApprovalSummary>
       )}
-    </main>
+    </div>
   );
 }

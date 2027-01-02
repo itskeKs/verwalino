@@ -9,7 +9,9 @@ from tests.bdd.steps.browser_common import (
     button,
     expect_reply_replay,
     field,
+    fill_date,
     lose_first_committed_reply,
+    native,
 )
 from tests.bdd.steps.browser_setup import create
 from tests.declaration_fixtures import make_text_pdf
@@ -81,9 +83,9 @@ def cleared_to_rental(browser_world):
         world = browser_world.world
         selector = page.get_by_role("combobox", name="Abrechnungskreis", exact=True)
         # The selector remounts for the new account type: wait for its options before judging them.
-        await selector.locator(f'option[value="{world.data["rental"]["id"]}"]').wait_for(state="attached")
-        await expect(selector).to_have_value("")
-        assert await selector.locator(f'option[value="{world.data["weg"]["id"]}"]').count() == 0
+        await (await native(selector)).locator(f'option[value="{world.data["rental"]["id"]}"]').wait_for(state="attached")
+        await expect(await native(selector)).to_have_value("")
+        assert await (await native(selector)).locator(f'option[value="{world.data["weg"]["id"]}"]').count() == 0
     browser_world.run(run())
 
 
@@ -103,7 +105,7 @@ def switch_property(browser_world):
 def scope_cleared(browser_world):
     async def run():
         selector = browser_world.page.get_by_role("combobox", name="Abrechnungskreis", exact=True)
-        await expect(selector).to_have_value("")
+        await expect(await native(selector)).to_have_value("")
     browser_world.run(run())
 
 
@@ -167,8 +169,8 @@ def start_forms(browser_world):
                 await browser_world.select(property_label, world.data["property"]["id"])
             selector = page.get_by_role("combobox", name="Abrechnungskreis", exact=True)
             expected = world.data["rental"]["id"] if screen in ("cost", "settlement") else world.data["weg"]["id"]
-            await selector.locator(f'option[value="{expected}"]').wait_for(state="attached")
-            offered[screen] = set(await selector.locator("option").evaluate_all("options => options.map(option => option.value)"))
+            await (await native(selector)).locator(f'option[value="{expected}"]').wait_for(state="attached")
+            offered[screen] = set(await (await native(selector)).locator("option").evaluate_all("options => options.map(option => option.value)"))
         world.data["offered_scopes"] = offered
     browser_world.run(run())
 
@@ -205,19 +207,19 @@ def cost_draft_from_invoice(browser_world):
         await button(page, "Kostenposition erstellen").click()
         await browser_world.select("Objekt *", world.data["property"]["id"])
         await browser_world.select("Kategorie *", category["id"])
-        await field(page, "Rechnungsdatum *").fill("2025-01-01")
-        await field(page, "Leistungszeitraum von *").fill("2025-01-01")
-        await field(page, "Leistungszeitraum bis *").fill("2025-12-31")
+        await fill_date(field(page, "Rechnungsdatum *"), "2025-01-01")
+        await fill_date(field(page, "Leistungszeitraum von *"), "2025-01-01")
+        await fill_date(field(page, "Leistungszeitraum bis *"), "2025-12-31")
         await field(page, "Bruttobetrag *").fill("119.00")
         await browser_world.select("Abrechnungskreis", world.data["rental"]["id"])
         state = {"count": 0}
         handler = lose_first_committed_reply(page, state, "/api/cost-entries", "Gespeichert, Antwort unterbrochen")
         await page.route("**/api/cost-entries", handler)
         await button(page, "Entwurf erstellen").click()
-        notice = page.locator(".error-text").filter(has_text=state["detail"])
+        notice = page.get_by_role("alert").filter(has_text=state["detail"])
         await expect(notice).to_be_visible()
         selector = page.get_by_role("combobox", name="Abrechnungskreis", exact=True)
-        assert await selector.input_value() == world.data["rental"]["id"], "the lost reply must retain the chosen scope"
+        assert await (await native(selector)).input_value() == world.data["rental"]["id"], "the lost reply must retain the chosen scope"
         draft = await expect_reply_replay(page, state, "/api/cost-entries", "Entwurf erstellen", notice=notice)
         assert draft["id"] == state["result"]["id"], "the retry must return the first committed draft"
         await page.wait_for_url(f"**/kosten/{draft['id']}")

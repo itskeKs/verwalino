@@ -7,6 +7,7 @@ Feature: The reserve ledger of a WEG statement follows its payment record
   One owner holds the whole WEG. Every figure is computed by hand from the bank statement and the split rule: a
   Rücklagenanteil covers only what the Hausgeld leaves of the Hausgeld-Soll unpaid, and what it covers leaves the reserve.
 
+  @engine_m4_20
   Scenario: A Rücklagenanteil reversed after its year is taken back with its own row in the reserve development
     Given a WEG with one owner whose Wirtschaftsplan 2025 and 2026 each have a Hausgeld-Soll of 12000 euros
     And in 2025 the owner paid 11000 euros Hausgeld and a Rücklagenanteil of 1000 euros and the Jahresabrechnung 2025 is finalized
@@ -15,6 +16,7 @@ Feature: The reserve ledger of a WEG statement follows its payment record
     Then its reserve development lists the Storno with minus 1000 euros and the row "Rücklagenanteil zurückgenommen" with 1000 euros
     And the reserve of 2026 closes at 0 euros and the paid Hausgeld of 2026 is 11000 euros
 
+  @engine_m4_20
   Scenario: A correction of 2025 after 2026 was finalized opens 2027 with the difference on a line of its own
     Given a WEG with one owner whose Wirtschaftsplan 2025 and 2026 each have a Hausgeld-Soll of 12000 euros
     And in 2025 the owner paid 11000 euros Hausgeld and a Rücklagenanteil of 1000 euros and the Jahresabrechnung 2025 is finalized
@@ -25,6 +27,7 @@ Feature: The reserve ledger of a WEG statement follows its payment record
     And the reserve of 2027 opens at 500 euros with the line "Anpassung aus Korrekturen früherer Abrechnungen" of 500 euros and closes at 500 euros
     And the Jahresabrechnung 2026 still shows a reserve closing at 0 euros
 
+  @engine_m4_20
   Scenario: A Vermögensbericht without Jahresabrechnung names the adjustment of its opening as the statement does
     Given a WEG with one owner whose Wirtschaftsplan 2025 and 2026 each have a Hausgeld-Soll of 12000 euros
     And in 2025 the owner paid 11000 euros Hausgeld and a Rücklagenanteil of 1000 euros and the Jahresabrechnung 2025 is finalized
@@ -34,12 +37,14 @@ Feature: The reserve ledger of a WEG statement follows its payment record
     Then the line "Erhaltungsrücklage Anfangsbestand" of the Vermögensbericht 2027 shows 500 euros with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
 
   @browser
+  @engine_m4_19
   Scenario: The manager reads the adjustment of the opening on the page of a Vermögensbericht
     Given the synthetic WEG of the user check "correction after the next year" with its Vermögensbericht 2027 calculated
     When the manager opens the Vermögensbericht 2027 at 1280 and 360 pixels
     Then its line "Anfangsbestand" shows 500,00 € with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
 
   @browser
+  @engine_m4_19
   Scenario Outline: The manager reads the reserve development and the paid Hausgeld of a statement on its page
     Given the synthetic WEG of the user check "<check>" with its Jahresabrechnung <year> calculated
     When the manager opens the Jahresabrechnung <year> and looks for "<row>" at 1280 and 360 pixels

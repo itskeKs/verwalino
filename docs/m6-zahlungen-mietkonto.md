@@ -136,7 +136,10 @@ Direct payment creation and bank assignment use the same counterparty rule.
 Tenant types require a tenant and reject an owner. Owner types require an owner
 and reject a tenant. A mismatch returns HTTP 422 with the code
 `PAYMENT_COUNTERPARTY_TYPE_MISMATCH`. The rent message is “Dieser Zahlungstyp
-gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” The owner message is
+gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.” when an owner was given, and “Bitte wählen Sie einen
+Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis.” when nobody was. The payment form asks for the
+counterparty before it sends: „Mieter *“ or „Eigentümer *“ by the payment type, and „Mietvertrag *“ for a
+deposit, are required and refused at the field. The owner message is
 “Dieser Zahlungstyp erfordert einen Eigentümer als Gegenpartei.” An invalid split
 leaves the bank receipt pending and creates no payments; correct the target and
 submit again.
@@ -158,13 +161,13 @@ open_item(person, period, type) = expected(person, period, type)  −  Σ assign
 
 - **Soll** (expected amount) is itself derived (§2): from `lease_agreement`/`economic_plan`, monthly basis. **Ist** (actual) is `Σ amount` of the `booked`, **non-reversed** `payment` rows with the same type/period/person.
 - **Accounting scopes and a lease's Ist (#803):** a rent statement (`PaymentService.tenant_statement_in_current_scope`, which the lease statement, open items, tenant dunning, bank matching and the deadline monitor all call) counts **every** booked payment of the lease for the period, whichever accounting scope's account received it (the payments of the complete calendar years the period touches take part in the set-off of a surplus, see the next point). The selected scope still decides whether the caller may open the lease and the period; it does not decide what the lease owes. The payments the caller cannot read through the scope come from the database function `lease_payments_outside_scope` (0194) as amounts with their type, direction, assigned month and value date, never with id, account, counterparty or text, and are shown as one summed amount (`other_scope_ist`, “davon Zahlungen aus anderen Abrechnungskreisen” in Mietkonto, absent when none counts). They follow the same rules as any payment of the lease: booked, not reversed and not a reversal, no deposit (`KAUTION`), assigned to a month of a calendar year the requested period touches, `OUT` reducing. A booked payment of the lease that belongs to no scope counts the same way. Hausgeld payments belong to owners and never reach a lease. Overlapping rental scopes are not refused. Owner accounts and WEG statements keep their own property's payments (#675). The same rule holds for the other two places that compute an amount of a lease (#805): the **cumulative arrears of the dashboard** (`DashboardKpiService`, which reads the payments of other scopes for all its leases in one query through `PaymentRepository.list_outside_scope_for_leases`, the same function) equal the open items of the same scope and date, and the **advance credit of a Nebenkosten statement** (`PaymentService._nk_advance_inputs`, NK and HK advances) credits an advance booked into another scope's account by the month it is assigned to and is reconciled with what every finalized statement of the lease froze, whichever scope it belongs to (`PaymentService.nk_advance_credits_for_period`, which reads the frozen credits through `lease_frozen_advance_credits`, 0216, as amounts per year and month only), so no advance is credited twice across scopes or left uncredited: not by statements of disjoint periods after a refund, a reversal, a payment booked after the statement froze its month at 0.00 (#995) or a changed lease end, and not by statements of identical bounds, where the second credits only what the first did not freeze (a database guard refuses overlapping, non-identical periods across scopes, 0182). The dashboard's receipts of the month and its unassigned amount remain what the selected scope itself received. A test (`test_every_lease_amount_of_the_services_counts_the_payments_of_every_scope`) fails when a service reads a lease's payments through the selected scope only and does not also ask for those of other scopes. A second test (`test_no_other_code_reads_the_frozen_advance_credits_of_the_snapshots`) fails when code other than the statement that writes the frozen breakdown reads it, which would reconcile a credit with the statements of one scope only.
-- **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22), so that the open items, the rent account, the bank matching, the deadline monitor and a tenant dunning notice read the same positions. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type; only the tenant statement asks for it. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
+- **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22). The deadline monitor and tenant notices allocate refunds and rent together across the lease (#1439), so the remaining positions can differ from the ordinary statement. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type. For notices, `dunning_account` reserves annual amounts for rent and advances while allocating refunds across years. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
   - **Which types take part:** only the payment types that have a Soll in the tenant statement, the lease's periodic rent and advance payments: `KALTMIETE`, `NK_VORAUSZAHLUNG` and `HK_VORAUSZAHLUNG` (`TENANT_SOLL_TYPES` in `engine/mietkonto.py`, next to `tenant_expected_charges` that charges exactly these; a test fails when the two differ), each type within itself. A payment of any other type on a lease, a `NACHZAHLUNG` (the balance of a settlement) or a `KAUTION`, has no Soll in the statement: it is no money paid beyond a charge, so it never feeds a surplus, and a refund of such a type is no charge a surplus was meant for, so it is never settled by one. A `NACHZAHLUNG` stays a position of its own (a credit of what was paid); a deposit is not part of the statement at all.
   - **Which year:** the year of a position is the calendar year of its month. A payment without an assigned year counts in the year of its value date (one without a value date in no year and settles nothing). A payment assigned to a year without a month is a credit of that year. A statement reads the complete calendar years its period touches, the positions of the lease as the lease defines them (a lease that begins or ends inside a month shortens it, the edge of the requested period does not), and every booked payment assigned to those years. It computes no other year: the Soll and the payments it works on are those of the years of the period, so the work of a statement grows with the years the period names and not with the age of the lease (the payments of the lease are loaded by the one query they always were, and only filtered in memory).
   - **What is not set off, and what the manager does:** nothing is set off across the year end, between rent and advance payments, or between operating and heating advances. A surplus that is larger than the due debt of its year and type, or that finds no due open position of its type in its year, stays visible as a credit (negative open amount) of the position that holds it, and no position goes below zero by a set-off. Example: December 2025 rent unpaid and 1.000,00 EUR paid for January 2026 (500,00 EUR owed): the 500,00 EUR over stay a credit of January 2026 and a notice over 2025 still demands December's 500,00 EUR; the manager rebooks the payment if it was meant for December (a booked payment is reversed and booked again for the month and type it was meant for), or refunds the credit (a payment with direction `OUT`). The sentence that a notice never demands more than the lease owes therefore holds per calendar year and payment type, not over the lease.
   - **Which positions:** the open positions of that year and type that are due at the reference date of the calculation (`as_of`: the cutoff of the rent account, the reference date of a notice or of the deadline monitor, otherwise today), the oldest due date first. A position that is not yet due is not settled early and does not become arrears earlier. Every reader passes its own reference date; a reading at today's date instead of the reference date settles nothing that is due only between the two (tests: `test_dunning_lease_set_off.py`).
-  - **Which surplus:** a negative open amount of a position of a type that takes part, the oldest money first, by the value date of the payment that produced it. A refund (`OUT`) reduces what was paid on its position and with it the surplus, the latest money first; a surplus that a refund takes back settles nothing. A refund booked for a month where nothing is owed is itself an open position (soll 0,00, open > 0) that a surplus of its type and year can settle; a refund without an assigned year is no position of a year and is not settled.
-  - **What the period shows:** the requested period only selects which of the positions are listed: the months it names, and the positions it lists are the ones left open after the set-off. The set-off reads every month in full, so a payment of a whole month is never taken for a surplus because the period ends or starts inside that month; the row of such an edge month shows the Soll of the period itself, day-accurate as a statement over a part of a month always showed it (§2.1), against the Ist the set-off left on the month. Soll stays; Ist and the open amount move from the position that was paid too much to the position it settles, so `open = Soll − Ist` holds on every listed row. The totals of the statement (`soll_total`, `ist_total`, `balance`) and the due and not yet due balance add up the listed rows, so the rows, „Saldo“ and „Rückstand“ always agree; for the whole of the years touched they are what was charged and paid. A view of one calendar year depends on no month of another year. For 500,00 EUR rent and 100,00 EUR advance a month in 2025 and 1.000,00 EUR booked as Kaltmiete for June, the open items of 2025 show 6.200,00 EUR (12 × 600,00 − 1.000,00): January's rent and June's rent read „ausgeglichen“, January's advance and the other months stay open; the notices over January to May (2.500,00 EUR) and June to December (3.700,00 EUR) add up to the notice over the year. With 850,00 EUR rent and no advance they show 9.200,00 EUR; January stays open with 700,00 EUR. The same lease since January 2024 with nothing paid for 2024 shows the same 6.200,00 EUR for 2025: 2024 takes nothing of it. The dashboard and the owner statements (Hausgeld, special levies) do not set off: the dashboard reads totals only, and an owner's credit stays on its position. A payment without an assigned year counts in the set-off in the year of its value date, whichever period is read, and is listed only with a period that holds its value date: the payments of one year that the period holds are one position, those it does not hold and those of another year are positions of their own, so the notices over the parts of a year add up for a refund without a year too (rent 500,00 EUR a month in 2025, every month paid, 300,00 EUR paid back without a year on 10.06.2025: the year demands 300,00 EUR, January to May nothing, June to December 300,00 EUR).
+  - **Which surplus:** a negative open amount of a position of a type that takes part, the oldest money first, by the value date of the payment that produced it. A refund (`OUT`) reduces what was paid on its position and with it the surplus, the latest money first; a surplus that a refund takes back settles nothing. A refund booked for a month where nothing is owed is itself an open position (soll 0,00, open > 0) that a surplus of its type and year can settle; a refund without an assigned year is outside this annual set-off. Dunning settles it separately (#1439).
+  - **What the statement period shows:** the requested period only selects which of the positions are listed: the months it names, and the positions it lists are the ones left open after the set-off. The set-off reads every month in full, so a payment of a whole month is never taken for a surplus because the period ends or starts inside that month; the row of such an edge month shows the Soll of the period itself, day-accurate as a statement over a part of a month always showed it (§2.1), against the Ist the set-off left on the month. Soll stays; Ist and the open amount move from the position that was paid too much to the position it settles, so `open = Soll − Ist` holds on every listed row. The totals of the statement (`soll_total`, `ist_total`, `balance`) and the due and not yet due balance add up the listed rows, so the rows, „Saldo“ and „Rückstand“ always agree; for the whole of the years touched they are what was charged and paid. A view of one calendar year depends on no month of another year. For 500,00 EUR rent and 100,00 EUR advance a month in 2025 and 1.000,00 EUR booked as Kaltmiete for June, the open items of 2025 show 6.200,00 EUR (12 × 600,00 − 1.000,00): January's rent and June's rent read „ausgeglichen“, January's advance and the other months stay open; the notices over January to May (2.500,00 EUR) and June to December (3.700,00 EUR) add up to the notice over the year. With 850,00 EUR rent and no advance they show 9.200,00 EUR; January stays open with 700,00 EUR. The same lease since January 2024 with nothing paid for 2024 shows the same 6.200,00 EUR for 2025: 2024 takes nothing of it. The dashboard and the owner statements (Hausgeld, special levies) do not set off: the dashboard reads totals only, and an owner's credit stays on its position. In an ordinary statement, a payment without an assigned year counts in the set-off in the year of its value date, and is listed only with a period that holds its value date: the payments of one year that the period holds are one position, those it does not hold and those of another year are positions of their own. Dunning allocates the whole account independently of the notice period and selects whole claims by their due dates afterwards (see §M7 below).
   - **Interest** runs on what is left after the set-off. A position that a surplus settled bears interest on the settled part only until the value date of the payment that produced the surplus, as on a partial payment on that day; a surplus that was there before the due date causes no interest at all. Notices over parts of a year bear together the interest of one notice over the year.
   - **Issued notices** keep their stored amounts, positions and PDF; only notices and previews made afterwards use the set-off.
 - `open_item` is computed as a **pure function** (`app/engine/mietkonto.py`) and delivered via a **read-only API endpoint** (list per person/property). No row is materialized per month, there is no generation job, and no second truth that could drift.
@@ -215,10 +218,10 @@ monthly expected(owner, month k) = sum of the owner's line installments[k]
 - **Resolved due date (#206):** The finalized plan's `monthly_due_day` selects a calendar day, default 1. `engine.fristen.owner_due_date` shifts Saturday, Sunday or a public holiday forward to the next working day, using the property's state or nationwide holidays when it has no state. This selects a calendar day; it does not count the tenant's third working day. Day 3 gives 03.07.2026 and 05.10.2026; the default gives 02.03.2026. Owner charges, ledger rows, dunning and the deadline monitor share that date. It lies inside the plan's period (#898, owner decision of 2026-11-28): a plan that begins after the due day of its first month (plan 15.07.–10.09.2026, due day 1) has its first installment due on the plan's first day, moved to the next working day when that day is a Saturday, a Sunday or a holiday (a plan beginning on Saturday 15.08.2026 gives Monday 17.08.2026); the last installment of a plan whose regular due date lies after the plan's last day (due day 25, plan ending 10.09.2026) is due on that last day, which is not shifted. One-off levy dates remain unchanged.
 - **Cutoff and full balance:** The Hausgeld account of a unit (#1125, [M4 §2.4b](m4-weg-abrechnung.md#24b-the-hausgeld-account-of-a-unit-1125)) accepts `as_of` independently of the full reporting period and defaults it to the current date. `due_balance` and `not_yet_due_balance` partition signed open amounts, including credits, using the existing #170 classification. Due dates at the cutoff are due; dunning includes unpaid amounts only after their due date. The full Soll, Ist, Saldo and payment allocation do not change. New owner notices name the monthly due date; old included-item snapshots and issued output are not recomputed from the current plan.
 - **Historical compatibility:** Existing explicit days 29–31 remain stored and visible as resolved. If the day is absent from a month, the derived date first clamps to that month's final calendar day, then shifts to the next working day. A historical day 31 therefore gives 02.03.2026 for February 2026 (28 February is a Saturday). Historical NULL is read as day 1. No frozen column, snapshot or issued PDF is rewritten; new input still accepts only 1–28.
-- **Deadline monitor:** Owner arrears use the unit accounts and the overdue filter within the selected WEG scope (or the complete unclassified organization); a unit's overdue item counts once, not once per co-owner (#1125). The scoped monitor counts frozen levies for each unit, including levies outside any active finalized plan. Levies for the same unit and month share the existing payment allocation, even when a plan starts or ends that month. If active finalized plans for the same property share a billing month, the monitor returns a conflict (`hausgeld_plan_ambiguous`). This covers overlapping dates and disjoint plan periods within one month. The existing correction chain resolves which plan applies.
+- **Deadline monitor:** Owner arrears use the unit accounts and the overdue filter within the selected WEG scope (or the complete unclassified organization); a unit's overdue item counts once, not once per co-owner (#1125). The scoped monitor counts frozen levies for each unit, including levies outside any active finalized plan. Levies for the same unit and month share the existing payment allocation, even when a plan starts or ends that month. If active finalized plans for the same property share a billing month, the monitor returns a conflict (`hausgeld_plan_ambiguous`). This can still occur with older duplicate plans or with disjoint periods sharing a month, for example one ending on 14 March and another starting on 15 March. The monitor still refuses both cases even though finalization now prevents new duplicates (#1168).
 - **Dated ownership and dunning:** Owner dunning (per unit since #1127, [M4 §2.4c](m4-weg-abrechnung.md#24c-owner-dunning-per-unit-1127)) and the per-owner calculation below are limited to the finalized plan's period; the Hausgeld account of a unit (#1125) owes each installment as one claim of the unit to the owners of its due date, so what follows says who owes which installment, not what the account shows. **An installment is owed in full by whoever is the owner of its unit on its due date** (#898, owner decisions on #788 of 2026-11-22 and 2026-11-23): month `k` charges installment `k` (at most twelve calendar months per unit) to the owners on the due date of month `k` above, and nothing is split by days; the owner on that date owes the whole installment, the other owner nothing of it. The due date is also the `due_date` of the row. Karl until 15.07.2026 and Lena from 16.07.2026 at 400 EUR per month (due day 1): Karl owes January to July (July is due on 01.07.), Lena August to December (August is due on Monday 03.08., the 1st is a Saturday); 2800 EUR and 2000 EUR for the year, 4800 EUR with the unit. Karl until 01.07. and Lena from 02.07. leaves July with Karl (400 EUR; the day split gave 12.90 EUR and 387.10 EUR), Lena from 01.07. gives it to Lena. A plan that begins after the due day of its first month moves that due date to its first working day, so the buyer owes every installment of plan 15.07.–10.09.2026 of 3000 EUR when the unit was sold with effect from 10.07. or 15.07. (3 × 1000 EUR, the first due 15.07.), and the seller owes July when it was sold with effect from 20.07. (1000 EUR; the day split gave 294.12 EUR); see [M4 §5.3a](m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602). Ownership transitions are still applied in one walk from the plan's beginning to all installments of each line, so a later reporting window replays them. Continuing co-owners retain their own installment cents; a full departing share passes to its unambiguous successor, including a sole remaining co-owner; concurrent successors split a passed share by positive MEA shares. Zero-rate shares stay zero. Ambiguous transfers are refused, and so is a unit without an owner on any day of the plan months, whether a due date falls on it or not (`hausgeld_ownership_invalid`). Payments stay with the payer's group: Lena paying 400 EUR for July is, in the account of the unit, a credit of her own group, Karl's July stays open, and nothing moves between the two. A draft owner notice of a scoped plan whose Hausgeld months no longer equal the unit's charges (a correction of the plan lines or of the due day recorded after the draft) is refused at issue with 409 `dunning_hausgeld_moved`, like the levy guard of #681; issued notices are documents and stay. The paid amounts of any owner draft are read again at issue against the Soll the draft froze, and a difference refuses the issue with 409 `dunning_principal_changed` (#1065, [issuing a dunning draft](operations/bank-and-payments.md#issuing-a-dunning-draft)). For Karl through June and Lena from July at 400 EUR per month, each account and dunning principal is 2400 EUR for the year: a unit notice covers one group of owners, so there is one notice for January to June (Karl) and one for July to December (Lena), and a period across the change is refused with 422 `dunning_unit_owners_changed` (#1127). The annual settlement's frozen plan basis remains unchanged.
 - **Payments per property (#675):** The Hausgeld account of a unit reads the payments of the unit's property only (it has one); a unit notice (#1127) reads that account, so it subtracts the payments of the unit's property only; an owner notice made per owner before it subtracted the owner's booked payments of one property only: the one asked for (`property_id`, which the deadline monitor and the bank assignment pass), otherwise the property of the selected accounting scope, otherwise the property of the selected economic plan (`PaymentService.owner_payments_property`, one function for both). A receipt booked for WEG A therefore never reduces what WEG B shows as open: with a Hausgeld of March of 400,00 EUR in A and 200,00 EUR in B and a receipt of 400,00 EUR for A, the unit account and the notice of B both show 200,00 EUR open and A shows 0,00 EUR. Without scope and plan a notice is the owner's over every property, as before (a notice then belongs to the one property of the payments that make up its items, see "Escalation levels"). Rent and the other tenant accounts are not affected.
-- **Unit view without a plan, and one wording for the due date (#753, #1125):** In **Mietkonto** → “Einheit (Hausgeld)” (the select “Einheit *” lists “<WEG-Objekt> · Einheit <Nummer>”, a header names “Eigentümer im Zeitraum: …” with dates where the owners change, and a claim whose due date falls in a gap of the ownership history is marked “Eigentümer unbekannt”) the option without a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. Such an account has no Hausgeld Soll: only frozen special levies are Soll, and every booked payment of the owners of the property that is credited to the unit is Ist. A note says so, under the form until “Abrufen” loads the account and then under “Kontoauszug”: “Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll. Als Ist zählen die Zahlungen der Eigentümer des Objekts, soweit sie dieser Einheit zugerechnet werden.” A property asked for in a service call of the owner dunning that differs from the property of the selected scope or plan is refused with 422 (`Property differs from accounting scope`, `Property differs from economic plan`) by `PaymentService.owner_payments_property`, instead of being read over them; the unit account refuses a plan of another property with 422 `Property differs from economic plan`. With a plan chosen the plan page and the account word the due date alike: “Fälligkeit: jeweils zum N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.” (the plan page shows the due day and the rule in two lines, the account as one note under the form), and a Hausgeld row whose due date is not the plan's due day of that month adds “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a levy row never does. Due day 1 in 2026: January is moved off New Year's Day to “Fällig am 02.01.2026” (“Verschoben vom 01.01.2026”), February and March from the Sundays 01.02. and 01.03. to 02.02. and 02.03., May from Friday the 1st (a holiday) to 04.05.; April stays 01.04. and has no such line. The words are those of [DESIGN.md](../DESIGN.md#rent-and-owner-account-due-date-split).
+- **Unit view without a plan, and one wording for the due date (#753, #1125):** In **Mietkonto** → “Einheit (Hausgeld)” (the select “Einheit *” lists “<WEG-Objekt> · Einheit <Nummer>”, a header names “Eigentümer im Zeitraum: …” with dates where the owners change, and a claim whose due date falls in a gap of the ownership history is marked “Eigentümer unbekannt”) the option without a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. Such an account has no Hausgeld Soll: only frozen special levies are Soll, and every booked payment of the owners of the property that is credited to the unit is Ist. A note says so, under the form until “Abrufen” loads the account and then under “Kontoauszug”: “Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll. Als Ist zählen die Zahlungen der Eigentümer des Objekts, soweit sie dieser Einheit zugerechnet werden.” A property asked for in a service call of the owner dunning that differs from the property of the selected scope or plan is refused with 422 („Das Objekt passt nicht zum gewählten Abrechnungskreis.“, „Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört.“) by `PaymentService.owner_payments_property`, instead of being read over them; the unit account refuses a plan of another property with 422 „Der Wirtschaftsplan gehört nicht zum Objekt der Einheit. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört.“. With a plan chosen the plan page and the account word the due date alike: “Fälligkeit: jeweils zum N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.” (the plan page shows the due day and the rule in two lines, the account as one note under the form), and a Hausgeld row whose due date is not the plan's due day of that month adds “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a levy row never does. Due day 1 in 2026: January is moved off New Year's Day to “Fällig am 02.01.2026” (“Verschoben vom 01.01.2026”), February and March from the Sundays 01.02. and 01.03. to 02.02. and 02.03., May from Friday the 1st (a holiday) to 04.05.; April stays 01.04. and has no such line. The words are those of [DESIGN.md](../DESIGN.md#rent-and-owner-account-due-date-split).
 
 #### Special levies since Phase 2 (T32)
 
@@ -290,11 +293,24 @@ A new owner notice takes the fee of **its property and its level** from there an
 no row is held**: the organization fees of the settings never apply to an owner. A row of 0,00 EUR is a
 resolved fee of nothing and is told apart from no row only by the date: the fee line of the notice and
 of its PDF reads „Mahngebühr (Beschluss vom 12.03.2026)“ exactly when a row was used, and „Mahngebühr
-(Stufe 2)“ otherwise. The fee of another property or of another level is never used. Interest is
-unchanged (it runs on the principal only, never on a fee); total = principal + interest + fee, to the cent.
+(Stufe 2)“ otherwise. The fee of another property or of another level is never used, nor is a fee resolved
+after the notice's Stichtag. Interest still runs on the principal only. The total is principal plus
+interest plus fee, to the cent.
 The free override fee of an owner notice stays and wins over the held fee; a notice with an override names
 no resolution, because its fee is not the resolved one. A notice for a unit (#1127) carries the held fee of its
 WEG once, however many owners it names.
+
+A held fee applies from its resolution date, including that day (#1191). If the Stichtag precedes
+the resolution, the notice charges 0,00 EUR and names no resolution, even for a held fee of 0,00 EUR.
+Each level keeps only its latest saved resolution. A backdated notice therefore charges no held fee
+even if a resolution since replaced was in force on that day. Saving a date after today in Germany
+is refused. For level 1 the message reads
+„Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.“
+
+For example, Gartenstraße 5 holds 5,00 EUR for level 1, resolved on 01.12.2026. For Anna's March
+Hausgeld of 400,00 EUR without interest, a level 1 notice with Stichtag 16.06.2026 demands 400,00 EUR
+with a fee of 0,00 EUR and no resolution. With Stichtag 05.12.2026 it shows
+„Mahngebühr (Beschluss vom 01.12.2026)“ 5,00 EUR and a total of 405,00 EUR.
 
 The fee and the date are frozen with the draft (the date as an internal key of the first frozen item,
 next to the property). A draft made before revision 0229 keeps the fee it stored, and so does a draft
@@ -325,6 +341,23 @@ owners, or 9 for a unit with usage type `GEWERBE`. Each segment accrues
 rounded running totals so they reconcile to the frozen item amount. Interest accrues on the
 overdue principal only, the principal that is left after a surplus of its calendar year and payment type was set off (§1.4): 600,00 EUR rent due 4 March 2026 and an April rent paid with 1.000,00 EUR on 10 April 2026 leave 200,00 EUR open and accrue 600,00 EUR for 36 days and 200,00 EUR for 22 days to 1 May at 6.27%, 4,47 EUR.
 
+For owners and tenants, a refund without a period is due on its value date. For that refund
+and the positions of the same type on the same debtor account, each day's cover follows the
+notice allocation with all assigned outgoing payments valued after that day removed.
+Every booked receipt counts in each allocation whatever its date, but covers the claim only
+from its value date (always if undated). The full ledger still decides which claims appear
+and their principal. Existing drafts and issued notices keep their stored amounts.
+
+- A payment of 900,00 EUR on 1 March 2026 against March Hausgeld of 400,00 EUR covers a
+  refund of 500,00 EUR on 10 March. Taking back 500,00 EUR against March on 10 September
+  leaves 500,00 EUR open. Through 1 October the interest is 500,00 × 6,52 % × 22 / 365 = 1,96 EUR.
+- With the same March payment and September withdrawal for rent, unpaid April rent of
+  400,00 EUR due on 3 April takes priority over a refund of 500,00 EUR on 10 April.
+  Only 100,00 EUR covers the refund until 10 September. The refund bears interest on
+  400,00 EUR for 81 days at 6,27 % and 71 days at 6,52 %, then on 500,00 EUR for 22 days
+  at 6,52 %. April rent bears interest for those last 22 days. Through 1 October the
+  amounts are 12,60 EUR and 1,57 EUR, totalling 14,17 EUR.
+
 The premium follows from the usage of the unit, not from the tenant. Decision #30 allows 9 points
 only for a debtor who is not a consumer, and the software takes a unit of usage `GEWERBE` to mean
 exactly that; every other unit gets 5 points (owner decision of 2026-11-22 on #815). There is no
@@ -339,7 +372,7 @@ before the rule was stored has no `premium_rule` and is rendered exactly as befo
 sentence.
 
 Migration 0174 seeds the global `base_interest_rate` catalog with the January and July rates
-from 2002 through July 2026. Verify future entries against the
+from 2002 through July 2026; revision 0254 adds the rate from January 2027. Verify future entries against the
 [Bundesbank rate history](https://www.bundesbank.de/de/bundesbank/organisation/agb-und-regelungen/basiszinssatz-607820)
 and publish each new half-year through a release migration. The first half-year comes from the
 [Bundesbank's December 2001 announcement](https://www.bundesbank.de/resource/blob/680962/59e9f594e1d5c41d967c8b810a7f3d19/472B63F073F071307366337C94F8C870/2001-12-28-basiszinssatz-46382-download.pdf).
@@ -377,13 +410,54 @@ letters/PDFs are not changed and nothing is sent.
 
 ### Escalation levels (M7)
 
+Notices, draft checks and the deadline monitor use the same allocation (#1439). A lease includes payments
+from every accounting scope (#803). Each WEG unit stays separate by accounting scope and debtor group.
+
+Allocate each payment type separately. Assigned payments cover their own positions first. A position
+claims its shortfall if due by the reference date. Net bookings without a year by month key and value
+date. A net payout is a refund due that day. A later refund takes nothing until its value date.
+
+Count every booked receipt, even one valued after the reference date. A net receipt without a year
+belongs to its value date's year. An assigned overpayment supplies only the excess, in the position's
+year. Rent and lease advances can use money of their own year and type only (#806). This includes
+payments assigned to a year without a month or to a month with no charge in the calculation,
+such as a month before the lease starts or after it ends. These payments never settle a refund.
+WEG positions and other types keep only their assigned payments. A refund can use net yearless
+receipts and the surplus above a known positive charge of its type, across years and
+month keys, before or after its value date.
+
+Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
+the same day. Once each share is fixed, give each claim the oldest eligible money in that order,
+preserving the shares of younger claims that need a particular year. Select overdue items by due date
+within the notice period or plan. Interest follows each item's dated payments through the reference
+date. A later payment reduces principal but leaves the interest balance intact through that date.
+With a refund, the notice can name a different item from the account page. Without refunds the
+ordinary allocation and interest are unchanged.
+
+Examples with all other charges paid and annual interest of 6.27% where shown
+
+- **Earlier credit (4).** With all 2026 rent paid by assigned payments, a receipt of 100,00 EUR on
+  28.12.2026 clears a refund of 100,00 EUR on 10.01.2027.
+- **Year end (6).** December rent of 500,00 EUR arrives on 28.12.2026. A refund of 50,00 EUR on
+  20.12.2026 is repaid on 30.12.2026 or 05.01.2027. Either way nothing remains open.
+- **Younger refund (7).** March rent of 500,00 EUR is paid without a year on 03.03.2026. An unpaid
+  refund of 100,00 EUR on 15.05.2026 owes 2,39 EUR interest through 01.10.2026. The same holds if
+  March receives 400,00 EUR on 03.03.2026 and the last 100,00 EUR on 15.08.2026.
+- **Assigned surplus (8).** A payment of 600,00 EUR assigned to December 2026 covers rent of 500,00 EUR
+  and clears the refund of 100,00 EUR on 10.01.2027.
+- **Older refund (9).** A receipt without a year of 500,00 EUR on 05.01.2027 first pays the refund of
+  50,00 EUR from 20.12.2026. January rent of 500,00 EUR due 03.01.2027 remains 50,00 EUR short with
+  0,14 EUR interest through 10.01.2027.
+
 The level counts per item. For each item that is overdue now, the service counts the
 already-issued notices of the same person -- for tenants restricted to the same lease, whichever
 accounting scope made them (below) -- whose frozen `included_items` contain that item; item identity is
 `payment_type + period_year + period_month` (the engine's `item_key`, which a notice stores in
-its items and the next notice counts with), plus the due date for a special levy
-(`SONDERZAHLUNG`), because one month can hold several levies and only their due dates tell
-them apart. A corrected or reversed payment, a part payment, and a moved due date of rent, an
+its items and the next notice counts with), plus the due date and levy id for a special levy
+(`SONDERZAHLUNG`). The id identifies the levy even when an ownership correction replaces its allocations.
+For an item without a year (a refund or payout booked without a period, #1187), the key adds
+its value date as the due date. Two refunds on different days are two items and are counted
+apart, and none of them is the item that a notice of the old rule stored with the year 0. A corrected or reversed payment, a part payment, and a moved due date of rent, an
 advance or Hausgeld (it follows the property's federal state and holidays) do not make a new
 item. The level of the new notice is one more than the highest of these counts, capped at the
 highest level (3).
@@ -419,17 +493,24 @@ an existing tenant draft is refused too, because the paid amounts it demands can
 account to assign, #973); the count of earlier demands does not depend on it and finds a level that moved first
 (#755, 0217).
 The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
-a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
+a level that counts it. Owner notices count per unit as described below.
 
-Two special levies of one owner that fall due in the same month are two items, told apart by
-their due dates; payments carry a month, not a levy, so they settle the earlier due date first.
-Levy A due 5 June and levy B due 25 June with 3.000,00 EUR each, A reminded on 10 and 12 June and
-then paid: a notice for B on 28 June is level 1 with no fee and 3.000,00 EUR, because B was never
-demanded; a notice for A alone after the two reminders is level 3. The shares of one owner's
-several units in one levy are one item. Two levies due on the same day are still one item (the
-statement sums their amounts), so a levy never demanded inherits the demands of the same-day
-levy; that needs the levy carried down to the item and is tracked in #670. An item stored
-without a due date counts for every item of its month and type, as before. A joint operating
+Each special levy is one item for the unit, including the shares of all its co-owners.
+The notice and Fristenmonitor distinguish levies due on the same day. The unit statement
+and settlement still combine that day's amounts. The net payment for the month settles the
+earliest due levy first. On one day the levy recorded first wins (creation time, then id).
+Each takes up to its Soll and any excess stays as credit on the last position.
+Interest rounds separately for each item before the notice adds the amounts.
+
+Suppose levy A is due on 5 June. After reminders on 10 and 12 June the unit pays its
+3.000,00 EUR on 20 June. Levy B is then recorded for the same date and amount.
+On 28 June B starts at level 1 with no fee and a total of 3.000,00 EUR. If both were
+still open, one notice would list both and charge the level 3 fee once.
+
+An issued row without a levy reference counts for every levy of its due date, or of its
+month and type if it has no due date. Issued notices keep their rows, amounts, level and PDF.
+An older draft without a reference needs exactly one levy on that day to issue.
+A joint operating
 advance (`combined_advance`) demands the heating advance of its month too: after the joint
 receipt is reversed, `HK_VORAUSZAHLUNG` is an item of its own again and counts the demand made
 in the joint item.
@@ -525,11 +606,15 @@ their value/booking date is later than the cutoff. This is a due-date view of
 the current statement, not a reconstruction of the historical ledger.
 
 In **Mietkonto**, select the lease and reporting period, choose **“Fällig am”**
-(today by default) and click **“Abrufen”**. “Saldo” remains the period balance;
-“davon fällig” alone carries “Rückstand” when positive, and “noch nicht fällig”
-shows the remaining signed part. Detail rows identify nonzero amounts as “fällig”
+(today by default) and click **“Abrufen”**. “Saldo” remains the period balance and,
+because it also holds what is not yet due, reads “Offen 1.900,00 €” when positive, never
+“Rückstand”; “davon fällig” alone carries “Rückstand 100,00 €” when positive, and
+“noch nicht fällig” shows the remaining part (plain when positive, its label names the
+direction). Detail rows identify nonzero amounts as “fällig”
 or “noch nicht fällig” and zero amounts as “ausgeglichen”, including on narrow
-screens. Credits retain their sign without an arrears label. For 2026 with 900 EUR
+screens. A credit reads as the word and the unsigned amount (“Guthaben 50,00 €”), never
+with a minus, in “Saldo”, both parts and the “Offen” column, and carries no arrears
+label. For 2026 with 900 EUR
 monthly rent, January–October paid except 100 EUR in April, the 01.11.2026 cutoff shows 1,900 EUR Saldo,
 100 EUR due and 1,800 EUR not yet due. On 04.11.2026 November is due:
 1,000 EUR due and 900 EUR not yet due, with the same 1,900 EUR Saldo.
@@ -725,7 +810,8 @@ With Soll 7,800.00 and planned reserve 3,600.00, H 4,200.00 + R 3,600.00 gives
 3,600.00; H 4,200.00 + R 1,000.00 gives 2,938.46; R 6,000.00 alone gives
 3,600.00 because its covered part is capped at planned reserve. Excess means
 `R − R_c` and stays in full. No such plan, missing owner Soll or `R_c = 0` means
-no correction. Cash uses value dates, while §6.3 uses assigned periods: arrears
+no correction. An asset report also measures the reserve payments against whole plan
+years where its history is plain ([M4 §2.4](m4-weg-abrechnung.md#24-origin-of-expected-advances-booked-hausgeld-and-the-payment-amount), #466). Cash uses value dates, while §6.3 uses assigned periods: arrears
 assigned to an earlier year but paid in this period count as current Hausgeld cash.
 Frozen ledgers keep their stored amounts, including historical overcounts.
 For late cash against a frozen period with a plan, book
@@ -920,11 +1006,13 @@ display do not change bookings, costs or histories; they do not replace a tax re
 `year`, and the existing optional `accounting_scope_id`; it reuses the report
 dependency, complete-source checks, date basis and scope limitations. The response
 contains property/year/scope context, `lines` (key, German label, section, amount,
-judgement note), `unmapped` (source code, original label, section, amount, note),
+judgement note), `unmapped` (source code, German label, section, amount, note),
 and `reconciliation` for income and expenses (mapped, unassigned, original total,
 difference). Money is always a decimal string with two places. The `/berichte`
 panel shows the server amounts as `1.234,56 €`, including zero lines, exclusions
-and unknown categories. A changed selection removes the old panel and download;
+and unknown categories. An unassigned payment type carries its German name (`INCOME_LABELS`, the words of the overview's own income table:
+„Kaution (durchlaufend)“), an unassigned cost the name of its category; the code stays in `code` and in the CSV behind the name. The notes
+are plain German text without a review marker. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
 Anlage V is the tax form of an owner who lets a unit, not of the community (owner
@@ -1041,45 +1129,45 @@ compares this documentation exactly.
 <!-- anlage-v-mapping:start -->
 | Category / income code | German detail label | Judgement note |
 | --- | --- | --- |
-| `KALTMIETE` | Mieteinnahmen für Wohnungen (ohne Umlagen) | [§/fachlich] Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen. |
-| `NK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
-| `HK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
-| `NACHZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | [§/fachlich] Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen. |
-| `KAUTION` | Nicht zugeordnet | [§/fachlich] Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen. |
-| `RUECKLAGENENTNAHME` | Nicht zugeordnet | [§/fachlich] Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten. |
-| `HAUSGELD_VORSCHUSS` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
-| `RUECKLAGENANTEIL` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
-| `SONDERZAHLUNG` | Nicht zugeordnet | [§/fachlich] Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt. |
-| `GRUNDSTEUER` | Grundsteuer | [§/fachlich] Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen. |
-| `KALTWASSER` | Wasserversorgung / Entwässerung | [§/fachlich] Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen. |
-| `ENTWAESSERUNG` | Wasserversorgung / Entwässerung | [§/fachlich] Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen. |
-| `HEIZUNG_ZENTRAL` | Heizung / Warmwasser | [§/fachlich] Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen. |
-| `WARMWASSER_ZENTRAL` | Heizung / Warmwasser | [§/fachlich] Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen. |
-| `MUELLBESEITIGUNG` | Straßenreinigung / Müllabfuhr | [§/fachlich] Laufende Müllabfuhr; Abfluss und Umlage prüfen. |
-| `STRASSENREINIGUNG` | Straßenreinigung / Müllabfuhr | [§/fachlich] Laufende Straßenreinigung; Abfluss und Umlage prüfen. |
-| `WINTERDIENST` | Straßenreinigung / Müllabfuhr | [§/fachlich] Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen. |
-| `GEBAEUDEREINIGUNG` | Treppenreinigung | [§/fachlich] Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen. |
-| `GARTENPFLEGE` | Sonstige Kosten | [§/fachlich] Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar. |
-| `ALLGEMEINSTROM` | Hausbeleuchtung | [§/fachlich] Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen. |
-| `SCHORNSTEINREINIGUNG` | Schornsteinreinigung | [§/fachlich] Laufende Schornsteinreinigung; Abfluss und Umlage prüfen. |
-| `GEBAEUDEVERSICHERUNG` | Hausversicherungen | [§/fachlich] Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen. |
-| `HAFTPFLICHTVERSICHERUNG` | Hausversicherungen | [§/fachlich] Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug. |
-| `AUFZUG` | Fahrstuhl | [§/fachlich] Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen. |
-| `WASCHRAUM` | Sonstige Kosten | [§/fachlich] Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen. |
-| `HAUSMEISTER` | Hauswart | [§/fachlich] Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen. |
-| `SONSTIGE_BK` | Sonstige Kosten | [§/fachlich] Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen. |
-| `KABEL_BREITBAND` | Sonstige Kosten | [§/fachlich] Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen. |
-| `MESSDIENST` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden. |
-| `CO2_KOSTEN` | Heizung / Warmwasser | [§/fachlich] Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen. |
-| `WEG_VERWALTERKOSTEN` | Verwaltungskosten | [§/fachlich] Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil. |
-| `BUCHHALTUNG` | Verwaltungskosten | [§/fachlich] Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen. |
-| `EIGENTUEMERVERSAMMLUNG` | Verwaltungskosten | [§/fachlich] Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen. |
-| `BANKGEBUEHREN` | Verwaltungskosten | [§/fachlich] Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis. |
-| `RECHTSBERATUNG` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen. |
-| `INSTANDHALTUNG` | Erhaltungsaufwendungen | [§/fachlich] Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
-| `INSTANDSETZUNG` | Erhaltungsaufwendungen | [§/fachlich] Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
-| `ERHALTUNGSRUECKLAGE` | Nicht zugeordnet | [§/fachlich] Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt. |
-| `SONDERUMLAGE` | Nicht zugeordnet | [§/fachlich] Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung. |
+| `KALTMIETE` | Mieteinnahmen für Wohnungen (ohne Umlagen) | Wohnraummiete als Vorschlag; andere Nutzungen, Angehörige und Vorjahresmieten gesondert prüfen. |
+| `NK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
+| `HK_VORAUSZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Laufende Umlagen; Abrechnungserstattungen und Nachzahlungen gesondert prüfen. |
+| `NACHZAHLUNG` | Einnahmen aus umgelegten Neben-/Betriebskosten (Umlagen) | Nachzahlung des Mieters aus der Betriebskostenabrechnung als Umlage; Zufluss prüfen. |
+| `KAUTION` | Nicht zugeordnet | Durchlaufend: verwahrte Kaution, keine Einnahme; im Abgleich nicht mitgezählt. Eine spätere Verrechnung ist gesondert zu prüfen. |
+| `RUECKLAGENENTNAHME` | Nicht zugeordnet | Durchlaufend: Finanzierung aus der Rücklage, keine Einnahme; der Aufwand steht bereits in den Kosten. |
+| `HAUSGELD_VORSCHUSS` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
+| `RUECKLAGENANTEIL` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; Rücklagenzuführung ist kein Vermietungsertrag. Sonst im Abgleich nicht mitgezählt. |
+| `SONDERZAHLUNG` | Nicht zugeordnet | Einnahme nur bei WEG-Verwaltung; Eigentümer-Sonderzahlung, keine Miete. Sonst im Abgleich nicht mitgezählt. |
+| `GRUNDSTEUER` | Grundsteuer | Nur vermietungsbezogene Grundsteuer; andere öffentliche Lasten prüfen. |
+| `KALTWASSER` | Wasserversorgung / Entwässerung | Vermietungsbezogene Wasserkosten; Abfluss und Umlage prüfen. |
+| `ENTWAESSERUNG` | Wasserversorgung / Entwässerung | Vermietungsbezogene Abwasserkosten; Abfluss und Umlage prüfen. |
+| `HEIZUNG_ZENTRAL` | Heizung / Warmwasser | Laufender Heizungsbetrieb; Investitionen und doppelte Erfassung ausschließen. |
+| `WARMWASSER_ZENTRAL` | Heizung / Warmwasser | Laufende Warmwasserkosten; doppelte Erfassung mit Heizung ausschließen. |
+| `MUELLBESEITIGUNG` | Straßenreinigung / Müllabfuhr | Laufende Müllabfuhr; Abfluss und Umlage prüfen. |
+| `STRASSENREINIGUNG` | Straßenreinigung / Müllabfuhr | Laufende Straßenreinigung; Abfluss und Umlage prüfen. |
+| `WINTERDIENST` | Straßenreinigung / Müllabfuhr | Winterdienst der Straßenreinigung zugeordnet; Leistungsumfang prüfen. |
+| `GEBAEUDEREINIGUNG` | Treppenreinigung | Treppenreinigung als Vorschlag; sonstige Gebäudereinigung gesondert prüfen. |
+| `GARTENPFLEGE` | Sonstige Kosten | Laufende Gartenpflege als sonstige Kosten; Neuanlage nicht automatisch abziehbar. |
+| `ALLGEMEINSTROM` | Hausbeleuchtung | Hausbeleuchtung als Vorschlag; andere Stromnutzung gesondert prüfen. |
+| `SCHORNSTEINREINIGUNG` | Schornsteinreinigung | Laufende Schornsteinreinigung; Abfluss und Umlage prüfen. |
+| `GEBAEUDEVERSICHERUNG` | Hausversicherungen | Gebäudeversicherung mit Vermietungsbezug; private Anteile prüfen. |
+| `HAFTPFLICHTVERSICHERUNG` | Hausversicherungen | Nur Haus- und Grundbesitzerhaftpflicht mit Vermietungsbezug. |
+| `AUFZUG` | Fahrstuhl | Betrieb und Wartung des Fahrstuhls; Ersatzinvestitionen gesondert prüfen. |
+| `WASCHRAUM` | Sonstige Kosten | Laufender Betrieb als sonstige Kosten; Anschaffungen gesondert prüfen. |
+| `HAUSMEISTER` | Hauswart | Hauswart als Vorschlag; Verwaltungs- und Reparaturanteile gesondert prüfen. |
+| `SONSTIGE_BK` | Sonstige Kosten | Sonstige laufende Kosten; Beleg, Vermietungsbezug und Umlage prüfen. |
+| `KABEL_BREITBAND` | Sonstige Kosten | Vermietungsbezogene Kosten; Vertragsgrundlage und Umlage gesondert prüfen. |
+| `MESSDIENST` | Nicht zugeordnet | Keine eindeutige Zuordnung: Wasser, Heizung oder Abrechnung; Doppelansatz vermeiden. |
+| `CO2_KOSTEN` | Heizung / Warmwasser | Heizungsbezogene CO₂-Kosten; Aufteilung und Doppelansatz mit Brennstoffkosten prüfen. |
+| `WEG_VERWALTERKOSTEN` | Verwaltungskosten | Verwaltung statt sonstige Kosten als Detailvorschlag; nur vermietungsbezogener Eigentümeranteil. |
+| `BUCHHALTUNG` | Verwaltungskosten | Vermietungsbezogene Buchhaltung als Verwaltung; private Steuerberatung nicht eingeschlossen. |
+| `EIGENTUEMERVERSAMMLUNG` | Verwaltungskosten | Verwaltungsbezug als Vorschlag; Vermietungsbezug und Eigentümeranteil prüfen. |
+| `BANKGEBUEHREN` | Verwaltungskosten | Laufende Kontoführung als Verwaltung; keine Geldbeschaffungskosten ohne Finanzierungsnachweis. |
+| `RECHTSBERATUNG` | Nicht zugeordnet | Keine eindeutige Zuordnung: Mietstreit, Erwerb oder privater Anlass; Beleg prüfen. |
+| `INSTANDHALTUNG` | Erhaltungsaufwendungen | Erhaltungsaufwand als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
+| `INSTANDSETZUNG` | Erhaltungsaufwendungen | Reparatur als Vorschlag; Herstellungskosten, 15-%-Grenze und Verteilung prüfen. |
+| `ERHALTUNGSRUECKLAGE` | Nicht zugeordnet | Ausgeschlossen: Rücklagenzuführung ist kein abziehbarer Erhaltungsaufwand; tatsächliche Verwendung zählt. |
+| `SONDERUMLAGE` | Nicht zugeordnet | Keine eindeutige Zuordnung: Mittelzuführung ohne Nachweis der tatsächlichen Verwendung. |
 <!-- anlage-v-mapping:end -->
 
 ### 6.13 List export (Phase 2, T40)

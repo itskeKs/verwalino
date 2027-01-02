@@ -104,15 +104,28 @@ async def test_letters_parallel_replay_and_empty_period(rent_world):
         assert len((await api.get("/api/letters/documents", params={"property_id": str(w["property"])})).json()) == 1
 
 
-async def add_recipient(w):
+async def add_recipient(w, first="Berta", last="Rundbrief", number="2"):
     ids = {"org": w["org"], "property": w["property"], "person": uuid.uuid4(),
-           "tenant": uuid.uuid4(), "unit": uuid.uuid4(), "lease": uuid.uuid4()}
-    await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Berta','Rundbrief')"), ids)
+           "tenant": uuid.uuid4(), "unit": uuid.uuid4(), "lease": uuid.uuid4(), "first": first, "last": last, "number": number}
+    await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,:first,:last)"), ids)
     await mutate(text("INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (:tenant,:org,:person)"), ids)
-    await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,'2','WOHNUNG')"), ids)
+    await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,:number,'WOHNUNG')"), ids)
     await mutate(text("""INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,valid_to,base_rent,advance_payment)
         VALUES (:lease,:org,:unit,:tenant,'2026-01-01','2026-07-01',600,100)"""), ids)
     return ids
+
+
+async def test_the_letters_of_one_run_follow_the_recipients_names(rent_world):
+    # The tenant of the world is „Synthetic T23 tenant“; case, umlauts and ß of a last name do not decide before the first name.
+    for number, (first, last) in enumerate([("Zoe", "Straße"), ("Berta", "T23 Tenant"), ("Ute", "Ärmel"), ("Jan", "Strasse")], 2):
+        await add_recipient(rent_world, first, last, str(number))
+    names = ["Ute Ärmel", "Jan Strasse", "Zoe Straße", "Berta T23 Tenant", "Synthetic T23 tenant"]
+    async with api_client(rent_world) as api:
+        issued = await api.post("/api/letters/issue", json=issue_body(rent_world, await create_template(api)))
+        assert issued.status_code == 201, issued.text
+        assert [row["recipient_name"] for row in issued.json()] == names
+        listed = await api.get("/api/letters/documents", params={"property_id": str(rent_world["property"])})
+        assert [row["recipient_name"] for row in listed.json()] == names
 
 
 async def test_letters_all_current_people_deduplicated_and_exclusive_end(rent_world):
@@ -390,6 +403,27 @@ async def test_dated_combined_contract_labels_heating_and_keeps_the_issued_origi
         assert (await api.get(old_url)).content == original
 
 
+async def test_coowners_stand_in_a_lease_contract_as_landlords_by_name(rent_world, rent_db):
+    import json
+    w = rent_world
+    # The ids of the ownership rows run against the German order of the names.
+    for number, (company, name) in enumerate(((None, 'Zimmer'), ('Nordbau GmbH', 'Özdemir'), (None, 'Adler')), start=1):
+        params = {'org': w['org'], 'unit': w['unit'], 'person': uuid.uuid4(), 'owner': uuid.uuid4(), 'company': company, 'name': name,
+                  'street': f'{name}weg', 'history': uuid.UUID(int=number)}
+        await mutate(text("INSERT INTO person(id,organization_id,company_name,first_name,last_name,street,zip_code,city) "
+                          "VALUES (:person,:org,:company,'Co',:name,:street,'12345','Teststadt')"), params)
+        await mutate(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')"), params)
+        await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
+                          "VALUES (:history,:org,:unit,:owner,'2025-01-01',33.3333)"), params)
+    async with api_client(w) as api:
+        response = await api.post(f"/api/leases/{w['lease']}/contract", json=contract_body())
+        assert response.status_code == 201, response.text
+    saved = (await rent_db.execute(text('SELECT body FROM letter_document WHERE id=:id'), {'id': response.json()['id']})).scalar_one()
+    values = json.loads(saved)['variables']
+    assert values['vermieter.name'] == 'Co Adler\nNordbau GmbH\nCo Zimmer'
+    assert values['vermieter.adresse'].splitlines()[::2] == ['Adlerweg', 'Özdemirweg', 'Zimmerweg']
+
+
 async def test_lease_contract_ignores_a_circular_template_named_mietvertrag(rent_world):
     async with api_client(rent_world) as api:
         template = await create_template(api, name='Mietvertrag', subject='Rundschreiben', body='Termin für die Hausversammlung')
@@ -496,6 +530,22 @@ async def test_handover_records_exact_readings_and_replays_without_duplicates(re
         assert payload['meters'][0]['reading_id'] == readings[-1]['id']
         await mutate(text("UPDATE meter SET meter_number='CHANGED' WHERE id=:id"), {'id': meter['id']})
         assert (await api.get(row['pdf_url'])).content == original.content
+
+
+async def test_handover_lists_the_meters_by_their_number_in_german_order(rent_world, rent_db):
+    import json
+    w = rent_world
+    async with api_client(w) as api:
+        meters = [await unit_meter(api, w, number) for number in ('M1', 'M2', 'M3')]
+        # The numbers are given so that the order of the ids is the reverse of the order of the numbers.
+        for meter, number in zip(sorted(meters, key=lambda m: m['id']), ('Zulauf', 'Ärmel', 'Adler')):
+            await mutate(text('UPDATE meter SET meter_number=:number WHERE id=:id'), {'number': number, 'id': meter['id']})
+        response = await api.post(f"/api/leases/{w['lease']}/handover", json=handover_body())
+        assert response.status_code == 201, response.text
+        saved = (await rent_db.execute(text('SELECT body FROM letter_document WHERE id=:id'), {'id': response.json()['id']})).scalar_one()
+        assert [meter['number'] for meter in json.loads(saved)['meters']] == ['Adler', 'Ärmel', 'Zulauf']
+        content = pdf_text((await api.get(response.json()['pdf_url'])).content)
+        assert content.index('Adler') < content.index('Ärmel') < content.index('Zulauf')
 
 
 async def test_handover_reuses_an_omitted_prefilled_reading_without_a_duplicate(rent_world, rent_db):

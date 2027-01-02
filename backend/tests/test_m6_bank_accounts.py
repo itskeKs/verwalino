@@ -324,12 +324,12 @@ async def test_update_asks_the_one_rule_with_the_type_of_the_account(client_a_ad
 
     def stand_in(account_type, iban):
         asked.append(account_type)
-        return IbanRefusal("stand_in_code", "Stand-in sentence.") if account_type == "LAUFEND" else None
+        return IbanRefusal("stand_in_code", "Im Test abgelehnt.") if account_type == "LAUFEND" else None
 
     monkeypatch.setattr(bank_account_iban, "iban_refusal", stand_in)
     refused = await client_a_admin.patch(f"/api/bank-accounts/{laufend['id']}", json={"iban": "DE02120300000000202051"})
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"] == {"code": "stand_in_code", "field": "iban", "message": "Stand-in sentence."}
+    assert refused.json()["detail"] == {"code": "stand_in_code", "field": "iban", "message": "Im Test abgelehnt."}
     saved = await client_a_admin.patch(f"/api/bank-accounts/{reserve['id']}", json={"iban": "DE02120300000000202051"})
     assert saved.status_code == 200, saved.text
     assert asked == ["LAUFEND", "RUECKLAGE"]
@@ -386,7 +386,7 @@ async def test_t55_bank_rename_and_end_persist(client_a_admin, ba_seed):
     assert saved.json()['account_type'] == original['account_type']
     blocked_import = await client_a_admin.post(url + '/imports?dry_run=true', files={'file': ('synthetic.csv', b'not a bank statement', 'text/csv')})
     assert blocked_import.status_code == 409, blocked_import.text
-    assert 'inactive' in blocked_import.json()['detail'].lower()
+    assert blocked_import.json()['detail'] == 'Das Bankkonto ist inaktiv. Bitte wählen Sie für neue Importe ein aktives Bankkonto.'
 
 
 @pytest.mark.asyncio
@@ -611,10 +611,13 @@ async def test_t55_migration_preserves_old_rows_security_and_issued_pdf(sepa_wor
                         with connection.begin_nested():
                             migration.downgrade()
                     assert snapshot() == before
+                    # The stamp of 0256 would change updated_at, which the comparison covers.
+                    connection.execute(text('ALTER TABLE property DISABLE TRIGGER zzz_stamp_updated_row'))
                     connection.execute(text('UPDATE property SET construction_year=NULL,total_area=NULL WHERE construction_year IS NOT NULL OR total_area IS NOT NULL'))
                     connection.execute(text('UPDATE bank_account SET is_active=true WHERE NOT is_active'))
                     connection.execute(text('UPDATE vendor SET is_active=true WHERE NOT is_active'))
                     connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                    connection.execute(text('ALTER TABLE property ENABLE TRIGGER zzz_stamp_updated_row'))
                     migration.downgrade()
                     assert not connection.scalar(text("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='property' AND column_name='construction_year')"))
                     assert snapshot() == before

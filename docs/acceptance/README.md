@@ -69,6 +69,8 @@ worktree and shows exactly what the PR changed. The script has four subcommands:
   revision number), judged by the same schema-origin note the backend tests keep on the database,
   which `start` writes again after a migration. It prints the URL, the PID and the scratch path
   once `/api/health/live` answers. The test database must already be running; the script starts none.
+  On macOS the app process gets `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` when that directory
+  exists, so that WeasyPrint loads and the instance can create PDFs (letters, contract documents).
 - `create-organization <name> <admin-email>` creates an empty organization with an administrator
   through the installation's own bootstrap command and prints a sign-in that it has checked. A name
   that already exists in the test database is refused before anything is written, because the
@@ -117,6 +119,12 @@ document (`Aufteilungsplan`) that matches none of the import's documents: the im
 explains it in German. With the option, the exit status is 0 when every import ended in the state the option stands for
 (`NEEDS_REVIEW`, or `FAILED` with that code), otherwise 1.
 
+`--core-answer` changes the extracted unit records of every import in the run.
+`passage-not-on-page` cites „2 Wohnung / Dachgeschoss 450 / 1.000“ on page 1 for its fields, keeping the proposed
+values. The review shows a missing passage on „Einheit 2 · Obergeschoss“. `two-locations` gives the same apartment
+two locations, „Obergeschoss links“ and „Obergeschoss rechts“, citing the actual passage on page 1. `without-unit-2` omits apartment 2, `no-units` omits every unit and `two-spellings` gives apartment 2 both „Obergeschoss“ and „Obergeschoß“ with separate citations. All options
+expect `NEEDS_REVIEW` and return 0 when every import reaches that state. Without the option the original answer applies.
+
 The invoice path needs the same stand-in for the worker and a little around it, which
 `python -m tests.offline_invoice_processing <form>` does, run like the command above (from `backend/`, test
 database settings sourced). The launching session calls it between the tester's phases, never the tester. It uses the
@@ -128,7 +136,7 @@ when that run does not hold the test database lock; none of them touches the ins
 | Form | When | What it does |
 | --- | --- | --- |
 | `fixtures` | before the tester starts | Writes a scan, a second scan that differs by one pixel (a copy would be refused as a duplicate), an XRechnung and a ZUGFeRD PDF into the instance's `dist/assets` and prints their `/assets/<name>` paths, which a page script in the tester's browser fetches. |
-| `stub start` | before the tester sets up the provider | Starts the model-list stub on `127.0.0.1:18111` (never `localhost`, which the app may resolve to `::1`) and prints what to enter: provider „OpenAI-kompatible API“, base URL `http://127.0.0.1:18111/v1`, any key; the list holds `gpt-5.4-mini` and `gpt-5.6-luna`. It runs detached until `stub stop`, and ends by itself when `acceptance-env.sh stop` has removed the run's record. |
+| `stub start` | before the tester sets up the provider | Starts the model-list stub on `127.0.0.1:18111` (never `localhost`, which the app may resolve to `::1`) and prints what to enter: provider „OpenAI-kompatible API“, „Adresse des Anbieters“ `http://127.0.0.1:18111/v1`, any key; the list holds `gpt-5.4-mini` and `gpt-5.6-luna`. It runs detached until `stub stop`, and ends by itself when `acceptance-env.sh stop` has removed the run's record. |
 | `process --organization "<name>"` | after each tester phase that queued invoices | Runs the invoice worker over the organization's queue, oldest waiting attempt first, until nothing is claimed, and prints one line per attempt: the invoice, the outcome and the model each stage was asked (`invoice <id> attempt 1: succeeded; reading gpt-5.4-mini (page 1); extraction gpt-5.6-luna (pages 1)`, `no model asked` for a structured invoice), which the session quotes as the provider record. |
 | `process … --fail-extraction` | after the phase that queued the scan whose extraction must fail | As above, but the extraction model times out after the reading was paid, for every scan this run processes. The worker takes the oldest waiting attempt first, so run `process` after the first scan, then let the tester upload the second one and run it with the option. |
 | `stub stop`, `discard` | after the last phase, before `acceptance-env.sh stop` | `stub stop` ends the stub after checking that the recorded PID is still that process (start time and command line), and says when it was already gone. `discard` removes the run's model metering rows and model-read proposals (migrations 0197 and 0198) from the shared test database, which `stop` leaves behind and which make a later migration-chain test refuse the downgrade. |

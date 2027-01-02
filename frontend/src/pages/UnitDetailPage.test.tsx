@@ -1,12 +1,19 @@
+import { dateValue, nativeDate } from "../test/date";
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import postcss from "postcss";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { UnitDetailPage } from "./UnitDetailPage";
 import * as endpoints from "../api/endpoints";
 import { AuthCtx } from "../auth/useAuth";
 import type { LeaseRecord, OwnershipRecord } from "../api/types";
 import { api, ApiError } from "../api/client";
+import tableCss from "../components/ui/table.css?raw";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -46,6 +53,15 @@ function show(role = "OWNER_ADMIN", entry = "/objekte/property/einheiten/unit") 
     </MemoryRouter>
   </AuthCtx.Provider>);
 }
+/** Holds back the rent history and waits for its own loading line: the page and the household panel show the same text. */
+async function showLoadingHistory() {
+  let finish!: (response: Response) => void;
+  fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  show();
+  const section = await screen.findByRole("region", { name: /^Mietänderungen:/ });
+  expect(within(section).getByText("Wird geladen …")).toBeVisible();
+  return finish;
+}
 async function openChange(index = 0) {
   const buttons = await screen.findAllByRole("button", { name: /^Miete ändern ab/ });
   await waitFor(() => expect(buttons[index]).toBeEnabled());
@@ -70,6 +86,35 @@ it("keeps unit panels mounted while a saved lease refreshes", async () => {
   await act(async () => finish({ id: "unit", number: "1" } as never));
 });
 
+it("aligns the amounts of the lease and rent history tables and stacks both below 1024 px", async () => {
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ ...original, deposit: "1800.00" }]);
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  for (const table of [leases, history]) expect(table.parentElement).toHaveClass("table-wrap--wide");
+  const amount = /^(Kaltmiete|Betriebskosten-Vorauszahlung|Heizkosten-Vorauszahlung|Kaution)/;
+  for (const table of [leases, history]) {
+    const headings = [...table.tHead!.rows[0].cells].filter(cell => amount.test(cell.textContent!));
+    expect(headings.length).toBeGreaterThanOrEqual(3);
+    for (const heading of headings) {
+      expect(heading).toHaveClass("numeric");
+      for (const row of table.tBodies[0].rows) if (row.cells.length > heading.cellIndex) expect(row.cells[heading.cellIndex]).toHaveClass("numeric");
+    }
+  }
+  expect(within(leases).getByText("1.800,00 €").closest("td")).toHaveClass("numeric");
+});
+
+it("holds the rent history in a frame row that takes no row tint of its own", async () => {
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  let frame = "";
+  postcss.parse(tableCss).walkRules(rule => { if (rule.selector.includes(":only-child .data-table)")) frame = rule.selector; });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  expect(history.closest("tr")).toHaveProperty("cells.length", 1);
+  expect([...leases.tBodies[0].rows].map(row => row.matches(frame))).toEqual([false, true]);
+  expect([...history.tBodies[0].rows].some(row => row.matches(frame))).toBe(false);
+});
+
 it.each([
   "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.",
   "Die Buchungshistorie der finalisierten Abrechnung vom 02.10.2025 bis 16.10.2025 ist unvollständig. Änderungen der Vorauszahlungen lassen sich daher nicht sicher prüfen.",
@@ -81,7 +126,7 @@ it.each([
   fireEvent.change(end, { target: { value: "2025-09-30" } });
   fireEvent.click(screen.getByRole("button", { name: /^Speichern$/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
-  expect(end).toHaveValue("2025-09-30");
+  expect(dateValue(end)).toBe("2025-09-30");
   expect(endpoints.patchLease).toHaveBeenCalledWith("lease", expect.objectContaining({ valid_to: "2025-09-30" }));
 });
 
@@ -101,7 +146,7 @@ it("submits a combined advance as one amount in the dated rate", async () => {
   show();
   const dialog = await openChange();
   date("2026-04-01");
-  fireEvent.change(within(dialog).getByLabelText("Vorauszahlungsart"), { target: { value: "COMBINED" } });
+  chooseOption(within(dialog).getByLabelText("Vorauszahlungsart"), "COMBINED");
   expect(within(dialog).queryByLabelText("Heizkosten-Vorauszahlung (EUR)", { exact: true })).toBeNull();
   money("Betriebskosten-Vorauszahlung inkl. Heizkosten (EUR)", "240,00");
   save();
@@ -163,12 +208,12 @@ it.each(['OWNER_ADMIN', 'CLERK'])("guides %s from empty tenant and owner lists t
   ] as never);
   show(role);
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
-  const tenantHint = screen.getByText(/Noch keine Person als Mieter gekennzeichnet/);
+  const tenantHint = screen.getByText(/Keine Person als Mieter gekennzeichnet/);
   expect(tenantHint).toHaveTextContent('Rollen / Profile → „Als Mieter kennzeichnen“');
   expect(within(tenantHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
-  expect(within(screen.getByRole('combobox', { name: 'Mieter *' })).getAllByRole('option')).toHaveLength(1);
+  expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getAllByRole('option', { hidden: true })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  const ownerHint = screen.getByText(/Noch keine Person als Eigentümer gekennzeichnet/);
+  const ownerHint = screen.getByText(/Keine Person als Eigentümer gekennzeichnet/);
   expect(ownerHint).toHaveTextContent('Rollen / Profile → „Als Eigentümer kennzeichnen“');
   expect(within(ownerHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
 });
@@ -180,9 +225,9 @@ it('omits each hint when its profile list is populated', async () => {
   show();
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
-  expect(within(screen.getByRole('combobox', { name: 'Mieter *' })).getByRole('option', { name: 'Anna Beispiel' })).toBeInTheDocument();
-  expect(within(screen.getByRole('combobox', { name: 'Eigentümer *' })).getByRole('option', { name: 'Anna Beispiel' })).toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
+  expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
+  expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Eigentümer *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
 });
 
 it.each(['READ_ONLY', 'UNKNOWN'])("keeps profile guidance inside write forms for %s", async role => {
@@ -190,7 +235,7 @@ it.each(['READ_ONLY', 'UNKNOWN'])("keeps profile guidance inside write forms for
   await screen.findByRole('region', { name: 'Zähler' });
   expect(screen.queryByRole('button', { name: '+ Mietvertrag' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '+ Eigentum' })).not.toBeInTheDocument();
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
 });
 
 it("creates a lease contract only after confirming its legal caveat", async () => {
@@ -245,7 +290,7 @@ it.each([
   [503, 'Vertragsdokument konnte nicht gespeichert oder geladen werden. Bitte versuchen Sie es erneut.'],
 ])('localizes document failure %s and keeps the draft', async (status, message) => {
   fetchMock.mockImplementation(async (_url: string, options?: RequestInit) => new Response(
-    options?.method === 'POST' ? JSON.stringify({ detail: 'Property data not accessible' }) : '[]',
+    options?.method === 'POST' ? JSON.stringify({ detail: 'Objektdaten nicht gefunden oder nicht zugänglich.' }) : '[]',
     { status: options?.method === 'POST' ? Number(status) : 200 },
   ));
   show();
@@ -273,7 +318,7 @@ it("prefills handover meters, preserves failed inputs and saves a move-out for a
   fireEvent.click(await screen.findByRole('button', { name: 'Übergabeprotokoll' }));
   const dialog = await screen.findByRole('dialog', { name: 'Übergabeprotokoll' });
   expect(await within(dialog).findByLabelText('Zählerstand W37')).toHaveValue('100,0000');
-  fireEvent.change(within(dialog).getByLabelText('Art'), { target: { value: 'Auszug' } });
+  chooseOption(within(dialog).getByLabelText('Art'), 'Auszug');
   fireEvent.change(within(dialog).getByLabelText('Übergabedatum'), { target: { value: '2026-02-01' } });
   fireEvent.change(within(dialog).getByLabelText('Anwesende Parteien'), { target: { value: 'Frida und Ada' } });
   fireEvent.change(within(dialog).getByLabelText('Unterschriften (Namen)'), { target: { value: 'Frida; Ada' } });
@@ -450,13 +495,11 @@ it("couples the selected contract and its history exactly", async () => {
 });
 
 it("shows history loading/error, disables changes and retries GET", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })); show();
-  expect(await screen.findByText("Lade Mietänderungen…")).toBeVisible();
+  const finish = await showLoadingHistory();
   expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
   finish(new Response(JSON.stringify({ detail: "Verlauf nicht erreichbar" }), { status: 500 }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Verlauf nicht erreichbar");
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeEnabled());
 });
 
@@ -568,18 +611,18 @@ it("T26 ends June 30, preserves source data, persists and requires an explicit b
   expect(ownershipPatches()).toHaveLength(1); expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: "2026-06-30" });
   expect(posts()).toHaveLength(0); expect(screen.getByRole("status")).toHaveTextContent(/30\.06\.2026/);
   const row = screen.getByRole("row", { name: /Anna Alt/ });
-  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(row).toHaveTextContent("125.0000");
+  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^125$/);
   expect(within(row).queryByRole("button", { name: "Eigentum beenden" })).not.toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Korrigieren" })).toBeVisible(); // an ended entry can still be corrected (#668)
-  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
   expect(screen.getByLabelText("Gültig bis", { exact: true })).toHaveValue("");
-  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" })); expect(posts()).toHaveLength(0);
-  fireEvent.change(screen.getByRole("combobox", { name: "Eigentümer *" }), { target: { value: "buyer" } });
+  chooseOption(screen.getByRole("combobox", { name: "Eigentümer *" }), "buyer");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(posts()).toHaveLength(1)); expect(posts()[0][0]).toBe("/api/ownership");
-  expect(JSON.parse(posts()[0][1].body)).toEqual({ unit_id: "unit", owner_profile_id: "buyer", valid_from: "2026-07-01", mea_share: "125.0000" });
+  expect(JSON.parse(posts()[0][1].body)).toEqual({ unit_id: "unit", owner_profile_id: "buyer", valid_from: "2026-07-01", mea_share: "125" });
   await screen.findByRole("row", { name: /Berta Neu/ }); view.unmount(); show();
   expect(await screen.findByRole("row", { name: /Anna Alt/ })).toHaveTextContent("30.06.2026");
   expect(screen.getByRole("row", { name: /Berta Neu/ })).toHaveTextContent("01.07.2026");
@@ -598,22 +641,22 @@ it.each(["", "2025-12-31", "2026-02-30", "9999-12-31"])("T26 rejects missing, in
 it.each([["2026-01-01", "2026-01-02"], ["2026-02-28", "2026-03-01"], ["2026-12-31", "2027-01-01"], ["2028-02-29", "2028-03-01"]])("T26 computes the calendar day after %s as %s without today rules", async (lastDay, nextDay) => {
   ownershipSetup(); show("CLERK"); await openOwnershipEnd(); ownershipDate(lastDay); endOwnership();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue(nextDay); expect(posts()).toHaveLength(0);
+  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe(nextDay); expect(posts()).toHaveLength(0);
 });
 it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PATCH failure %s and retries", async status => {
   ownershipSetup(); failure = status; show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
   expect(await within(screen.getByRole("dialog")).findByRole("alert")).toBeVisible();
-  expect(screen.getByLabelText("Letzter Eigentumstag", { exact: true })).toHaveValue("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
+  expect(dateValue(screen.getByLabelText("Letzter Eigentumstag", { exact: true }))).toBe("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
   failure = null; endOwnership(); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()).toHaveLength(2);
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
 });
 it("T26 scopes actions and MEA to the selected open row among several owners", async () => {
   ownershipSetup([originalOwner, { ...originalOwner, id: "ownership-second", owner_profile_id: "buyer", valid_from: "2026-03-01", mea_share: "75.0000" }, { ...originalOwner, id: "ownership-ended", valid_from: "2025-01-01", valid_to: "2025-12-31" }]);
   show(); await screen.findByRole("row", { name: /Berta Neu/ }); expect(screen.getAllByRole("button", { name: "Eigentum beenden" })).toHaveLength(2);
   expect(within(await openOwnershipEnd(1)).getByText(/Berta Neu/)).toBeVisible(); ownershipDate("2026-06-30"); endOwnership();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()[0][0]).toBe("/api/ownership/ownership-second"); expect(ownerRows[0]).toEqual(originalOwner);
-  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("75.0000"); expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("75"); expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
 });
 it("T26 leaves source-less MEA empty", async () => {
   ownershipSetup([{ ...originalOwner, mea_share: null }]); show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
@@ -642,9 +685,9 @@ it("T26 preserves the next-day proposal through cancel and explicit + Eigentum w
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   fireEvent.click(screen.getByRole("button", { name: "+ Eigentum" }));
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
-  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
-  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125");
   expect(posts()).toHaveLength(0);
 });
 
@@ -715,7 +758,7 @@ it.each(["OWNER_ADMIN", "CLERK"])("T43 posts fixed EUR staffel without start-ren
 
 it.each([["5", "0.05"], ["2,75", "0.0275"], ["0.00000000000000000001", "0.0000000000000000000001"]])("T43 sends percentage %s as an exact decimal fraction", async (input, fraction) => {
   show(); await openStaffel(); fillStaffel();
-  fireEvent.change(screen.getByLabelText("Erhöhungsart"), { target: { value: "percent" } });
+  chooseOption(screen.getByLabelText("Erhöhungsart"), "percent");
   money("Erhöhung (%)", input); saveStaffel();
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({
@@ -751,7 +794,7 @@ it.each([409, 422, 403, 404, "network"] as const)("T43 retains inputs and permit
   failure = status; show(); const dialog = await openStaffel(); fillStaffel(); saveStaffel();
   expect(await within(dialog).findByRole("alert")).toBeVisible();
   expect(screen.getByLabelText("Erhöhung (EUR)")).toHaveValue("25,00");
-  expect(screen.getByLabelText("Erste Erhöhung ab")).toHaveValue("2027-01-31");
+  expect(dateValue(screen.getByLabelText("Erste Erhöhung ab"))).toBe("2027-01-31");
   failure = null; saveStaffel();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(posts()).toHaveLength(2);
 });
@@ -773,13 +816,13 @@ it("T43 disables staffel when history failed to load and enables it after retry"
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Historie nicht verfügbar" }), { status: 500 }));
   show(); await screen.findByRole("alert");
   expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeEnabled());
 });
 
 it.each(["", "0", "0,000", "-5", "1e2", "Infinity", "NaN", "1,2.3"])("T43 rejects invalid percentage %s", async value => {
   show(); const dialog = await openStaffel(); fillStaffel();
-  fireEvent.change(screen.getByLabelText("Erhöhungsart"), { target: { value: "percent" } });
+  chooseOption(screen.getByLabelText("Erhöhungsart"), "percent");
   money("Erhöhung (%)", value); saveStaffel();
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("positive Erhöhung in Prozent");
   expect(posts()).toHaveLength(0);
@@ -787,9 +830,9 @@ it.each(["", "0", "0,000", "-5", "1e2", "Infinity", "NaN", "1,2.3"])("T43 reject
 
 it("T43 switches back to EUR without sending the hidden percentage and accepts upper integer bounds", async () => {
   show(); await openStaffel(); fillStaffel();
-  fireEvent.change(screen.getByLabelText("Erhöhungsart"), { target: { value: "percent" } });
+  chooseOption(screen.getByLabelText("Erhöhungsart"), "percent");
   money("Erhöhung (%)", "5");
-  fireEvent.change(screen.getByLabelText("Erhöhungsart"), { target: { value: "amount" } });
+  chooseOption(screen.getByLabelText("Erhöhungsart"), "amount");
   money("Erhöhung (EUR)", "00025,29"); money("Intervall (Monate)", "120"); money("Anzahl Erhöhungen", "50");
   saveStaffel(); await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({
@@ -798,9 +841,7 @@ it("T43 switches back to EUR without sending the hidden percentage and accepts u
 });
 
 it("T43 disables staffel until history has loaded and cancels without a mutation", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Lade Mietänderungen…");
+  const finish = await showLoadingHistory();
   expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openStaffel(); fillStaffel(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
@@ -865,6 +906,16 @@ it.each(["", "0", "0,000000", "-110", "NaN", "Infinity", "1e2", "110.1234567", "
   expect(await within(dialog).findByRole("alert")).toBeVisible(); expect(posts()).toHaveLength(0);
 });
 
+// The heading of a dialog never scrolls: a long introduction there leaves no room for the form on a short screen.
+it.each([
+  ["Indexmiete berechnen", openIndex, /kein automatischer Abruf/],
+  ["Staffelmiete anlegen", openStaffel, /§ 557a BGB/],
+] as const)("keeps only the contract in the heading of „%s“ and the explanation in the scrolling form", async (_, open, explanation) => {
+  show(); const dialog = await open();
+  expect(within(dialog).getByText(explanation).closest("form")?.closest(".dialog-body")).not.toBeNull();
+  expect(dialog).toHaveAccessibleDescription("Name nicht verfügbar · 01.01.2025 bis offen");
+});
+
 it("T44 rejects equal normalized indices and missing receipt date", async () => {
   show(); const dialog = await openIndex(); fillIndex(); money("VPI alt", "00115,000000"); calculateIndex();
   expect(await within(dialog).findByRole("alert")).toBeVisible(); expect(posts()).toHaveLength(0);
@@ -912,9 +963,8 @@ it("T44 locks preview and adoption against duplicate submits and closing", async
 });
 
 it("T44 disables index action until history loads, supports cancellation and resets reopening", async () => {
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Lade Mietänderungen…"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
+  const finish = await showLoadingHistory();
+  expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openIndex(); fillIndex(); await previewIndex(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   expect(history).toEqual([]); await openIndex(); expect(screen.getByLabelText("VPI alt")).toHaveValue("");
@@ -924,7 +974,7 @@ it("T44 disables index action until history loads, supports cancellation and res
 it("T44 disables index action on history load errors until retry", async () => {
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Historie nicht verfügbar" }), { status: 500 }));
   show(); await screen.findByRole("alert"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeEnabled());
 });
 
@@ -943,7 +993,7 @@ it.each([false, true])("normalizes German lease money on save (editing=%s)", asy
   show();
   fireEvent.click(await screen.findByRole("button", { name: editing ? "Bearbeiten / beenden" : "+ Mietvertrag" }));
   if (!editing) {
-    fireEvent.change(screen.getByLabelText("Mieter *"), { target: { value: "tenant" } });
+    chooseOption(screen.getByLabelText("Mieter *"), "tenant");
     fireEvent.change(screen.getByLabelText("Vertragsbeginn *"), { target: { value: "2026-01-01" } });
   }
   for (const [label, value] of [["Kaltmiete (EUR) *", "750,00"], ["Betriebskosten-Vorauszahlung (EUR) *", "150,00"], ["Heizkosten-Vorauszahlung (EUR) *", "90,00"], ["Kaution (EUR)", "2.250,00"]]) {
@@ -1032,7 +1082,7 @@ it('preserves household edits after a refused save', async () => {
   fireEvent.change(screen.getByLabelText('Personen im Leerstand ab'), { target: { value: '2026-01-01' } });
   await user.click(screen.getByRole('button', { name: 'Haushalt speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Speichern fehlgeschlagen');
-  expect(screen.getByLabelText('Personen im Leerstand ab')).toHaveValue('2026-01-01');
+  expect(dateValue(screen.getByLabelText('Personen im Leerstand ab'))).toBe('2026-01-01');
   expect(screen.getByLabelText('Personenzahl Leerstand')).toHaveValue(1);
 });
 
@@ -1079,7 +1129,7 @@ it("#668 shows a corrected entry as corrected with who and when and offers no ac
   const rows = await screen.findAllByRole("row", { name: /Anna Alt/ });
   expect(within(rows[0]).getByText("Korrigiert")).toBeVisible();
   expect(rows[0]).toHaveTextContent(/15\.11\.2026.*Chris Admin/);
-  expect(rows[0]).toHaveTextContent("30.000000");
+  expect(within(rows[0]).getAllByRole("cell")[3]).toHaveTextContent(/^30$/);
   expect(within(rows[0]).queryByRole("button")).not.toBeInTheDocument();
   expect(within(rows[1]).queryByText("Korrigiert")).not.toBeInTheDocument();
   expect(within(rows[1]).getAllByRole("button").map(button => button.textContent)).toEqual(["Eigentum beenden", "Korrigieren"]);
@@ -1104,7 +1154,7 @@ it("#668 corrects a share and a start date with one request and shows the histor
   });
   show(); const dialog = await openCorrection();
   expect(within(dialog).getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("30");
-  expect(within(dialog).getByLabelText("Eigentum ab", { exact: true })).toHaveValue("2026-01-01");
+  expect(dateValue(within(dialog).getByLabelText("Eigentum ab", { exact: true }))).toBe("2026-01-01");
   fireEvent.change(within(dialog).getByLabelText("MEA-Anteil", { exact: true }), { target: { value: "50" } });
   fireEvent.change(within(dialog).getByLabelText("Eigentum ab", { exact: true }), { target: { value: "2026-02-01" } });
   saveCorrection();
@@ -1173,7 +1223,7 @@ it("#668 asks for the start date before it sends anything", async () => {
 
 it("#668 limits the start of an ended entry to its last day", async () => {
   ownershipSetup([{ ...originalOwner, valid_to: "2026-06-30" }]); show(); await openCorrection();
-  expect(screen.getByLabelText("Eigentum ab", { exact: true })).toHaveAttribute("max", "2026-06-30");
+  expect(nativeDate(screen.getByLabelText("Eigentum ab", { exact: true }))).toHaveAttribute("max", "2026-06-30");
 });
 
 it.each(["READ_ONLY", "UNKNOWN", ""])("#668 offers no correction to role %s but still shows corrected entries", async role => {
@@ -1209,7 +1259,7 @@ it("opens the new ownership form with the owner of the address selected and leav
   annaProfiles();
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-bernd");
   expect(await screen.findByRole("heading", { name: "Neues Eigentum anlegen" })).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("owner-bernd");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("owner-bernd");
   expect(screen.getByLabelText("Gültig ab *")).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil")).toHaveValue("");
   await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/objekte\/property\/einheiten\/unit$/));
@@ -1232,15 +1282,15 @@ it("saves the assignment made through the address with the existing form and sho
 it("opens the form without an owner when the address names none, or one that is no owner of this organization", async () => {
   annaProfiles();
   const first = show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
-  expect(await screen.findByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
+  expect(nativeSelect(await screen.findByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
   first.unmount();
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=unknown");
-  expect(await screen.findByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
+  expect(nativeSelect(await screen.findByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
 });
 
 it("explains the missing owner profile in the form that the address opens", async () => {
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
-  expect(await screen.findByText(/Noch keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
+  expect(await screen.findByText(/Keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
 });
 
 it("opens nothing for another request, for a reader, or after the form was closed", async () => {
@@ -1257,4 +1307,220 @@ it("opens nothing for another request, for a reader, or after the form was close
   fireEvent.click(await screen.findByRole("button", { name: "Abbrechen" }));
   await waitFor(() => expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument());
   expect(screen.getByRole("button", { name: "+ Eigentum" })).toBeEnabled();
+});
+
+// -- #1401: the forms of the unit page ------------------------------------------------------
+
+function chooseOwnerAndDate() {
+  chooseOption(screen.getByRole("combobox", { name: "Eigentümer *" }), "buyer");
+  fireEvent.change(screen.getByLabelText("Gültig ab *", { exact: true }), { target: { value: "2027-01-01" } });
+}
+
+it("keeps what was typed when the button of the open ownership form is pressed again, and returns the focus to it", async () => {
+  ownershipSetup(); show();
+  const add = await screen.findByRole("button", { name: "+ Eigentum" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("MEA-Anteil", { exact: true }), { target: { value: "17" } });
+  fireEvent.click(add);
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("17");
+  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(add).toHaveFocus();
+});
+
+it("keeps what was typed when the button of the open lease form is pressed again, and returns the focus to it", async () => {
+  show();
+  const edit = await screen.findByRole("button", { name: "Bearbeiten / beenden" });
+  const add = screen.getByRole("button", { name: "+ Mietvertrag" });
+  for (const opener of [edit, add]) {
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText("Notizen"), { target: { value: "Neu notiert" } });
+    fireEvent.click(opener);
+    expect(screen.getByLabelText("Notizen")).toHaveValue("Neu notiert");
+    fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(opener).toHaveFocus();
+  }
+  fireEvent.click(edit);
+  fireEvent.click(add);
+  expect(screen.getByRole("heading", { name: "Neuen Mietvertrag anlegen" })).toBeVisible();
+});
+
+it("drops the confirmation of the last save when the next new form opens", async () => {
+  ownershipSetup(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  chooseOwnerAndDate();
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Eigentum gespeichert.");
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("drops the confirmation of a saved lease when the next new lease form opens", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Speichern$/ }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Mietvertrag gespeichert.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Mietvertrag" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("keeps asking for the next owner while that form is open, and writes its MEA share as typed by a person", async () => {
+  ownershipSetup([{ ...originalOwner, mea_share: "30.000000" }]); show();
+  await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("30");
+  fireEvent.click(screen.getByRole("button", { name: "+ Eigentum" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Neuen Eigentümer ab 01.07.2026");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "+ Eigentum" }));
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("30");
+});
+
+it("leaves the action column of the ownership table without a visible heading", async () => {
+  ownershipSetup(); show();
+  const heading = await screen.findByRole("columnheader", { name: "Aktionen" });
+  expect(heading.querySelector(".sr-only")).toHaveTextContent("Aktionen");
+  const cell = screen.getByRole("button", { name: "Eigentum beenden" }).closest("td")!;
+  expect(cell).toHaveAttribute("data-label", "");
+});
+
+it("asks for the owner and the tenant in the words of the field", async () => {
+  ownershipSetup(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveTextContent("Eigentümer wählen");
+  fireEvent.click(screen.getByRole("button", { name: "+ Mietvertrag" }));
+  expect(screen.getByRole("combobox", { name: "Mieter *" })).toHaveTextContent("Mieter wählen");
+});
+
+it("opens the new lease with no tenant chosen, although there is one to choose", async () => {
+  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }] as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Mietvertrag" }));
+  const tenant = screen.getByRole("combobox", { name: "Mieter *" });
+  expect(tenant).toHaveTextContent("Mieter wählen");
+  expect(nativeSelect(tenant)).toHaveValue("");
+});
+
+it("names a person it may not read in words, never by an identifier", async () => {
+  ownershipSetup(); vi.mocked(endpoints.listOwnerProfiles).mockResolvedValue([]); show();
+  const row = await screen.findByRole("row", { name: /Name nicht verfügbar/ });
+  expect(row).not.toHaveTextContent("seller");
+});
+
+it("keeps the way back and the title when the unit cannot be loaded", async () => {
+  vi.mocked(endpoints.getUnit).mockRejectedValue(new ApiError(500, "Interner Fehler"));
+  show();
+  expect(await screen.findByRole("heading", { level: 1, name: "Einheit" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Zum Objekt/ })).toHaveAttribute("href", "/objekte/property");
+  expect(screen.getByRole("alert")).toHaveTextContent("Interner Fehler");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(endpoints.getUnit).toHaveBeenCalledTimes(2);
+});
+
+it("lets the body of the rent dialogs scroll, not the whole dialog", async () => {
+  show();
+  for (const [opener, title] of [["Miete ändern ab …", "Miete ändern"], ["Staffelmiete anlegen", "Staffelmiete anlegen"], ["Indexmiete berechnen", "Indexmiete berechnen"]]) {
+    const button = await screen.findByRole("button", { name: opener });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(dialog.className).not.toMatch(/overflow-y-auto|max-h-/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  }
+});
+
+it("says that the server cannot be reached when an ownership cannot be saved", async () => {
+  ownershipSetup(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  chooseOwnerAndDate();
+  failure = "network";
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
+
+it("says that the server cannot be reached when the household cannot be loaded", async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url.endsWith("/household")) throw new TypeError("Failed to fetch");
+    return new Response("[]", { status: 200 });
+  });
+  vi.mocked(endpoints.getUnitHousehold).mockImplementation(id => api.get(`/api/units/${id}/household`));
+  show();
+  const household = await screen.findByRole("region", { name: "Personen im Haushalt" });
+  expect(await within(household).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+});
+
+it("lets the body of the contract dialogs scroll, not the whole dialog", async () => {
+  show();
+  for (const [opener, title] of [["Mietvertrag erstellen", "Mietvertrag erstellen"], ["Übergabeprotokoll", "Übergabeprotokoll"]]) {
+    fireEvent.click(await screen.findByRole("button", { name: opener }));
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(dialog.className).not.toMatch(/overflow-y-auto|max-h-/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  }
+});
+
+it("shows the action column of the lease list like that of the ownership list", async () => {
+  show();
+  const lease = (await screen.findByRole("button", { name: "Bearbeiten / beenden" })).closest("table")!;
+  expect(within(lease).getByRole("columnheader", { name: "Aktionen" }).querySelector(".sr-only")).toHaveTextContent("Aktionen");
+  // At the width of the table both buttons of a lease stand on one line.
+  expect(within(lease).getByRole("button", { name: "Bearbeiten / beenden" }).parentElement).toHaveClass("actions", "justify-end", "xl:flex-nowrap");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+it("puts the buttons of an ownership row at its right edge", async () => {
+  ownershipSetup(); show();
+  expect((await screen.findByRole("button", { name: "Eigentum beenden" })).parentElement).toHaveClass("actions", "justify-end");
+});
+
+it("brings a refused lease amount into view on every press, with the focus on its field", async () => {
+  const scroll = watchScrolls();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  const deposit = screen.getByLabelText("Kaution (EUR)");
+  fireEvent.change(deposit, { target: { value: "abc" } });
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(deposit).toHaveFocus();
+  scroll.mockClear();
+  deposit.blur();
+  fireEvent.click(save);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(deposit).toHaveFocus();
+});
+
+it("brings a refused ownership into view", async () => {
+  const scroll = watchScrolls();
+  ownershipSetup(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Eigentum" }));
+  chooseOwnerAndDate();
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Überschneidung" }), { status: 409 }));
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("leaves the focus alone when a field of an open form is refused before any save", async () => {
+  watchScrolls();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  const end = screen.getByLabelText("Vertragsende", { exact: true });
+  const notes = screen.getByLabelText("Notizen");
+  end.focus();
+  fireEvent.change(end, { target: { value: "31.02.2027" } });
+  notes.focus();
+  await screen.findByRole("alert");
+  expect(notes).toHaveFocus();
 });

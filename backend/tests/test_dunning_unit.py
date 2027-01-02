@@ -538,6 +538,20 @@ async def test_the_recipients_of_an_issued_unit_notice_are_its_frozen_owners(own
             (ids["bernd_person"], "Bernd Brandt"), (ids["carla_person"], "Carla Brandt")])
 
 
+async def test_the_mail_lists_the_owners_of_a_unit_notice_by_name(ownership_world):
+    w = ownership_world
+    async with ownership_client(w) as api:
+        ids = await cut_world(api, w)
+        # The owner with the smaller id gets the later name: neither the ids nor the code points give the German order.
+        for owner, last in zip(sorted(("bernd", "carla"), key=ids.get), ("Zimmermann", "Ärmel"), strict=True):
+            renamed = await api.put(f"/api/persons/{ids[owner + '_person']}", json={"last_name": last})
+            assert renamed.status_code == 200, renamed.text
+        issued = await issue_notice(api, ids, "2")
+        info = await api.get(f"/api/mail/dunning/{issued['id']}")
+        assert info.status_code == 200, info.text
+        assert [row["name"].split(" ")[1] for row in info.json()["recipients"]] == ["Ärmel", "Zimmermann"]
+
+
 @pytest.mark.no_db
 async def test_the_import_follows_the_owner_ids_inside_the_frozen_address_copies():
     """The archive of an organization names the owners of an issued notice twice: as `owner_profile_ids` and in each copy."""
@@ -552,3 +566,14 @@ async def test_the_import_follows_the_owner_ids_inside_the_frozen_address_copies
     assert there["values"]["owner_profile_ids"] == [bernd_there, carla_there]
     assert [copy["owner_profile_ids"] for copy in there["values"]["address_copies"]] == [[bernd_there], [carla_there]]
     assert [copy["person_address"] for copy in there["values"]["address_copies"]] == [BERLIN, HAMBURG]
+
+
+@pytest.mark.no_db
+async def test_import_remaps_the_levy_in_each_stored_notice_item():
+    from app.services.organization_import_service import remap
+
+    levy, imported = str(uuid.uuid4()), str(uuid.uuid4())
+    old_item = {"payment_type": "SONDERZAHLUNG", "due_date": "2026-06-05"}
+    notice = {"included_items": [old_item, {**old_item, "_dunning_special_levy_id": levy}]}
+    assert remap(notice, {levy: imported})["included_items"] == [
+        old_item, {**old_item, "_dunning_special_levy_id": imported}]

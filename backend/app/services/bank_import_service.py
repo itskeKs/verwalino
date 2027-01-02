@@ -19,8 +19,10 @@ from app.engine.bank_matching import (
 from app.engine.unit_account import UnitAccount
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
+from app.models.lease_agreement import LeaseAgreement
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
+from app.repositories.person_repo import PersonRepository, person_name
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
@@ -81,9 +83,9 @@ class BankImportService:
             else self._accounts.get_by_id_for_update(account_id)
         )
         if account is None:
-            raise HTTPException(status_code=404, detail="Bank account not found")
+            raise HTTPException(status_code=404, detail="Bankkonto nicht gefunden.")
         if not account.is_active:
-            raise HTTPException(409, "Bank account is inactive; use an active account for new imports")
+            raise HTTPException(409, "Das Bankkonto ist inaktiv. Bitte wählen Sie für neue Importe ein aktives Bankkonto.")
         extension = filename.rsplit(".", 1)[-1].lower()
         if extension == "csv":
             parser = parse_csv
@@ -125,7 +127,7 @@ class BankImportService:
 
     async def list_transactions(self, *, bank_account_id=None, status="NEU", limit=50, offset=0):
         if bank_account_id is not None and await self._accounts.get_by_id(bank_account_id) is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         rows = await self._transactions.list_page(
             bank_account_id=bank_account_id, status=status, limit=limit, offset=offset)
         items = []
@@ -153,7 +155,7 @@ class BankImportService:
     async def _matching_scope(self, account_id):
         account = await self._accounts.get_by_id(account_id)
         if account is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         context = self._context()
         async with context.using(account, computation=True) as scope_id:
             sphere = await context.select_read_scope(scope_id, property_id=account.property_id)
@@ -187,7 +189,8 @@ class BankImportService:
                 leases_key = (scope_id, account.property_id, start, end)
                 if leases_key not in reads.leases:
                     reads.leases[leases_key] = await LeaseAgreementRepository(
-                        self._session, self._org_id).matching_targets(account.property_id, start, end)
+                        self._session, self._org_id).matching_targets(
+                            account.property_id, start, end, LeaseAgreement.id)
                 for lease, person in reads.leases[leases_key]:
                     if lease.valid_from > month_end or lease.valid_to is not None and lease.valid_to <= month_start:
                         continue
@@ -201,23 +204,23 @@ class BankImportService:
                         # checked again before the page is released.
                         statement = await payments.tenant_statement_in_current_scope(lease, start, end)
                         reads.open_items[statement_key] = statement.open_items
-                    targets.append(MatchTarget(
-                        name=name, iban=person.iban, open_items=reads.open_items[statement_key],
-                        lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id))
+                    targets.append((person, MatchTarget(
+                        name=name, label=person_name(person).label, iban=person.iban, open_items=reads.open_items[statement_key],
+                        lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id)))
             if sphere is None or sphere.scope_type == "WEG":
                 plans = [plan for plan in await EconomicPlanRepository(
                     self._session, self._org_id).list_by_property(account.property_id)
                     if plan.status == "finalized" and plan.superseded_by_id is None
                     and plan.period_start <= month_end and plan.period_end >= month_start]
                 if len(plans) > 1:
-                    raise HTTPException(409, "Ambiguous finalized economic plans for matching period")
+                    raise HTTPException(409, "Für den Monat eines Umsatzes gibt es mehrere finalisierte Wirtschaftspläne. Bitte prüfen Sie die Wirtschaftspläne des Objekts.")
                 if plans:
                     plan = plans[0]
                     # A visible plan in another authorized sphere must never
                     # replace the bank account's selected calculation context.
                     async with context.using(plan) as plan_scope:
                         if plan_scope != scope_id:
-                            raise HTTPException(409, "Economic plan differs from bank account scope")
+                            raise HTTPException(409, "Der Wirtschaftsplan und das Bankkonto sind nicht demselben Abrechnungskreis zugeordnet. Bitte prüfen Sie die Zuordnung der Abrechnungskreise.")
                     owners = await OwnerProfileRepository(self._session, self._org_id).matching_targets(
                         account.property_id, month_start, month_end)
                     # The account of a unit is one claim whoever pays (#1125): an owner's target holds the open items of the
@@ -246,28 +249,33 @@ class BankImportService:
                                     item = replace(first, soll=first.soll + item.soll, ist=first.ist + item.ist,
                                                    open_amount=first.open_amount + item.open_amount)
                                 merged[item_key] = UnitOpenItem(unit_id, item)
-                        targets.append(MatchTarget(
-                            name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id))
+                        targets.append((person, MatchTarget(
+                            name=name, label=person_name(person).label, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id)))
+            if len(targets) > 1:
+                # Several targets of one receipt are a pick list: by name; the engine keeps this order within a confidence.
+                people = await PersonRepository(self._session, self._org_id).in_name_order([person for person, _ in targets])
+                rank = {person.id: index for index, person in enumerate(people)}
+                targets.sort(key=lambda found: rank[found[0].id])
         # This request holds the source locks while it uses these targets.
         # Match each receipt separately, including its amount and purpose.
-        reads.targets[key] = targets
-        return suggest_matches(row, targets)
+        reads.targets[key] = [target for _, target in targets]
+        return suggest_matches(row, reads.targets[key])
 
     async def _transaction_for_update(self, transaction_id):
         # Tenant filter + populate_existing in the shared repository are
         # essential after waiting for a concurrent assignment/ignore to commit.
         transaction = await self._transactions.get_by_id_for_update(transaction_id)
         if transaction is None:
-            raise HTTPException(404, "Bank transaction not found")
+            raise HTTPException(404, "Bankumsatz nicht gefunden.")
         account = await self._accounts.get_by_id(transaction.bank_account_id)
         if account is None:
-            raise HTTPException(404, "Bank account not found")
+            raise HTTPException(404, "Bankkonto nicht gefunden.")
         return transaction, account
 
     async def _pending_transaction(self, transaction_id):
         transaction, account = await self._transaction_for_update(transaction_id)
         if transaction.status != 'NEU':
-            raise HTTPException(409, "Bank transaction has already been processed")
+            raise HTTPException(409, "Der Bankumsatz wurde bereits bearbeitet. Bitte laden Sie die Umsätze neu.")
         return transaction, account
 
     async def assign_cost(self, transaction_id, cost_entry_id):
@@ -281,7 +289,7 @@ class BankImportService:
             raise HTTPException(404, 'Kostenposition nicht gefunden.')
         retry = transaction.status == 'ZUGEORDNET' and transaction.cost_entry_id == cost.id
         if transaction.status != 'NEU' and not retry:
-            raise HTTPException(409, "Bank transaction has already been processed")
+            raise HTTPException(409, "Der Bankumsatz wurde bereits bearbeitet. Bitte laden Sie die Umsätze neu.")
         if scope_id is not None:
             sphere = await AuthorizationService(self._session, AuthContext(
                 self._user_id, self._org_id, 'live database role required')).require(scope_id, ScopeCapability.CONFIRM)
@@ -322,48 +330,48 @@ class BankImportService:
         if line.get("lease_agreement_id") is not None:
             lease = await LeaseAgreementRepository(self._session, self._org_id).get_by_id(line["lease_agreement_id"])
             if lease is None:
-                raise HTTPException(404, "Lease agreement not found")
+                raise HTTPException(404, "Mietvertrag nicht gefunden.")
             profile_id = line.get("tenant_profile_id") or lease.tenant_profile_id
             if await TenantProfileRepository(self._session, self._org_id).get_by_id(profile_id) is None:
-                raise HTTPException(404, "Tenant profile not found")
+                raise HTTPException(404, "Mieter nicht gefunden.")
             unit = await UnitRepository(self._session, self._org_id).get_by_id(lease.unit_id)
             if unit is None:
-                raise HTTPException(404, "Unit not found")
+                raise HTTPException(404, "Einheit nicht gefunden.")
             if unit.property_id != account.property_id or profile_id != lease.tenant_profile_id:
-                raise HTTPException(422, "Lease, tenant and bank account must belong to the same target")
+                raise HTTPException(422, "Mietvertrag, Mieter und Bankkonto müssen zusammengehören. Bitte wählen Sie einen Mietvertrag aus dem Objekt des Bankkontos und den Mieter dieses Vertrags.")
             if lease.valid_from > end or lease.valid_to is not None and lease.valid_to <= start:
-                raise HTTPException(422, "Payment period is outside lease agreement")
+                raise HTTPException(422, "Der Zahlungsmonat liegt außerhalb der Laufzeit des Mietvertrags. Bitte wählen Sie einen anderen Monat oder Mietvertrag.")
             line["tenant_profile_id"] = profile_id
         elif line.get("owner_profile_id") is not None:
             owners = OwnerProfileRepository(self._session, self._org_id)
             if await owners.get_by_id(line["owner_profile_id"]) is None:
-                raise HTTPException(404, "Owner profile not found")
+                raise HTTPException(404, "Eigentümer nicht gefunden.")
             eligible = await owners.matching_targets(account.property_id, start, end)
             if not any(owner.id == line["owner_profile_id"] for owner, _ in eligible):
-                raise HTTPException(422, "Owner is outside bank account property or payment period")
+                raise HTTPException(422, "Der Eigentümer gehört im Zahlungsmonat nicht zum Objekt des Bankkontos. Bitte prüfen Sie Eigentümer und Monat.")
 
     async def assign(self, transaction_id, lines):
         await self._context().lock_inputs()
         transaction, account = await self._pending_transaction(transaction_id)
         if sum((line["amount"] for line in lines), Decimal("0.00")) != abs(transaction.amount):
-            raise HTTPException(422, "Split amounts must cover the bank transaction exactly")
+            raise HTTPException(422, "Die Teilbeträge müssen zusammen genau dem Betrag des Bankumsatzes entsprechen.")
         context = self._context()
         scope_id = await context.enter(account, capability=ScopeCapability.PREPARE)
         if scope_id is not None:
             sphere = await AuthorizationService(self._session, AuthContext(
                 self._user_id, self._org_id, "live database role required")).require(scope_id, ScopeCapability.CONFIRM)
             if sphere.scope_type not in {"MIET", "WEG"}:
-                raise HTTPException(422, "Unsupported accounting scope for bank assignment")
+                raise HTTPException(422, "Dieser Abrechnungskreis unterstützt keine Bankzuordnung.")
             if transaction.value_date < sphere.valid_from or sphere.valid_to is not None and transaction.value_date > sphere.valid_to:
-                raise HTTPException(422, "Bank value date is outside accounting scope")
+                raise HTTPException(422, "Das Wertstellungsdatum liegt außerhalb des Zeitraums des Abrechnungskreises.")
             for line in lines:
                 tenant_line = line["payment_type"] in TENANT_TYPES or line.get("lease_agreement_id") is not None
                 if tenant_line != (sphere.scope_type == "MIET"):
-                    raise HTTPException(422, "Payment type differs from bank account scope")
+                    raise HTTPException(422, "Zahlungstyp oder Zielart passt nicht zum Abrechnungskreis des Bankkontos. Bitte prüfen Sie beide Angaben.")
                 start = date(line["period_year"], line["period_month"], 1)
                 end = date(start.year, start.month, monthrange(start.year, start.month)[1])
                 if end < sphere.valid_from or sphere.valid_to is not None and start > sphere.valid_to:
-                    raise HTTPException(422, "Payment period is outside accounting scope")
+                    raise HTTPException(422, "Der Zahlungsmonat liegt außerhalb des Zeitraums des Abrechnungskreises.")
         payments = PaymentService(self._session, self._org_id, self._user_id)
         for line in lines:
             await self._validate_target(account, line)

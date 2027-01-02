@@ -1,5 +1,11 @@
 """Financial completeness is explicit, scoped and checked by legacy endpoints."""
+import uuid
+from types import SimpleNamespace
+
 import pytest
+from fastapi import HTTPException
+
+from app.services.financial_input_policy import FinancialInputPolicy
 from tests.test_m3_settlement import _extras_for_exit, _seed_m3
 from tests.test_m4_weg import m4_seed as m4_seed
 
@@ -309,6 +315,7 @@ async def test_derived_subperiod_accepts_matching_year_and_blocks_wrong_year_but
     assert final.status_code == 200, final.text
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_draft_and_superseded_plan_cannot_supply_weg_soll(client_a_admin, m4_seed):
     from tests.financial_coverage_helpers import weg_values
@@ -333,6 +340,7 @@ async def test_draft_and_superseded_plan_cannot_supply_weg_soll(client_a_admin, 
     assert result.json()["detail"]["blockers"][0]["code"] == "linked_plan_not_current"
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_plan_correction_waits_until_weg_snapshot_is_frozen(client_a_admin, m4_seed, monkeypatch):
     import asyncio
@@ -387,6 +395,7 @@ async def test_plan_correction_waits_until_weg_snapshot_is_frozen(client_a_admin
     assert (await client_a_admin.get(f"/api/weg-settlements/{run_id}")).json()["snapshot_sha256"] == frozen_hash
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_families(client_a_admin, m3_seed, m4_seed, monkeypatch):
     from app.core.config import settings
@@ -406,15 +415,37 @@ async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_famil
         assert (await client_a_admin.post(f"/api/settlements/{rental_id}/{action}", json=_extras_for_exit(m3_seed))).status_code == 503
     for action in ("compute", "finalize"):
         assert (await client_a_admin.post(f"/api/weg-settlements/{weg.json()['id']}/{action}", json=weg_values(m4_seed))).status_code == 503
-    for endpoint, create_extra, body in [
-        ("/api/economic-plans", {"plan_year": 2025}, {"planned_costs": [], "reserve_contribution_total": "0"}),
-        ("/api/weg-settlements/asset-reports", {}, {"reserve_override_reason": "Reviewed synthetic reserve totals", "reserve_opening_balance": "0", "bank_balances": [], "receivables": [], "payables": []}),
+    correction = await client_a_admin.post(f"/api/economic-plans/{plan_id}/correction")
+    assert correction.status_code == 201, correction.text
+    report = await client_a_admin.post("/api/weg-settlements/asset-reports", json={
+        "property_id": m4_seed["property"], "period_start": "2025-01-01", "period_end": "2025-12-31"})
+    assert report.status_code == 201, report.text
+    for endpoint, created, body in [
+        ("/api/economic-plans", correction, correction.json()["draft_inputs"]),
+        ("/api/weg-settlements/asset-reports", report, {"reserve_override_reason": "Reviewed synthetic reserve totals",
+            "reserve_opening_balance": "0", "bank_balances": [], "receivables": [], "payables": []}),
     ]:
-        created = await client_a_admin.post(endpoint, json={"property_id": m4_seed["property"],
-            "period_start": "2025-01-01", "period_end": "2025-12-31", **create_extra})
         for action in ("compute", "finalize"):
             response = await client_a_admin.post(f"{endpoint}/{created.json()['id']}/{action}", json=body)
             assert response.status_code == 503, response.text
     read = await client_a_admin.get(f"/api/settlements/{final_id}")
     assert read.json()["snapshot_sha256"] == final.json()["snapshot_sha256"]
     assert (await client_a_admin.get(f"/api/settlements/{final_id}/pdf")).status_code == 200
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(('operating', 'heating', 'codes', 'sentence'), [
+    (None, '0.00', ['unknown_advance_payments'], 'Die Betriebskosten-Vorauszahlung fehlt.'),
+    ('0.00', None, ['unknown_heating_advance_payments'], 'Die Heizkosten-Vorauszahlung fehlt.'),
+    (None, None, ['unknown_advance_payments', 'unknown_heating_advance_payments'],
+     'Die Betriebskosten- und die Heizkosten-Vorauszahlung fehlen.'),
+])
+def test_a_missing_advance_payment_is_named_in_the_refusal(operating, heating, codes, sentence):
+    subject = SimpleNamespace(run_type='BK_MIETER', advance_payments_total=operating, heating_advance_payments_total=heating)
+    with pytest.raises(HTTPException) as refusal:
+        FinancialInputPolicy(None, uuid.uuid4(), uuid.uuid4()).validate_values(subject, {
+            'advance_payments_total': operating, 'heating_advance_payments_total': heating}, 'settlement')
+    detail = refusal.value.detail
+    assert (refusal.value.status_code, detail['code']) == (422, 'financial_inputs_incomplete')
+    assert [blocker['code'] for blocker in detail['blockers']] == codes
+    assert detail['message'].startswith(sentence) and '„Ändern“' in detail['message']

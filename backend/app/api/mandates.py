@@ -27,7 +27,7 @@ from app.models.management_mandate import ManagementMandate
 from app.models.mandate_document import MandateDocument
 from app.services.mandate_document_service import MandateDocumentService
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 router = APIRouter(prefix="/api/mandates", tags=["mandates"])
 
@@ -70,7 +70,7 @@ async def list_mandates(
     db: AsyncSession = Depends(get_db),
 ):
     repo = MandateRepository(db, auth.organization_id)
-    mandates = await repo.list_all()
+    mandates = await repo.list_all(german_order(ManagementMandate.label))
     return [
         MandateOut(
             id=str(m.id),
@@ -101,7 +101,7 @@ async def get_mandate(
     repo = MandateRepository(db, auth.organization_id)
     m = await repo.get_by_id(mandate_id)
     if m is None:
-        raise HTTPException(status_code=404, detail="Mandate not found")
+        raise HTTPException(status_code=404, detail="Mandat nicht gefunden.")
     return MandateOut(
         id=str(m.id),
         mandate_type=m.mandate_type,
@@ -119,7 +119,7 @@ async def create_mandate(
 ):
     """Create a mandate -- OWNER_ADMIN only."""
     if body.mandate_type not in ("WEG", "MIET", "SEV"):
-        raise HTTPException(status_code=422, detail="Invalid mandate_type")
+        raise HTTPException(status_code=422, detail="Die Verwaltungsart ist ungültig. Bitte wählen Sie eine der angebotenen Verwaltungsarten.")
 
     repo = MandateRepository(db, auth.organization_id)
     mandate = ManagementMandate(
@@ -150,19 +150,19 @@ async def update_mandate(
     await FinancialScopeService(db, auth.organization_id, auth.user_id).lock_inputs()
     mandate = await MandateRepository(db, auth.organization_id).get_by_id_for_update(mandate_id)
     if mandate is None:
-        raise HTTPException(404, "Mandate not found")
+        raise HTTPException(404, "Mandat nicht gefunden.")
     updates = body.model_dump(exclude_unset=True)
     start = updates.get("start_date", mandate.start_date)
     end = updates.get("end_date", mandate.end_date)
     if end is not None and end < start:
-        raise HTTPException(422, "end_date must not precede start_date")
+        raise HTTPException(422, "Das Ende darf nicht vor dem Beginn liegen.")
     for key, value in updates.items():
         setattr(mandate, key, value)
     try:
         await db.flush()
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) == "23514":
-            raise HTTPException(409, "A scoped mandate definition cannot be changed; create a reviewed successor mandate") from exc
+            raise HTTPException(409, "Verwaltungsart, Beginn und Ende eines Mandats mit Abrechnungskreis können nicht geändert werden. Bitte prüfen Sie die Angaben und legen Sie ein Nachfolgemandat an.") from exc
         raise
     return MandateOut(id=str(mandate.id), mandate_type=mandate.mandate_type,
         label=mandate.label, start_date=mandate.start_date, end_date=mandate.end_date)
@@ -251,7 +251,7 @@ async def upload_mandate_document(
         )
     except DBAPIError as error:
         if getattr(error.orig, 'sqlstate', None) == '42501':
-            raise HTTPException(404, "Document scope no longer accessible") from None
+            raise HTTPException(404, "Der Abrechnungskreis für dieses Dokument ist nicht mehr zugänglich. Bitte laden Sie die Seite neu.") from None
         raise
     return _doc_to_out(doc)
 
@@ -267,13 +267,13 @@ async def download_mandate_document(
     svc = MandateDocumentService(db, auth.organization_id, auth.user_id)
     doc = await svc.get(doc_id)
     if doc is None or doc.management_mandate_id != mandate_id:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
     await svc.require_document_capability(doc, "export")
     try:
         store = get_store()
         chunks = store.iter_chunks(doc.storage_uri)
     except (FileNotFoundError, PermissionError, ValueError):
-        raise HTTPException(status_code=404, detail="Document file not found in storage")
+        raise HTTPException(status_code=404, detail="Die Originaldatei ist in der Dokumentablage nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.")
     return StreamingResponse(
         chunks,
         media_type=doc.mime_type,
@@ -298,7 +298,7 @@ async def delete_mandate_document(
     svc = MandateDocumentService(db, auth.organization_id, auth.user_id)
     doc = await svc.get(doc_id)
     if doc is None or doc.management_mandate_id != mandate_id:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
     await svc.delete(doc_id)
 
 
@@ -314,5 +314,5 @@ async def archive_mandate_document(mandate_id: uuid.UUID, doc_id: uuid.UUID, bod
         return _doc_to_out(await MandateDocumentService(db, auth.organization_id, auth.user_id).archive(doc_id, mandate_id, body.reason))
     except DBAPIError as error:
         if getattr(error.orig, 'sqlstate', None) == '42501':
-            raise HTTPException(404, "Document scope no longer accessible") from None
+            raise HTTPException(404, "Der Abrechnungskreis für dieses Dokument ist nicht mehr zugänglich. Bitte laden Sie die Seite neu.") from None
         raise

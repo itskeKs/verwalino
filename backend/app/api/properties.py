@@ -30,7 +30,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.models.property import Property
 from app.models.audit_event import AuditEvent
 
-from app.repositories.pagination import Page, PageQuery, page_query, page_rows
+from app.repositories.pagination import Page, PageQuery, german_order, page_query, page_rows
 
 from app.services.master_creation_service import (
     PropertyCreate, PropertyFacts, clean_zip_code, create_property as create_property_record, _validate_management_type,
@@ -41,6 +41,10 @@ from app.services.master_import_service import (
 )
 
 router = APIRouter(prefix="/api/properties", tags=["properties"])
+
+_MEA_ABOVE_DENOMINATOR = {"code": "LEGACY_MEA_EXCEEDS_DENOMINATOR", "message": (
+    "Mindestens ein vorhandener MEA-Anteil oder die Summe der vorhandenen MEA-Anteile ist größer als der "
+    "eingegebene Nenner. Bitte prüfen Sie den Nenner.")}
 
 
 @router.get('/import/template.csv')
@@ -115,7 +119,7 @@ async def list_properties(
     db: AsyncSession = Depends(get_live_member_db),
 ):
     repo = PropertyRepository(db, auth.organization_id)
-    items = await repo.list_all()
+    items = await repo.list_all(german_order(Property.name))
     return [_to_out(p) for p in items]
 
 
@@ -138,7 +142,7 @@ async def get_property(
     repo = PropertyRepository(db, auth.organization_id)
     p = await repo.get_by_id(property_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     return _to_out(p)
 
 
@@ -160,7 +164,7 @@ async def settlement_periods(
 
     prop = await PropertyRepository(db, auth.organization_id).get_by_id(property_id)
     if prop is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     if year is None:
         current_start, _ = period_for_date(prop.fiscal_year_start_month, booking_date(datetime.now(timezone.utc)))
         start_years = range(current_start.year - 1, current_start.year - 4, -1)
@@ -195,7 +199,7 @@ async def update_property(
     repo = PropertyRepository(db, auth.organization_id)
     prop = await repo.get_by_id(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
 
     if body.management_type is not None:
         _validate_management_type(body.management_type)
@@ -230,12 +234,13 @@ async def confirm_mea_scale(
     property_repo = PropertyRepository(db, auth.organization_id)
     prop = await property_repo.get_by_id_for_update(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     if (
         prop.mea_scale_status != "LEGACY_UNCONFIRMED"
         or body.expected_scale_status != prop.mea_scale_status
     ):
-        raise HTTPException(status_code=409, detail="MEA_SCALE_STATUS_CHANGED")
+        raise HTTPException(status_code=409, detail={"code": "MEA_SCALE_STATUS_CHANGED", "message": (
+            "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.")})
 
     units = await UnitRepository(db, auth.organization_id).list_by_property_for_update(
         property_id
@@ -247,15 +252,15 @@ async def confirm_mea_scale(
             continue
         mea = unit.mea
         if not mea.is_finite() or mea < 0 or mea != mea.to_integral_value():
-            raise HTTPException(status_code=409, detail="LEGACY_MEA_NOT_INTEGER")
+            raise HTTPException(status_code=409, detail={"code": "LEGACY_MEA_NOT_INTEGER", "message": (
+                "Bei mindestens einer Einheit ist der MEA-Anteil keine ganze Zahl ab 0. "
+                "Die MEA-Skala kann deshalb nicht bestätigt werden.")})
         if mea > denominator:
-            raise HTTPException(
-                status_code=409, detail="LEGACY_MEA_EXCEEDS_DENOMINATOR"
-            )
+            raise HTTPException(status_code=409, detail=_MEA_ABOVE_DENOMINATOR)
         numerator_sum += mea
 
     if numerator_sum > denominator:
-        raise HTTPException(status_code=409, detail="LEGACY_MEA_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=409, detail=_MEA_ABOVE_DENOMINATOR)
 
     old_scale = {
         "mea_scale_status": prop.mea_scale_status,

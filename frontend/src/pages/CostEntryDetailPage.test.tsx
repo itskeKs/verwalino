@@ -1,3 +1,6 @@
+import { APPORTIONABILITY_LABELS } from "../lib/costVocabulary";
+import { chooseOption, nativeSelect } from "../test/select";
+import { AuthCtx } from "../auth/useAuth";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -5,6 +8,8 @@ import { CostEntryDetailPage } from "./CostEntryDetailPage";
 import * as api from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { CostEntry } from "../api/types";
+
+const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
 
 vi.mock("../api/endpoints", () => ({ getCostEntry: vi.fn(), updateCostEntry: vi.fn(), confirmCostEntry: vi.fn(), rejectCostEntry: vi.fn(), createCostEntryCorrection: vi.fn(), listCostCategories: vi.fn(), listProperties: vi.fn(), listInvoiceDocuments: vi.fn() }));
 const entry: CostEntry = {
@@ -27,9 +32,9 @@ beforeEach(() => {
   vi.mocked(api.createCostEntryCorrection).mockResolvedValue({ ...entry, id: "new-cost" });
 });
 function show() {
-  render(<MemoryRouter initialEntries={["/kosten/cost"]}><Routes>
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/kosten/cost"]}><Routes>
     <Route path="/kosten/:entryId" element={<CostEntryDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></AuthCtx.Provider>);
 }
 const expectedBody = {
   gross_amount: "100.00", vat_amount: "0.00", vat_rate: "0.00", invoice_date: "2026-12-15",
@@ -37,19 +42,33 @@ const expectedBody = {
   vendor_id: null, document_number: "Synthetic water", owner_distribution_key: "WOHNFLAECHE",
   tenant_distribution_key: "VERBRAUCH", tenant_apportionable: "UMLAGEFAEHIG", apportionable_tenant_amount: null,
 };
+it("shows the German label of the saved category default", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, tenant_apportionable: "GEMISCHT_PRUEFEN" });
+  show();
+  expect(await screen.findByRole("cell", { name: "Gemischt prüfen" })).toBeVisible();
+});
+it("aligns the gross amount of the details with the other values of the list, not to the end of the row", async () => {
+  show();
+  const value = (await screen.findByRole("rowheader", { name: "Bruttobetrag" })).nextElementSibling!;
+  expect(value).toHaveTextContent("100,00");
+  expect(value).not.toHaveClass("numeric");
+  expect(screen.getByRole("link", { name: "← Alle Kostenpositionen" })).toHaveAttribute("href", "/kosten");
+});
 it.each(["edit", "correction"])("exposes exact native labels and canonical preselection in %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed", tenant_distribution_key: "VERBRAUCH" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
-  expect(screen.getByLabelText("Verteilerschl. Mieter", { exact: true })).toHaveValue("CONSUMPTION");
-  expect(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true })).toHaveValue("AREA");
-  expect(screen.getByLabelText("Umlagefähigkeit", { exact: true })).toHaveValue("full");
+  expect(nativeSelect(screen.getByLabelText("Verteilerschlüssel Mieter", { exact: true }))).toHaveValue("CONSUMPTION");
+  expect(nativeSelect(screen.getByLabelText("Verteilerschlüssel Eigentümer", { exact: true }))).toHaveValue("AREA");
+  const select = nativeSelect(screen.getByLabelText("Umlagefähigkeit", { exact: true }));
+  expect(select).toHaveValue("full");
+  expect(Array.from(select.options, option => option.label)).toEqual(Object.values(APPORTIONABILITY_LABELS));
 });
 it.each(["edit", "correction"])("sends only canonical database vocabulary through %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
-  fireEvent.change(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }), { target: { value: "CONSUMPTION" } });
-  fireEvent.change(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }), { target: { value: "AREA" } });
-  fireEvent.change(screen.getByLabelText("Umlagefähigkeit", { exact: true }), { target: { value: "full" } });
+  chooseOption(screen.getByLabelText("Verteilerschlüssel Mieter", { exact: true }), "CONSUMPTION");
+  chooseOption(screen.getByLabelText("Verteilerschlüssel Eigentümer", { exact: true }), "AREA");
+  chooseOption(screen.getByLabelText("Umlagefähigkeit", { exact: true }), "full");
   const submit = screen.getByRole("button", { name: mode === "edit" ? /^Speichern$/ : /^Korrektur erstellen$/ });
   fireEvent.click(submit);
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
@@ -63,7 +82,7 @@ it.each(FORMS)("opens the stored amounts of the %s form in German notation", asy
   expect(screen.getByLabelText("Bruttobetrag")).toHaveValue("1.250,50");
   expect(screen.getByLabelText("USt-Betrag")).toHaveValue("199,67");
   expect(screen.getByLabelText("USt-Satz (%)")).toHaveValue("19,00");
-  expect(screen.getByLabelText("Umlagef. Betrag (Mieter)")).toHaveValue("1.000,00");
+  expect(screen.getByLabelText("Umlagefähiger Betrag (Mieter)")).toHaveValue("1.000,00");
 });
 it.each(FORMS)("opens an item without optional amounts with empty fields in the %s form and sends them as null", async (mode, status, open, submit) => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status, vat_amount: null, vat_rate: null });
@@ -79,7 +98,7 @@ it.each(FORMS)("sends the typed German amounts of the %s form as decimals", asyn
   fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "1.250,50" } });
   fireEvent.change(screen.getByLabelText("USt-Betrag"), { target: { value: "199,67" } });
   fireEvent.change(screen.getByLabelText("USt-Satz (%)"), { target: { value: "19" } });
-  fireEvent.change(screen.getByLabelText("Umlagef. Betrag (Mieter)"), { target: { value: "250,00" } });
+  fireEvent.change(screen.getByLabelText("Umlagefähiger Betrag (Mieter)"), { target: { value: "250,00" } });
   fireEvent.click(screen.getByRole("button", { name: submit }));
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
   await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expect.objectContaining({
@@ -140,9 +159,9 @@ function chain(...items: CostEntry[]) {
   vi.mocked(api.getCostEntry).mockImplementation(async id => structuredClone(items.find(item => item.id === id) ?? entry));
 }
 function showAt(id: string) {
-  render(<MemoryRouter initialEntries={[`/kosten/${id}`]}><Routes>
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[`/kosten/${id}`]}><Routes>
     <Route path="/kosten/:entryId" element={<CostEntryDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></AuthCtx.Provider>);
 }
 it("tells a rejected correction that the confirmed version counts and corrects from that version (#991)", async () => {
   chain(confirmed, rejected);
@@ -252,4 +271,72 @@ it("shows what counts as soon as a correction is rejected on its page (#991)", a
   expect(await screen.findByText(/Diese Korrektur wurde verworfen und wird nicht gezählt\./)).toBeInTheDocument();
   expect(await screen.findByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Neue Korrektur erstellen" })).toBeInTheDocument();
+});
+
+it("keeps the way back and the title around a cost that cannot be loaded", async () => {
+  vi.mocked(api.getCostEntry).mockRejectedValue(new ApiError(503, "Kostenposition derzeit nicht verfügbar."));
+  show();
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Kostenpositionen" })).toHaveAttribute("href", "/kosten");
+  expect(screen.getByRole("heading", { level: 1, name: "Kostenposition" })).toBeVisible();
+});
+it("reports a refused confirmation as an alert directly under the buttons of the card", async () => {
+  vi.mocked(api.confirmCostEntry).mockRejectedValue(new ApiError(409, "Bestätigung nicht möglich."));
+  show();
+  const confirm = await screen.findByRole("button", { name: "Bestätigen" });
+  fireEvent.click(confirm);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Bestätigung nicht möglich.");
+  expect(confirm.closest(".actions")!.nextElementSibling).toBe(alert);
+});
+it("offers a retry when the linked receipts cannot be loaded", async () => {
+  vi.mocked(api.listInvoiceDocuments).mockRejectedValueOnce(new Error("Belege nicht verfügbar."));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Belege nicht verfügbar.");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByText("Keine Belege vorhanden.")).toBeVisible();
+});
+it("keeps the loaded entry and shows the error as a notice when a later reload fails", async () => {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => {
+    if (id === "c") throw new ApiError(503, "Kostenposition derzeit nicht verfügbar.");
+    return structuredClone(version("a", "confirmed", "100.00", "b", "c"));
+  });
+  showAt("a");
+  fireEvent.click(await screen.findByRole("link", { name: "Zur bestätigten Version" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Kostenposition derzeit nicht verfügbar.");
+  expect(screen.getByRole("heading", { name: "Details" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
+});
+
+/** The real endpoint over a lost request: what the browser says about it ("Failed to fetch") is no text for the user. */
+async function lose(name: "getCostEntry" | "confirmCostEntry" | "updateCostEntry") {
+  const actual = await vi.importActual<typeof api>("../api/endpoints");
+  vi.mocked(api[name]).mockImplementation(actual[name] as never);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+}
+const UNREACHABLE = "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
+
+it.each(["getCostEntry", "confirmCostEntry", "updateCostEntry"] as const)("says in German that the server could not be reached by %s", async name => {
+  await lose(name);
+  try {
+    show();
+    if (name === "confirmCostEntry") fireEvent.click(await screen.findByRole("button", { name: "Bestätigen" }));
+    if (name === "updateCostEntry") {
+      fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    }
+    expect(await screen.findByText(UNREACHABLE, { exact: false })).toBeVisible();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([["needs_review", "Bearbeiten"], ["confirmed", "Korrektur erstellen"]] as const)("asks for the category without dashes and never names a property by its id (%s)", async (status, open) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status, property_id: "3c9a7f10-1111-4000-8000-000000000003" });
+  show();
+  expect(await screen.findByText("Objekt nicht verfügbar")).toBeVisible();
+  expect(screen.queryByText("3c9a7f10")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: open }));
+  expect(nativeSelect(screen.getByLabelText("Kategorie", { exact: false })).options[0].text).toBe("Kategorie wählen");
 });

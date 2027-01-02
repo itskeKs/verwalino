@@ -10,6 +10,7 @@ Feature: Deleting the correction draft of a WEG statement
     Given an administrator of "Verwaltung Alpha" is signed in
     And a WEG whose annual statement for 2025 is finalized
 
+  @engine_m4_20
   Scenario: A correction begun by mistake is deleted and the finalized statement is as before
     Given the manager began a correction of the annual statement and calculated it
     When the manager deletes the correction draft
@@ -17,6 +18,7 @@ Feature: Deleting the correction draft of a WEG statement
     When the manager begins a correction of the annual statement again
     Then the annual statement has a new correction draft
 
+  @engine_m4_20
   Scenario: A correction draft with entries of its own in the reserve ledger stays and says why
     Given the manager began a correction of the annual statement and calculated it
     And the correction draft has an entry of its own in the reserve ledger
@@ -24,6 +26,7 @@ Feature: Deleting the correction draft of a WEG statement
     Then the manager is told that the reserve ledger entries keep the draft and how to go on
     And the correction draft is still there
 
+  @engine_m4_20
   Scenario: A finalized correction is not deleted
     Given the manager finalized a correction of the annual statement
     When the manager deletes the correction draft

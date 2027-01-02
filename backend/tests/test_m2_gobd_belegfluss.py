@@ -595,7 +595,11 @@ class TestHashMismatchAtConfirm:
         # Confirm should fail (409 due to hash mismatch)
         confirm_resp = await client_a_admin.post(f"/api/cost-entries/{entry_id}/confirm")
         assert confirm_resp.status_code == 409
-        assert "integrity" in confirm_resp.json()["detail"].lower()
+        assert confirm_resp.json()["detail"] == (
+            "Die Integritätsprüfung des Belegs ist fehlgeschlagen, weil die gespeicherte Datei fehlt "
+            "oder nicht mehr mit der hochgeladenen Datei übereinstimmt. Die Kostenposition wurde nicht bestätigt. "
+            "Bitte informieren Sie den Betreiber der Installation."
+        )
 
         # Entry should still be needs_review (rollback)
         check_resp = await client_a_admin.get(f"/api/cost-entries/{entry_id}")

@@ -69,7 +69,7 @@ def clerk_starts_import(browser_world, request):
             assert state["keys"][0], "the start must carry a command key"
             browser_world.world.data["start_keys"] = state["keys"]
             browser_world.world.data["receipt"] = state["receipt"]
-            await expect(page.get_by_text("Importstatus: Wartet auf Verarbeitung.", exact=True)).to_be_visible()
+            await expect(page.get_by_role("status").filter(has_text="Wartet auf Verarbeitung")).to_have_text("Wartet auf Verarbeitung")
         finally:
             await context.close()
     browser_world.run(run())
@@ -215,7 +215,7 @@ def clerk_starts_import_plainly(browser_world, request):
 
 
 async def expect_waiting_status_page(page):
-    await expect(page.get_by_text("Importstatus: Wartet auf Verarbeitung.", exact=True)).to_be_visible()
+    await expect(page.get_by_role("status").filter(has_text="Wartet auf Verarbeitung")).to_have_text("Wartet auf Verarbeitung")
     steps = page.get_by_role("list", name="Verarbeitungsschritte").get_by_role("listitem")
     await expect(steps).to_have_count(len(STEP_LABELS))
     for index, label in enumerate(STEP_LABELS):

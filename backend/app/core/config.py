@@ -18,6 +18,7 @@ QA_FINALIZATION_MARGIN_SECONDS = 10
 # The longest a session cookie can be valid, whatever an operator configures (issue #976): a sign-out is recorded
 # until a token issued at the same moment could no longer verify under any permitted maximum age, so raising
 # `session_max_age_seconds` later cannot make a signed-out token valid again. A larger value is refused at start-up.
+# Sign-out verifies a session cookie through this ceiling independently of the configured maximum age (issue #1365).
 SESSION_MAX_AGE_CEILING_SECONDS = 30 * 24 * 3600
 
 
@@ -120,10 +121,10 @@ class Settings(BaseSettings):
 
     # --- Declaration import / OpenAI provider ---
     # Server-only secret. Do not place a real value in the project .env.
-    declaration_prompt_version: str = "declaration-v5"
-    declaration_schema_version: str = "3"
-    declaration_harness_version: str = "7"
-    declaration_provider_timeout_seconds: int = 60
+    declaration_prompt_version: str = "declaration-v6"
+    declaration_schema_version: str = "4"
+    declaration_harness_version: str = "9"
+    declaration_provider_timeout_seconds: int = 600
     declaration_max_cost_usd: Decimal = Decimal("3.00")
     declaration_max_recheck_pages: int = 12
     declaration_max_recheck_calls: int = 2
@@ -148,7 +149,7 @@ class Settings(BaseSettings):
     declaration_max_output_tokens: int = 500_000
     # Output tokens one request may use (reading, the extraction passes, reconciliation, recheck); what the import has
     # left of its output limit bounds the last one. At about 90 output tokens per second (measured on staging) an answer
-    # of 24,000 tokens takes about 270 seconds, longer than the default request timeout of 60 seconds: see
+    # of 24,000 tokens takes about 270 seconds, within the default request timeout of 600 seconds. See
     # docs/operations/declaration-imports.md.
     declaration_provider_max_output_tokens_per_call: int = 24_000
     declaration_max_candidates: int = 5_000

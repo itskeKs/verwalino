@@ -26,7 +26,7 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
                 if not isinstance(payload,dict) or payload.get('scope')!=scope: raise ValueError('Cursor mismatch')
                 after=uuid.UUID(payload['id'])
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422,'Invalid or expired page cursor') from None
+                raise HTTPException(422,'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows=(await self.session.execute(text('SELECT * FROM property_source_admission_candidates(:org,:after,:limit,:q)'),
             {'org':self.auth.organization_id,'after':after,'limit':query.limit+1,'q':query.q})).mappings().all()
         visible=rows[:query.limit]
@@ -42,7 +42,7 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
             can_preview=await self.session.scalar(text("SELECT property_source_export_access(:org,:document,'ADMISSION_REVIEW')"),
                 {'org':self.auth.organization_id,'document':document.document_id})
             items.append(PendingSourceReviewOut(id=document.document_id,document_id=document.document_id,import_id=context.import_id,
-                property_id=context.property_id,property_name=name or 'Unavailable property',draft_revision=context.draft_revision,
+                property_id=context.property_id,property_name=name or 'Objekt nicht verfügbar',draft_revision=context.draft_revision,
                 title=document.title,original_filename=document.original_filename,content_sha256=document.content_sha256,can_preview=can_preview))
         return items,cursor
 
@@ -52,19 +52,19 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
             PropertySourceAdmissionReview.organization_id==self.auth.organization_id,
             PropertySourceAdmissionReview.id==review_id))
         if row is None:
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.')
         return row
 
     async def content(self,document_id):
         await self._lock()
         if not await self.session.scalar(text("SELECT property_source_export_access(:org,:document,'ADMISSION_REVIEW')"),
             {'org':self.auth.organization_id,'document':document_id}):
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Originaldatei nicht gefunden oder nicht zugänglich.')
         document=await self.session.scalar(select(PropertyDocument).from_statement(text(
             "SELECT * FROM property_source_review_original(:org,:document,'ADMISSION_REVIEW')")),
             {'org':self.auth.organization_id,'document':document_id})
         if document is None:
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Originaldatei nicht gefunden oder nicht zugänglich.')
         return PropertyDocumentService._read_verified_content(document)
 
     async def _context(self,document_id,lock=False):
@@ -84,9 +84,9 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
             "(property_source_review_access(:org,:document) OR property_source_access(:org,'property_document',:document,'read'))"),
             {'org':self.auth.organization_id,'domain':previous.domain_id,'document':previous.document_id})
         if not allowed:
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.')
         if previous.request_key!=key or previous.request_digest!=digest:
-            raise HTTPException(409,'Original already reviewed or Idempotency-Key used with a different request')
+            raise HTTPException(409,'Das Original wurde bereits geprüft, oder dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Liste neu.')
         return previous
 
     async def review(self,body,key):
@@ -101,16 +101,16 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
         if previous:
             return await self._replay(previous,key,digest)
         if context is None:
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.')
         document=(await self.session.execute(text('SELECT * FROM property_source_admission_metadata(:org,:document)'),
             {'org':self.auth.organization_id,'document':body.document_id})).mappings().one_or_none()
         if document is None:
-            raise HTTPException(404,'Source review not accessible')
+            raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.')
         if context.import_id!=body.import_id or context.draft_revision!=body.draft_revision or document.content_sha256!=body.content_sha256:
-            raise HTTPException(409,'Source review context changed; inspect the current original and revision')
+            raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert. Bitte prüfen Sie das aktuelle Original und den aktuellen Stand erneut.')
         if not await self.session.scalar(text('SELECT property_source_review_pending(:org,:document)'),
             {'org':self.auth.organization_id,'document':body.document_id}):
-            raise HTTPException(409,'Original is already admitted or its import is not quiescent')
+            raise HTTPException(409,'Das Original ist bereits freigegeben, oder sein Import wird noch verarbeitet.')
         row=PropertySourceAdmissionReview(organization_id=self.auth.organization_id,property_id=context.property_id,
             domain_id=context.domain_id,grant_id=context.grant_id,reviewed_by=self.auth.user_id,request_key=key,
             **body.model_dump())
@@ -124,10 +124,10 @@ class PropertySourceAdmissionReviewService(AuthorizationService):
                 previous=await self._previous(body.document_id,key)
                 if previous:
                     return await self._replay(previous,key,digest)
-                raise HTTPException(409,'Original already admitted') from exc
+                raise HTTPException(409,'Das Original ist bereits freigegeben.') from exc
             if code=='42501':
-                raise HTTPException(404,'Source review not accessible') from exc
+                raise HTTPException(404,'Quellenfreigabe nicht gefunden oder nicht zugänglich.') from exc
             if code=='40001':
-                raise HTTPException(409,'Source review context changed') from exc
+                raise HTTPException(409,'Der Prüfstand hat sich inzwischen geändert, oder der Import dieser Quelle wird noch verarbeitet. Bitte laden Sie die Liste neu und prüfen Sie das aktuelle Original erneut.') from exc
             raise
         return row

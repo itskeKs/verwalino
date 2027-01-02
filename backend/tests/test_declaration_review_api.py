@@ -29,6 +29,10 @@ def enable_declaration_imports(configured_ai) -> None:
     """Keep retry endpoint coverage independent of the deploy-time default."""
 
 
+BUDGET_EXHAUSTED = {"code": "RETRY_BUDGET_EXHAUSTED", "message": (
+    "Für diesen Import sind keine weiteren Versuche möglich, weil die Höchstzahl der Versuche oder das Kostenlimit erreicht ist. "
+    "Bitte starten Sie einen neuen Import.")}
+
 
 @pytest_asyncio.fixture
 async def review_session(seed_data: dict):
@@ -275,6 +279,105 @@ def _allocation_rule_payload(kind: str) -> dict:
     }
 
 
+def _headed_candidate(
+    item: DeclarationImport, candidate_type: str, stable_key: str, subject_key: str, proposed: dict
+) -> DeclarationCandidate:
+    return DeclarationCandidate(
+        organization_id=item.organization_id, import_id=item.id, stable_key=stable_key, candidate_type=candidate_type,
+        subject_key=subject_key, field_key="area" if candidate_type == "UNIT_FIELD" else None, operation="CREATE",
+        proposed_value_json=proposed, confidence=Decimal("0.99"), risk_class="LOW", requires_individual_review=False,
+        review_status="PENDING",
+    )
+
+
+def _text(value: str) -> dict:
+    return {"kind": "TEXT", "value": value}
+
+
+async def _candidate_keys(client, review_import) -> list[str]:
+    response = await client.get(f"/api/declaration-imports/{review_import.item.id}/candidates")
+    assert response.status_code == 200, response.text
+    return [row["stable_key"] for row in response.json()]
+
+
+@pytest.mark.asyncio
+async def test_unit_proposals_come_in_the_natural_order_of_the_number_their_heading_shows(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Einheit 2“ comes before „Einheit 10“, for new units and for the fields of existing ones (#1538)."""
+    item = review_import.item
+    review_session.add_all([
+        *(_unit_create_candidate(item, f"unit-create:unit:{number}", f"unit:{number}", number, 100)
+          for number in ("10", "3", "1", "12", "2", "11")),
+        # An existing unit's field is headed by the unit of its subject, a conflicting number by its first reading.
+        _headed_candidate(item, "UNIT_FIELD", "fact:unit:4:area", "unit:4", _text("70")),
+        _headed_candidate(item, "UNIT_CREATE", "unit-create:unit:00", "unit:00",
+                          {"number": {"alternatives": [_text("5"), _text("6")]}}),
+    ])
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if "unit:" in key and ":location" not in key] == [
+        "unit-create:unit:1", "unit-create:unit:2", "unit-create:unit:3", "fact:unit:4:area", "unit-create:unit:00",
+        "unit-create:unit:10", "unit-create:unit:11", "unit-create:unit:12"]
+
+
+@pytest.mark.asyncio
+async def test_document_relations_come_by_the_title_of_their_document_and_then_of_the_target(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """„Dokumentbeziehung: Nachtrag 2“ stands before „… Nachtrag 10“, whatever ids the documents have (#1538)."""
+    item = review_import.item
+    # The ids run against the order of the titles; the stable key of a relation holds them. They are random because a
+    # committed document is a registered original, which stays until the guarded session reset.
+    titles = ("Nachtrag 10", "Nachtrag 2", "Nachtrag 1", "Änderung", "Anlage 10", "Anlage 2")
+    ids = dict(zip(titles, sorted(uuid.uuid4() for _ in titles)))
+    review_session.add_all([
+        PropertyDocument(id=document_id, organization_id=item.organization_id, doc_type="DECLARATION", title=title,
+                         mime_type="application/pdf", content_byte_size=10, content_sha256=f"{document_id.int:064x}",
+                         storage_uri=f"test/{document_id.int}.pdf", storage_backend="local", page_count=1,
+                         original_filename="relation.pdf")
+        for title, document_id in ids.items()
+    ])
+    await review_session.flush()
+    expected = [f"relation:{ids[source]}:AMENDS:{ids[target]}" for source, target in (
+        ("Änderung", "Nachtrag 1"), ("Nachtrag 1", "Anlage 2"), ("Nachtrag 1", "Anlage 10"),
+        ("Nachtrag 2", "Nachtrag 1"), ("Nachtrag 10", "Nachtrag 1"))]
+    for stable_key in expected:
+        _, source, _, target = stable_key.split(":")
+        review_session.add(_headed_candidate(item, "DOCUMENT_RELATION", stable_key, source,
+                                             {"relation_type": "AMENDS", "target_document_key": target}))
+    await review_session.commit()
+
+    keys = await _candidate_keys(client_a_clerk, review_import)
+
+    assert [key for key in keys if key.startswith("relation:")] == expected
+
+
+@pytest.mark.asyncio
+async def test_rules_and_assignments_come_by_their_headings_and_the_other_proposals_by_key(
+    client_a_clerk, review_session, review_import
+) -> None:
+    """Titles in German order, designations with their numbers by value; what no name heads keeps the key order, last."""
+    item = review_import.item  # already holds the rule „Zutritt“, a property field and two unit fields
+    review_session.add_all([
+        _headed_candidate(item, "ASSIGNMENT", "assignment:a", "assignment:a", {"designation": _text("Stellplatz 10")}),
+        _headed_candidate(item, "ASSIGNMENT", "assignment:b", "assignment:b", {"designation": _text("Stellplatz 2")}),
+        _headed_candidate(item, "RULE", "rule:a", "rule:a",
+                          {"alternatives": [{"title": "Aufzug"}, {"title": "Aufzug neu"}]}),
+        _headed_candidate(item, "RULE", "rule:z", "rule:z", {"title": "Änderung"}),
+        _headed_candidate(item, "LEGAL_REFERENCE", "legal-reference:a", "legal_reference:a",
+                          {"reference_type": _text("GRUNDBUCH")}),
+    ])
+    await review_session.commit()
+
+    assert await _candidate_keys(client_a_clerk, review_import) == [
+        "fact:unit:2:location", "fact:unit:1:location",  # „Einheit blocker“, „Einheit safe“
+        "rule:z", "rule:a", "rule:maintenance", "assignment:b", "assignment:a",
+        "fact:property:new:street", "legal-reference:a"]
+
+
 @pytest.mark.asyncio
 async def test_rule_candidate_requires_individual_review(client_a_clerk, review_import) -> None:
     response = await client_a_clerk.post(
@@ -286,7 +389,8 @@ async def test_rule_candidate_requires_individual_review(client_a_clerk, review_
         },
     )
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "INDIVIDUAL_REVIEW_REQUIRED"
+    assert response.json()["detail"] == {"code": "INDIVIDUAL_REVIEW_REQUIRED",
+                                         "message": "Mindestens ein Vorschlag muss einzeln geprüft werden."}
 
 
 @pytest.mark.asyncio
@@ -360,7 +464,8 @@ async def test_stale_and_unsafe_bulk_requests_are_atomic(
         },
     )
     assert stale.status_code == 409
-    assert stale.json()["detail"]["code"] == "STALE_DRAFT_REVISION"
+    assert stale.json()["detail"] == {"code": "STALE_DRAFT_REVISION",
+                                      "message": "Der Entwurf wurde inzwischen geändert. Bitte prüfen Sie den aktuellen Stand erneut."}
     await review_session.refresh(review_import.street)
     assert review_import.street.review_status == "PENDING"
     assert review_import.street.corrected_value_json is None
@@ -413,17 +518,40 @@ async def test_preview_blocks_an_accepted_rule_that_still_needs_clarification(
     rule_value = _allocation_rule_payload("VALID")
     rule_value.update(unresolved_value)
     review_import.rule.proposed_value_json = rule_value
+    item = review_import.item
+    extra = [
+        DeclarationCandidate(
+            organization_id=item.organization_id, import_id=item.id, stable_key=f"fact:property:new:{field}",
+            candidate_type="PROPERTY_FIELD", subject_key="property:new", field_key=field, operation="CREATE",
+            proposed_value_json={"kind": "INTEGER" if field == "mea_denominator" else "TEXT", "value": value},
+            confidence=Decimal("0.99"), risk_class="CRITICAL", requires_individual_review=True, review_status="PENDING",
+        )
+        for field, value in {
+            "name": "Talstraße", "zip_code": "40217", "city": "Düsseldorf", "management_type": "WEG",
+            "mea_denominator": 1000,
+        }.items()
+    ]
+    unit = _unit_create_candidate(item, "unit-create:1", "unit:1", "1", 1000)
+    unit.proposed_value_json["usage_type"] = {"kind": "TEXT", "value": "WOHNUNG"}
+    extra.append(unit)
+    review_session.add_all(extra)
+    await review_session.flush()
+    for candidate in extra:
+        await _add_evidence(review_session, item, candidate)
     await review_session.commit()
     revision = review_import.item.draft_revision
     for candidate in (
         review_import.street,
         review_import.rule,
+        *extra,
         review_import.safe,
         review_import.blocker,
     ):
+        rejected = candidate in (review_import.safe, review_import.blocker)
         reviewed = await client_a_clerk.patch(
             f"/api/declaration-imports/{review_import.item.id}/candidates/{candidate.id}",
-            json={"draft_revision": revision, "decision": "ACCEPTED"},
+            json={"draft_revision": revision, "decision": "REJECTED" if rejected else "ACCEPTED",
+                  "comment": "Nicht übernehmen." if rejected else None},
         )
         assert reviewed.status_code == 200
         revision = reviewed.json()["draft_revision"]
@@ -559,7 +687,7 @@ async def test_typed_correction_resolves_and_reverting_it_reopens_local_conflict
     assert "CONFLICTING_FACT_ALTERNATIVES" not in {item["code"] for item in preview.json()["issues"]}
     reverted = await client_a_clerk.patch(
         f"/api/declaration-imports/{review_import.item.id}/candidates/{review_import.street.id}",
-        json={"draft_revision": 5, "decision": "ACCEPTED"},
+        json={"draft_revision": 5, "decision": "NEEDS_CLARIFICATION", "comment": "Noch prüfen."},
     )
     assert reverted.status_code == 200
     await review_session.refresh(issue)
@@ -664,12 +792,12 @@ async def test_retry_rejects_non_allowlisted_and_run_budget_and_cancel_rejects_a
     review_import.item.attempt_count = 0
     await _add_failed_runs(review_session, review_import.item, settings.declaration_max_attempts)
     await review_session.commit()
-    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == "RETRY_BUDGET_EXHAUSTED"
+    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == BUDGET_EXHAUSTED
 
     review_import.item.attempt_count = 0
     review_import.item.estimated_cost_usd = review_import.item.max_cost_usd
     await review_session.commit()
-    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == "RETRY_BUDGET_EXHAUSTED"
+    assert (await client_a_clerk.post(f"/api/declaration-imports/{review_import.item.id}/retry", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).json()["detail"] == BUDGET_EXHAUSTED
 
     from fastapi import HTTPException
     from app.services.declaration_import_service import DeclarationImportService
@@ -677,8 +805,11 @@ async def test_retry_rejects_non_allowlisted_and_run_budget_and_cancel_rejects_a
         review_session, review_import.item.organization_id, review_import.item.initiated_by
     )
     service._get_for_update = AsyncMock(return_value=SimpleNamespace(status="APPLIED"))
-    with pytest.raises(HTTPException, match="IMPORT_CANNOT_BE_CANCELLED"):
+    with pytest.raises(HTTPException) as refused:
         await service.cancel(review_import.item.id)
+    assert (refused.value.status_code, refused.value.detail) == (409, {
+        "code": "IMPORT_CANNOT_BE_CANCELLED",
+        "message": "Der Import kann nicht mehr abgebrochen werden. Bitte laden Sie die Seite neu."})
 
 
 @pytest.mark.asyncio
@@ -791,7 +922,7 @@ async def test_effective_graph_revalidates_global_mea_total_and_duplicate_unit_n
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mea_set_status", "corrected_numerator"),
-    [("COMPLETE", 400), ("PARTIAL", 300), ("UNKNOWN", 300)],
+    [("COMPLETE", 400), ("PARTIAL", 400), ("UNKNOWN", 400)],
 )
 async def test_global_mea_revalidation_preserves_original_set_status_semantics(
     client_a_clerk,
@@ -1133,7 +1264,8 @@ async def test_approve_boundary_hides_foreign_and_rejects_incomplete_review(
         f"/api/declaration-imports/{review_import.item.id}/approve", json=payload
     )
     assert local.status_code == 409
-    assert local.json()["detail"]["code"] == "OPEN_BLOCKER"
+    assert local.json()["detail"] == {"code": "OPEN_BLOCKER", "message": (
+        "Der Import kann nicht übernommen werden, weil es noch gesperrte Hinweise gibt. Bitte klären Sie diese zuerst.")}
 
 
 @pytest.mark.asyncio
@@ -1191,3 +1323,106 @@ async def test_every_comment_required_class_and_mismatched_candidate_are_hidden(
             json={"draft_revision": 3, "decision": "REJECTED"},
         )
         assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_quote_decision_records_the_reviewer_and_clarification_reopens_it(
+    client_a_clerk, review_session, review_import, seed_data
+):
+    item, candidate = review_import.item, review_import.street
+    issue = DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=candidate.id,
+        code="EVIDENCE_QUOTE_NOT_FOUND", severity="BLOCKER", resolution_status="OPEN",
+        message="Das belegte Zitat wurde auf der angegebenen Seite nicht gefunden.",
+    )
+    review_session.add(issue)
+    await review_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+    card = next(row for row in cards if row["id"] == str(candidate.id))
+    assert card["issues"][0]["message"] == (
+        f"{issue.message} Bitte vergleichen Sie den Wert mit der Seite und akzeptieren, korrigieren oder lehnen Sie ihn ab."
+    )
+    preview = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert next(row for row in preview["issues"] if row["code"] == issue.code)["message"] == issue.message
+    accepted = await client_a_clerk.patch(
+        f"{base}/candidates/{candidate.id}", json={"draft_revision": 3, "decision": "ACCEPTED"}
+    )
+    assert accepted.status_code == 200
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "RESOLVED"
+    assert issue.resolved_by == seed_data["user_a_clerk_id"] and issue.resolved_at is not None
+    reopened = await client_a_clerk.patch(
+        f"{base}/candidates/{candidate.id}",
+        json={"draft_revision": 4, "decision": "NEEDS_CLARIFICATION", "comment": "Seite noch einmal prüfen."},
+    )
+    assert reopened.status_code == 200
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "OPEN" and issue.resolved_by is None and issue.resolved_at is None
+
+
+@pytest.mark.asyncio
+async def test_two_locations_require_a_correction_without_changing_the_pending_count(
+    client_a_clerk, review_session, review_import
+):
+    item = review_import.item
+    unit = _unit_create_candidate(item, "unit-create:2", "unit:2", "2", 450)
+    unit.proposed_value_json["usage_type"] = {"kind": "TEXT", "value": "WOHNUNG"}
+    unit.proposed_value_json["location"] = {"alternatives": [
+        {"kind": "TEXT", "value": "Obergeschoss links"}, {"kind": "TEXT", "value": "Obergeschoss rechts"},
+    ]}
+    review_session.add(unit)
+    await review_session.flush()
+    await _add_evidence(review_session, item, unit)
+    review_session.add(DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=unit.id,
+        code="CONFLICTING_ALTERNATIVES", severity="BLOCKER", resolution_status="OPEN", message="Zwei Werte",
+    ))
+    await review_session.commit()
+    base = f"/api/declaration-imports/{item.id}"
+    before = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    refused = await client_a_clerk.patch(
+        f"{base}/candidates/{unit.id}", json={"draft_revision": 3, "decision": "ACCEPTED"}
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "PROPOSAL_HAS_ALTERNATIVES"
+    assert (await client_a_clerk.get(f"{base}/approval-preview")).json() == before
+    corrected = {**unit.proposed_value_json, "location": {"kind": "TEXT", "value": "Obergeschoss links"}}
+    response = await client_a_clerk.patch(
+        f"{base}/candidates/{unit.id}",
+        json={"draft_revision": 3, "decision": "CORRECTED", "corrected_value": corrected},
+    )
+    assert response.status_code == 200
+    cards = (await client_a_clerk.get(f"{base}/candidates")).json()
+    card = next(row for row in cards if row["id"] == str(unit.id))
+    assert card["corrected_value_json"] == corrected and card["review_status"] == "CORRECTED"
+    after = (await client_a_clerk.get(f"{base}/approval-preview")).json()
+    assert after["draft_revision"] == 4
+    assert set(after["pending_candidate_ids"]) == set(before["pending_candidate_ids"]) - {str(unit.id)}
+    # The fixture reads no denominator, which a new property needs.
+    assert {row["code"] for row in after["issues"]} == {"UNRESOLVED_BLOCKER", "MEA_DECLARED_DENOMINATOR_INVALID"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["REJECTED", "CORRECTED"])
+async def test_unreadable_unit_share_can_be_settled_in_review(client_a_clerk, review_import, review_session, decision):
+    item = review_import.item
+    unit = _unit_create_candidate(item, "unit-create:unit:2", "unit:2", "2", 450)
+    share = unit.proposed_value_json.pop("mea")
+    review_session.add(unit)
+    await review_session.flush()
+    await _add_evidence(review_session, item, unit)
+    issue = DeclarationCandidateIssue(
+        organization_id=item.organization_id, import_id=item.id, candidate_id=unit.id,
+        code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER", resolution_status="OPEN",
+        message="Der Miteigentumsanteil der Einheit ist im Dokument nicht lesbar.",
+    )
+    review_session.add(issue)
+    await review_session.commit()
+    body = {"draft_revision": 3, "decision": decision, "comment": "Anteil nicht lesbar."}
+    if decision == "CORRECTED":
+        body["corrected_value"] = {**unit.proposed_value_json, "mea": share}
+    response = await client_a_clerk.patch(f"/api/declaration-imports/{item.id}/candidates/{unit.id}", json=body)
+    assert response.status_code == 200, response.text
+    await review_session.refresh(issue)
+    assert issue.resolution_status == "RESOLVED"

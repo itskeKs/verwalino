@@ -8,8 +8,8 @@
  */
 
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { isStandaloneAuthPath } from "./auth/publicAuthPaths";
 import { AuthProvider } from "./auth/AuthContext";
-import { DesignThemeProvider } from "./design/DesignThemeContext";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAuth } from "./auth/useAuth";
 import { AppShell } from "./components/AppShell";
@@ -87,6 +87,15 @@ function PermissionRedirect({ to, parameter }: { to: string; parameter: "scopeId
   return <Navigate to={`${to}/${encodeURIComponent(params[parameter] ?? "")}`} replace />;
 }
 
+function LoadingScreen() {
+  return <main className="public-auth">
+    <div>
+      <div className="public-auth-wordmark">Verwalino</div>
+      <p role="status">Lade…</p>
+    </div>
+  </main>;
+}
+
 function PublicAuthRoutes() {
   const deployment = useDeploymentMode();
   const location = useLocation();
@@ -95,7 +104,7 @@ function PublicAuthRoutes() {
   // "Abmelden" or an ended session) the address returns to the sign-in at "/".
   if (location.pathname === "/zweiter-faktor") return <Navigate to="/" replace />;
 
-  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade…</main>;
+  if (deployment.mode === null && !deployment.error) return <LoadingScreen />;
 
   if (location.pathname === "/signup" || location.pathname === "/signup/confirm") {
     if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
@@ -117,9 +126,7 @@ export function AppRoutes() {
   const setupRequired = !setup.error ? setup.required : false;
 
   if (loading || setupRequired === null) {
-    return (
-      <div style={{ padding: "2rem", textAlign: "center" }}>Lade…</div>
-    );
+    return <LoadingScreen />;
   }
 
   if (setupRequired) {
@@ -131,14 +138,7 @@ export function AppRoutes() {
 
   if (location.pathname === "/setup") return <Navigate to="/login" replace />;
 
-  if (
-    !session ||
-    location.pathname === "/signup" ||
-    location.pathname === "/signup/confirm" ||
-    location.pathname === "/passwort-vergessen" ||
-    location.pathname === "/passwort-zuruecksetzen" ||
-    location.pathname === "/einladung"
-  ) {
+  if (!session || isStandaloneAuthPath(location.pathname)) {
     return <PublicAuthRoutes />;
   }
 
@@ -241,7 +241,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <DesignThemeProvider><AppRoutes /></DesignThemeProvider>
+        <AppRoutes />
       </AuthProvider>
     </BrowserRouter>
   );

@@ -6,6 +6,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Literal
 
+from app.core.unit_numbers import normalize_unit_number
 from app.declarations.schemas import (
     FactPayload,
     FractionValue,
@@ -16,6 +17,8 @@ from app.declarations.schemas import (
     TextValue,
     core_subject_prefix,
 )
+from app.declarations.share_total import ShareState, UnitShare, share_total
+from app.declarations.shares import allocation_share
 from app.declarations.evidence import EvidenceTextIndex, validate_quote_on_known_page
 
 
@@ -27,6 +30,8 @@ class ValidationIssue:
     subject_key: str | None = None
     document_key: str | None = field(default=None, kw_only=True)
     pdf_page: int | None = field(default=None, kw_only=True)
+    # Only for binding the notice to a draft. The index refers to this validated output.
+    about: tuple[str, int | str] | None = field(default=None, kw_only=True)
 
 
 def validate_reconciliation(
@@ -40,28 +45,25 @@ def validate_reconciliation(
     issues: list[ValidationIssue] = []
     subject_keys = _subject_keys(output)
 
-    for payload in [*output.facts, *output.rules, *output.additional_facts]:
-        issues.extend(
-            validate_evidence_items(
-                payload.subject_key,
-                payload.evidence,
-                page_counts,
-                evidence_index=evidence_index,
+    for kind, payloads in (("fact", output.facts), ("rule", output.rules), ("additional", output.additional_facts)):
+        for index, payload in enumerate(payloads):
+            issues.extend(
+                validate_evidence_items(
+                    payload.subject_key,
+                    payload.evidence,
+                    page_counts,
+                    evidence_index=evidence_index,
+                    about=(kind, index),
+                )
             )
-        )
 
     issues.extend(_validate_conflicting_fact_alternatives(output))
     issues.extend(_validate_unit_numbers(output))
     issues.extend(_validate_rules(output, subject_keys))
 
-    mea_values = _mea_values(output, issues)
-    issues.extend(
-        validate_mea_totals(
-            mea_values,
-            declared_mea_denominator,
-            output.mea_set_status,
-        )
-    )
+    finding = share_total(_reading_state(output, issues, declared_mea_denominator))
+    if finding is not None:
+        issues.append(ValidationIssue(code=finding.code, severity=finding.severity, message=finding.message))
     issues.extend(validate_allocation_formulas(output.rules))
     issues.extend(
         ValidationIssue(
@@ -74,72 +76,19 @@ def validate_reconciliation(
     return issues
 
 
-def validate_mea_totals(
-    mea_values: list[tuple[str, int, int]],
-    declared_mea_denominator: int | None,
-    mea_set_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"],
-) -> list[ValidationIssue]:
-    """Check shares with integer arithmetic and preserve partial amendment sets."""
-    if not _is_positive_int(declared_mea_denominator):
-        return [
-            ValidationIssue(
-                code="MEA_DECLARED_DENOMINATOR_INVALID",
-                severity="BLOCKER",
-                message="Der erklärte Nenner der Miteigentumsanteile fehlt oder ist ungültig.",
-            )
-        ]
-
-    assert declared_mea_denominator is not None
-    denominators = {denominator for _, _, denominator in mea_values}
-    denominators.add(declared_mea_denominator)
-    if len(denominators) > 1:
-        return [
-            ValidationIssue(
-                code="MIXED_MEA_DENOMINATOR",
-                severity="BLOCKER",
-                message="Die Miteigentumsanteile verwenden mehrere Nenner.",
-            )
-        ]
-
-    numerator_total = sum(numerator for _, numerator, _ in mea_values)
-    if mea_set_status == "COMPLETE" and numerator_total != declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_INVALID",
-                severity="BLOCKER",
-                message="Die vollständige Summe der Miteigentumsanteile stimmt nicht mit dem Nenner überein.",
-            )
-        ]
-    if mea_set_status in {"PARTIAL", "UNKNOWN"} and numerator_total > declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_INVALID",
-                severity="BLOCKER",
-                message="Die Summe der Miteigentumsanteile ist größer als der erklärte Nenner.",
-            )
-        ]
-    if mea_set_status == "UNKNOWN" and numerator_total < declared_mea_denominator:
-        return [
-            ValidationIssue(
-                code="MEA_TOTAL_STATUS_UNKNOWN",
-                severity="WARNING",
-                message="Der Erfassungsstand der Miteigentumsanteile ist noch nicht geklärt.",
-            )
-        ]
-    return []
-
-
 def validate_allocation_formulas(rules: list[RulePayload]) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
-    for rule in rules:
+    for index, rule in enumerate(rules):
         formula = rule.effect.allocation_formula
         if formula is None:
             continue
+        for part in formula.parts:
+            part.share = allocation_share(part.share)
         shares = [part.share for part in formula.parts]
         if all(isinstance(share, PercentageValue) for share in shares):
             total = sum((Decimal(share.value) for share in shares), Decimal("0"))
             if formula.declared_complete and total != Decimal("100"):
-                issues.append(_allocation_total_invalid(rule.subject_key))
+                issues.append(_allocation_total_invalid(rule.subject_key, index))
             continue
         if all(isinstance(share, FractionValue) for share in shares):
             total = sum(
@@ -147,7 +96,7 @@ def validate_allocation_formulas(rules: list[RulePayload]) -> list[ValidationIss
                 Fraction(0, 1),
             )
             if formula.declared_complete and total != Fraction(1, 1):
-                issues.append(_allocation_total_invalid(rule.subject_key))
+                issues.append(_allocation_total_invalid(rule.subject_key, index))
             continue
         issues.append(
             ValidationIssue(
@@ -155,6 +104,7 @@ def validate_allocation_formulas(rules: list[RulePayload]) -> list[ValidationIss
                 severity="BLOCKER",
                 message="Die Kostenverteilung enthält gemischte oder nicht rechnerisch prüfbare Anteile.",
                 subject_key=rule.subject_key,
+                about=("rule", index),
             )
         )
     return issues
@@ -174,6 +124,7 @@ def validate_evidence_items(
     page_counts: dict[str, int],
     *,
     evidence_index: EvidenceTextIndex | None = None,
+    about: tuple[str, int | str] | None = None,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     for evidence in evidence_items:
@@ -188,6 +139,7 @@ def validate_evidence_items(
                     subject_key=subject_key,
                     document_key=document_key,
                     pdf_page=evidence.pdf_page,
+                    about=about,
                 )
             )
             continue
@@ -200,6 +152,7 @@ def validate_evidence_items(
                     subject_key=subject_key,
                     document_key=document_key,
                     pdf_page=evidence.pdf_page,
+                    about=about,
                 )
             )
             continue
@@ -214,6 +167,7 @@ def validate_evidence_items(
                         subject_key=subject_key,
                         document_key=issue.document_key,
                         pdf_page=issue.pdf_page,
+                        about=about,
                     )
                 )
     return issues
@@ -223,8 +177,10 @@ def _validate_conflicting_fact_alternatives(
     output: ReconciliationOutput,
 ) -> list[ValidationIssue]:
     values_by_key: dict[tuple[str, str], set[str]] = {}
-    for fact in output.facts:
+    first_index: dict[tuple[str, str], int] = {}
+    for index, fact in enumerate(output.facts):
         key = (fact.subject_key, fact.field)
+        first_index.setdefault(key, index)
         value = _canonical_normalized_value(fact)
         values_by_key.setdefault(key, set()).add(value)
     return [
@@ -232,17 +188,18 @@ def _validate_conflicting_fact_alternatives(
             code="CONFLICTING_FACT_ALTERNATIVES",
             severity="BLOCKER",
             message="Für denselben Gebäudewert liegen widersprüchliche Alternativen vor.",
-            subject_key=subject_key,
+            subject_key=key[0],
+            about=("fact", first_index[key]),
         )
-        for (subject_key, _), values in values_by_key.items()
+        for key, values in values_by_key.items()
         if len(values) > 1
     ]
 
 
 def _validate_unit_numbers(output: ReconciliationOutput) -> list[ValidationIssue]:
     unit_numbers = [
-        fact.normalized_value.value.strip().casefold()
-        for fact in _distinct_facts(output)
+        normalize_unit_number(fact.normalized_value.value)
+        for _, fact in _distinct_facts(output)
         if fact.field == "number"
         and core_subject_prefix(fact.subject_key) == "unit"
         and isinstance(fact.normalized_value, TextValue)
@@ -262,7 +219,7 @@ def _validate_rules(
     output: ReconciliationOutput, subject_keys: set[str]
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
-    for rule in output.rules:
+    for index, rule in enumerate(output.rules):
         targets = [
             *rule.scope.unit_subject_keys,
             *rule.supersedes_subject_keys,
@@ -276,6 +233,7 @@ def _validate_rules(
                         severity="BLOCKER",
                         message="Eine Regel verweist auf ein unbekanntes Ziel.",
                         subject_key=rule.subject_key,
+                        about=("rule", index),
                     )
                 )
         if rule.proposed_status == "EFFECTIVE" and rule.conflicts_with_subject_keys:
@@ -285,6 +243,7 @@ def _validate_rules(
                     severity="BLOCKER",
                     message="Eine wirksame Regel hat noch einen ungeklärten Widerspruch.",
                     subject_key=rule.subject_key,
+                    about=("rule", index),
                 )
             )
         if rule.clarification_needed or rule.proposed_status == "NEEDS_CLARIFICATION":
@@ -294,9 +253,10 @@ def _validate_rules(
                     severity="WARNING",
                     message="Die Regel benötigt eine fachliche Klärung.",
                     subject_key=rule.subject_key,
+                    about=("rule", index),
                 )
             )
-    for fact in output.additional_facts:
+    for index, fact in enumerate(output.additional_facts):
         if fact.clarification_needed:
             issues.append(
                 ValidationIssue(
@@ -304,44 +264,53 @@ def _validate_rules(
                     severity="WARNING",
                     message="Eine zusätzliche Gebäudeinformation benötigt eine fachliche Klärung.",
                     subject_key=fact.subject_key,
+                    about=("additional", index),
                 )
             )
     return issues
 
 
-def _mea_values(
-    output: ReconciliationOutput, issues: list[ValidationIssue]
-) -> list[tuple[str, int, int]]:
-    values: list[tuple[str, int, int]] = []
-    for fact in _distinct_facts(output):
+def _reading_state(
+    output: ReconciliationOutput, issues: list[ValidationIssue], denominator: int | None,
+) -> ShareState:
+    """The state right after reading. The property's own units and type are only known in the review."""
+    shares: dict[str, set[tuple[int, int] | None]] = {
+        fact.subject_key: set() for fact in output.facts if core_subject_prefix(fact.subject_key) == "unit"
+    }
+    numbers: dict[str, str] = {}
+    for index, fact in _distinct_facts(output):
+        value = fact.normalized_value
+        if fact.field == "number" and isinstance(getattr(value, "value", None), str):
+            numbers.setdefault(fact.subject_key, value.value)
         if fact.field != "mea":
             continue
-        if not isinstance(fact.normalized_value, MeaFraction):
-            issues.append(
-                ValidationIssue(
-                    code="MEA_VALUE_TYPE_INVALID",
-                    severity="BLOCKER",
-                    message="Ein Miteigentumsanteil hat keinen exakten Bruchwert.",
-                    subject_key=fact.subject_key,
-                )
-            )
+        if isinstance(value, MeaFraction):
+            shares.setdefault(fact.subject_key, set()).add((value.numerator, value.denominator))
             continue
-        values.append(
-            (
-                fact.subject_key,
-                fact.normalized_value.numerator,
-                fact.normalized_value.denominator,
-            )
-        )
-    return values
+        shares.setdefault(fact.subject_key, set()).add(None)
+        issues.append(ValidationIssue(
+            code="MEA_VALUE_TYPE_INVALID", severity="BLOCKER",
+            message="Ein Miteigentumsanteil hat keinen exakten Bruchwert.",
+            subject_key=fact.subject_key, about=("fact", index),
+        ))
+    complete = output.mea_set_status == "COMPLETE"
+    return ShareState(
+        new=complete, denominator=denominator if _is_positive_int(denominator) else None,
+        units=tuple(
+            UnitShare(numbers.get(subject), next(iter(values)) if len(values) == 1 else None)
+            for subject, values in shares.items()
+        ),
+        sev=False, complete=complete, changed=True, units_read=bool(shares), read=True,
+    )
 
 
-def _allocation_total_invalid(subject_key: str) -> ValidationIssue:
+def _allocation_total_invalid(subject_key: str, index: int) -> ValidationIssue:
     return ValidationIssue(
         code="ALLOCATION_TOTAL_INVALID",
         severity="BLOCKER",
         message="Die als vollständig erklärte Kostenverteilung ergibt rechnerisch nicht 100 Prozent.",
         subject_key=subject_key,
+        about=("rule", index),
     )
 
 
@@ -349,15 +318,15 @@ def _is_positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _distinct_facts(output: ReconciliationOutput) -> list[FactPayload]:
+def _distinct_facts(output: ReconciliationOutput) -> list[tuple[int, FactPayload]]:
     """Keep same-value alternatives once while retaining every source elsewhere."""
-    distinct: list[FactPayload] = []
+    distinct: list[tuple[int, FactPayload]] = []
     seen: set[tuple[str, str, str]] = set()
-    for fact in output.facts:
+    for index, fact in enumerate(output.facts):
         key = (fact.subject_key, fact.field, _canonical_normalized_value(fact))
         if key not in seen:
             seen.add(key)
-            distinct.append(fact)
+            distinct.append((index, fact))
     return distinct
 
 

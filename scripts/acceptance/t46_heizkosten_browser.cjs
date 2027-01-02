@@ -7,6 +7,7 @@
  * if Chrome hides the original response body behind its built-in PDF viewer.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
@@ -94,13 +95,12 @@ async function eventually(check) {
 }
 async function selectLabel(scope, label, option) {
   const control = field(scope, label);
-  await control.getByRole('option', { name: option, exact: true }).waitFor({ state: 'attached' });
-  await control.selectOption({ label: option });
+  await choose(control, { label: option });
 }
 async function selectCode(scope, label, code) {
   const control = field(scope, label);
   await eventually(async () => {
-    const options = await control.getByRole('option').evaluateAll(items =>
+    const options = await carrier(control).locator('option').evaluateAll(items =>
       items.map(item => ({ value: item.value, label: item.label })));
     const matches = options.filter(item => item.value === code);
     assert.equal(matches.length, 1, `${label}: one live ${code} option required`);
@@ -165,7 +165,7 @@ async function selectCode(scope, label, code) {
   }
   async function selectObserved(label, id, humanText) {
     await eventually(async () => {
-      const options = await field(page, label).getByRole('option').evaluateAll(items =>
+      const options = await carrier(field(page, label)).locator('option').evaluateAll(items =>
         items.map(item => ({ value: item.value, label: item.label })));
       const matches = options.filter(item => item.value === id);
       assert.equal(matches.length, 1, `${label}: one observed record required`);
@@ -180,7 +180,7 @@ async function selectCode(scope, label, code) {
   const { json: principal } = await observe('POST', '/api/auth/login', () => button(page, 'Anmelden').click());
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
@@ -310,7 +310,7 @@ async function selectCode(scope, label, code) {
   await grantForm.waitFor();
   await field(grantForm, 'Teammitglied suchen').fill('test@example.de');
   await eventually(async () => {
-    const options = await field(grantForm, 'Teammitglied').getByRole('option').evaluateAll(items =>
+    const options = await carrier(field(grantForm, 'Teammitglied')).locator('option').evaluateAll(items =>
       items.map(item => ({ value: item.value, label: item.label })));
     const matches = options.filter(item => item.value === principal.user_id);
     assert.equal(matches.length, 1);
@@ -326,8 +326,8 @@ async function selectCode(scope, label, code) {
   assert.deepEqual([...grant.capabilities].sort(), ['approve', 'confirm', 'export', 'prepare', 'read']);
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   const costs = [], documents = [];
   for (const [code, kind, amount] of [['HEIZUNG_ZENTRAL', 'HEATING', '1000.00'],
@@ -335,7 +335,7 @@ async function selectCode(scope, label, code) {
     receiptKind = kind; receiptAmount = amount; receiptNumber = `${prefix} ${kind}`;
     const filename = `${prefix.replace(/ /g, '-')}-${kind}.pdf`;
     await page.goto(base + '/belege');
-    await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf() });
+    await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf() });
     const { json: document } = await observe('POST', '/api/invoice-documents/upload', () => button(page, 'Hochladen').click(), 201);
     assert.equal(document.original_filename, filename);
     await page.getByRole('row').filter({ has: page.getByRole('cell', { name: filename, exact: true }) })
@@ -355,7 +355,7 @@ async function selectCode(scope, label, code) {
     await field(page, 'USt-Satz (%)').fill('0');
     await field(page, 'Belegnummer').fill(receiptNumber);
     await selectLabel(page, 'Umlagefähigkeit *', 'Voll umlagefähig');
-    assert.equal(await field(page, 'Umlagefähigkeit *').inputValue(), 'UMLAGEFAEHIG');
+    assert.equal(await carrier(field(page, 'Umlagefähigkeit *')).inputValue(), 'UMLAGEFAEHIG');
     await selectScope();
     const { response: costResponse, json: cost } = await observe('POST', '/api/cost-entries',
       () => button(page, 'Entwurf erstellen').click(), 201);
@@ -367,7 +367,7 @@ async function selectCode(scope, label, code) {
     assert.equal(cost.gross_amount, amount);
     await page.waitForURL(base + `/kosten/${cost.id}`);
     await button(page, 'Bearbeiten').click();
-    await selectCode(page, 'Verteilerschl. Mieter', 'EXTERNAL');
+    await selectCode(page, 'Verteilerschlüssel Mieter', 'EXTERNAL');
     const { json: edited } = await observe('PATCH', `/api/cost-entries/${cost.id}`, () => button(page, 'Speichern').click());
     assert.equal(edited.tenant_distribution_key, 'EXTERNE_ABRECHNUNG');
     assert.equal(edited.tenant_apportionable, 'UMLAGEFAEHIG');
@@ -431,7 +431,7 @@ async function selectCode(scope, label, code) {
     const controls = group(cost); await controls.waitFor(); assert.equal(await controls.count(), 1);
     await controls.getByRole('checkbox', { name: /^Intern nach HeizkostenV abrechnen:/ }).check();
     await field(controls, 'Verbrauchsanteil (0,50–0,70)').fill(cost.kind === 'HEATING' ? '0,70' : '0,50');
-    await controls.getByRole('combobox', { name: 'Grundkostenschlüssel', exact: true }).selectOption('AREA');
+    await choose(controls.getByRole('combobox', { name: 'Grundkostenschlüssel', exact: true }), 'AREA');
     await field(controls, 'Verbrauch erfasst').check();
     const type = cost.kind === 'HEATING' ? 'HEIZUNG' : 'WARMWASSER';
     const candidateResponse = await responseFor(page, response => {
@@ -443,10 +443,10 @@ async function selectCode(scope, label, code) {
     const rows = await successfulJson(candidateResponse);
     assertCandidates(rows, cost);
     for (const [index, unit] of units.entries()) {
-      const label = `${unit.number} 2026-01-01–2026-12-31`;
+      const label = `${unit.number} 01.01.2026–31.12.2026`;
       await eventually(async () => {
-        assert.equal(Number(await field(controls, `Grundmenge ${label}`).inputValue()), [40, 60][index]);
-        assert.equal(Number(await field(controls, `Heizverbrauch ${label}`).inputValue()), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]);
+        assert.equal(Number((await field(controls, `Grundmenge ${label}`).inputValue()).replace(',', '.')), [40, 60][index]);
+        assert.equal(Number((await field(controls, `Heizverbrauch ${label}`).inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]);
       });
     }
   }
@@ -521,22 +521,23 @@ async function selectCode(scope, label, code) {
     const controls = group(cost);
     await controls.getByRole('checkbox', { name: /^Intern nach HeizkostenV abrechnen:/ }).waitFor();
     assert.equal(await controls.getByRole('checkbox', { name: /^Intern nach HeizkostenV abrechnen:/ }).isChecked(), true);
-    assert.equal(Number(await field(controls, 'Verbrauchsanteil (0,50–0,70)').inputValue()), cost.kind === 'HEATING' ? 0.7 : 0.5);
-    assert.equal(await controls.getByRole('combobox', { name: 'Grundkostenschlüssel', exact: true }).inputValue(), 'AREA');
-    assert.equal(await field(controls, 'Zählertyp').inputValue(), cost.kind === 'HEATING' ? 'HEIZUNG' : 'WARMWASSER');
+    assert.equal(Number((await field(controls, 'Verbrauchsanteil (0,50–0,70)').inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? 0.7 : 0.5);
+    assert.equal(await carrier(controls.getByRole('combobox', { name: 'Grundkostenschlüssel', exact: true })).inputValue(), 'AREA');
+    assert.equal(await carrier(field(controls, 'Zählertyp')).inputValue(), cost.kind === 'HEATING' ? 'HEIZUNG' : 'WARMWASSER');
     assert.equal(await field(controls, 'Verbrauch erfasst').isChecked(), true);
     for (const [index, unit] of units.entries()) {
-      await eventually(async () => assert.equal(Number(await field(controls,
-        `Heizverbrauch ${unit.number} 2026-01-01–2026-12-31`).inputValue()), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]));
+      await eventually(async () => assert.equal(Number((await field(controls,
+        `Heizverbrauch ${unit.number} 01.01.2026–31.12.2026`).inputValue()).replace(',', '.')), cost.kind === 'HEATING' ? [100, 300][index] : [3, 1][index]));
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await coverage('nach Reload, Telefonansicht vor Finalisierung');
   const finalized = await observe('POST', `${runPath}/finalize`, async () => {
-    const dialogPromise = page.waitForEvent('dialog');
-    const clickPromise = button(page, 'Finalisieren').click();
-    const dialog = await dialogPromise; assert.equal(dialog.type(), 'confirm');
-    assert.match(dialog.message(), /finalisieren/); await dialog.accept(); await clickPromise;
+    await button(page, 'Finalisieren').click();
+    const dialog = page.getByRole('dialog');
+    const message = (await dialog.innerText()).replace(/\s+/g, ' ');
+    assert.match(message, /finalisieren/);
+    await dialog.getByRole('button', { name: 'Finalisieren', exact: true }).click();
   });
   assert.deepEqual(finalized.response.request().postDataJSON(), expectedBody);
   assertAnnual(finalized.json); assert.equal(finalized.json.status, 'finalized');

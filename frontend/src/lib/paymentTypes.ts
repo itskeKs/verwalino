@@ -1,7 +1,7 @@
-// One label per payment type for the payment, rent account, open items, dunning and report pages,
-// so the spelling is decided once. The bank assignment list keeps its own map, typed by the API's payment
-// type, which also has NACHZAHLUNG; change a spelling there too.
-export const PAYMENT_TYPE_LABELS: Record<string, string> = {
+import type { BankAssignmentLine, PaymentType } from "../api/types";
+
+// One spelling for each payment type, with the bank-only type kept out of manual payment options.
+export const PAYMENT_TYPE_LABELS: Record<PaymentType, string> & Record<string, string> = {
   KALTMIETE: "Kaltmiete",
   NK_VORAUSZAHLUNG: "Betriebskosten-Vorauszahlung",
   HK_VORAUSZAHLUNG: "Heizkosten-Vorauszahlung",
@@ -10,4 +10,9 @@ export const PAYMENT_TYPE_LABELS: Record<string, string> = {
   RUECKLAGENANTEIL: "Rücklagenanteil",
   RUECKLAGENENTNAHME: "Rücklagenentnahme",
   SONDERZAHLUNG: "Sonder-/Nachzahlung",
+};
+
+export const BANK_PAYMENT_TYPE_LABELS: Record<BankAssignmentLine["payment_type"], string> & Record<string, string> = {
+  ...PAYMENT_TYPE_LABELS,
+  NACHZAHLUNG: "Nachzahlung",
 };

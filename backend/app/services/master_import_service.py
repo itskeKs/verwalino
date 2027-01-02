@@ -20,7 +20,7 @@ from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.services.master_creation_service import (
-    PersonCreate, PropertyCreate, UnitCreate, clean_zip_code, create_person, create_property, create_unit,
+    PersonCreate, PropertyCreate, UnitCreate, clean_zip_code, create_person, create_property, create_unit, person_refusal,
     _validate_management_type, _validate_usage_type,
 )
 from app.services.person_source_access import require_contact_creation, require_person_prepare
@@ -83,17 +83,17 @@ def _check_quotes(source: str) -> None:
             elif char in ';\r\n':
                 state = 'start'
             else:
-                raise ValueError('Unexpected character after closing quote')
+                raise ValueError('Nach einem schließenden Anführungszeichen folgt ein unerwartetes Zeichen. Bitte prüfen Sie die CSV-Datei.')
         elif char == '"':
             if state != 'start':
-                raise ValueError('Quote must begin a field')
+                raise ValueError('Ein Anführungszeichen steht mitten in einem Feld. Ein Feld mit Anführungszeichen muss mit einem Anführungszeichen beginnen und enden. Bitte verdoppeln Sie Anführungszeichen im Text.')
             state = 'quoted'
         elif char in ';\r\n':
             state = 'start'
         else:
             state = 'plain'
     if state == 'quoted':
-        raise ValueError('Unterminated quoted field')
+        raise ValueError('Ein Anführungszeichen wurde nicht geschlossen. Bitte prüfen Sie die CSV-Datei.')
 
 
 def parse_csv(source: str) -> dict:
@@ -106,10 +106,10 @@ def parse_csv(source: str) -> dict:
     try:
         size = len(source.encode('utf-8', errors='strict'))
     except UnicodeEncodeError:
-        error(1, 'csv_text', 'CSV must be valid UTF-8 text')
+        error(1, 'csv_text', 'Die CSV-Datei muss gültiges UTF-8 enthalten.')
         return dict(rows=rows, errors=errors, counts=counts)
     if size > MAX_CSV_BYTES:
-        raise HTTPException(413, 'CSV exceeds 256 KiB')
+        raise HTTPException(413, 'Die CSV-Datei darf höchstens 256 KiB groß sein.')
     source = source.removeprefix('\ufeff')
     try:
         _check_quotes(source)
@@ -120,7 +120,7 @@ def parse_csv(source: str) -> dict:
     try:
         header = next(reader, [])
         if tuple(header) != FIELDS:
-            error(1, 'header', 'Expected the exact, unique template header')
+            error(1, 'header', 'Die Kopfzeile stimmt nicht mit der Vorlage überein. Bitte übernehmen Sie die Kopfzeile der Vorlage unverändert.')
             return dict(rows=rows, errors=errors, counts=counts)
         keys = set()
         while True:
@@ -129,70 +129,73 @@ def parse_csv(source: str) -> dict:
             if record is None:
                 break
             if len(rows) >= MAX_ROWS:
-                error(line, 'csv_text', 'CSV exceeds 500 rows')
+                error(line, 'csv_text', 'Die CSV-Datei darf höchstens 500 Datenzeilen enthalten.')
                 break
             if len(record) != len(FIELDS):
-                error(line, 'row', 'Row must have exactly the template column count')
+                error(line, 'row', 'Die Zeile muss genau so viele Spalten haben wie die Vorlage.')
                 # Count malformed records toward the bounded row budget too.
                 rows.append(dict(line=line, kind='', key='', values={}))
                 continue
             values = dict(zip(FIELDS, record))
             for field, value in values.items():
                 if any(unicodedata.category(char) in {'Cc', 'Cf', 'Cs', 'Zl', 'Zp'} for char in value):
-                    error(line, field, 'Control characters are not allowed')
+                    error(line, field, 'Das Feld enthält Steuerzeichen oder unsichtbare Zeichen. Bitte entfernen Sie Zeilenumbrüche und Tabulatoren oder tippen Sie den Wert neu ein.')
                 values[field] = value.strip()
                 if len(values[field]) > LIMITS[field]:
-                    error(line, field, f'Maximum length is {LIMITS[field]}')
+                    error(line, field, f'Es sind höchstens {LIMITS[field]} Zeichen erlaubt.')
             kind, key = values['kind'], values['key']
             rows.append(dict(line=line, kind=kind, key=key, values=values))
             if not key:
-                error(line, 'key', 'A record key is required')
+                error(line, 'key', 'Bitte geben Sie einen Schlüssel für den Datensatz an.')
             elif key in keys:
-                error(line, 'key', 'Record keys must be unique')
+                error(line, 'key', 'Jeder Schlüssel darf in der Datei nur einmal vorkommen.')
             keys.add(key)
             if kind not in KIND_FIELDS:
-                error(line, 'kind', 'Expected property, unit or person')
+                error(line, 'kind', 'Die Art des Datensatzes ist ungültig. Erlaubt sind property, unit und person.')
                 continue
             counts[KIND_COUNTS[kind]] += 1
             for field, value in values.items():
                 if field not in KIND_FIELDS[kind] | {'kind', 'key'} and value:
-                    error(line, field, 'Field is not applicable to this record kind')
+                    error(line, field, 'Dieses Feld gilt für diese Art von Datensatz nicht. Bitte lassen Sie es leer.')
             required = {'property': ('name', 'management_type'),
                         'unit': ('property_key', 'number', 'usage_type'),
                         'person': ('last_name',)}[kind]
             for field in required:
                 if not values[field]:
-                    error(line, field, 'A value is required')
+                    error(line, field, 'Bitte geben Sie einen Wert an.')
             if kind == 'property':
                 try:
                     _validate_management_type(values['management_type'])
                 except HTTPException:
-                    error(line, 'management_type', 'Invalid management_type')
+                    error(line, 'management_type', 'Die Verwaltungsart ist ungültig. Erlaubt sind MIET, WEG, SEV und MISCH.')
                 try:
                     clean_zip_code(values['zip_code'])
                 except HTTPException:
-                    error(line, 'zip_code', 'Expected a five-digit postal code')
+                    error(line, 'zip_code', 'Eine Postleitzahl muss aus fünf Ziffern bestehen, zum Beispiel 10115.')
+            elif kind == 'person':
+                if message := person_refusal('zip_code', values['zip_code']):
+                    error(line, 'zip_code', message)
             elif kind == 'unit':
                 try:
                     _validate_usage_type(values['usage_type'])
                 except HTTPException:
-                    error(line, 'usage_type', 'Invalid usage_type')
+                    error(line, 'usage_type', 'Die Nutzungsart ist ungültig. Erlaubt sind WOHNUNG, GEWERBE, STELLPLATZ und SONSTIGE.')
                 for field in ('area', 'heated_area'):
                     value = values[field]
                     if not value:
                         continue
                     if not re.fullmatch(r'[0-9]+(?:[.,][0-9]{1,2})?', value):
-                        error(line, field, 'Expected a nonnegative plain decimal with at most two decimals')
+                        error(line, field, 'Bitte geben Sie eine Zahl ab 0 ohne Tausendertrennzeichen und mit höchstens zwei Nachkommastellen an, zum Beispiel 75,50.')
                     else:
                         amount = Decimal(value.replace(',', '.'))
                         if amount > Decimal('99999999.99'):
-                            error(line, field, 'Area exceeds NUMERIC(10,2)')
+                            error(line, field, 'Die Fläche darf höchstens 99.999.999,99 m² betragen.')
                         else:
                             values[field] = format(amount, '.2f')
         if not rows:
-            error(2, 'row', 'At least one data row is required')
+            error(2, 'row', 'Die Datei enthält keine Datenzeile. Bitte fügen Sie mindestens eine Zeile hinzu.')
     except csv.Error:
-        error(reader.line_num or 1, 'csv_text', 'Malformed CSV quoting')
+        error(reader.line_num or 1, 'csv_text', 'Die CSV-Datei ist ab dieser Zeile nicht lesbar. Bitte prüfen Sie die Anführungszeichen und die Länge der Felder.')
     return dict(rows=rows, errors=errors, counts=counts)
 
 
@@ -217,11 +220,11 @@ class MasterImportService:
         mode = await self.db.scalar(text('SELECT property_source_security_mode(:org)'),
                                     {'org': self.auth.organization_id})
         if mode == 'PAUSED':
-            raise HTTPException(404, 'Source effects are paused')
+            raise HTTPException(404, 'Quellen- und Finanzaktionen sind derzeit pausiert.')
         result['source_digest'] = _digest(command, mode)
         if result['counts']['properties']:
             if mode != 'PREPARATION' and command.data_audience is None:
-                result['errors'].append(dict(line=1, field='data_audience', message='Explicit property data audience required'))
+                result['errors'].append(dict(line=1, field='data_audience', message='Für neue Objekte muss ausdrücklich eine Datenfreigabe festgelegt werden.'))
             if command.data_audience is not None:
                 await PropertyDataDomainService(self.db, self.auth).validate_new_audience(command.data_audience)
         if result['counts']['persons']:
@@ -236,11 +239,11 @@ class MasterImportService:
             try:
                 property_id = uuid.UUID(reference)
             except ValueError:
-                result['errors'].append(dict(line=row['line'], field='property_key', message='Unknown property key'))
+                result['errors'].append(dict(line=row['line'], field='property_key', message='In der Datei gibt es kein gültiges Objekt mit diesem Schlüssel. Bitte geben Sie den Schlüssel eines Objekts aus dieser Datei oder die UUID eines vorhandenen Objekts an.'))
                 continue
             await require_property_master(self.db, self.auth.organization_id, property_id)
             if await PropertyRepository(self.db, self.auth.organization_id).get_by_id(property_id) is None:
-                raise HTTPException(404, 'Property data not accessible')
+                raise HTTPException(404, 'Objektdaten nicht gefunden oder nicht zugänglich.')
         return result
 
     async def _recheck_result(self, result):
@@ -258,7 +261,7 @@ class MasterImportService:
                 await require_person_prepare(self.db, self.auth.organization_id, entity_id)
                 entity = await PersonRepository(self.db, self.auth.organization_id).get_by_id(entity_id)
             if entity is None:
-                raise HTTPException(404, 'Imported data not accessible')
+                raise HTTPException(404, 'Importierte Daten nicht gefunden oder nicht zugänglich.')
 
     async def apply(self, command: MasterImportApplyRequest):
         # get_live_publication_db already holds the exclusive organization ACL.
@@ -272,9 +275,9 @@ class MasterImportService:
             await self._recheck_result(batch.result)
         projected = await self.preview(command)
         if command.expected_digest != projected['source_digest']:
-            raise HTTPException(409, 'CSV or audience configuration changed; preview again')
+            raise HTTPException(409, 'Die CSV-Datei, die Datenfreigabe oder der Quellschutz hat sich seit der Vorschau geändert. Bitte laden Sie die Seite neu und erstellen Sie die Vorschau erneut.')
         if batch is not None and batch.request_digest != projected['source_digest']:
-            raise HTTPException(409, 'Request ID already used with a different import')
+            raise HTTPException(409, 'Dieser Vorgang wurde bereits mit einem anderen Import gesendet. Bitte erstellen Sie die Vorschau erneut.')
         if projected['errors']:
             raise HTTPException(422, detail=projected['errors'])
         if batch is not None:

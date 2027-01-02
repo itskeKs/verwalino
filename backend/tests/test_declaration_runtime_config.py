@@ -65,9 +65,9 @@ _DECLARATION_EXTRACTION_ENVIRONMENT = {
     "HV_DECLARATION_MAX_ATTEMPTS",
 }
 _DECLARATION_AGENTIC_DEFAULTS = {
-    "HV_DECLARATION_PROMPT_VERSION":"declaration-v5",
-    "HV_DECLARATION_SCHEMA_VERSION":"3",
-    "HV_DECLARATION_HARNESS_VERSION":"7",
+    "HV_DECLARATION_PROMPT_VERSION":"declaration-v6",
+    "HV_DECLARATION_SCHEMA_VERSION":"4",
+    "HV_DECLARATION_HARNESS_VERSION":"9",
 }
 _DECLARATION_QA_ENVIRONMENT = {
     "HV_DECLARATION_QA_TIMEOUT_SECONDS",
@@ -214,6 +214,11 @@ def _declaration_defaults_stated_for_deployments() -> list[tuple[str, str, str]]
         if match:
             stated.append((ENV_EXAMPLE_PATH.name, match.group(1), match.group(2)))
     return stated
+
+
+@pytest.mark.no_db
+def test_default_provider_request_timeout() -> None:
+    assert Settings.model_fields["declaration_provider_timeout_seconds"].default == 600
 
 
 def test_every_declaration_default_in_the_deployment_files_is_the_settings_default() -> None:

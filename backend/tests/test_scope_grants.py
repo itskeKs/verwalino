@@ -12,7 +12,7 @@ async def scope_fixture(session, seed):
     ids = {key: uuid.uuid4() for key in ("property", "other_property", "scope", "other_scope", "bank", "grant")}
     ids.update(org=seed["org_a_id"], actor=seed["user_a_admin_id"], clerk=seed["user_a_clerk_id"])
     for key in ("property", "other_property"):
-        await session.execute(text("INSERT INTO property(id,organization_id,name,street,zip_code,city,management_type) VALUES (:id,:org,'Test','','','','MISCH')"), {**ids, "id": ids[key]})
+        await session.execute(text("INSERT INTO property(id,organization_id,name,street,zip_code,city,management_type,updated_at) VALUES (:id,:org,'Test','','','','MISCH','2026-01-01T00:00:00Z')"), {**ids, "id": ids[key]})
     for key, kind in (("scope", "WEG"), ("other_scope", "MIET")):
         await session.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) VALUES (:id,:org,:property,:kind,'Reviewed sphere','2025-01-01',true,'REVIEWED',:actor)"), {**ids, "id": ids[key], "kind": kind})
     await session.execute(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) VALUES (:bank,:org,:property,'LAUFEND','Test','DE02200505501015871393')"), ids)

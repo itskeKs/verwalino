@@ -1,3 +1,5 @@
+import { dateValue } from "../test/date";
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -17,7 +19,7 @@ beforeEach(() => {
     if (url.startsWith("/api/settlements")) return rows;
     if (url === "/api/properties") return [{ id: "property-1", name: "Sonnenhof" }, { id: "property-2", name: "Gartenhof" }];
     if (url === "/api/leases") return [1, 2, 3].map(n => ({ id: `lease-${n}`, unit_id: `unit-${n}`, tenant_profile_id: "tenant-1", valid_from: "2025-01-01", valid_to: null }));
-    if (url === "/api/units") return [1, 2, 3].map(n => ({ id: `unit-${n}`, number: `Wohnung ${n}` }));
+    if (url === "/api/units") return [1, 2, 3].map(n => ({ id: `unit-${n}`, number: `Wohnung ${n}`, property_id: "property-1" }));
     if (url === "/api/tenant-profiles") return [{ id: "tenant-1", person_id: "person-1" }];
     if (url === "/api/persons") return [{ id: "person-1", first_name: "Ada", last_name: "Mieter" }];
     if (url.startsWith("/api/accounting-scopes/page?")) return { items: [{ id: "scope-1", property_id: "property-1", label: "Mietkreis", scope_type: "MIET", valid_from: "2025-01-01", valid_to: null }], next_cursor: null };
@@ -28,14 +30,14 @@ beforeEach(() => {
     rows = created; return { created, skipped: [] };
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show(path = "/abrechnungen") { return render(<MemoryRouter initialEntries={[path]}><SettlementsPage /></MemoryRouter>); }
 async function open(path?: string) {
   const view = show(path);
-  await screen.findByRole("option", { name: "Sonnenhof" });
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: "BK-Sammellauf" }));
   const region = screen.getByRole("region", { name: "BK-Sammellauf" });
-  fireEvent.change(within(region).getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
+  chooseOption(within(region).getByRole("combobox", { name: "Objekt *" }), "property-1");
   fireEvent.change(within(region).getByLabelText("Zeitraum von *"), { target: { value: "2025-07-01" } });
   fireEvent.change(within(region).getByLabelText("Zeitraum bis *"), { target: { value: "2026-06-30" } });
   return { ...view, region, submit: within(region).getByRole("button", { name: "Entwürfe anlegen" }) };
@@ -47,7 +49,7 @@ it("exposes the typed batch helper and forwards only the batch payload", async (
   expect(api.post).toHaveBeenCalledWith("/api/settlements/batch", body);
 });
 it("names the existing list filters accessibly", async () => {
-  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   expect(screen.getByRole("combobox", { name: "Statusfilter" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Objektfilter" })).toBeVisible();
 });
@@ -56,6 +58,7 @@ it("creates three drafts, reloads human labels, preserves unknown money and perm
   fireEvent.click(submit);
   expect(await within(region).findByRole("status")).toHaveTextContent("3 Entwürfe angelegt · 0 bereits vorhanden");
   await screen.findByRole("table");
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
   expect(screen.getByText(/Wohnung 1 — Ada Mieter/)).toBeVisible();
   expect(screen.queryByText("0,00 €")).toBeNull();
   expect(api.get).toHaveBeenCalledTimes(14);
@@ -71,8 +74,9 @@ it.each(["OWNER_ADMIN", "CLERK"])("offers batch for %s", async role => {
   expect(await screen.findByRole("button", { name: "BK-Sammellauf" })).toBeVisible();
 });
 it.each(["READ_ONLY", "UNKNOWN", ""])("does not offer batch for role %s", async role => {
-  auth.role = role; show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  auth.role = role; show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   expect(screen.queryByRole("button", { name: "BK-Sammellauf" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "+ Neue Abrechnung" })).toBeNull();
 });
 it.each(["", "2025-06-30"])("does not post missing or reversed end date %s", async value => {
   const { region, submit } = await open();
@@ -83,23 +87,23 @@ it.each(["", "2025-06-30"])("does not post missing or reversed end date %s", asy
 });
 it("does not post missing property or start date", async () => {
   const { region, submit } = await open();
-  fireEvent.change(within(region).getByRole("combobox", { name: "Objekt *" }), { target: { value: "" } });
+  chooseOption(within(region).getByRole("combobox", { name: "Objekt *" }), "");
   fireEvent.click(submit); expect(api.post).not.toHaveBeenCalled();
-  fireEvent.change(within(region).getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
+  chooseOption(within(region).getByRole("combobox", { name: "Objekt *" }), "property-1");
   fireEvent.change(within(region).getByLabelText("Zeitraum von *"), { target: { value: "" } });
   fireEvent.click(submit); expect(api.post).not.toHaveBeenCalled();
 });
 it("posts explicit property-bound scope without advance or mandate overrides and resets scope/results on property change", async () => {
   const { region, submit } = await open();
-  await within(region).findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(within(region).getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope-1" } });
+  await within(region).findByRole("option", { hidden: true, name: /Mietkreis/ });
+  chooseOption(within(region).getByRole("combobox", { name: "Abrechnungskreis" }), "scope-1");
   fireEvent.click(submit);
   await within(region).findByRole("status");
   expect(api.post).toHaveBeenLastCalledWith("/api/settlements/batch", { property_id: "property-1", period_start: "2025-07-01", period_end: "2026-06-30", accounting_scope_id: "scope-1" });
   expect(api.get).toHaveBeenCalledWith("/api/accounting-scopes/page?capability=prepare&financial_creation=true&property_id=property-1&scope_type=MIET&q=", expect.any(Object));
-  fireEvent.change(within(region).getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-2" } });
+  chooseOption(within(region).getByRole("combobox", { name: "Objekt *" }), "property-2");
   expect(within(region).queryByRole("status")).toBeNull();
-  expect(within(region).getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
+  expect(nativeSelect(within(region).getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("");
   fireEvent.change(within(region).getByLabelText("Zeitraum von *"), { target: { value: "2025-07-01" } });
   fireEvent.change(within(region).getByLabelText("Zeitraum bis *"), { target: { value: "2026-06-30" } });
   fireEvent.click(submit);
@@ -108,9 +112,9 @@ it("posts explicit property-bound scope without advance or mandate overrides and
 });
 it.each(["property-1", "foreign-property"])("prefills only a legitimate property filter %s", async id => {
   show(`/abrechnungen?property_id=${id}`);
-  await screen.findByRole("option", { name: "Sonnenhof" });
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: "BK-Sammellauf" }));
-  expect(within(screen.getByRole("region", { name: "BK-Sammellauf" })).getByRole("combobox", { name: "Objekt *" })).toHaveValue(id === "property-1" ? id : "");
+  expect(nativeSelect(within(screen.getByRole("region", { name: "BK-Sammellauf" })).getByRole("combobox", { name: "Objekt *" }))).toHaveValue(id === "property-1" ? id : "");
 });
 it("locks same-tick double submits and disables inputs, scope and abort while pending", async () => {
   const { region, submit } = await open();
@@ -134,9 +138,9 @@ it.each([403, 404, 409, 422, "network"])("preserves values and retries after %s"
   vi.mocked(api.post).mockRejectedValueOnce(typeof status === "number" ? new ApiError(status, `Fehler ${status}`) : new TypeError("Netzwerk nicht verfügbar"));
   fireEvent.click(submit);
   expect(await within(region).findByRole("alert")).toHaveTextContent(typeof status === "number" ? `Fehler ${status}` : "Netzwerk nicht verfügbar");
-  expect(within(region).getByRole("combobox", { name: "Objekt *" })).toHaveValue("property-1");
-  expect(within(region).getByLabelText("Zeitraum von *")).toHaveValue("2025-07-01");
-  expect(within(region).getByLabelText("Zeitraum bis *")).toHaveValue("2026-06-30");
+  expect(nativeSelect(within(region).getByRole("combobox", { name: "Objekt *" }))).toHaveValue("property-1");
+  expect(dateValue(within(region).getByLabelText("Zeitraum von *"))).toBe("2025-07-01");
+  expect(dateValue(within(region).getByLabelText("Zeitraum bis *"))).toBe("2026-06-30");
   fireEvent.click(submit);
   await within(region).findByRole("status");
   expect(within(region).queryByRole("alert")).toBeNull();
@@ -160,7 +164,7 @@ it("invalidates a pending response when form generation changes", async () => {
   fireEvent.click(submit);
   const gets = vi.mocked(api.get).mock.calls.length;
   // Synthetic change exercises the generation guard even though real user inputs are disabled.
-  fireEvent.change(within(region).getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-2" } });
+  chooseOption(nativeSelect(within(region).getByRole("combobox", { name: "Objekt *" })), "property-2");
   await act(async () => finish({ created, skipped: [] }));
   expect(within(region).queryByRole("status")).toBeNull();
   expect(api.get).toHaveBeenCalledTimes(gets + 2);
@@ -188,12 +192,12 @@ it("retains the existing single-create payload and detail navigation", async () 
     <Route path="/abrechnungen" element={<SettlementsPage />} />
     <Route path="/abrechnungen/:id" element={<p>Einzelabrechnung geöffnet</p>} />
   </Routes></MemoryRouter>);
-  await screen.findByRole("option", { name: "Sonnenhof" });
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
   const heading = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" });
   const form = heading.parentElement!.querySelector("form")!;
-  fireEvent.change(within(form).getByLabelText(/^Objekt/), { target: { value: "property-1" } });
-  fireEvent.change(within(form).getByLabelText(/^Mietvertrag/), { target: { value: "lease-1" } });
+  chooseOption(within(form).getByLabelText(/^Objekt/), "property-1");
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), "lease-1");
   fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-07-01" } });
   fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2026-06-30" } });
   vi.mocked(api.post).mockResolvedValueOnce(created[0]);
@@ -204,7 +208,7 @@ it("retains the existing single-create payload and detail navigation", async () 
 
 it.each(["Objekt *", "Mietvertrag *"])("explicitly labels the single-create select %s", async label => {
   show();
-  await screen.findByRole("option", { name: "Sonnenhof" });
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
   const heading = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" });
   const form = heading.parentElement!.querySelector("form")!;
@@ -215,13 +219,13 @@ it.each(["Objekt *", "Mietvertrag *"])("explicitly labels the single-create sele
 
 it('normalizes both German advance amounts before creating the statement', async () => {
   show();
-  await screen.findByRole('option', { name: 'Sonnenhof' });
+  await screen.findByRole('option', { hidden: true, name: 'Sonnenhof' });
   fireEvent.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
   const form = screen.getByRole('heading', { name: 'Neue Abrechnung anlegen' }).parentElement!.querySelector('form')!;
   expect(within(form).getByLabelText('Betriebskosten-Vorauszahlung (EUR)')).toHaveValue('');
   expect(within(form).getByLabelText('Heizkosten-Vorauszahlung (EUR)')).toHaveValue('');
-  fireEvent.change(within(form).getByLabelText(/^Objekt/), { target: { value: 'property-1' } });
-  fireEvent.change(within(form).getByLabelText(/^Mietvertrag/), { target: { value: 'lease-1' } });
+  chooseOption(within(form).getByLabelText(/^Objekt/), 'property-1');
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), 'lease-1');
   fireEvent.change(within(form).getByLabelText('Abrechnungszeitraum von *'), { target: { value: '2026-01-01' } });
   fireEvent.change(within(form).getByLabelText('Abrechnungszeitraum bis *'), { target: { value: '2026-12-31' } });
   fireEvent.change(within(form).getByLabelText('Betriebskosten-Vorauszahlung (EUR)'), { target: { value: '1.080,00' } });
@@ -238,11 +242,11 @@ it.each([
   ['Heizkosten', '1,080.00'], ['Heizkosten', 'abc'],
 ])('rejects invalid %s advance %s locally with a German field error', async (field, value) => {
   show();
-  await screen.findByRole('option', { name: 'Sonnenhof' });
+  await screen.findByRole('option', { hidden: true, name: 'Sonnenhof' });
   fireEvent.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
   const form = screen.getByRole('heading', { name: 'Neue Abrechnung anlegen' }).parentElement!.querySelector('form')!;
-  fireEvent.change(within(form).getByLabelText(/^Objekt/), { target: { value: 'property-1' } });
-  fireEvent.change(within(form).getByLabelText(/^Mietvertrag/), { target: { value: 'lease-1' } });
+  chooseOption(within(form).getByLabelText(/^Objekt/), 'property-1');
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), 'lease-1');
   fireEvent.change(within(form).getByLabelText('Abrechnungszeitraum von *'), { target: { value: '2026-01-01' } });
   fireEvent.change(within(form).getByLabelText('Abrechnungszeitraum bis *'), { target: { value: '2026-12-31' } });
   const input = within(form).getByLabelText(`${field}-Vorauszahlung (EUR)`);
@@ -269,18 +273,21 @@ it("offers and prefills the selected lease's clipped span and reclips on a lease
     ] as never;
     return original(url, options);
   });
-  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
-  await screen.findByRole("option", { name: "2025/2026" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Mietvertrag *" }), { target: { value: "lease-1" } });
-  await waitFor(() => expect(screen.getByLabelText("Abrechnungszeitraum von *")).toHaveValue("2025-06-15"));
-  expect(screen.getByLabelText("Abrechnungszeitraum bis *")).toHaveValue("2025-09-30");
-  expect(within(screen.getByRole("combobox", { name: "Mietvertrag *" })).getByRole("option", { name: /15\.06\.2025.*30\.09\.2025/ })).toBeVisible();
-  expect(screen.queryByRole("option", { name: /^2024\/2025/ })).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: "Mietvertrag *" }), { target: { value: "lease-2" } });
-  await waitFor(() => expect(screen.getByLabelText("Abrechnungszeitraum von *")).toHaveValue("2025-10-01"));
-  expect(screen.getByLabelText("Abrechnungszeitraum bis *")).toHaveValue("2026-03-31");
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
+  await screen.findByRole("option", { hidden: true, name: "2025/2026" });
+  chooseOption(screen.getByRole("combobox", { name: "Mietvertrag *" }), "lease-1");
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Abrechnungszeitraum von *"))).toBe("2025-06-15"));
+  expect(dateValue(screen.getByLabelText("Abrechnungszeitraum bis *"))).toBe("2025-09-30");
+  const picker = screen.getByRole("combobox", { name: "Mietvertrag *" });
+  fireEvent.keyDown(picker, { key: "Enter" });
+  expect(screen.getByRole("option", { name: /15\.06\.2025.*30\.09\.2025/ })).toBeVisible();
+  fireEvent.keyDown(picker, { key: "Escape" });
+  expect(screen.queryByRole("option", { hidden: true, name: /^2024\/2025/ })).toBeNull();
+  chooseOption(screen.getByRole("combobox", { name: "Mietvertrag *" }), "lease-2");
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Abrechnungszeitraum von *"))).toBe("2025-10-01"));
+  expect(dateValue(screen.getByLabelText("Abrechnungszeitraum bis *"))).toBe("2026-03-31");
 });
 
 it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("offers the property's April period in %s and keeps free dates", async action => {
@@ -288,16 +295,20 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("offers the property's April per
   vi.mocked(api.get).mockImplementation(async (url, options) => url.includes("/settlement-periods") ? [
     { year: 2025, label: "2025/2026", period_start: "2025-04-01", period_end: "2026-03-31" },
   ] : original(url, options));
-  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: action }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
-  fireEvent.change(await screen.findByRole("combobox", { name: "Abrechnungszeitraum" }), { target: { value: "2025-04-01" } });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
+  // The combobox is there before the property's periods have arrived.
+  await screen.findByRole("option", { hidden: true, name: "2025/2026" });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungszeitraum" }), "2025-04-01");
   const start = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *");
   const end = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *");
-  await waitFor(() => expect(start).toHaveValue("2025-04-01"));
-  expect(end).toHaveValue("2026-03-31");
+  await waitFor(() => expect(dateValue(start)).toBe("2025-04-01"));
+  expect(dateValue(end)).toBe("2026-03-31");
+  expect(start).toHaveValue("01.04.2025");
+  expect(end).toHaveValue("31.03.2026");
   fireEvent.change(end, { target: { value: "2025-12-31" } });
-  expect(end).toHaveValue("2025-12-31");
+  expect(dateValue(end)).toBe("2025-12-31");
 });
 
 it.each([
@@ -310,13 +321,13 @@ it.each([
   const original = vi.mocked(api.get).getMockImplementation()!;
   vi.mocked(api.get).mockImplementation((url, options) => url.includes("/settlement-periods")
     ? new Promise(resolve => { resolveOffers = resolve; }) : original(url, options));
-  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: action }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
   fireEvent.change(screen.getByLabelText(`${label} ${field} *`), { target: { value: "2025-12-31" } });
   await act(async () => resolveOffers([{ year: 2025, label: "2025/2026", period_start: "2025-04-01", period_end: "2026-03-31" }]));
-  expect(screen.getByLabelText(`${label} von *`)).toHaveValue(field === "von" ? "2025-12-31" : "");
-  expect(screen.getByLabelText(`${label} bis *`)).toHaveValue(field === "bis" ? "2025-12-31" : "");
+  expect(dateValue(screen.getByLabelText(`${label} von *`))).toBe(field === "von" ? "2025-12-31" : "");
+  expect(dateValue(screen.getByLabelText(`${label} bis *`))).toBe(field === "bis" ? "2025-12-31" : "");
 });
 
 it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("prefills the backend's last ended November period in %s", async action => {
@@ -325,13 +336,15 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("prefills the backend's last end
     { year: 2024, label: "2024/2025", period_start: "2024-11-01", period_end: "2025-10-31" },
     { year: 2023, label: "2023/2024", period_start: "2023-11-01", period_end: "2024-10-31" },
   ] : original(url, options));
-  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
   fireEvent.click(screen.getByRole("button", { name: action }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-1" } });
-  await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/properties/property-1/settlement-periods"));
-  expect(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *")).toHaveValue("2024-11-01");
-  expect(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *")).toHaveValue("2025-10-31");
-  expect(screen.getAllByRole("option", { name: /^202\d\/202\d$/ })).toHaveLength(2);
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
+  // The periods are asked for before they have arrived; the offered years show that they have.
+  await screen.findByRole("option", { hidden: true, name: "2024/2025" });
+  expect(api.get).toHaveBeenCalledWith("/api/properties/property-1/settlement-periods");
+  expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *"))).toBe("2024-11-01");
+  expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *"))).toBe("2025-10-31");
+  expect(screen.getAllByRole("option", { hidden: true, name: /^202\d\/202\d$/ })).toHaveLength(2);
 });
 
 it("shows a straddling lease error alongside successful batch drafts and existing skips", async () => {
@@ -342,9 +355,26 @@ it("shows a straddling lease error alongside successful batch drafts and existin
     errors: [{ lease_agreement_id: "lease-3", code: "settlement_period_conflict", error: "Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags." }],
   });
   fireEvent.click(submit);
-  expect(await within(region).findByRole("status")).toHaveTextContent("1 Entwürfe angelegt · 1 bereits vorhanden");
+  expect(await within(region).findByRole("status")).toHaveTextContent("1 Entwurf angelegt · 1 bereits vorhanden");
   expect(within(region).getByRole("alert")).toHaveTextContent("Wohnung 3 — Ada Mieter");
   expect(within(region).getByRole("alert")).toHaveTextContent("Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags.");
+});
+
+it("says that the server cannot be reached, never the browser's own words, when a batch or a single draft is lost", async () => {
+  const { submit, region } = await open();
+  vi.mocked(api.post).mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.click(submit);
+  expect(await within(region).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(region).not.toHaveTextContent("Failed to fetch");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const form = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" }).parentElement!;
+  chooseOption(within(form).getByLabelText(/^Objekt/), "property-1");
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), "lease-1");
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-01-01" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2025-12-31" } });
+  fireEvent.submit(form.querySelector("form")!);
+  expect(await within(form).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
 });
 
 function HistoryState() { return <p data-testid="history-state">{JSON.stringify(useLocation().state)}</p>; }
@@ -360,3 +390,60 @@ it("reports a deleted draft above the list and does not keep the message in the 
   await waitFor(() => expect(screen.getByTestId("history-state")).toHaveTextContent("null"));
   expect(screen.getByRole("status")).toHaveTextContent(notice);
 });
+
+it("shows the chosen tenant and the complete property name during period selection", async () => {
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const form = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" }).parentElement!.querySelector("form")!;
+  chooseOption(within(form).getByLabelText(/^Objekt/), "property-1");
+  chooseOption(within(form).getByLabelText(/^Mietvertrag/), "lease-1");
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-01-01" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2025-09-30" } });
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Sonnenhof"); expect(context).toHaveTextContent("Ada Mieter");
+  expect(context).toHaveTextContent("Wohnung 1"); expect(context).toHaveTextContent("01.01.2025 bis 30.09.2025");
+});
+
+
+it("lists only leases of the selected property and resets the tenant context when it changes", async () => {
+  const original = vi.mocked(api.get).getMockImplementation()!;
+  vi.mocked(api.get).mockImplementation(async (url, options) => {
+    if (url === "/api/units") return [{ id: "unit-1", number: "1", property_id: "property-1" }, { id: "unit-2", number: "2", property_id: "property-2" }];
+    if (url === "/api/leases") return [
+      { id: "lease-1", unit_id: "unit-1", tenant_profile_id: "tenant-1", valid_from: "2025-01-01", valid_to: null },
+      { id: "lease-2", unit_id: "unit-2", tenant_profile_id: "tenant-2", valid_from: "2025-01-01", valid_to: null },
+    ];
+    if (url === "/api/tenant-profiles") return [{ id: "tenant-1", person_id: "person-1" }, { id: "tenant-2", person_id: "person-2" }];
+    if (url === "/api/persons") return [{ id: "person-1", first_name: "Ada", last_name: "Mieter" }, { id: "person-2", first_name: "Bernd", last_name: "Mieter" }];
+    return original(url, options);
+  });
+  show(); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const property = screen.getByRole("combobox", { name: "Objekt *" });
+  const lease = screen.getByRole("combobox", { name: "Mietvertrag *" });
+  chooseOption(property, "property-1");
+  fireEvent.keyDown(lease, { key: "Enter" });
+  expect(screen.getByRole("option", { name: /Ada Mieter/ })).toBeVisible();
+  fireEvent.keyDown(lease, { key: "Escape" });
+  expect(within(nativeSelect(lease)).queryByRole("option", { hidden: true, name: /Bernd Mieter/ })).toBeNull();
+  chooseOption(lease, "lease-1");
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Ada Mieter");
+  chooseOption(property, "property-2");
+  expect(nativeSelect(lease)).toHaveValue("");
+  expect(within(nativeSelect(lease)).queryByRole("option", { hidden: true, name: /Ada Mieter/ })).toBeNull();
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).not.toHaveTextContent("Ada Mieter");
+  chooseOption(lease, "lease-2");
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Gartenhof"); expect(context).toHaveTextContent("Bernd Mieter");
+});
+
+// The „Ergebnis“ column names the direction like the statement's own result row does: a word and an amount without a sign.
+it.each([["-144.60", "Guthaben 144,60 €"], ["144.60", "Nachzahlung 144,60 €"], ["0.00", "0,00 €"], ["-0.01", "Guthaben 0,01 €"], [null, "—"]])(
+  "shows the result %s of a statement as %s", async (balance, shown) => {
+    rows = [{ ...created[0], status: "finalized", balance } as unknown as SettlementRun];
+    show();
+    const table = await screen.findByRole("table");
+    const cell = within(table).getAllByRole("cell").find(item => item.getAttribute("data-label") === "Ergebnis")!;
+    expect(cell.textContent?.replace(/\s/g, " ")).toBe(shown);
+    expect(cell).toHaveClass("numeric");
+  });

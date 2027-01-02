@@ -1,6 +1,8 @@
+import { Notice } from "../components/ui/notice";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
+import { BreakableText } from "./ui/BreakableText";
 import { assignBankAccountScope } from "../api/endpoints";
 import type { BankAccount } from "../api/types";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
@@ -44,23 +46,23 @@ export function BankAccountScopeAssignment({ account, onAssigned }: { account: B
   return <>
     <button type="button" className="btn btn--small" onClick={() => { setScopeId(null); setReason(""); setError(null); setOpen(true); }}>Abrechnungskreis zuordnen</button>
     <Dialog open={open} onOpenChange={value => { if (!busyRef.current) setOpen(value); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
+      <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
         <DialogTitle>Abrechnungskreis zuordnen</DialogTitle>
         <DialogDescription>
-          Bankkonto „<span className="[overflow-wrap:anywhere]">{account.label}</span>“ einem Abrechnungskreis zuordnen. Die Zuordnung wird mit Ihrer Begründung festgehalten und kann nicht geändert werden.
+          Bankkonto „<BreakableText>{account.label}</BreakableText>“ einem Abrechnungskreis zuordnen. Die Zuordnung wird mit Ihrer Begründung festgehalten und kann nicht geändert werden.
           Bereits gebuchte Zahlungen und Abrechnungen bleiben unverändert. Danach sehen nur Teammitglieder mit Leserecht für den Abrechnungskreis dieses Konto.
         </DialogDescription>
-        <form onSubmit={submit} className="form-grid">
+        <form onSubmit={submit} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0">
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
-            <AccountingScopeSelector propertyId={account.property_id}
+            <div className="form-full-width empty:hidden"><AccountingScopeSelector propertyId={account.property_id}
               kind={account.account_type === "KAUTION" ? "MIET" : account.account_type === "RUECKLAGE" ? "WEG" : undefined}
-              value={scopeId} onChange={setScopeId} onValidityChange={setValid} />
-            <p className="muted form-full-width">Angeboten werden Abrechnungskreise dieses Objekts, für die Sie das Recht „Vorbereiten“ haben. Fehlt der passende, legen Sie ihn unter <Link className="link" to="/berechtigungen/teamrechte">Teamrechte</Link> an und erteilen Sie sich das Recht.</p>
+              value={scopeId} onChange={setScopeId} onValidityChange={setValid} /></div>
+            <p className="muted form-full-width">Angeboten werden Abrechnungskreise dieses Objekts, für die Sie das Recht „Vorbereiten“ haben. Fehlt der passende, legen Sie ihn unter <Link className="link underline" to="/berechtigungen/teamrechte">Teamrechte</Link> an und erteilen Sie sich das Recht.</p>
             <label className="form-full-width">Begründung *
               <input required maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} placeholder="z. B. Konto der Eigentümergemeinschaft" />
             </label>
-            {error && <p role="alert" className="error-text form-full-width">{error}</p>}
-            <div className="form-actions">
+            {error && <div className="form-full-width"><Notice tone="error">{error}</Notice></div>}
+            <div className="form-actions !my-0 [&>*]:!my-0">
               <button type="submit" className="btn btn--primary" disabled={!scopeId || !valid || !reason.trim()}>{busy ? "Speichern…" : "Zuordnung speichern"}</button>
               <button type="button" className="btn" onClick={() => setOpen(false)}>Abbrechen</button>
             </div>

@@ -206,7 +206,7 @@ async def test_interrupted_completion_proof_cannot_cross_transactions(migrator_s
     async def fail_publish(self, sql, **params):
         if sql.startswith('SELECT publish_visual_disclosure('):
             captured.update(params)
-            raise HTTPException(503, 'Injected publication interruption')
+            raise HTTPException(503, 'Im Test abgelehnt.')
         return await original_call(self, sql, **params)
     async with client(ids) as source:
         artifact, *_ = await prepared(source, ids)

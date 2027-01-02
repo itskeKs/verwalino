@@ -1,0 +1,56 @@
+.settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: break-word; }
+.settlement-journey .card { min-width: 0; }
+.settlement-journey .settlement-context { background: hsl(var(--muted)); }
+.settlement-journey:not(.weg-settlement-journey, .correction-group),
+.settlement-journey:not(.weg-settlement-journey) .card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.settlement-journey:not(.weg-settlement-journey, .correction-group) { gap: 24px; }
+.settlement-journey:not(.weg-settlement-journey) :is(.card, .form-grid, fieldset, form, ul, .dialog-body) > *,
+.settlement-journey:not(.weg-settlement-journey, .correction-group) > * { margin-block: 0; }
+.settlement-journey:not(.weg-settlement-journey, .correction-group) fieldset { border: 0; padding: 0; }
+.settlement-journey:not(.weg-settlement-journey) fieldset > legend { margin-bottom: 8px; }
+.settlement-journey:not(.weg-settlement-journey) :is(.form-grid, fieldset) > div:has(> .search-choice) { display: grid; gap: 8px; }
+.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.settlement-context dd a { align-items: flex-start; min-height: 0; position: relative; }
+/* The link keeps its 44 px target without making its row taller than the others: the target reaches into the 16 px gap
+   between the rows (half of what a line of about 22 px lacks to 44 px is 11 px), never into the row beside it. */
+.settlement-context dd a::after { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
+.settlement-form-context { grid-column: 1 / -1; }
+.settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; }
+.settlement-journey .settlement-correction-hint a { display: inline; }
+.settlement-journey fieldset { min-width: 0; }
+.settlement-journey legend { max-width: 100%; }
+.settlement-journey a { max-width: 100%; min-height: 44px; }
+.settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
+.settlement-journey code { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 1023px) {
+  .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899.98px) {
+  .settlement-context dl { grid-template-columns: minmax(0, 1fr); }
+}
+
+.correction-group fieldset, .correction-group .correction-removed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: end;
+  border: 0;
+  border-bottom: 1px solid hsl(var(--ui-border));
+  padding-bottom: 16px;
+}
+.correction-group .correction-removed { align-items: center; }
+.correction-group legend { padding: 0; font-weight: 600; }
+.correction-group fieldset > div { display: contents; }
+.correction-group fieldset :is(label, p) { grid-column: 1; }
+.correction-group fieldset .btn { grid-column: 2; grid-row: 1; }
+.correction-group label { display: grid; gap: 6px; min-width: 0; }
+.correction-group :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
+.correction-group fieldset :is(input, :where(.ui-select-trigger, .ui-select-carrier))[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
+@media (max-width: 899.98px) {
+  .correction-group fieldset, .correction-group .correction-removed { grid-template-columns: minmax(0, 1fr); }
+  .correction-group fieldset .btn { grid-area: auto; }
+}

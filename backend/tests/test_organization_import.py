@@ -299,6 +299,7 @@ async def test_tenant_statement_supersession_time_survives_archive_round_trip(re
                         'superseded_by_id': ids[correction.json()['id']]}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_its_resolution(
     rent_world, import_target, rent_db, export_store,
 ):
@@ -492,6 +493,34 @@ async def test_import_supports_v1_and_refuses_newer_schema(rent_world, import_ta
             files[f'entities/{name}.jsonl'] = b''.join(json.dumps({k: v for k, v in row.items() if k != 'source_id'}).encode()+b'\n' for row in rows)
         response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
         assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize('schema_head,status', [
+    ('0181', 200), ('0222', 200), ('0237', 200),  # the heads of v0.4.0, v0.5.1 and v0.6.0
+    ('0252', 200), ('0253', 422),
+])
+async def test_the_retired_personal_design_is_dropped_only_from_older_archives(
+    rent_world, import_target, rent_db, export_store, schema_head, status,
+):
+    """Releases up to v0.6.0 write `user.design_theme`, the column that revision 0253 dropped (#1577)."""
+    files = unpack(await exported(rent_world))
+    manifest = json.loads(files['manifest.json'])
+    manifest['schema_head'] = schema_head
+    files['manifest.json'] = json.dumps(manifest).encode()
+    users = [json.loads(line) for line in files['entities/user.jsonl'].splitlines()]
+    assert users and all('design_theme' not in row for row in users)
+    files['entities/user.jsonl'] = b''.join(json.dumps({**row, 'design_theme': 'warm'}).encode() + b'\n' for row in users)
+    async with api_client(import_target) as api:
+        response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
+    assert response.status_code == status, response.text
+    accounts = await rent_db.scalar(text('SELECT count(*) FROM "user" WHERE organization_id=:org'), import_target)
+    if status == 200:
+        assert accounts > 1
+    else:
+        assert response.json()['detail']['message'] == 'Das Archiv enthält unzulässige Spalten.'
+        assert response.json()['detail']['entity'] == 'user'
+        assert accounts == 1
+    await rent_db.rollback()
 
 
 async def test_import_keeps_collision_free_entity_ids(rent_world, import_target, export_store):
@@ -2372,7 +2401,7 @@ async def test_import_keeps_a_csv_record_key_that_spells_a_renewed_identifier(
     its record: the keys here are the request key of their own batch, the request key of the receipt of the property it made,
     and the ids the records of an earlier import got, which the living source still holds and so the restore renews."""
     from tests.test_master_import import apply, body, preview
-    receipt_retains = 'An immutable creation or import receipt retains this record.'
+    receipt_retains = 'Ein unveränderlicher Nachweis, zum Beispiel über das Anlegen oder einen Import, hält diesen Eintrag fest. Er kann deshalb nicht gelöscht werden.'
     first, second = uuid.uuid4(), uuid.uuid4()
     first_keys = ['P1', str(first), str(uuid.uuid5(first, 'property:P1'))]
     first_rows = [
@@ -2533,6 +2562,16 @@ async def person_data_domain_page(world, person):
         return answer.json()['items']
 
 
+async def stored_domain_label(db, world, person):
+    """The generated column itself; the page shows the contact's name instead."""
+    await db.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:admin,true)"),
+                     {'org': str(world['org']), 'admin': str(world['admin'])})
+    label = await db.scalar(text('SELECT label FROM person_data_domain WHERE organization_id=:org AND person_id=:person'),
+                            {'org': world['org'], 'person': uuid.UUID(person)})
+    await db.rollback()
+    return label
+
+
 def archive_with_person_id_moved(files, person):
     """The archive as a restore after the source's deletion has it: the contact's id is one nobody holds in the target."""
     from app.services.organization_import_service import remap
@@ -2556,7 +2595,8 @@ async def test_import_restores_a_person_data_domain_with_the_label_the_database_
     Restored as after a deletion of the source, so the importer is the archived creator of the domain.
     """
     person, domain = await person_data_domain_of_an_owner(rent_world)
-    assert domain['label'] == f'Contact {person}'
+    assert domain['label'] == 'Synthetic Owner contact'
+    assert await stored_domain_label(rent_db, rent_world, person) == f'Contact {person}'
     files = unpack(await exported(rent_world))
     assert files['entities/person_data_domain.jsonl'].splitlines()
     if ids == 'kept':
@@ -2568,10 +2608,11 @@ async def test_import_restores_a_person_data_domain_with_the_label_the_database_
         mapping = answer.json()['id_map']
     restored = await person_data_domain_page(import_target, mapping['person'][person])
     assert len(restored) == 1
-    # The target derives the label from the contact's id there: the archived one when the id is kept.
-    assert restored[0]['label'] == f"Contact {mapping['person'][person]}"
+    # The target derives the stored label from the contact's id there, the archived one when the id is kept, and shows the name.
+    assert await stored_domain_label(rent_db, import_target, mapping['person'][person]) == f"Contact {mapping['person'][person]}"
+    assert restored[0]['label'] == 'Synthetic Owner contact'
     if ids == 'kept':
-        assert mapping['person'][person] == person and restored[0]['label'] == f'Contact {person}'
+        assert mapping['person'][person] == person
     await rent_db.rollback()
 
 
@@ -2579,10 +2620,10 @@ async def test_import_ignores_the_generated_column_an_archive_carries(
     rent_world, import_target, rent_db, export_store,
 ):
     """Every archive exported so far carries `label`; the database value wins over the archived one."""
-    person, domain = await person_data_domain_of_an_owner(rent_world)
+    person, _ = await person_data_domain_of_an_owner(rent_world)
     files = unpack(await exported(rent_world))
     rows = [json.loads(line) for line in files['entities/person_data_domain.jsonl'].splitlines()]
-    assert rows and all(row['label'] == domain['label'] for row in rows)
+    assert rows and all(row['label'] == f'Contact {person}' for row in rows)
     rows[0]['label'] = 'Contact edited after the export'
     files['entities/person_data_domain.jsonl'] = b''.join(json.dumps(row).encode() + b'\n' for row in rows)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
@@ -2590,7 +2631,8 @@ async def test_import_ignores_the_generated_column_an_archive_carries(
         answer = await api.post('/api/organizations/import', files={'file': ('old.tar.gz', repack(files))})
         assert answer.status_code == 200, answer.text
         mapped = answer.json()['id_map']['person'][person]
-    assert [d['label'] for d in await person_data_domain_page(import_target, mapped)] == [f'Contact {mapped}']
+    assert await stored_domain_label(rent_db, import_target, mapped) == f'Contact {mapped}'
+    assert [d['label'] for d in await person_data_domain_page(import_target, mapped)] == ['Synthetic Owner contact']
     await rent_db.rollback()
 
 
@@ -3130,6 +3172,7 @@ async def test_signed_out_sessions_are_not_exported_and_the_archive_still_import
     assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and_a_later_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store,
 ):
@@ -3182,6 +3225,7 @@ def restored_entry(entry, ids):
             **({'closed_by': ids['settlement_run'][entry['closed_by']]} if 'closed_by' in entry else {})}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_and_a_late_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3244,6 +3288,7 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_statement_names_the_imported_year(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3299,6 +3344,7 @@ async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_st
     assert target['late_bookings'] == [line] and target['paid'] == '1800.00'
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_the_imported_statement_names_the_imported_year(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3362,6 +3408,7 @@ async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_th
     assert target['late_bookings'] == [late] and target['refund_takebacks'] == [given_back] and target['paid'] == '1200.00'
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after_it_pins_to_the_source_parts(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3608,3 +3655,94 @@ def test_revision_0236_excludes_the_settings_and_its_downgrade_restores_the_exac
         importlib.import_module('migrations.versions.0215_session_revocation').patch_import_admission(reverse=True)
         with pytest.raises(RuntimeError, match='organization_import_admission'):
             migration.upgrade()
+
+
+@pytest.mark.engine_m4_20
+async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, rent_db, export_store, monkeypatch):
+    from app.engine.canonical import canonical_sha256
+    from app.services import weg_settlement_service
+    from tests.test_m4_weg import HV, _draft_run, _finalize_statement, _owner_payment, _single_unit_weg
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world, co_owner=True)
+        await _owner_payment(api, w, w['anna'], '6000.00', HV, '2025-03-01', assigned=(2025, 3))
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('blocks.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+    payload, digest = (await rent_db.execute(text(
+        'SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=:id'),
+        {'id': uuid.UUID(ids['settlement_run'][run])})).one()
+    await rent_db.rollback()
+    assert canonical_sha256(payload) == digest
+    unit = ids['unit'][w['unit']]
+    assert unit != w['unit']
+    block, = payload['result']['blocks']
+    owners = {ids['owner_profile'][w[key]] for key in ('anna', 'carla')}
+    assert (block['unit_id'], block['since'], set(block['owner_profile_ids'])) == (unit, '2020-01-01', owners)
+    restored_id = uuid.UUID(ids['settlement_run'][run])
+    pairs = (await rent_db.execute(text("""SELECT DISTINCT addressee_unit_id::text,addressee_since::text,
+        addressee_owner_profile_id FROM settlement_line WHERE settlement_run_id=:run AND addressee_unit_id IS NOT NULL"""),
+        {'run': restored_id})).all()
+    assert pairs == [(unit, '2020-01-01', None)]
+    found = await rent_db.scalars(text("""SELECT o.owner_profile_id::text FROM settlement_run r,
+        settlement_run_owner_ids(r.id,r.organization_id,r.run_type,r.status,r.snapshot_payload) o WHERE r.id=:run"""),
+        {'run': restored_id})
+    assert set(found) == owners
+    await rent_db.rollback()
+    for key in ('payment_record', 'payment_record_blocks'):
+        assert [(r['unit_id'], r['since']) for r in payload['inputs'][key]] == [(unit, '2020-01-01')]
+
+
+async def test_finalized_block_line_and_frozen_owner_ids_survive_archive_round_trip(rent_world, import_target, rent_db, export_store):
+    from app.engine.canonical import canonical_sha256
+
+    w = {**rent_world, 'property': uuid.uuid4(), 'unit': uuid.uuid4()}
+    await rent_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Synthetic WEG','WEG')"), w)
+    await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+        VALUES (:unit,:org,:property,'2','WOHNUNG',100,100,1000)"""), w)
+    await rent_db.commit()
+    async with api_client(w) as api:
+        person = await api.post('/api/persons', json={'first_name': 'Carla', 'last_name': 'Brandt'})
+        assert person.status_code == 201, person.text
+        owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+        assert owner.status_code == 201, owner.text
+        owner_id = owner.json()['id']
+    payload = {'display_names': {'schema_version': 1, 'values': {}}, 'result': {'blocks': [
+        {'unit_id': str(w['unit']), 'since': '2020-01-01', 'owner_profile_ids': [owner_id]}]}}
+    run = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,
+        period_start,period_end,status,engine_version,snapshot_payload,snapshot_sha256,finalized_at,finalized_by)
+        VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2025-01-01','2025-12-31','finalized','m4.20.0',
+            CAST(:payload AS jsonb),:sha,now(),:admin) RETURNING id'''),
+        {**w, 'payload': json.dumps(payload), 'sha': canonical_sha256(payload)})
+    line = await rent_db.scalar(text('''INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,
+        addressee_unit_id,addressee_since) VALUES (:org,:run,'SUBTOTAL','Unit amount',99,:unit,'2020-01-01') RETURNING id'''),
+        {**w, 'run': run})
+    await rent_db.commit()
+    archive = await exported(w)
+    files = unpack(archive)
+    rows = [json.loads(row) for row in files['entities/settlement_line.jsonl'].splitlines()]
+    archived = next(row for row in rows if row['id'] == str(line))
+    assert archived['addressee_unit_id'] == str(w['unit']) and archived['addressee_since'] == '2020-01-01'
+    await source_organization_deleted(rent_db, w['org'], w['admin'], import_target)
+    async with api_client(import_target) as api:
+        result = await api.post('/api/organizations/import', files={'file': ('block.tar.gz', archive)})
+        assert result.status_code == 200, result.text
+        ids = result.json()['id_map']
+    restored = ids['settlement_run'][str(run)]
+    unit = ids['unit'][str(w['unit'])]
+    row = (await rent_db.execute(text('''SELECT addressee_unit_id::text,addressee_since,addressee_owner_profile_id,amount
+        FROM settlement_line WHERE organization_id=:org AND settlement_run_id=CAST(:run AS uuid)'''),
+        {**import_target, 'run': restored})).one()
+    assert tuple(row) == (unit, date(2020, 1, 1), None, Decimal('99.00'))
+    snapshot, sha = (await rent_db.execute(text('SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:id AS uuid)'),
+                                         {'id': restored})).one()
+    assert snapshot['result']['blocks'] == [{'unit_id': unit, 'since': '2020-01-01',
+                                             'owner_profile_ids': [ids['owner_profile'][owner_id]]}]
+    assert canonical_sha256(snapshot) == sha
+    await rent_db.rollback()

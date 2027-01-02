@@ -27,15 +27,24 @@ from tests.test_organization_export import export_store as export_store
 from tests.person_retention_support import repayment_recipient, manual_cost_recipient
 
 
+def evidence_year():
+    """Evidence of six years ago is kept to the end of the year after next, evidence of three years before it expired last year.
+
+    The database decides an erasure on its own day, so a test that needs one end ahead and one behind counts back from the year
+    of the run; with fixed years it fails once the later end has passed (#1614)."""
+    return date.today().year - 6
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('invoice_year,service_year,until,retained', [
-    (2020, 2017, '2028-12-31', True), (2000, 1997, '2008-12-31', False)])
+@pytest.mark.parametrize('years_earlier,retained', [(0, True), (20, False)])
 @pytest.mark.parametrize('operation', ['status', 'request-deletion'])
 async def test_manual_invoice_and_service_years_share_the_existing_governing_deadline(
-        rent_world, export_store, invoice_year, service_year, until, retained, operation):
+        rent_world, export_store, years_earlier, retained, operation):
+    invoice_year = evidence_year() - years_earlier
+    until = f'{invoice_year + 8}-12-31'
     async with api_client(rent_world) as api:
         person, cost = await manual_cost_recipient(api, rent_world['property'],
-            invoice_year=invoice_year, service_year=service_year)
+            invoice_year=invoice_year, service_year=invoice_year - 3)
         preview = await api.post('/api/organizations/deletion')
         assert preview.status_code == 200, preview.text
         assert preview.json()['retention']['retained']['person'] == {
@@ -302,7 +311,8 @@ async def test_retention_catalog_and_raw_facts_remain_private(rent_db):
 
 @pytest.mark.asyncio
 async def test_rental_addressee_keeps_the_existing_later_line_deadline(rent_world, rent_db, export_store):
-    w = rent_world
+    w, year = rent_world, evidence_year()
+    until = f'{year + 8}-12-31'
     async with api_client(w) as api:
         response = await api.post('/api/persons', json={'last_name': 'Retained rental addressee'})
         assert response.status_code == 201, response.text
@@ -311,18 +321,18 @@ async def test_rental_addressee_keeps_the_existing_later_line_deadline(rent_worl
         assert tenant.status_code == 201, tenant.text
         run = await rent_db.scalar(text("""INSERT INTO settlement_run(organization_id,property_id,run_type,
             tenant_profile_id,period_start,period_end,status,engine_version)
-            VALUES (:org,:property,'BK_MIETER',:tenant,'2017-01-01','2017-12-31','finalized','legacy') RETURNING id"""),
-            {**w, 'tenant': uuid.UUID(tenant.json()['id'])})
+            VALUES (:org,:property,'BK_MIETER',:tenant,:start,:end,'finalized','legacy') RETURNING id"""),
+            {**w, 'tenant': uuid.UUID(tenant.json()['id']), 'start': date(year - 3, 1, 1), 'end': date(year - 3, 12, 31)})
         await rent_db.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,created_at)
-            VALUES (:org,:run,'SUBTOTAL','Retained total',99,'2020-06-01')"""), {**w, 'run': run})
+            VALUES (:org,:run,'SUBTOTAL','Retained total',99,:created)"""), {**w, 'run': run, 'created': date(year, 6, 1)})
         await rent_db.commit()
         preview = await api.post('/api/organizations/deletion')
         assert preview.status_code == 200, preview.text
-        assert preview.json()['retention']['retained']['person']['until'] == '2028-12-31'
+        assert preview.json()['retention']['retained']['person']['until'] == until
         state = await api.get(f'/api/dsgvo/persons/{person}/status')
         assert state.status_code == 200, state.text
         assert state.json()['bindings'] == [{'kind': 'SETTLEMENT_ADDRESSEE', 'entity_type': 'settlement_run',
-            'entity_id': str(run), 'retention_until': '2028-12-31'}]
+            'entity_id': str(run), 'retention_until': until}]
         erased = await api.post(f'/api/dsgvo/persons/{person}/request-deletion')
         assert erased.status_code == 200, erased.text
         assert erased.json()['applied'] == 'RESTRICTED'
@@ -333,7 +343,8 @@ async def test_rental_addressee_keeps_the_existing_later_line_deadline(rent_worl
 async def test_recipient_lines_use_their_own_evidence_dates_without_a_sibling_extension(
         rent_world, rent_db, export_store, family):
     from app.engine.canonical import canonical_sha256
-    w = rent_world
+    w, year = rent_world, evidence_year()
+    expired, retained = f'{year + 5}-12-31', f'{year + 8}-12-31'
     async with api_client(w) as api:
         people, owners = [], []
         for name in ('Expired line recipient', 'Retained line recipient'):
@@ -345,25 +356,25 @@ async def test_recipient_lines_use_their_own_evidence_dates_without_a_sibling_ex
             owners.append(uuid.UUID(owner.json()['id']))
         root_table, line_table = ('settlement_run', 'settlement_line') if family == 'weg' else ('economic_plan', 'economic_plan_line')
         fields = "run_type" if family == 'weg' else 'plan_year,reserve_contribution_total'
-        values = "'WEG_JAHRESABRECHNUNG'" if family == 'weg' else '2017,0'
+        values = "'WEG_JAHRESABRECHNUNG'" if family == 'weg' else f'{year - 3},0'
         root = await rent_db.scalar(text(f"""INSERT INTO {root_table}(organization_id,property_id,{fields},
             period_start,period_end,status,engine_version,snapshot_payload,snapshot_sha256)
-            VALUES (:org,:property,{values},'2017-01-01','2017-12-31','finalized','legacy','{{}}',:sha) RETURNING id"""),
-            {**w, 'sha': canonical_sha256({})})
+            VALUES (:org,:property,{values},:start,:end,'finalized','legacy','{{}}',:sha) RETURNING id"""),
+            {**w, 'sha': canonical_sha256({}), 'start': date(year - 3, 1, 1), 'end': date(year - 3, 12, 31)})
         recipient = 'addressee_owner_profile_id' if family == 'weg' else 'owner_profile_id'
         amount = 'amount' if family == 'weg' else 'planned_amount'
-        for owner, year in ((owners[0], 2017), (owners[1], 2019), (owners[1], 2020)):
+        for owner, written in ((owners[0], year - 3), (owners[1], year - 1), (owners[1], year)):
             await rent_db.execute(text(f"""INSERT INTO {line_table}(organization_id,{root_table}_id,{recipient},
                 line_type,label,{amount},created_at) VALUES (:org,:root,:owner,'SUBTOTAL','Retained source',99,:created)"""),
-                {**w, 'root': root, 'owner': owner, 'created': date(year, 6, 1)})
+                {**w, 'root': root, 'owner': owner, 'created': date(written, 6, 1)})
         await rent_db.commit()
         statement = text(f'SELECT row_to_json(t)::text FROM {line_table} t WHERE {root_table}_id=:root ORDER BY id')
         before = (await rent_db.execute(statement, {'root': root})).scalars().all()
         planned = (await rent_db.execute(text("SELECT identity,retention_until FROM organization_retention_plan(:org) WHERE entity='person'"), w)).all()
         assert {row.identity['id']: row.retention_until.isoformat() for row in planned} == {
-            people[0]['id']: '2025-12-31', people[1]['id']: '2028-12-31'}
+            people[0]['id']: expired, people[1]['id']: retained}
         await rent_db.rollback()
-        for person, until, outcome in ((people[0], '2025-12-31', 'ANONYMIZED'), (people[1], '2028-12-31', 'RESTRICTED')):
+        for person, until, outcome in ((people[0], expired, 'ANONYMIZED'), (people[1], retained, 'RESTRICTED')):
             url = f"/api/dsgvo/persons/{person['id']}"
             status = await api.get(url + '/status')
             assert status.status_code == 200, status.text
@@ -377,14 +388,16 @@ async def test_recipient_lines_use_their_own_evidence_dates_without_a_sibling_ex
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('document_until,until', [(None, '2030-12-31'), ('2024-12-31', '2028-12-31'), ('2034-12-31', '2034-12-31')])
+@pytest.mark.parametrize('document_years,years', [(None, 10), (4, 8), (14, 14)],
+                         ids=['document-of-two-years-later', 'stored-end-before-the-cost', 'stored-end-after-the-cost'])
 async def test_cost_and_original_dates_use_the_same_latest_evidence_deadline(
-        rent_world, rent_db, export_store, document_until, until):
+        rent_world, rent_db, export_store, document_years, years):
     import hashlib
     from app.core.storage import make_storage_key
-    w = rent_world
+    w, year = rent_world, evidence_year()
+    until = f'{year + years}-12-31'
     async with api_client(w) as api:
-        person, cost = await manual_cost_recipient(api, w['property'])
+        person, cost = await manual_cost_recipient(api, w['property'], invoice_year=year, service_year=year - 3)
         original = b'%PDF-1.4\nSynthetic retained invoice\n%%EOF'
         digest = hashlib.sha256(original).hexdigest()
         stored = export_store.put(make_storage_key(str(w['org']), digest), original, content_type='application/pdf')
@@ -392,9 +405,9 @@ async def test_cost_and_original_dates_use_the_same_latest_evidence_deadline(
         await rent_db.execute(text("""INSERT INTO invoice_document(id,organization_id,cost_entry_id,uploaded_by,
             storage_backend,storage_uri,original_filename,mime_type,content_byte_size,content_sha256,version,
             chain_root_id,status,released_at,retention_until,created_at) VALUES (:doc,:org,:cost,:admin,'LOCAL_FS',
-            :uri,'Synthetic.pdf','application/pdf',:size,:sha,1,:doc,'active',now(),:until,'2022-06-01')"""),
+            :uri,'Synthetic.pdf','application/pdf',:size,:sha,1,:doc,'active',now(),:until,:created)"""),
             {**w, 'doc': document, 'cost': uuid.UUID(cost['id']), 'uri': stored.uri, 'size': len(original),
-             'sha': digest, 'until': date.fromisoformat(document_until) if document_until else None})
+             'sha': digest, 'until': date(year + document_years, 12, 31) if document_years else None, 'created': date(year + 2, 6, 1)})
         await rent_db.commit()
         original_row = await rent_db.scalar(text('SELECT row_to_json(d)::text FROM invoice_document d WHERE id=:doc'), {'doc': document})
         await rent_db.rollback()
@@ -448,15 +461,18 @@ async def test_original_categories_agree_in_disclosure_command_and_organization_
                 {**values, 'type': 'BK_MIETER' if category == 'rental' else 'WEG_JAHRESABRECHNUNG',
                  'tenant': values['recipient'] if category == 'rental' else None})
             if category == 'weg':
+                # A line is kept eight years after the year it was written in, so it names that day (the default is the day of the run).
                 await rent_db.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,
-                    addressee_owner_profile_id,line_type,label,amount) VALUES (:org,:bound,:owner,'SUBTOTAL','Original owner',99)"""),
+                    addressee_owner_profile_id,line_type,label,amount,created_at)
+                    VALUES (:org,:bound,:owner,'SUBTOTAL','Original owner',99,'2026-12-31T12:00:00+01:00')"""),
                     {**values, 'bound': bound})
         elif category == 'plan':
             bound = await rent_db.scalar(text("""INSERT INTO economic_plan(organization_id,property_id,plan_year,
                 period_start,period_end,reserve_contribution_total,status,engine_version,snapshot_payload,snapshot_sha256)
                 VALUES (:org,:property,2026,'2026-01-01','2026-12-31',0,'finalized','legacy','{}',repeat('b',64)) RETURNING id"""), values)
             await rent_db.execute(text("""INSERT INTO economic_plan_line(organization_id,economic_plan_id,
-                owner_profile_id,line_type,label,planned_amount) VALUES (:org,:bound,:owner,'SUBTOTAL','Original plan',99)"""),
+                owner_profile_id,line_type,label,planned_amount,created_at)
+                VALUES (:org,:bound,:owner,'SUBTOTAL','Original plan',99,'2026-12-31T12:00:00+01:00')"""),
                 {**values, 'bound': bound})
         else:
             bound = await rent_db.scalar(text("""INSERT INTO dunning_notice(organization_id,tenant_profile_id,
@@ -773,3 +789,99 @@ async def test_an_issued_unit_notice_binds_each_frozen_owner_also_after_an_owner
         assert erased.json()['applied'] == 'RESTRICTED'
         assert await rent_db.scalar(original_sql, {'bound': bound}) == original
         await rent_db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_finalized_statement_block_binds_both_frozen_owners_after_correction(rent_world, rent_db, export_store):
+    import json
+    from app.engine.canonical import canonical_sha256
+
+    w = {**rent_world, 'property': uuid.uuid4(), 'unit': uuid.uuid4()}
+    await rent_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Synthetic WEG','WEG')"), w)
+    await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+        VALUES (:unit,:org,:property,'2','WOHNUNG',100,100,1000)"""), w)
+    await rent_db.commit()
+    async with api_client(w) as api:
+        owners = {}
+        for name in ('Bernd', 'Carla'):
+            person = await api.post('/api/persons', json={'first_name': name, 'last_name': 'Brandt'})
+            assert person.status_code == 201, person.text
+            owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+            assert owner.status_code == 201, owner.text
+            # Both holdings ended before the erasure request. No active relationship masks the binding.
+            history = await rent_db.scalar(text('''INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,valid_to)
+                VALUES (:org,:unit,CAST(:owner AS uuid),'2020-01-01','2026-01-01') RETURNING id'''),
+                {**w, 'owner': owner.json()['id']})
+            await rent_db.commit()
+            owners[name] = {'person': person.json()['id'], 'owner': owner.json()['id'], 'history': history}
+        payload = {'display_names': {'schema_version': 1, 'values': {}}, 'result': {'blocks': [
+            {'unit_id': str(w['unit']), 'since': '2020-01-01', 'owner_profile_ids': [v['owner'] for v in owners.values()]}]}}
+        bound = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,
+            period_start,period_end,status,engine_version,snapshot_payload,snapshot_sha256)
+            VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2025-01-01','2025-12-31','finalized','m4.20.0',
+                CAST(:payload AS jsonb),:sha) RETURNING id'''),
+            {**w, 'payload': json.dumps(payload), 'sha': canonical_sha256(payload)})
+        await rent_db.execute(text('''INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,
+            addressee_unit_id,addressee_since,created_at) VALUES (:org,:bound,'SUBTOTAL','Unit amount',99,:unit,'2020-01-01','2026-03-15')'''),
+            {**w, 'bound': bound})
+        await rent_db.commit()
+        original_sql = text('SELECT row_to_json(t)::text FROM settlement_run t WHERE id=:bound')
+        original = await rent_db.scalar(original_sql, {'bound': bound})
+        await rent_db.rollback()
+        expected = [{'kind': 'FINALIZED_OWNERSHIP', 'entity_type': 'settlement_run', 'entity_id': str(bound),
+                     'retention_until': '2034-12-31'}]
+        for owner in owners.values():
+            response = await api.get(f"/api/dsgvo/persons/{owner['person']}/status")
+            assert response.status_code == 200, response.text
+            assert (response.json()['decision'], response.json()['bindings']) == ('RESTRICT', expected)
+        carla = owners['Carla']
+        corrected = await api.post(f"/api/ownership/{carla['history']}/correction", json={'valid_from': '2021-01-01', 'mea_share': '1'})
+        assert corrected.status_code == 201, corrected.text
+        url = f"/api/dsgvo/persons/{carla['person']}"
+        status = await api.get(url + '/status')
+        assert status.status_code == 200, status.text
+        assert (status.json()['decision'], status.json()['bindings']) == ('RESTRICT', expected)
+        assert (await api.post(url + '/anonymize')).status_code == 409
+        erased = await api.post(url + '/request-deletion')
+        assert erased.status_code == 200, erased.text
+        assert erased.json()['applied'] == 'RESTRICTED'
+        disclosure = await api.get(url + '/export')
+        assert disclosure.status_code == 200, disclosure.text
+        assert disclosure.json()['person']['last_name'] == 'Brandt'
+        assert await rent_db.scalar(original_sql, {'bound': bound}) == original
+        await rent_db.rollback()
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_computed_statement_restricts_both_former_owners_after_correction(rent_world, rent_db, export_store, monkeypatch):
+    from app.services import weg_settlement_service
+    from tests.test_m4_weg import _single_unit_weg, _draft_run, _finalize_statement
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world, co_owner=True)
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        rows = (await rent_db.execute(text("""SELECT h.id,h.owner_profile_id::text,p.person_id
+            FROM ownership_history h JOIN owner_profile p ON p.id=h.owner_profile_id WHERE h.unit_id=:unit"""),
+            {'unit': uuid.UUID(w['unit'])})).all()
+        await rent_db.rollback()
+        assert len(rows) == 2
+        for history, owner, person in rows:
+            response = await api.patch(f'/api/ownership/{history}', json={'valid_to': '2025-12-31'})
+            assert response.status_code == 200, response.text
+
+            async def check_binding(person):
+                response = await api.get(f'/api/dsgvo/persons/{person}/status')
+                assert response.status_code == 200, response.text
+                assert response.json()['decision'] == 'RESTRICT'
+                assert any(b['kind'] == 'FINALIZED_OWNERSHIP' and b['entity_id'] == run for b in response.json()['bindings'])
+                assert (await api.post(f'/api/dsgvo/persons/{person}/anonymize')).status_code == 409
+
+            await check_binding(person)
+            if owner == w['carla']:
+                corrected = await api.post(f'/api/ownership/{history}/correction',
+                    json={'valid_from': '2021-01-01', 'mea_share': '50'})
+                assert corrected.status_code == 201, corrected.text
+                await check_binding(person)

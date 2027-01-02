@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatLegalMea, formatMeaFraction, formatMeaNumber } from "./mea";
+import { formatLegalMea, formatMeaFraction, formatMeaNumber, formatMeaShare } from "./mea";
 
 const confirmed = { mea_scale_status: "CONFIRMED", mea_denominator: 1000 } as const;
 
@@ -10,6 +10,19 @@ describe("formatMeaNumber", () => {
 
   it("shows a value that is not a plain decimal as stored", () => {
     expect(formatMeaNumber("1/3")).toBe("1/3");
+  });
+});
+
+describe("formatMeaShare", () => {
+  it("writes an ownership share in the short form", () => {
+    expect(formatMeaShare("250.000000")).toBe("250");
+    expect(formatMeaShare("12.125000")).toBe("12,125");
+  });
+
+  it("shows the empty marker for a share that is not recorded", () => {
+    expect(formatMeaShare(null)).toBe("—");
+    expect(formatMeaShare(undefined)).toBe("—");
+    expect(formatMeaShare("")).toBe("—");
   });
 });
 

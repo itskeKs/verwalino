@@ -1,3 +1,12 @@
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ListState } from "../components/ui/list-state";
+import { categoryLabel } from "../lib/domainLabels";
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
+import { DateField } from "../components/ui/date-field";
+import { Select } from "../components/ui/select";
+import { personName } from "../lib/personName";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
  *
@@ -6,12 +15,14 @@
  * Inline creation with category defaults pre-populated.
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   exportCostEntriesCsv,
   listCostEntries,
   listCostCategories,
+  listPersons,
   listProperties,
   listVendors,
   createCostEntry,
@@ -21,11 +32,12 @@ import type {
   CostCategory,
   CostEntryCreate,
   CostEntryStatus,
+  Person,
   Property,
   Vendor,
 } from "../api/types";
 import type { CostEntryListQuery } from "../api/endpoints";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { rentAmount } from "../lib/rentAmount";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
@@ -36,8 +48,8 @@ import {
   fromDbApportionability,
   fromDbDistributionKey,
   DISTRIBUTION_KEY_LABELS,
-  APPORTIONABILITY_LABELS,
 } from "../lib/costVocabulary";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const STATUS_OPTIONS: { value: CostEntryStatus | ""; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -86,13 +98,28 @@ function makeEmptyForm(): CostEntryCreate {
   };
 }
 
+/** Each vendor by the name and the town of its person, in the order the server lists them, which is by that name. A vendor
+ *  whose person cannot be read is numbered in this order, never named by its id. */
+function vendorChoices(vendors: Vendor[], persons: Person[]) {
+  let unnamed = 0;
+  return vendors.map((vendor) => {
+    const person = persons.find((item) => item.id === vendor.person_id);
+    const name = personName(person, "");
+    const parts = name ? [name, person?.city] : [`Dienstleister ${++unnamed}`, vendor.vat_id && `USt-IdNr. ${vendor.vat_id}`];
+    return { id: vendor.id, label: parts.filter(Boolean).join(" · ") };
+  });
+}
+
 export function CostEntriesPage() {
+  const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
   const [entries, setEntries] = useState<CostEntry[]>([]);
   const [categories, setCategories] = useState<CostCategory[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [persons, setPersons] = useState<Person[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<CostEntryCreate>(makeEmptyForm());
@@ -130,21 +157,24 @@ export function CostEntriesPage() {
       listCostCategories(),
       listProperties(),
       listVendors(),
+      // Only names the vendors: a refused or failed read does not take the list away.
+      listPersons().catch(() => [] as Person[]),
     ])
-      .then(([e, c, p, v]) => {
+      .then(([e, c, p, v, names]) => {
         if (!current()) return;
         setLoaded({ query: params, key: queryKey });
         setEntries(e);
         setCategories(c);
         setProperties(p);
         setVendors(v);
+        setPersons(names);
       })
       .catch((err) => {
         if (!current()) return;
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => { if (current()) setLoading(false); });
@@ -197,7 +227,7 @@ export function CostEntriesPage() {
         URL.revokeObjectURL(url);
       }
     } catch (reason) {
-      if (current()) setDownloadError(reason instanceof Error ? reason.message : "CSV konnte nicht geladen werden.");
+      if (current()) setDownloadError(reason instanceof Error ? errorMessage(reason) : "CSV konnte nicht geladen werden.");
     } finally {
       if (current()) { lifecycle.current.downloading = false; setDownloading(false); }
     }
@@ -205,12 +235,12 @@ export function CostEntriesPage() {
 
   function getCategoryLabel(id: string): string {
     const cat = categories.find((c) => c.id === id);
-    return cat ? `${cat.code} ${cat.label}` : id.slice(0, 8);
+    return categoryLabel(cat);
   }
 
   function getPropertyName(id: string): string {
     const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+    return prop ? prop.name : "Objekt nicht verfügbar";
   }
 
   function onCategoryChange(categoryId: string) {
@@ -234,6 +264,7 @@ export function CostEntriesPage() {
   }
 
   function openCreate() {
+    setSaveError(null);
     setAmountError(null);
     setForm(makeEmptyForm());
     setShowForm(true);
@@ -242,7 +273,7 @@ export function CostEntriesPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAmountError(null);
-    setError(null);
+    setSaveError(null);
     const amounts = {
       gross_amount: rentAmount(form.gross_amount),
       vat_amount: form.vat_amount?.trim() ? rentAmount(form.vat_amount) : null,
@@ -278,60 +309,40 @@ export function CostEntriesPage() {
       setShowForm(false);
       reload();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(String(err));
-      }
+      setSaveError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Kostenpositionen</h1>
+    <div className="p3-page grid gap-6">
+      <div className={headerRow}>
+        <h1>Kostenpositionen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Kostenposition
         </button>
       </div>
 
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
-        <select
+      <div className="cost-entry-filters actions">
+        <Select
           aria-label="Statusfilter"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Objekte</option>
           {properties.map((p) => (
@@ -339,58 +350,59 @@ export function CostEntriesPage() {
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
-      <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      <div className="actions">
+        <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      </div>
       {downloading && <p>CSV wird geladen…</p>}
       {downloadError && <p role="alert" className="error-text">{downloadError} Bitte CSV herunterladen erneut versuchen.</p>}
-      {error && <p className="error-text">{error} <button type="button" onClick={reload}>Liste erneut laden</button></p>}
-      {currentDataset && <div>
+      {currentDataset && <div className="grid gap-2">
         <p>Listensumme Brutto: <output aria-label="Listensumme Brutto">{formatMoney(entries.reduce((total, entry) => total + centsFromDecimal(entry.gross_amount), 0n))}</output></p>
         <p>Bruttosumme aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen und ersetzten Kosten sowie negativen Korrekturen je Filter.</p>
       </div>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neue Kostenposition anlegen</h2>
           {amountError && <p id="cost-amount-error" role="alert" className="error-text">{amountError.message}</p>}
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
               Objekt *
-              <select
+              <Select
                 required
                 value={form.property_id}
                 onChange={(e) =>
                   setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt wählen --</option>
+                <option value="">Objekt wählen</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Kategorie *
-              <select
+              <Select
                 required
                 value={form.cost_category_id}
                 onChange={(e) => onCategoryChange(e.target.value)}
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Dienstleister
-              <select
+              <Select
                 value={form.vendor_id ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -399,18 +411,17 @@ export function CostEntriesPage() {
                   })
                 }
               >
-                <option value="">(kein)</option>
-                {vendors.map((v) => (
+                <option value="">Kein Dienstleister</option>
+                {vendorChoices(vendors, persons).map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.id.slice(0, 8)}
+                    {v.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.invoice_date}
                 onChange={(e) =>
@@ -420,8 +431,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_from}
                 onChange={(e) =>
@@ -431,8 +441,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_to}
                 onChange={(e) =>
@@ -477,7 +486,7 @@ export function CostEntriesPage() {
               <input
                 type="text"
                 inputMode="decimal"
-                placeholder="19.00"
+                placeholder="19,00"
                 aria-invalid={amountError?.field === "vat_rate"}
                 aria-describedby={amountError?.field === "vat_rate" ? "cost-amount-error" : undefined}
                 value={form.vat_rate ?? ""}
@@ -503,8 +512,8 @@ export function CostEntriesPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
-              <select
+              Verteilerschlüssel Eigentümer
+              <Select
                 value={form.owner_distribution_key ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -518,11 +527,11 @@ export function CostEntriesPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
-              <select
+              Verteilerschlüssel Mieter
+              <Select
                 value={form.tenant_distribution_key ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -536,23 +545,19 @@ export function CostEntriesPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit *
-              <select
+              <Select
                 required
                 value={form.tenant_apportionable}
                 onChange={(e) =>
                   setForm({ ...form, tenant_apportionable: e.target.value })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                <ApportionabilityOptions />
+              </Select>
             </label>
             <label>
               Umlagefähiger Betrag (Mieter)
@@ -571,7 +576,10 @@ export function CostEntriesPage() {
                 }
               />
             </label>
-            <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+            {(form.property_id || saveError) && <div className="grid gap-2">
+              <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+              {saveError && <p role="alert" className="error-text">{saveError}</p>}
+            </div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -592,19 +600,22 @@ export function CostEntriesPage() {
         </div>
       )}
 
-      {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
-      ) : entries.length === 0 ? (
-        <p className="empty-hint">Keine Kostenpositionen vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
+      <ListState flush loading={loading} error={error ? `Liste nicht verfügbar. ${error}` : null}
+        retry={reload} empty={null} />
+      {!loading && !error && entries.length === 0 && (
+        <div className="card grid gap-4">
+          <ListState flush loading={false} error={null} empty="Keine Kostenpositionen vorhanden." />
+        </div>
+      )}
+      {currentDataset && entries.length > 0 && (
+        <div className="card">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Datum</th>
                 <th>Kategorie</th>
                 <th>Objekt</th>
-                <th>Brutto</th>
+                <th className="numeric">Brutto</th>
                 <th>Status</th>
                 <th>Quelle</th>
                 <th></th>
@@ -615,21 +626,21 @@ export function CostEntriesPage() {
                 <tr key={entry.id}>
                   <td>{formatDate(entry.invoice_date)}</td>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
-                  <td>{getPropertyName(entry.property_id)}</td>
-                  <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
+                  <td><BreakableText>{getPropertyName(entry.property_id)}</BreakableText></td>
+                  <td className="numeric">
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>
                   <td>
                     <span
                       className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
                     >
-                      {STATUS_LABELS[entry.status] ?? entry.status}
+                      {STATUS_LABELS[entry.status] ?? "Unbekannt"}
                     </span>
                   </td>
                   <td><SourceBadge source={entry.source} /></td>
                   <td>
                     <Link
-                      to={`/kosten/${entry.id}`}
+                      to={`/kosten/${entry.id}`} state={listReturnState}
                       className="btn btn--small"
                     >
                       Details
@@ -638,7 +649,7 @@ export function CostEntriesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

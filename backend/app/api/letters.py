@@ -45,7 +45,7 @@ class IssueRequest(BaseModel):
 @router.get("/templates")
 async def templates(auth: AuthContext = Depends(get_current_user), db: AsyncSession = Depends(get_live_member_db)):
     return (await db.execute(text("""SELECT id,name,subject,body,created_at,updated_at FROM letter_template
-        WHERE organization_id=:org ORDER BY name,id"""), {"org": auth.organization_id})).mappings().all()
+        WHERE organization_id=:org ORDER BY name COLLATE "de-DE-x-icu",id"""), {"org": auth.organization_id})).mappings().all()
 
 
 @router.post("/templates", status_code=201)

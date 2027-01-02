@@ -8,7 +8,7 @@ from pytest_bdd import given, scenario, then, when
 
 from app.core.config import settings
 from app.core.storage import LocalFsDocumentStore, set_store
-from tests.bdd.steps.browser_common import PageRequests, browser_step, hosted_stack
+from tests.bdd.steps.browser_common import browser_step, choose, hosted_stack, PageRequests
 from tests.conftest import _make_session_cookie
 from tests.test_allocation_adoptions import confirm_grant
 from tests.test_allocation_correction_preview import prepared
@@ -81,9 +81,9 @@ async def confirm_successor(browser_world):
         await page.set_viewport_size({'width': width, 'height': 1000})
         present = await selector.count()
         if present:
-            await selector.select_option(index=0)
+            await choose(selector, index=0)
             await expect(submit).to_be_disabled()
-            await selector.select_option(label='Teil 3 · 60,00 €')
+            await choose(selector, label='Teil 3 · 60,00 €')
             assert await selector.evaluate('element => element.getBoundingClientRect().right <= innerWidth')
             await expect(submit).to_be_enabled()
         if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
@@ -103,10 +103,17 @@ async def exact_coverage(browser_world, covered_allocation):
     request = browser_world.page.request
     result = await request.get(f"/api/logical-documents/{proposal['logical_document_id']}/allocation-adoptions")
     assert result.ok
-    costs = (await result.json())['item']['costs']
+    adoption = (await result.json())['item']
+    costs = adoption['costs']
     for cost, expected in zip(costs, ('19.00', '40.00', '0.00'), strict=True):
         response = await request.get(f"/api/cost-entries/{cost['cost_entry_id']}")
         assert response.ok and (await response.json())['bank_open_amount'] == expected
     response = await request.get(f'/api/bank-transactions?bank_account_id={bank}&status=ZUGEORDNET')
     assert response.ok
     assert [(row['id'], row['cost_entry_id']) for row in (await response.json())['items']] == [(debit, original)]
+
+    # The adopted costs still lead to the retained original after a correction.
+    page = browser_world.page
+    await page.get_by_role('link', name='Freigegebenes Original zu allen Teilkosten öffnen').click()
+    await expect(page).to_have_url(f"{browser_world.session.base_url}/belege/{adoption['source_document_id']}")
+    await expect(page.get_by_role('link', name='Dokument ansehen')).to_be_visible()

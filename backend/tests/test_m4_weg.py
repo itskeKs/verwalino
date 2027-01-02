@@ -16,6 +16,8 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
+from tests.weg_statement import statement_block
+from tests.weg_record_clock import at, clock as clock
 from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture, finalize_weg_fixture, weg_values, reserve_evidence
 import pytest
@@ -114,7 +116,26 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
-def _seed_weg(seed_data, paid=True):
+def _add_cost(cur, org, property_id, user_id, code, gross, owner_key="MEA", *, paid=True):
+    """One confirmed cost of 2025 in the category `code`; `paid` adds the outgoing bank line of the year."""
+    ce = uuid.uuid4()
+    cur.execute("SELECT id FROM cost_category WHERE code=%s AND plan_version=1", (code,))
+    category = cur.fetchone()[0]
+    cur.execute(
+        "INSERT INTO cost_entry (id, organization_id, property_id, cost_category_id, cost_category_plan_version, "
+        "invoice_date, service_period_from, service_period_to, gross_amount, owner_distribution_key, "
+        "tenant_distribution_key, tenant_apportionable, status, source, confirmed_at, confirmed_by) "
+        "VALUES (%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,'confirmed','MANUAL',now(),%s)",
+        (str(ce), str(org), str(property_id), str(category), date(2025, 6, 1), date(2025, 1, 1), date(2025, 12, 31),
+         gross, owner_key, "MEA", "NICHT_UMLAGEFAEHIG", str(user_id)),
+    )
+    if paid:
+        # The statement charges a cost in the year it was paid (#903).
+        pay_cost_sync(cur, ce)
+    return ce
+
+
+def _seed_weg(seed_data, paid=True, iban=None):
     import psycopg2
 
     org = str(seed_data["org_a_id"])
@@ -134,10 +155,6 @@ def _seed_weg(seed_data, paid=True):
     conn.autocommit = False
     try:
         cur = conn.cursor()
-
-        def cat(code):
-            cur.execute("SELECT id FROM cost_category WHERE code=%s AND plan_version=1", (code,))
-            return cur.fetchone()[0]
 
         cur.execute(
             "INSERT INTO property (id, organization_id, name, management_type) VALUES (%s,%s,%s,%s)",
@@ -169,15 +186,16 @@ def _seed_weg(seed_data, paid=True):
                 (str(uuid.uuid4()), org, str(uid), str(oid), date(2000, 1, 1), None),
             )
 
-        # Bank accounts (model anchor; manual balances captured at report time).
-        for bid, atype, label in [
-            (ids["bank_giro"], "LAUFEND", "Girokonto"),
-            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto"),
+        # Bank accounts (model anchor; manual balances captured at report time). Only the Girokonto takes an `iban`: a
+        # LAUFEND account needs one in an organization import, and it cannot be given later once a bank line uses it.
+        for bid, atype, label, account_iban in [
+            (ids["bank_giro"], "LAUFEND", "Girokonto", iban),
+            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto", None),
         ]:
             cur.execute(
-                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) "
-                "VALUES (%s,%s,%s,%s,%s)",
-                (str(bid), org, str(ids["property"]), atype, label),
+                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (str(bid), org, str(ids["property"]), atype, label, account_iban),
             )
 
         # Cost entries (active chain) for 2025. Owner sphere reads
@@ -185,23 +203,8 @@ def _seed_weg(seed_data, paid=True):
         #   Gartenpflege 4000 UMLAGEFAEHIG ; Verwalter 3000 NICHT_UMLAGEFAEHIG ;
         #   Ruecklagen-Zufuehrung 6000 (ERHALTUNGSRUECKLAGE, reserve_relevant).
         def add_cost(code, gross, owner_key="MEA"):
-            ce = uuid.uuid4()
-            cur.execute(
-                "INSERT INTO cost_entry (id, organization_id, property_id, cost_category_id, cost_category_plan_version, "
-                "invoice_date, service_period_from, service_period_to, gross_amount, owner_distribution_key, "
-                "tenant_distribution_key, tenant_apportionable, status, source, confirmed_at, confirmed_by) "
-                "VALUES (%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,'confirmed','MANUAL',now(),%s)",
-                (
-                    str(ce), org, str(ids["property"]), str(cat(code)),
-                    date(2025, 6, 1), date(2025, 1, 1), date(2025, 12, 31),
-                    gross, owner_key, "MEA", "NICHT_UMLAGEFAEHIG",
-                    str(seed_data["user_a_admin_id"]),
-                ),
-            )
-            if paid and code != "ERHALTUNGSRUECKLAGE":
-                # The statement charges a cost in the year it was paid (#903): an outgoing bank line of the year.
-                pay_cost_sync(cur, ce)
-            return ce
+            return _add_cost(cur, org, ids["property"], seed_data["user_a_admin_id"], code, gross, owner_key,
+                             paid=paid and code != "ERHALTUNGSRUECKLAGE")
 
         ids["ce_garten"] = add_cost("GARTENPFLEGE", Decimal("4000.00"))
         ids["ce_verwalter"] = add_cost("WEG_VERWALTERKOSTEN", Decimal("3000.00"))
@@ -229,7 +232,8 @@ def m4_withdrawal_seed(m4_seed):
     return {**m4_seed, 'ce_garten': str(receipt)}
 
 
-async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legacy_due_day=..., plan_year=2025):
+async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legacy_due_day=..., plan_year=2025,
+                                    administration="3000.00"):
     """Create + finalize a Wirtschaftsplan with the two owners' MEA shares."""
     resp = await client.post("/api/economic-plans", json={
         "property_id": m4_seed["property"],
@@ -242,11 +246,11 @@ async def _create_and_finalize_plan(client, m4_seed, reserve="6000.00", *, legac
     if legacy_due_day is not ...:
         with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
             cursor.execute('UPDATE economic_plan SET monthly_due_day=%s WHERE id=%s', (legacy_due_day, plan_id))
-    # Planned: Gartenpflege 4000 + Verwalter 3000 = 7000 cost; reserve 6000.
+    # Defaults: Gartenpflege 4000 + Verwalter 3000 = 7000 cost; reserve 6000.
     body = {
         "planned_costs": [
             {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "4000.00", "cost_group": "UMLAGEFAEHIG"},
-            {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": "3000.00", "cost_group": "NICHT_UMLAGEFAEHIG"},
+            {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": administration, "cost_group": "NICHT_UMLAGEFAEHIG"},
         ],
         "reserve_contribution_total": reserve,
     }
@@ -473,7 +477,7 @@ async def test_previous_late_failure_rolls_back_new_draft(client_a_admin, previo
     async def fail_after_insert(self, event):
         if event.entity_type == "economic_plan":
             calls.append(event.entity_id)
-            raise HTTPException(422, "Synthetic late plan audit failure")
+            raise HTTPException(422, "Im Test abgelehnt.")
         return await original(self, event)
 
     monkeypatch.setattr(AuditRepository, "create", fail_after_insert)
@@ -866,6 +870,7 @@ class TestM4WirtschaftsplanE2E:
 # WEG-Jahresabrechnung end-to-end -- the hand-checked Abrechnungsspitze.
 # ===========================================================================
 class TestM4WegSettlementE2E:
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     @pytest.mark.parametrize('reserve,anna_reserve,anna_advance', [
         ('6000.00', '3600.00', '7800.00'), ('6000.01', '3600.01', '7800.01')])
@@ -890,26 +895,12 @@ class TestM4WegSettlementE2E:
         assert data["total_cost"] == "7000.00"
 
         lines = data["lines"]
-        # Per-owner OWNER_COST_TOTAL: A 7000*600/1000 = 4200 ; B = 2800.
-        cost_totals = {ln["addressee_owner_profile_id"]: ln["amount"]
-                       for ln in lines if ln["line_type"] == "OWNER_COST_TOTAL"}
-        assert cost_totals[m4_withdrawal_seed["owner_a"]] == "4200.00"
-        assert cost_totals[m4_withdrawal_seed["owner_b"]] == "2800.00"
-
-        # Plan Soll: the plan advance per owner is cost+reserve share:
-        #   A 13000*600/1000 = 7800 ; B = 5200.
-        plan_adv = {ln["addressee_owner_profile_id"]: ln["amount"]
-                    for ln in lines if ln["line_type"] == "PLAN_ADVANCE"}
-        assert plan_adv[m4_withdrawal_seed["owner_a"]] == anna_advance
-        assert plan_adv[m4_withdrawal_seed["owner_b"]] == "5200.00"
-
-        # Planned reserve is owner Soll, not a cost: both Spitzen are zero.
-        spitze = {ln["addressee_owner_profile_id"]: ln["amount"]
-                  for ln in lines if ln["line_type"] == "ABRECHNUNGSSPITZE"}
-        assert spitze[m4_withdrawal_seed["owner_a"]] == "0.00"
-        assert spitze[m4_withdrawal_seed["owner_b"]] == "0.00"
-        reserve_soll = {ln["addressee_owner_profile_id"]: ln["amount"]
-                        for ln in lines if ln["line_type"] == "RESERVE_SOLL"}
+        anna, bernd = (statement_block(data, m4_withdrawal_seed[key]) for key in ("owner_a", "owner_b"))
+        assert (anna["owner_cost_total"], bernd["owner_cost_total"]) == ("4200.00", "2800.00")
+        assert (anna["plan_soll"], bernd["plan_soll"]) == (anna_advance, "5200.00")
+        assert anna["abrechnungsspitze"] == bernd["abrechnungsspitze"] == "0.00"
+        reserve_soll = {m4_withdrawal_seed["owner_a"]: anna["plan_reserve_soll"],
+                        m4_withdrawal_seed["owner_b"]: bernd["plan_reserve_soll"]}
         assert reserve_soll == {m4_withdrawal_seed["owner_a"]: anna_reserve,
                                 m4_withdrawal_seed["owner_b"]: "2400.00"}
         assert sum(map(Decimal, reserve_soll.values())) == Decimal(reserve)
@@ -935,17 +926,22 @@ class TestM4WegSettlementE2E:
         assert sum(Decimal(row["plan_reserve_total"]) for row in frozen_reserve) == Decimal(reserve)
         frozen_advance = {row["owner_profile_id"]: Decimal(row["plan_advance_total"])
                           for row in payload["inputs"]["plan_advances"]}
-        for frozen in payload["result"]["owners"]:
-            owner = frozen["owner_profile_id"]
+        for frozen in payload["result"]["blocks"]:
+            owner, = frozen["owner_profile_ids"]
             assert (Decimal(frozen["owner_cost_total"]) + Decimal(reserve_soll[owner]) - frozen_advance[owner]
                     == Decimal(frozen["abrechnungsspitze"]) == Decimal("0.00"))
         await app_rw_session.rollback()
 
         # A reserve cost position is not cash: no owner has paid a contribution.
-        res_owner = {ln["addressee_owner_profile_id"]: ln["amount"]
-                     for ln in lines if ln["line_type"] == "RESERVE_CONTRIBUTION"
-                     and ln["addressee_owner_profile_id"] is not None}
-        assert res_owner == {}
+        assert anna["subtotal_reserve"] == bernd["subtotal_reserve"] == "0.00"
+        for block in (anna, bernd):
+            amounts = {line["line_type"]: line["amount"] for line in lines
+                       if (line.get("addressee_unit_id"), line.get("addressee_since")) == (block["unit_id"], block["since"])}
+            assert amounts["OWNER_COST_TOTAL"] == block["owner_cost_total"]
+            assert amounts["PLAN_ADVANCE"] == block["plan_soll"]
+            assert amounts["RESERVE_SOLL"] == block["plan_reserve_soll"]
+            assert amounts["ABRECHNUNGSSPITZE"] == block["abrechnungsspitze"]
+            assert "RESERVE_CONTRIBUTION" not in amounts
 
         # Cash development: 20000 opening + 0 paid - 8000 override = 12000.
         closing = next(ln for ln in lines if ln["line_type"] == "RESERVE_CLOSING")
@@ -953,6 +949,7 @@ class TestM4WegSettlementE2E:
         opening = next(ln for ln in lines if ln["line_type"] == "RESERVE_OPENING")
         assert opening["amount"] == "20000.00"
 
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_sum_owner_cost_equals_total(self, client_a_admin, m4_seed):
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed)
@@ -988,6 +985,7 @@ class TestM4WegSettlementE2E:
             "code": "WEG_PLAN_REQUIRED", "message": "Bitte wählen Sie einen gültigen Wirtschaftsplan.",
         }
 
+    @pytest.mark.engine_m4_19
     @pytest.mark.asyncio
     async def test_weg_pdf_renders_for_finalized(self, client_a_admin, m4_seed):
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed)
@@ -1002,6 +1000,7 @@ class TestM4WegSettlementE2E:
         assert resp.headers["content-type"] == "application/pdf"
         assert resp.content[:4] == b"%PDF"
 
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_finalized_weg_run_cannot_recompute(self, client_a_admin, m4_seed):
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed)
@@ -1014,6 +1013,7 @@ class TestM4WegSettlementE2E:
         resp = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
         assert resp.status_code == 409
 
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_payload_consistent_with_lines(self, client_a_admin, m4_seed, app_rw_session):
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed)
@@ -1033,11 +1033,11 @@ class TestM4WegSettlementE2E:
         )).first()
         payload = row[0]
         # Σ owner_cost_total in the payload result == total_cost.
-        owners = payload["result"]["owners"]
-        s = sum(Decimal(o["owner_cost_total"]) for o in owners)
+        blocks = payload["result"]["blocks"]
+        s = sum(Decimal(o["owner_cost_total"]) for o in blocks)
         assert s == Decimal(payload["result"]["cost_total"])
         # Σ spitze == cost_total - plan_advances_total (no drift).
-        s_sp = sum(Decimal(o["abrechnungsspitze"]) for o in owners)
+        s_sp = sum(Decimal(o["abrechnungsspitze"]) for o in blocks)
         assert s_sp == Decimal(payload["result"]["abrechnungsspitze_total"])
 
 
@@ -1096,7 +1096,7 @@ class TestM4VermoegensberichtE2E:
                 json=body | {"bank_balances": body["bank_balances"] + [balance]})
             assert response.status_code == 404, response.text
             responses.append(response.json())
-        assert responses == [{"detail": "Bank account not found"}] * 3
+        assert responses == [{"detail": "Bankkonto nicht gefunden."}] * 3
         assert await migrator_session.scalar(text("SELECT to_jsonb(r)::text FROM settlement_run r WHERE id=:id"), {"id": run_id}) == before
         assert await migrator_session.scalar(text("SELECT count(*) FROM settlement_line WHERE settlement_run_id=:id"), {"id": run_id}) == 0
 
@@ -1163,6 +1163,7 @@ class TestM4VermoegensberichtE2E:
 # Snapshot/hash determinism through the service (m4 section 9.1 #9).
 # ===========================================================================
 class TestM4Determinism:
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_weg_results_stable_with_distinct_attestations(self, client_a_admin, m4_withdrawal_seed):
         # Identical arithmetic retains separate evidence for each attestation.
@@ -1345,6 +1346,7 @@ class TestM4PaidAdvancesDerived:
         assert totals[str(m4_seed["owner_b"])] == "0.00"
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_weg_balance_reads_booked_payments_and_freezes_them(client_a_admin, m4_seed, app_rw_session):
     from app.engine.canonical import canonical_json, sha256_hex
@@ -1416,6 +1418,7 @@ async def test_weg_balance_reads_booked_payments_and_freezes_them(client_a_admin
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 # m4.10.0 is the newest payload shape without `inputs.plan_reserve` (#449): it has the planned reserve Soll
 # in its result block, but not the engine input beside plan_advances.
@@ -1486,6 +1489,7 @@ async def test_legacy_weg_pdf_and_digest_are_not_upgraded_on_read(client_a_admin
     assert 'plan_reserve' not in payload['inputs']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_the_original_as_it_was(
         client_a_admin, seed_data, monkeypatch):
@@ -1514,10 +1518,11 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
     computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert computed.status_code == 200, computed.text
     new = computed.json()
-    assert new['engine_version'] == 'm4.19.0'
-    owners = {o['owner_profile_id']: o for o in new['owner_results']}
-    assert (owners[w['anna']]['abrechnungsspitze'], owners[w['anna']]['units']) == ('0.00', [])
-    assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owners[bernd]['units']] == [('1', '1500.00', '1500.00')]
+    assert new['engine_version'] == 'm4.20.0'
+    seller = statement_block(new, w['anna'])
+    assert seller['abrechnungsspitze'] == '0.00' and 'unit' not in seller
+    unit = statement_block(new, bernd)['unit']
+    assert (unit['unit_number'], unit['abrechnungsspitze']) == ('1', '1500.00')
     # The superseded run is as it was: figures, engine version, digest and PDF.
     reloaded = (await api.get(f"/api/weg-settlements/{frozen['id']}")).json()
     assert reloaded['owner_results'] == frozen['owner_results']
@@ -1526,7 +1531,11 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
 
 
 @pytest.mark.asyncio
-async def test_weg_owner_change_keeps_each_owners_own_bookings(client_a_admin, m4_seed):
+@pytest.mark.parametrize('legacy_pdf', [
+    pytest.param(True, marks=pytest.mark.engine_m4_19, id='legacy-pdf'),
+    pytest.param(False, marks=pytest.mark.engine_m4_20, id='blocks'),
+])
+async def test_weg_owner_change_keeps_each_owners_own_bookings(client_a_admin, m4_seed, legacy_pdf):
     api, w = client_a_admin, m4_seed
     old = (await api.get('/api/ownership', params={'unit_id': w['u1']})).json()[0]
     response = await api.patch(f"/api/ownership/{old['id']}", json={'valid_to': '2025-06-30'})
@@ -1557,6 +1566,14 @@ async def test_weg_owner_change_keeps_each_owners_own_bookings(client_a_admin, m
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
+    if not legacy_pdf:
+        # One block per stretch of the unit's owners: the seller's until 30.06., the buyer's from 01.07. (the block carries its own
+        # period where the owner statement carried the ownership periods), each with the payments of its owner.
+        blocks = {oid: statement_block(response.json(), oid) for oid in (w['owner_a'], successor)}
+        assert (blocks[w['owner_a']]['paid'], blocks[successor]['paid']) == ('1600.00', '1900.00')
+        assert [(blocks[oid]['unit_number'], blocks[oid]['period']) for oid in (w['owner_a'], successor)] == [
+            ('1', {'start': '2025-01-01', 'end': '2025-06-30'}), ('1', {'start': '2025-07-01', 'end': '2025-12-31'})]
+        return
     results = {o['owner_profile_id']: o for o in response.json()['owner_results']}
     assert results[w['owner_a']]['paid'] == '1600.00'
     assert results[successor]['paid'] == '1900.00'
@@ -1626,6 +1643,10 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
             'plan': plan.json()['id'], 'period_start': period_start, 'period_end': period_end}
 
 
+@pytest.mark.parametrize('legacy_pdf', [
+    pytest.param(True, marks=pytest.mark.engine_m4_19, id='legacy-pdf'),
+    pytest.param(False, marks=pytest.mark.engine_m4_20, id='blocks'),
+])
 @pytest.mark.asyncio
 @pytest.mark.parametrize('valid_to,valid_from,cost,anna_figures,bernd_figures', [
     # The Spitze of the unit is one amount, 12,000.00 - 12,000.00 = 0.00, for the owner on 31.12. (#899, was
@@ -1639,7 +1660,7 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
     ('2025-06-30', '2025-07-01', '10800.00', ('0.00', '6000.00', '0.00'), ('10800.00', '6000.00', '-1200.00')),
 ])
 async def test_mid_year_owner_change_charges_the_plan_soll_to_the_dated_owner_and_the_spitze_to_the_owner_on_the_key_date(
-        client_a_admin, seed_data, valid_to, valid_from, cost, anna_figures, bernd_figures):
+        client_a_admin, seed_data, legacy_pdf, valid_to, valid_from, cost, anna_figures, bernd_figures):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, cost=cost)
     old = (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()[0]
@@ -1663,28 +1684,35 @@ async def test_mid_year_owner_change_charges_the_plan_soll_to_the_dated_owner_an
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
     result = response.json()
-    owners = {o['owner_profile_id']: o for o in result['owner_results']}
-    assert (owners[w['anna']]['owner_cost_total'], owners[w['anna']]['plan_soll'],
-            owners[w['anna']]['abrechnungsspitze']) == anna_figures
-    assert (owners[bernd]['owner_cost_total'], owners[bernd]['plan_soll'],
-            owners[bernd]['abrechnungsspitze']) == bernd_figures
-    # The unit's Spitze is one amount, frozen with its key date and its recipient (#899).
-    assert owners[w['anna']]['units'] == []
-    assert owners[bernd]['units'] == [{
-        'unit_number': '1', 'key_date': '2025-12-31', 'cost_total': cost, 'plan_reserve_soll': '0.00',
-        'plan_advance': '12000.00', 'levy_soll': '0.00', 'abrechnungsspitze': bernd_figures[2], 'amount': bernd_figures[2]}]
+    if legacy_pdf:
+        pdf = await api.get(f'/api/weg-settlements/{run}/pdf')
+        assert pdf.status_code == 200
+    else:
+        owners = {oid: statement_block(result, oid) for oid in (w['anna'], bernd)}
+        assert (owners[w['anna']]['owner_cost_total'], owners[w['anna']]['plan_soll'],
+                owners[w['anna']]['abrechnungsspitze']) == anna_figures
+        assert (owners[bernd]['owner_cost_total'], owners[bernd]['plan_soll'],
+                owners[bernd]['abrechnungsspitze']) == bernd_figures
+        # The unit's Spitze is one amount, frozen with its key date and its recipient (#899).
+        assert 'unit' not in owners[w['anna']]
+        assert owners[bernd]['unit'] == {
+            'unit_id': w['unit'], 'since': valid_from,
+            'unit_number': '1', 'key_date': '2025-12-31', 'cost_total': cost, 'plan_reserve_soll': '0.00',
+            'plan_advance': '12000.00', 'levy_soll': '0.00', 'abrechnungsspitze': bernd_figures[2]}
     assert result['balance'] == bernd_figures[2]
-    # A finalized run keeps digest and PDF.
-    frozen_pdf = (await api.get(f'/api/weg-settlements/{run}/pdf')).content
+    # A finalized run keeps its block figures and digest.
     payment = await api.post('/api/payments', json={'bank_account_id': w['bank'],
         'owner_profile_id': bernd, 'direction': 'IN', 'amount': '1000.00', 'value_date': '2026-01-05',
         'payment_type': 'HAUSGELD_VORSCHUSS', 'period_year': 2025, 'period_month': 7})
     assert payment.status_code == 201, payment.text
     assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
-    assert reloaded['owner_results'] == result['owner_results']
+    if legacy_pdf:
+        assert reloaded['owner_results'] == result['owner_results']
+        assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == pdf.content
+    else:
+        assert reloaded['block_results'] == result['block_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
 
 
 async def _book_payment(api, w, oid, amount, payment_type, value_date, *, direction='IN'):
@@ -1722,16 +1750,18 @@ async def _finalize_single_run(api, w, owners):
     return response.json()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_short_plan_keeps_its_full_planned_soll(client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, period_start='2025-07-01', period_end='2025-09-30',
                                amount='3000.00')
     result = await _finalize_single_run(api, w, [w['anna']])
-    owner = result['owner_results'][0]
+    owner = statement_block(result, w['anna'])
     assert (owner['plan_soll'], owner['abrechnungsspitze']) == ('3000.00', '0.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_short_plan_shows_one_monthly_hausgeld_on_every_output(client_a_admin, seed_data):
     # #602: planned costs 3,000.00 and a reserve contribution 1,200.00 over July..September 2025
@@ -1771,6 +1801,7 @@ async def test_short_plan_shows_one_monthly_hausgeld_on_every_output(client_a_ad
         ('2025-07-01', '400.00'), ('2025-08-01', '400.00'), ('2025-09-01', '400.00')]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_date(client_a_admin, seed_data):
     # Anna owns until 15 August, Bernd from 16 August: July and August (due on Friday 01.08.2025) are
@@ -1780,16 +1811,17 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
                                amount='3000.00')
     bernd = await _sell_unit(api, w['unit'], '2025-08-15', '2025-08-16')
     result = await _finalize_single_run(api, w, [w['anna'], bernd])
-    owners = {o['owner_profile_id']: o for o in result['owner_results']}
+    owners = {oid: statement_block(result, oid) for oid in (w['anna'], bernd)}
     assert owners[w['anna']]['plan_soll'] == '2000.00'
     assert owners[bernd]['plan_soll'] == '1000.00'
     # Computed results of the WEG engine changed (a cent moved back, #602; the edge months, #662;
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
     # the due date owes the whole installment, #898; the Spitze per unit, #899).
-    assert result['engine_version'] == 'm4.19.0'
+    assert result['engine_version'] == 'm4.20.0'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unchanged(client_a_admin, seed_data):
     # A second sale moves September's due date (01.09.2025) from Bernd to Carla: the owner account follows at
@@ -1815,7 +1847,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.19.0'
+    assert reloaded['engine_version'] == 'm4.19.1'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     # The unit account follows at once: the unit still owes its three installments of 1,000.00, and its owners are now
@@ -1829,6 +1861,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
         (w['anna'], '2025-08-15'), (bernd, '2025-08-31'), (carla, None)]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('sale_day,seller_amount,buyer_amount,seller_months,buyer_months', [
     # Plan 15.07.-10.09.2026, 3,000.00 = 3 x 1,000.00, due on the 1st: July is due on the plan's first day
@@ -1860,7 +1893,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
     offer = (await api.get(f"/api/economic-plans/{w['plan']}/hausgeld-booking")).json()
     # The statement's roster: the plan line's owner and everybody who owned a day of its period.
     result = await _finalize_single_run(api, w, [seller] + ([buyer] if sale_day <= w['period_end'] else []))
-    soll = {o['owner_profile_id']: Decimal(o['plan_soll']) for o in result['owner_results']}
+    soll = {oid: Decimal(o['plan_soll']) for o in result['block_results'] for oid in o['owner_profile_ids']}
     # The unit owes all three installments whoever owes which (#1125); who owes each is the owner on its due date,
     # which the Hausgeld offer, dunning and the settlement's plan Soll all give each owner the same way.
     ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
@@ -1892,9 +1925,10 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
         assert whole.status_code == 422 and whole.json()['detail']['code'] == 'dunning_unit_owners_changed', whole.text
     else:
         assert whole.status_code == 201 and whole.json()['principal_amount'] == '3000.00', whole.text
-    assert result['engine_version'] == 'm4.19.0'
+    assert result['engine_version'] == 'm4.20.0'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_short_plan_splits_the_planned_soll_between_dated_owners(client_a_admin, seed_data):
     api = client_a_admin
@@ -1902,11 +1936,12 @@ async def test_short_plan_splits_the_planned_soll_between_dated_owners(client_a_
                                amount='3000.00')
     bernd = await _sell_unit(api, w['unit'], '2025-07-31', '2025-08-01')
     result = await _finalize_single_run(api, w, [w['anna'], bernd])
-    owners = {o['owner_profile_id']: o for o in result['owner_results']}
+    owners = {oid: statement_block(result, oid) for oid in (w['anna'], bernd)}
     assert owners[w['anna']]['plan_soll'] == '1000.00'
     assert owners[bernd]['plan_soll'] == '2000.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_reserve_covers_only_the_unpaid_dated_soll(client_a_admin, seed_data):
     api = client_a_admin
@@ -1932,17 +1967,19 @@ async def test_reserve_covers_only_the_unpaid_dated_soll(client_a_admin, seed_da
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
-    owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
+    owners = {oid: statement_block(response.json(), oid) for oid in (w['anna'], bernd)}
     # Costs equal the plan: the unit's Spitze is 0.00 and nobody owes a difference (#899; was -49.32 / 49.32 by days).
     assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '0.00')
     assert (owners[bernd]['plan_soll'], owners[bernd]['payment_amount']) == ('6000.00', '0.00')
     # Bernd's covered 500.00 leaves the reserve: a SPLIT_RESERVE correction of -500.00.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
     corrections = [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
-    assert [(row['owner_profile_id'], row['amount']) for row in corrections] == [(bernd, '-500.00')]
+    assert [(row['unit_id'], row['since'], row.get('owner_profile_id'), row['amount']) for row in corrections] == [
+        (w['unit'], '2025-07-01', None, '-500.00')]
     assert (ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_covered_reserve_stays_in_the_reserve_ledger(client_a_admin, seed_data):
     api = client_a_admin
@@ -1968,7 +2005,7 @@ async def test_covered_reserve_stays_in_the_reserve_ledger(client_a_admin, seed_
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
-    owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
+    owners = {oid: statement_block(response.json(), oid) for oid in (w['anna'], bernd)}
     assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '0.00')
     # Anna's Soll is covered by her Hausgeld: her 500.00 reserve is not counted and stays.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
@@ -1976,6 +2013,7 @@ async def test_covered_reserve_stays_in_the_reserve_ledger(client_a_admin, seed_
     assert (ledger['contributions_total'], ledger['closing_balance']) == ('500.00', '500.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_late_cash_uses_the_frozen_m4_4_0_soll(client_a_admin, seed_data, monkeypatch):
     from unittest.mock import AsyncMock
@@ -2016,6 +2054,7 @@ async def test_late_cash_uses_the_frozen_m4_4_0_soll(client_a_admin, seed_data, 
     assert (ledger['late_cash_total'], ledger['closing_balance']) == ('0.00', '500.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(client_a_admin, seed_data):
     api = client_a_admin
@@ -2189,8 +2228,13 @@ async def test_a_year_without_a_plan_freezes_an_explicit_empty_soll(client_a_adm
     assert (ledger['late_cash_total'], ledger['closing_balance']) == ('100.00', '600.00')
 
 
+@pytest.mark.parametrize('engine', [
+    pytest.param('owner-walk', marks=pytest.mark.engine_m4_19),
+    pytest.param('blocks', marks=pytest.mark.engine_m4_20),
+])
 @pytest.mark.asyncio
-async def test_ended_ownership_without_successor_is_refused_like_the_unit_account_that_needs_it(client_a_admin, seed_data):
+async def test_ended_ownership_without_successor_is_refused_by_the_statement_and_the_unit_account(
+        client_a_admin, seed_data, engine):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     old = (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()[0]
@@ -2213,7 +2257,9 @@ async def test_ended_ownership_without_successor_is_refused_like_the_unit_accoun
     assert response.status_code == 422, response.text
     assert response.json()['detail'] == derived.json()['detail']
     # A payment without a unit is weighed by the walk, and a history the frozen lines cannot follow refuses it with the
-    # same sentence (#668).
+    # unit account error (#668). The owner walk of the statement said the same sentence; the block statement names the
+    # unit and the due day nobody owned it on (#1128): the first instalment of the plan year is due on the 1st, which
+    # New Year's Day moves to Thursday 02.01.2025.
     paid = await api.post('/api/payments', json={'bank_account_id': w['bank'], 'direction': 'IN', 'amount': '100.00',
         'value_date': '2025-03-05', 'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': w['anna'],
         'period_year': 2025, 'period_month': 3})
@@ -2221,7 +2267,12 @@ async def test_ended_ownership_without_successor_is_refused_like_the_unit_accoun
     assert (await api.post(f"/api/payments/{paid.json()['id']}/book")).status_code == 200
     ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=params)
     assert ledger.status_code == 422, ledger.text
-    assert ledger.json()['detail'] == derived.json()['detail']
+    if engine == 'owner-walk':
+        assert ledger.json()['detail'] == derived.json()['detail']
+    else:
+        assert ledger.json()['detail']['code'] == 'hausgeld_ownership_invalid'
+        assert derived.json()['detail'] == {'code': 'weg_unit_owners_unknown',
+                                            'message': 'Für Einheit 1 sind die Eigentümer am 02.01.2025 nicht bekannt.'}
 
 
 def test_dated_plan_soll_divides_the_planned_amount_by_the_dated_charges():
@@ -2240,6 +2291,7 @@ def test_dated_plan_soll_keeps_the_planned_amount_without_dated_charges():
     assert dated_plan_soll(shares) == {anna: Decimal('3000.00')}
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_unit_without_owner_change_keeps_its_planned_soll(client_a_admin, m4_seed):
     api, w = client_a_admin, m4_seed
@@ -2264,7 +2316,7 @@ async def test_unit_without_owner_change_keeps_its_planned_soll(client_a_admin, 
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
-    owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
+    owners = {oid: statement_block(response.json(), oid) for oid in (w['owner_a'], successor, w['owner_b'])}
     # 650.00 a month, due on the 1st: June's installment is due on Monday 02.06.2025, when the seller still
     # owns the unit, so the seller owes six installments and the buyer six (#898; was 3575.00 / 4225.00).
     assert owners[w['owner_a']]['plan_soll'] == '3900.00'
@@ -2273,8 +2325,12 @@ async def test_unit_without_owner_change_keeps_its_planned_soll(client_a_admin, 
     assert owners[w['owner_b']]['plan_soll'] == '5200.00'
 
 
+@pytest.mark.parametrize('engine', [
+    pytest.param('owner-walk', marks=pytest.mark.engine_m4_19),
+    pytest.param('blocks', marks=pytest.mark.engine_m4_20),
+])
 @pytest.mark.asyncio
-async def test_invalid_ownership_history_is_refused_like_the_unit_account_that_needs_it(client_a_admin, m4_seed):
+async def test_invalid_ownership_history_is_refused_by_the_statement_and_the_unit_account(client_a_admin, m4_seed, engine):
     api, w = client_a_admin, m4_seed
     old = (await api.get('/api/ownership', params={'unit_id': w['u1']})).json()[0]
     response = await api.patch(f"/api/ownership/{old['id']}", json={'valid_to': '2025-06-30'})
@@ -2311,7 +2367,14 @@ async def test_invalid_ownership_history_is_refused_like_the_unit_account_that_n
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert response.status_code == 422, response.text
-    assert response.json()['detail'] == ledger.json()['detail']
+    if engine == 'owner-walk':
+        assert response.json()['detail'] == ledger.json()['detail']
+    else:
+        # The block statement names the unit and the due day of the first instalment nobody owned the unit on: July's, due
+        # on the 1st, a Tuesday (the seller's last day is 30.06., the successor's first 01.08.).
+        assert ledger.json()['detail']['code'] == 'hausgeld_ownership_invalid'
+        assert response.json()['detail'] == {'code': 'weg_unit_owners_unknown',
+                                             'message': 'Für Einheit 1 sind die Eigentümer am 01.07.2025 nicht bekannt.'}
 
 
 @pytest.mark.asyncio
@@ -2380,9 +2443,13 @@ async def test_asset_report_recipients_have_authoritative_retention_bindings(wor
             cur.execute('SELECT entity FROM privacy_retention_facts(%s,%s) WHERE kind=%s',
                 (str(m4_seed['org_a_id']), m4_seed['person_b'], 'settlement_run'))
             assert report_id in {str(row[0]) for row in cur.fetchall()}
+            # The report 2025 is written on the day of this run (German time), and its lines keep its recipients to the end of that
+            # year plus eight, longer than its period alone (31.12.2033).
+            cur.execute("SELECT (finalized_at AT TIME ZONE 'Europe/Berlin')::date FROM settlement_run WHERE id=%s", (report_id,))
+            written = date(cur.fetchone()[0].year + 8, 12, 31)
             cur.execute("SELECT retention_until FROM organization_retention_plan(%s) WHERE entity='person' AND identity->>'id'=%s",
                 (str(m4_seed['org_a_id']), m4_seed['person_b']))
-            assert cur.fetchone()[0] == date(2034, 12, 31)
+            assert cur.fetchone()[0] == written
 
             cur.execute('UPDATE ownership_history SET valid_to=%s WHERE owner_profile_id=%s',
                 ('2026-01-01', m4_seed['owner_b']))
@@ -2391,7 +2458,7 @@ async def test_asset_report_recipients_have_authoritative_retention_bindings(wor
     status = await client_a_admin.get(url + '/status')
     assert status.status_code == 200, status.text
     assert status.json()['decision'] == 'RESTRICT'
-    assert status.json()['governing_retention_until'] == '2034-12-31'
+    assert status.json()['governing_retention_until'] == written.isoformat()
     assert any(b['entity_id'] == report_id for b in status.json()['bindings'])
     assert (await client_b_admin.get(url + '/status')).status_code == 404
     deletion = await client_a_admin.post(url + '/request-deletion')
@@ -2668,6 +2735,7 @@ async def test_resolution_levy_legacy_account_and_dunning_remain_frozen_after_li
     assert await levy_db.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n WHERE id=:id'), {'id': uuid.UUID(notice.json()['id'])}) == frozen
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('action', ['compute', 'finalize', 'coverage'])
 @pytest.mark.parametrize('value', ['', '   ', 'not-a-number', 'NaN', 'Infinity'])
@@ -2691,7 +2759,7 @@ async def test_paid_amount_errors_identify_the_owner_in_german(client_a_admin, c
     assert isinstance(detail, dict), detail
     assert detail['field'] == 'paid_total'
     assert detail['owner_profile_id'] == w['owner_a']
-    assert 'Hausgeld' in detail['message'] and 'Invalid decimal' not in detail['message']
+    assert 'Hausgeld' in detail['message'] and 'kein gültiger Betrag' not in detail['message']
     if not value.strip():
         assert detail['code'] == 'financial_inputs_incomplete'
         assert detail['blockers'][0]['code'] == 'owner_payment_coverage_missing'
@@ -2766,6 +2834,7 @@ def test_pdf_reserve_payment_source_uses_only_the_frozen_engine_version(payload_
         assert '(Periodenzuordnung, einschließlich Erstattungen). Offene oder ungebuchte Zahlungen' in html
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('hausgeld,reserve_in,reserve_out,reverse,paid,balance', [
     ('7800.00', '1000.00', '0.00', False, '7800.00', '0.00'),
@@ -2801,10 +2870,11 @@ async def test_separate_reserve_only_covers_unpaid_plan_soll(
         'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     assert response.status_code == 201, response.text
     result = (await finalize_weg_fixture(api, response.json()['id'], w)).json()
-    owner = next(o for o in result['owner_results'] if o['owner_profile_id'] == w['owner_a'])
+    owner = statement_block(result, w['owner_a'])
     assert (owner['paid'], owner['account_balance'], owner['payment_amount']) == (paid, balance, balance)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_separate_reserve_covers_negative_hausgeld_up_to_the_dated_soll(client_a_admin, m4_seed):
     from tests.test_reserve_ledger import payment
@@ -2835,23 +2905,23 @@ async def test_separate_reserve_covers_negative_hausgeld_up_to_the_dated_soll(cl
     await attest_fixture(api, 'settlement', run, values)
     result = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert result.status_code == 200, result.text
-    owner = next(o for o in result.json()['owner_results'] if o['owner_profile_id'] == oid)
+    owner = statement_block(result.json(), oid)
     # Decision 1(b) with the dated Soll: paid = -100.00 + min(500.00, 3900.00 + 100.00) = 400.00,
     # account_balance = 3900.00 - 400.00. Clara owns unit 1 on 31.12., so its Spitze is hers: costs 4200.00 + planned
     # reserve 3600.00 - Hausgeld Soll 7800.00 = 0.00 (#899; her day-weighted share was 2117.26 - 3900.00).
     assert (owner['plan_soll'], owner['account_balance'], owner['payment_amount']) == ('3900.00', '3500.00', '3500.00')
-    assert (owner['abrechnungsspitze'], [u['abrechnungsspitze'] for u in owner['units']]) == ('0.00', ['0.00'])
+    assert (owner['abrechnungsspitze'], [owner['unit']['abrechnungsspitze']]) == ('0.00', ['0.00'])
     assert next(o['paid_total'] for o in derived.json() if o['owner_profile_id'] == oid) == '400.00'
-    # Clara's covered 500.00 leaves the reserve as well: covered 500.00 plus her
-    # negative Hausgeld share -46.15 gives the -453.85 SPLIT_RESERVE correction.
+    # July through December carry half the unit's 3600.00 planned reserve.
+    # The 500.00 share less 100.00 * 3600 / 7800 stays below that 1800.00 cap.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
-    corrections = [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
-    assert [(row['owner_profile_id'], row['amount']) for row in corrections] == [(oid, '-453.85')]
-    assert ledger['contributions_total'] == '0.00'
+    assert not any(row.get('correction') == 'SPLIT_RESERVE' for row in ledger['entries'])
+    assert ledger['contributions_total'] == owner['subtotal_reserve'] == '453.85'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
-async def test_separate_reserve_cap_sums_the_owners_two_unit_advances(client_a_admin, m4_seed):
+async def test_separate_reserve_cap_applies_to_each_of_the_owners_two_units(client_a_admin, m4_seed):
     from tests.test_reserve_ledger import payment
 
     api, w = client_a_admin, m4_seed
@@ -2874,11 +2944,14 @@ async def test_separate_reserve_cap_sums_the_owners_two_unit_advances(client_a_a
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
     result = response.json()
-    owner = next(o for o in result['owner_results'] if o['owner_profile_id'] == w['owner_a'])
-    assert (owner['plan_soll'], owner['paid'], owner['account_balance'], owner['payment_amount']) == (
-        '13000.00', '13000.00', '0.00', '0.00')
+    assert len(result['block_results']) == 2
+    for unit, soll in ((w['u1'], '7800.00'), (w['u2'], '5200.00')):
+        block = statement_block(result, w['owner_a'], unit)
+        assert (block['plan_soll'], block['paid'], block['account_balance'], block['payment_amount']) == (
+            soll, soll, '0.00', '0.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_separately_paid_reserve_settles_the_complete_plan(client_a_admin, m4_seed):
     from tests.test_reserve_ledger import payment
@@ -2898,8 +2971,8 @@ async def test_separately_paid_reserve_settles_the_complete_plan(client_a_admin,
         'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     assert response.status_code == 201, response.text
     result = (await finalize_weg_fixture(api, response.json()['id'], w)).json()
-    assert len(result['owner_results']) == 2
-    for owner in result['owner_results']:
+    assert len(result['block_results']) == 2
+    for owner in result['block_results']:
         assert (owner['abrechnungsspitze'], owner['account_balance'], owner['payment_amount']) == (
             '0.00', '0.00', '0.00')
 
@@ -2959,6 +3032,7 @@ async def test_a_finalized_report_answers_with_no_saved_kontostand(client_a_admi
     assert await _saved_kontostaende(api, run_id) == {}
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('prior_plan_reserve', [None, '6000.00'])
 async def test_settlement_reserve_soll_uses_linked_plan_after_frozen_report(
@@ -2997,15 +3071,16 @@ async def test_settlement_reserve_soll_uses_linked_plan_after_frozen_report(
         'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     assert response.status_code == 201, response.text
     result = (await finalize_weg_fixture(api, response.json()['id'], w)).json()
-    assert {o['owner_profile_id']: o['abrechnungsspitze'] for o in result['owner_results']} == {
-        w['owner_a']: '0.00', w['owner_b']: '0.00'}
-    assert {ln['addressee_owner_profile_id']: ln['amount'] for ln in result['lines']
-            if ln['line_type'] == 'RESERVE_SOLL'} == expected
+    for oid, reserve in expected.items():
+        block = statement_block(result, oid)
+        assert block['abrechnungsspitze'] == '0.00'
+        assert block['plan_reserve_soll'] == reserve
     reloaded = await api.get(f'/api/weg-settlements/{report_id}')
     assert reloaded.status_code == 200, reloaded.text
     assert reloaded.json() == frozen.json()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reserve,frozen_owners', [
     # A plan without reserve is stored with 0.00, yet the reserve ledger still plans twelve 0.00 rows
@@ -3034,7 +3109,8 @@ async def test_a_settlement_freezes_no_planned_reserve_entry_for_an_owner_withou
     # The Hausgeld Soll keeps both owners, and an owner without an entry has no planned reserve Soll.
     assert sorted(row['owner_profile_id'] for row in payload['inputs']['plan_advances']) == sorted(
         [w['owner_a'], w['owner_b']])
-    assert {o['owner_profile_id']: o['plan_reserve_soll'] for o in payload['result']['owners']} == {
+    # Each owner holds one unit alone, so a block names one owner: the planned reserve Soll of each block is the owner's.
+    assert {block['owner_profile_ids'][0]: block['plan_reserve_soll'] for block in payload['result']['blocks']} == {
         w['owner_a']: reserve, w['owner_b']: '0.00'}
 
 
@@ -3415,6 +3491,7 @@ def test_pdf_of_a_former_owner_has_no_spitze_row_and_says_who_receives_it():
     assert '<td>Hausgeld-Soll laut Wirtschaftsplan</td>' in html and '<td>Zahlbetrag</td>' in html
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_booked_after_finalization_leaves_payload_digest_and_pdf_unchanged(client_a_admin, seed_data):
     api = client_a_admin
@@ -3463,7 +3540,11 @@ async def _statement_values(api, run):
 async def _compute_statement(api, run):
     response = await api.post(f'/api/weg-settlements/{run}/compute', json=await _statement_values(api, run))
     assert response.status_code == 200, response.text
-    return {row['owner_profile_id']: row for row in response.json()['owner_results']}
+    result = response.json()
+    if 'block_results' in result:
+        # These fixtures have one unit. Joint owners point to the same block.
+        return {oid: statement_block(result, oid) for block in result['block_results'] for oid in block['owner_profile_ids']}
+    return {row['owner_profile_id']: row for row in result['owner_results']}
 
 
 async def _finalize_statement(api, run):
@@ -3484,7 +3565,11 @@ def _has_no_cost_share(statement, owner):
 
 
 @pytest.mark.asyncio
-async def test_a_seller_is_credited_in_the_year_of_each_payment_also_after_the_year_of_the_sale(client_a_admin, seed_data):
+@pytest.mark.parametrize('legacy_pdf', [
+    pytest.param(True, marks=pytest.mark.engine_m4_19, id='legacy-pdf'),
+    pytest.param(False, marks=pytest.mark.engine_m4_20, id='blocks'),
+])
+async def test_a_seller_is_credited_in_the_year_of_each_payment_also_after_the_year_of_the_sale(client_a_admin, seed_data, legacy_pdf):
     from tests.test_reserve_ledger import pdf_text
 
     # Anna's Soll in 2025 is 6.000,00 (January to June of 12.000,00). She pays 3.000,00 on 20.06.2025 and 3.000,00 on
@@ -3506,20 +3591,27 @@ async def test_a_seller_is_credited_in_the_year_of_each_payment_also_after_the_y
     assert _figures(first, bernd) == ('6000.00', '0.00', '6000.00')
     # 2026: Anna has no unit and no Soll, her 3.000,00 are a credit of 3.000,00; Bernd owes the whole plan year.
     assert _figures(second, anna) == ('0.00', '3000.00', '-3000.00')
-    assert second[anna]['ownership_periods'] == [] and second[anna]['payment_amount'] == '-3000.00'
+    assert second[anna]['payment_amount'] == '-3000.00'
+    # No stretch of hers in 2026: her owner statement has no ownership period, her block has no period of its own.
+    assert (second[anna]['period'] is None) if not legacy_pdf else second[anna]['ownership_periods'] == []
     assert _has_no_cost_share(second, anna)
     assert _figures(second, bernd) == ('12000.00', '0.00', '12000.00')
     assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) == Decimal('6000.00')
-    # The finalized page and the PDF list her too.
-    finalized = {row['owner_profile_id']: row for row in (await _finalize_statement(api, run_2026))['owner_results']}
+    # The finalized page and the PDF list her too (the PDF of a block statement answers 409 until part F).
+    statement = await _finalize_statement(api, run_2026)
+    finalized = ({row['owner_profile_id']: row for row in statement['owner_results']} if legacy_pdf
+                 else {oid: statement_block(statement, oid) for oid in (anna, bernd)})
     assert _figures(finalized, anna) == ('0.00', '3000.00', '-3000.00')
     assert _figures(finalized, bernd) == ('12000.00', '0.00', '12000.00')
+    if not legacy_pdf:
+        return
     text = pdf_text((await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content)
     assert 'Bernd Neu' in text and 'Anna Alt' in text
     assert ('Hausgeld-Soll laut Wirtschaftsplan 0,00 EUR\nHausgeld gezahlt 3.000,00 EUR\n'
             'Rückstand / Guthaben aus Hausgeld -3.000,00 EUR') in text[text.index('Anna Alt'):]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_buyer_is_credited_in_the_year_before_his_first_year_for_a_payment_made_then(client_a_admin, seed_data):
     # Bernd owns from 01.01.2026 and pays 1.000,00 for January on 28.12.2025: the 2025 statement credits it with
@@ -3537,7 +3629,7 @@ async def test_a_buyer_is_credited_in_the_year_before_his_first_year_for_a_payme
     first, second = await _compute_statement(api, run_2025), await _compute_statement(api, run_2026)
     assert _figures(first, anna) == ('12000.00', '0.00', '12000.00')
     assert _figures(first, bernd) == ('0.00', '1000.00', '-1000.00')
-    assert first[bernd]['ownership_periods'] == [] and _has_no_cost_share(first, bernd)
+    assert first[bernd]['period'] is None and _has_no_cost_share(first, bernd)
     assert _figures(second, bernd) == ('12000.00', '500.00', '11500.00')
 
 
@@ -3556,6 +3648,7 @@ SELLER_AFTER_THE_SALE_CASES = {
 }
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(SELLER_AFTER_THE_SALE_CASES))
 async def test_a_former_owners_payment_after_the_sale_year_is_credited_in_the_year_it_was_received(
@@ -3575,8 +3668,11 @@ async def test_a_former_owners_payment_after_the_sale_year_is_credited_in_the_ye
     assert await _derived(api, run_2026) == expected
     assert await _roster(api, run_2026) == sorted(expected)
     statement = await _compute_statement(api, run_2026)
-    assert sorted(statement) == sorted(expected)
-    if hausgeld is not None:
+    # A netted pair still has a record block (B7), even when the input roster needs no paid figure.
+    assert sorted(statement) == sorted([anna, bernd])
+    if hausgeld is None:
+        assert _figures(statement, anna) == ('0.00', '0.00', '0.00')
+    else:
         # Soll 0,00: what she paid is her credit, nothing else of the statement moves.
         assert _figures(statement, anna) == ('0.00', hausgeld, format(Decimal('0.00') - Decimal(hausgeld), '.2f'))
         assert statement[anna].get('levy_paid') == levy and _has_no_cost_share(statement, anna)
@@ -3616,3 +3712,368 @@ async def test_an_owner_without_a_counted_payment_in_the_period_is_not_added_to_
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
     assert await _roster(api, run_2025) == [anna]
     assert await _derived(api, run_2025) == {anna: '0.00'}
+
+
+def _statement_blocks(run):
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT snapshot_payload FROM settlement_run WHERE id=%s', (run,))
+        payload = cursor.fetchone()[0]
+        cursor.execute('''SELECT addressee_unit_id::text,addressee_since::text,addressee_owner_profile_id
+                          FROM settlement_line WHERE settlement_run_id=%s ORDER BY sort_order''', (run,))
+        lines = cursor.fetchall()
+    blocks = payload['result']['blocks']
+    assert 'owners' not in payload['result']
+    assert all(owner is None and (unit is None) == (since is None) for unit, since, owner in lines)
+    assert list(dict.fromkeys((u, s) for u, s, _ in lines if u)) == [(b['unit_id'], b['since']) for b in blocks]
+    for unit in payload['inputs']['plan_units']:
+        assert sum(Decimal(b['plan_soll']) for b in blocks if b['unit_id'] == unit['unit_id']) == Decimal(unit['plan_advance_total'])
+    for fact in payload['inputs'].get('payment_record_blocks', []):
+        block, = [b for b in blocks if (b['unit_id'], b['since']) == (fact['unit_id'], fact['since'])]
+        assert block['plan_soll'] == fact['plan_soll']
+    assert sum(Decimal(b['subtotal_reserve']) for b in blocks) == sum(
+        Decimal(r['amount']) for r in payload['reserve_ledger']['entries'] if r['kind'] == 'CONTRIBUTION')
+    return blocks
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['B2', 'B10', 'B14', 'B24'])
+async def test_statement_blocks_soll_ledger_lines_and_corrected_owners(client_a_admin, monkeypatch, case, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import world, pay, SHARE, create
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at("2026-12-30"))
+    w = await world(api, case)
+    if case == 'B14':
+        response = await api.get(f"/api/weg-settlements/{w['run']}/reserve-ledger")
+        assert response.status_code == 422
+        assert response.json()['detail']['message'] == 'Für Einheit 2 sind die Eigentümer am 01.04.2026 nicht bekannt.'
+        return
+    if case == 'B2':
+        await pay(api, w, 480)
+        await pay(api, w, 120, '03-12', 'C', kind=SHARE)
+    elif case == 'B10':
+        await pay(api, w, 120, '02-10', 'C', kind=SHARE)
+        await pay(api, w, 50, '01-10', month=(2025, 12))
+    else:
+        pid = await pay(api, w, Decimal('33.33'), unit=None, month=(2026, 3))
+    await _finalize_statement(api, w['run'])
+
+    blocks = _statement_blocks(w['run'])
+    assert blocks[0]['paid'] == '0.00'
+    assert blocks[1]['owner_profile_ids'] == sorted([w['B'], w['C']])
+    if case != 'B24':
+        assert (blocks[1]['paid'], blocks[1]['subtotal_reserve']) == (
+            ('600.00', '120.00') if case == 'B2' else ('170.00', '10.00'))
+        return
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT id FROM ownership_history WHERE unit_id=%s', (w['units'][2],))
+        ids = cursor.fetchall()
+    clock(at("2027-02-10"))
+    for row, in ids:
+        await create(api, f'ownership/{row}/correction', valid_from='2021-01-01', mea_share='50')
+    await create(api, f'payments/{pid}/reverse', note='Doppelt gebucht')
+    following = await _next_statement_run(api, w, 2027, '1200.00')
+    await _finalize_statement(api, following)
+    old, new = [b for b in _statement_blocks(following) if b['unit_number'] == '2']
+    assert (old['since'], old['owner_profile_ids'], old['paid']) == ('2020-01-01', sorted([w['B'], w['C']]), '-16.67')
+    assert new['since'] == '2021-01-01'
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_block_lines_match_payload_in_both_directions():
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from app.engine.weg import compute_weg_jahresabrechnung
+    from app.engine.snapshot import build_weg_snapshot_payload
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden17Blocks
+
+    inp = TestGolden17Blocks().scenario(change=date(2026, 1, 1), reserve=True, paid=170)
+    result = compute_weg_jahresabrechnung(inp)
+    payload = build_weg_snapshot_payload(inp, result)
+    lines = []
+    service = WegSettlementService(SimpleNamespace(add=lines.append, flush=AsyncMock()), uuid.uuid4(), uuid.uuid4())
+    await service._write_weg_lines(SimpleNamespace(id=uuid.uuid4()), result)
+    assert all(line.addressee_owner_profile_id is None for line in lines)
+    assert list(dict.fromkeys((str(line.addressee_unit_id), str(line.addressee_since))
+                              for line in lines if line.addressee_unit_id)) == [
+                                  (b['unit_id'], b['since']) for b in payload['result']['blocks']]
+    assert any(line.label == 'Zuführung Erhaltungsrücklage der Einheit' and line.amount == 10 for line in lines)
+    assert all(line.label == 'Summe Ist-Kosten der Einheit' for line in lines if line.line_type == 'OWNER_COST_TOTAL')
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_missing_stretch_needs_frozen_owners_even_when_paid_is_zero(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.engine.types import OwnerPeriodInput
+    from app.engine.unit_account import Block
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from app.services.weg_settlement_service import WegSettlementService
+
+    u, buyer, seller = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    old, current = Block(u, date(2020, 1, 1)), Block(u, date(2021, 1, 1))
+    service = WegSettlementService(None, uuid.uuid4(), uuid.uuid4())
+    run = SimpleNamespace(property_id=uuid.uuid4(), management_mandate_id=None)
+    history = [OwnerPeriodInput(u, buyer, current.since, None)]
+    frozen = AsyncMock(return_value={old: (seller,)})
+    monkeypatch.setattr(WegPaymentYearRepository, 'frozen_block_owners', frozen)
+    args = run, None, {u: history}, {u: '2'}, {old, current}
+    assert await service.block_owners(*args) == {old: (seller,), current: (buyer,)}
+    frozen.return_value = {}
+    with pytest.raises(HTTPException) as error:
+        await service.block_owners(*args)
+    assert error.value.status_code == 422
+    assert error.value.detail == {'code': 'weg_unit_owners_unknown',
+                                  'message': 'Für Einheit 2 sind die Eigentümer am 01.01.2020 nicht bekannt.'}
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_sibling_scope_refuses_bernds_unnamed_payment_weighted_onto_unit_three():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from tests.weg_block_rows import Blocks, U1, U2, U3, NEW
+
+    w = Blocks()
+    w.scope = frozenset({U1, U2})
+    pid = w.pay(100, None, month=(2026, 3))
+    inputs = w.inputs(2026)
+    assert {p.unit_id for p in inputs.parts[w.rows[pid].id]} == {U2, U3}
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(w.rows.values()))),
+                         scalar=AsyncMock(return_value='Bernd Brandt'))
+    repo = WegPaymentYearRepository(db, uuid.uuid4())
+    repo.statements = AsyncMock(return_value=[])
+    with pytest.raises(HTTPException) as error:
+        await repo.payment_record(uuid.uuid4(), inputs.start, inputs.end, previous=None, unit_owners={}, plan_soll={},
+                                  scope_id=uuid.uuid4(), mandate_id=None, run_id=None, engine=NEW, blocks=inputs)
+    assert error.value.status_code == 422
+    assert error.value.detail == {'code': 'weg_payment_unit_unknown', 'message':
+        'Die Zahlung vom 10.03.2026 über 100,00 € von Bernd Brandt lässt sich keiner Einheit dieser Abrechnung '
+        'zuordnen. Bitte stornieren Sie die Zahlung und buchen Sie sie mit ihrer Einheit neu.'}
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_sibling_statements_only_include_their_own_units(client_a_admin, seed_data, migrator_session, monkeypatch):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, finalize_plan
+
+    api = client_a_admin
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    prop = await create(api, 'properties', name='Gartenweg', management_type='WEG', mea_denominator=1000)
+    people = {}
+    for name in ('Anna', 'Bernd', 'Carla'):
+        person = await create(api, 'persons', first_name=name, last_name='Brandt')
+        people[name] = await create(api, 'owner-profiles', person_id=person)
+    units = []
+    for i, group in enumerate([['Anna'], ['Bernd', 'Carla'], ['Bernd']], 1):
+        unit = await create(api, 'units', property_id=prop, number=str(i), usage_type='WOHNUNG',
+                            area='100', mea='400' if i < 3 else '200')
+        units.append(unit)
+        for owner in group:
+            await create(api, 'ownership', unit_id=unit, owner_profile_id=people[owner],
+                         valid_from='2020-01-01', mea_share=str(100 // len(group)))
+    houses = [(str(uuid.uuid4()), units[:2], 'Haus A'), (str(uuid.uuid4()), units[2:], 'Haus B')]
+    for scope, members, label in houses:
+        ids = dict(org=seed_data['org_a_id'], actor=seed_data['user_a_admin_id'], prop=prop, scope=scope, label=label)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope
+            (id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+            VALUES (:scope,:org,:prop,'WEG',:label,'2020-01-01',false,'REVIEWED',:actor)"""), ids)
+        for unit in members:
+            await migrator_session.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id)
+                VALUES (:org,:scope,:prop,:unit)"""), {**ids, 'unit': unit})
+        await migrator_session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+            VALUES (:org,:scope,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    await migrator_session.commit()
+    for scope, members, label in houses:
+        period = dict(property_id=prop, accounting_scope_id=scope, period_start='2026-01-01', period_end='2026-12-31')
+        plan = await create(api, 'economic-plans', plan_year=2026, **period)
+        await finalize_plan(api, plan, '0.00', '960.00' if label == 'Haus A' else '240.00')
+        run = await create(api, 'weg-settlements', economic_plan_id=plan, **period)
+        await _finalize_statement(api, run)
+        assert [(b['unit_id'], b['plan_soll'], b['paid']) for b in _statement_blocks(run)] == [
+            (unit, '480.00' if label == 'Haus A' else '240.00', '0.00') for unit in members]
+
+
+@pytest.mark.asyncio
+@pytest.mark.engine_m4_20
+@pytest.mark.parametrize('engine', ['m4.19.0', 'm4.20.0'])
+async def test_block_correction_keeps_the_root_and_recomputes_joint_reserve(client_a_admin, monkeypatch, clock, engine):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import world, pay, SHARE, create
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', engine)
+    api = client_a_admin
+    clock(at('2026-12-30'))
+    w = await world(api, 'B2')
+    await pay(api, w, 480)
+    await pay(api, w, 120, '03-12', 'C', kind=SHARE)
+    clock(at('2027-01-15'))
+    await _finalize_statement(api, w['run'])
+
+    def root():
+        with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute('SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=%s', (w['run'],))
+            return cursor.fetchone()
+
+    before = root()
+    assert before[0]['reserve_ledger']['contributions_total'] == ('156.00' if engine == 'm4.19.0' else '120.00')
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    clock(at('2027-03-01'))
+    correction = await create(api, f"settlements/{w['run']}/correction")
+    await _finalize_statement(api, correction)
+    assert root() == before
+    assert _statement_blocks(correction)[1]['subtotal_reserve'] == '120.00'
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_mid_month_year_has_twelve_instalments_and_no_thirteenth(monkeypatch):
+    """Use a frozen plan directly. The current creation endpoint requires a fiscal-year boundary."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.engine.mietkonto import OwnerAdvanceChargeInput
+    from app.engine.payment_blocks import block_soll
+    from app.engine.types import OwnerAdvanceInput, OwnerPeriodInput, WegBlockInput
+    from app.engine.unit_account import Block
+    from app.engine.weg import compute_weg_jahresabrechnung
+    from app.services.payment_service import PaymentService
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden1MeaTrivial
+
+    base = TestGolden1MeaTrivial()._scenario()
+    unit = base.units[0].id
+    seller, buyer = uuid.uuid4(), uuid.uuid4()
+    start, end = date(2025, 1, 15), date(2026, 1, 14)
+    history = (OwnerPeriodInput(unit, seller, start, date(2025, 12, 31)),
+               OwnerPeriodInput(unit, buyer, date(2026, 1, 1), None))
+    amount = Decimal('1200.01')
+    plan = SimpleNamespace(id=uuid.uuid4(), period_start=start, period_end=end, monthly_due_day=1)
+    service = PaymentService(None, uuid.uuid4(), uuid.uuid4())
+    lines = [OwnerAdvanceChargeInput(seller, unit, amount)]
+    monkeypatch.setattr(service, '_owner_plan_inputs', AsyncMock(return_value=(lines, history, SimpleNamespace(federal_state=None))))
+    charges = await service.unit_plan_charges(plan, unit, start, end)
+    assert len(charges) == 12 and charges[-1].period_month == 12
+    shares = await service.owner_plan_charge_totals(plan, start, end)
+    units = WegSettlementService(None, uuid.uuid4(), uuid.uuid4())._plan_units(shares, [])
+    owners = {Block(unit, h.valid_from): (h.owner_profile_id,) for h in history}
+    blocks = WegBlockInput(block_soll(history, {unit: charges}), {}, {}, {}, frozenset(), owners)
+    inp = replace(base, units=base.units[:1], period_start=start, period_end=end, owner_periods=history,
+                  plan_advances=(OwnerAdvanceInput(seller, amount),), plan_units=units, blocks=blocks,
+                  cost_positions=(replace(base.cost_positions[0], service_period_from=start,
+                                          service_period_to=end, gross_amount=amount),))
+    result = compute_weg_jahresabrechnung(inp)
+    assert [(b.plan_advance, b.owner_cost_total) for b in result.blocks] == [(amount, 0), (0, amount)]
+    assert result.units[0].plan_advance == units[0].plan_advance_total == amount
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_successor_plan_soll_and_last_day_buyer(client_a_admin, seed_data, monkeypatch, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, finalize_plan
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at('2025-06-15'))
+    w = await _single_unit_weg(api, seed_data, amount='1200.00')
+    run = await _draft_run(api, w, w['plan'], 2025)
+    successor = await create(api, f"economic-plans/{w['plan']}/correction")
+    await finalize_plan(api, successor, '0.00', '1500.01')
+    response = await api.patch(f'/api/weg-settlements/{run}/economic-plan', json={
+        'expected_plan_id': w['plan'], 'successor_id': successor, 'confirmed': True, 'reason': 'Reviewed corrected obligations'})
+    assert response.status_code == 200, response.text
+    await _owner_payment(api, w, w['anna'], '125.00', HV, '2025-03-01', assigned=(2025, 3))
+    await _sell_unit(api, w['unit'], '2025-12-30', '2025-12-31')
+    clock(at('2026-01-15'))
+    await _finalize_statement(api, run)
+    assert [(b['plan_soll'], b['paid'], b['abrechnungsspitze']) for b in _statement_blocks(run)] == [
+        ('1500.01', '125.00', '0.00'), ('0.00', '0.00', '-300.01')]
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_refund_reversal_returns_to_the_same_group_and_idle_unit_stays_absent(client_a_admin, monkeypatch, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, pay, world
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at('2026-12-30'))
+    w = await world(api, 'B11')
+    await pay(api, w, 480)
+    refund = await pay(api, w, -50, '11-20', 'C')
+    clock(at('2027-01-15'))
+    await _finalize_statement(api, w['run'])
+    assert _statement_blocks(w['run'])[1]['paid'] == '430.00'
+    clock(at('2027-02-10'))
+    await create(api, f'payments/{refund}/reverse', note='Doppelt gebucht')
+    following = await _next_statement_run(api, w, 2027, '1200.00')
+    idle = await create(api, 'units', property_id=w['property'], number='4', usage_type='WOHNUNG', area='100')
+    await create(api, 'ownership', unit_id=idle, owner_profile_id=w['D'], valid_from='2027-01-01')
+    await _finalize_statement(api, following)
+    blocks = _statement_blocks(following)
+    assert [b['unit_number'] for b in blocks] == ['1', '2', '3']
+    assert (blocks[1]['paid'], blocks[1]['since']) == ('50.00', '2020-01-01')
+
+
+def _add_insurance(seed, *, paid):
+    # „Gebaeudeversicherung“ is the label the seeded category is stored with.
+    import psycopg2
+
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cur:
+        _add_cost(cur, seed["org_a_id"], seed["property"], seed["user_a_admin_id"], "GEBAEUDEVERSICHERUNG",
+                  Decimal("1000.00"), paid=paid)
+
+
+async def _draft_statement(client, seed):
+    plan_id = await _create_and_finalize_plan(client, seed)
+    response = await client.post("/api/weg-settlements", json={
+        "property_id": seed["property"], "economic_plan_id": plan_id,
+        "period_start": "2025-01-01", "period_end": "2025-12-31",
+    })
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_a_statement_spells_a_seeded_category_and_a_finalized_one_keeps_its_wording(client_a_admin, m4_seed, monkeypatch):
+    _add_insurance(m4_seed, paid=True)
+    run_id = await _draft_statement(client_a_admin, m4_seed)
+    await attest_fixture(client_a_admin, "settlement", run_id, weg_values(m4_seed))
+    computed = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert computed.status_code == 200, computed.text
+    labels = {line["label"] for line in computed.json()["lines"]}
+    assert "Gebäudeversicherung" in labels and "Gebaeudeversicherung" not in labels
+
+    # A statement finalized before the spelling was mapped froze the stored label; it and its hash stay as they are.
+    with monkeypatch.context() as earlier:
+        earlier.setattr("app.models.cost_category._SEEDED_LABEL_SPELLINGS", {})
+        frozen = (await finalize_weg_fixture(client_a_admin, run_id, m4_seed)).json()
+    assert "Gebaeudeversicherung" in {line["label"] for line in frozen["lines"]}
+    again = (await client_a_admin.get(f"/api/weg-settlements/{run_id}")).json()
+    assert (again["snapshot_sha256"], again["lines"]) == (frozen["snapshot_sha256"], frozen["lines"])
+    refused = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert refused.status_code == 409, refused.text
+
+
+@pytest.mark.engine_m4_20
+@pytest.mark.asyncio
+async def test_the_refusal_of_an_unpaid_cost_spells_its_category(client_a_admin, m4_seed):
+    _add_insurance(m4_seed, paid=False)
+    run_id = await _draft_statement(client_a_admin, m4_seed)
+    await attest_fixture(client_a_admin, "settlement", run_id, weg_values(m4_seed))
+    response = await client_a_admin.post(f"/api/weg-settlements/{run_id}/compute", json=weg_values(m4_seed))
+    assert response.status_code == 422, response.text
+    assert "„Gebäudeversicherung“" in response.json()["detail"]["message"]

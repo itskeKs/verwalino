@@ -1,7 +1,15 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { IntakeSourcePage } from './IntakeSourcePage';
+import { IntakeBatchPage } from './IntakeBatchPage';
+import { ExceptionDetailPage } from './ExceptionDetailPage';
+import { intakeSessionKey } from '../lib/intakeNavigation';
+import sharedCss from '../index.css?raw';
+import journeyCss from './IntakeJourney.css?raw';
+
+vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' } }) }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const child = { id: 'logical-1', document_ref_id: 'ref-1', page_start: 2, page_end: 2, verified_page_count: 3, origin: 'manual', review_state: 'unreviewed', reason: 'Candidate' };
@@ -51,6 +59,13 @@ function withFields(fields: ReturnType<typeof stored>[], categories: unknown[] =
 }
 const card = (label: string) => screen.getByRole('heading', { name: label }).closest('article')!;
 
+it('shows a stored rate of one decimal with two and starts every field card at its top so neighbouring cards share their lines', async () => {
+  withFields([stored('vat_rate', '19.0'), stored('vendor_name', 'Mustermann Versicherungen AG')]);
+  await screen.findByRole('heading', { name: 'Umsatzsteuersatz' });
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
+  for (const label of ['Umsatzsteuersatz', 'Aussteller']) expect(card(label)).toHaveClass('grid', 'content-start');
+});
+
 it('shows dates, amounts, the VAT rate and the category in the display formats', async () => {
   withFields([stored('invoice_date', '2026-02-03'), stored('gross_amount', '1234.50'), stored('vat_amount', '197.12'), stored('vat_rate', '19.00'),
     stored('service_period_from', '2026-01-01'), stored('service_period_to', '2026-12-31'), stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG'),
@@ -60,7 +75,11 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
   expect(card('Rechnungsdatum')).toHaveTextContent('03.02.2026');
   expect(card('Bruttobetrag')).toHaveTextContent('1.234,50 €');
   expect(card('Umsatzsteuerbetrag')).toHaveTextContent('197,12 €');
-  expect(card('Umsatzsteuersatz')).toHaveTextContent('19 %');
+  for (const amount of ['1.234,50 €', '197,12 €']) {
+    expect(screen.getByText(amount)).toHaveClass('whitespace-nowrap');
+    expect(screen.getByText(amount)).not.toHaveClass('overflow-x-auto');
+  }
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
   expect(card('Leistungszeitraum von')).toHaveTextContent('01.01.2026');
   expect(card('Leistungszeitraum bis')).toHaveTextContent('31.12.2026');
   expect(card('Aussteller')).toHaveTextContent('Mustermann Versicherungen AG');
@@ -68,20 +87,23 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
   for (const stale of ['2026-02-03', '1234.50', '19.00', 'GEBAEUDEVERSICHERUNG']) expect(document.body).not.toHaveTextContent(stale);
 });
 
-it('shows a value that a format cannot read, and a category the list does not name, as stored', async () => {
-  withFields([stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
+it('keeps unreadable values and labels unknown categories in German', async () => {
+  const raw = 'unreadable'.repeat(20);
+  withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
   expect(card('Bruttobetrag')).toHaveTextContent('ca. 312,00');
+  expect(screen.getByText(raw)).toHaveClass('breakable-token');
+  expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('UNBEKANNT');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
-it('shows the stored category code while the list of categories is not available', async () => {
+it('uses a German fallback while the list of categories is not available', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/cost-categories' ? json({ detail: 'down' }, 503)
     : url.startsWith('/api/extraction-revisions/') ? json({ ...revision, fields: [stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG')] }) : response(url)));
   page();
   await screen.findByRole('heading', { name: 'Vorgeschlagene Kostenart' });
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('GEBAEUDEVERSICHERUNG');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
 it('clears quotes and source selection after access revocation', async () => {
@@ -117,7 +139,8 @@ it('hides retry and field data after a failed fresh read', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => offline && url.endsWith('/processing') ? json({ detail: 'offline' }, 503) : response(url)));
   page(); await screen.findByText('Gesamtbetrag: 119,00 EUR'); offline = true;
   fireEvent.click(screen.getByRole('button', { name: 'Vorschläge aktualisieren' }));
-  await screen.findByRole('alert');
+  // The failed attempt already explains itself in an alert before the click: wait for the alert of the failed read.
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Der aktuelle Stand ist nicht verfügbar. Bitte erneut laden.'));
   expect(screen.queryByText('Gesamtbetrag: 119,00 EUR')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();
 });
@@ -158,11 +181,11 @@ it('ignores an old retry denial after switching to another logical source', asyn
   page(); fireEvent.change(await screen.findByLabelText('Grund für die erneute Auswertung'), { target: { value: 'Retry first source' } });
   fireEvent.click(screen.getByRole('button', { name: 'Auswertung erneut anfordern' }));
   await waitFor(() => expect(finish).toBeDefined());
-  fireEvent.change(screen.getByLabelText('Beleg auswählen'), { target: { value: 'logical-2' } });
+  chooseOption(screen.getByLabelText('Beleg auswählen'), 'logical-2');
   await screen.findByText('Gesamtbetrag: 238,00 EUR');
   finish!(json({ detail: 'Late denial for previous source' }, 404));
   await waitFor(() => expect(screen.getByText('Gesamtbetrag: 238,00 EUR')).toBeInTheDocument());
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('logical-2');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('logical-2');
 });
 
 it('preserves an uncertain partition through a transient parent read failure', async () => {
@@ -172,7 +195,7 @@ it('preserves an uncertain partition through a transient parent read failure', a
     if (url.startsWith('/api/logical-documents?')) return offline ? json({}, 503) : json({ items: [whole] });
     return response(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Whole document reviewed' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
@@ -191,7 +214,7 @@ it('preserves an uncertain partition through a transient parent read failure', a
 
 it('does not offer assignment for a needs-review result without usable payload', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/partition')) return json({ current: { id: 'partition', logical_document_ids: [child.id] }, can_review: true, can_export: false });
+    if (url.endsWith('/partition')) return json({ current: { id: 'partition', logical_document_ids: [child.id], reason: 'Geprüfte Aufteilung' }, can_review: true, can_export: false });
     if (url.endsWith('/revision-1')) return json({ ...revision, payload: null, fields: [], error_code: 'incomplete_text' });
     return response(url);
   }));
@@ -210,7 +233,7 @@ it('selects the linked non-first child and pins an older extraction outside the 
   }));
   render(<MemoryRouter initialEntries={['/posteingang/belege/ref-1?logical_document_id=logical-2&extraction_revision_id=pinned-2']}><Routes><Route path="/posteingang/belege/:documentRefId" element={<IntakeSourcePage />} /></Routes></MemoryRouter>);
   await screen.findByText('Historischer Betrag des zweiten Belegs');
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('logical-2');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('logical-2');
   expect(screen.getByText(/Grundlage des Klärungsfalls · Früherer Versuch/).closest('details')).toHaveAttribute('open');
   expect(screen.queryByText('Gesamtbetrag: 119,00 EUR')).not.toBeInTheDocument();
 });
@@ -320,8 +343,209 @@ it('says that a document waits for the division, offers no retry and names where
     ? json({ ...status, status: 'awaiting_split', error_code: 'awaiting_split', can_retry: false, attempt_number: 0 }) : url.includes('/extractions?') ? json({ items: [] }) : response(url))); page();
   // Nothing was requested, so none of the three attempts is used and the line names none.
   expect(await screen.findByText('Wartet auf die Aufteilung')).toBeInTheDocument();
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.queryByText(/Versuch \d/)).not.toBeInTheDocument();
   expect(screen.getAllByText(/Das Original hat mehr als eine Seite und wird erst ausgewertet.*Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).not.toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Seiten zu Belegen zusammenstellen' })).toBeInTheDocument();
+});
+
+it('retains the unsaved four-page split and the selected source through inspection and a reload', async () => {
+  const whole = { ...child, id: 'whole', page_start: 1, page_end: 4, verified_page_count: 4 };
+  const first = { ...whole, id: 'first', page_end: 2 };
+  const second = { ...whole, id: 'second', page_start: 3 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/logical-documents?') ? json({ items: [whole, first, second] }) : response(url)));
+  const routes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
+  const router = createMemoryRouter(routes, { initialEntries: ['/posteingang/belege/ref-1'] });
+  const view = render(<RouterProvider router={router} />);
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
+  fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
+  fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
+  fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
+  chooseOption(screen.getByLabelText('Beleg auswählen'), 'second');
+  const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
+  fireEvent.click(inspect);
+  expect(screen.getByRole('region', { name: 'Originalseiten' })).toHaveTextContent('Seiten 3–4');
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Aufteilung' }));
+  expect(inspect).toHaveFocus();
+  expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
+  const entry = router.state.location;
+  expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
+  view.unmount();
+  const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
+  render(<RouterProvider router={reloaded} />);
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('second');
+  expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Two invoices');
+  expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+});
+
+it('returns from a source to the same batch file, focuses its link and reopens its draft', async () => {
+  const full = { ...child, id: 'whole', page_start: 1, page_end: 4, verified_page_count: 4 };
+  const batch = { id: 'batch-1', created_at: '2026-10-03T12:00:00Z', item_count: 100, revision: 'batch-revision',
+    counts: { waiting: 0, received: 0, processing: 0, review: 1, confirmed: 0, failed: 0 },
+    items: [{ id: 'file-1', position: 51, filename: 'Versicherungsrechnung.pdf', mime_type: 'application/pdf', status: 'review', document_ref_id: 'ref-1', logical_counts: { total: 1 }, content_byte_size: 100 }] };
+  const fetch = vi.fn(async (url: string) => url.startsWith('/api/intake-batches/batch-1')
+    ? json(url.endsWith('limit=50') ? { ...batch, items: [], next_cursor: 'more' } : batch)
+    : url.startsWith('/api/logical-documents?') ? json({ items: [full] }) : response(url));
+  vi.stubGlobal('fetch', fetch);
+  const router = createMemoryRouter([
+    { path: '/posteingang/:batchId', element: <IntakeBatchPage /> },
+    { path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> },
+  ], { initialEntries: ['/posteingang/batch-1'] });
+  render(<RouterProvider router={router} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Weitere Dateien' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' }));
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
+  fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Draft retained' } });
+  await act(async () => { await router.navigate(-1); });
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveFocus());
+  await act(async () => { await router.navigate(1); });
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
+  fireEvent.click(screen.getByRole('link', { name: '← Zum Dokumentenstapel' }));
+  const link = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
+  await waitFor(() => expect(link).toHaveFocus());
+  expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/intake-batches/batch-1')).map(([url]) => url)).toEqual([
+    '/api/intake-batches/batch-1?limit=50', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100',
+  ]);
+  fireEvent.click(link);
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
+  expect(document.querySelector('.intake-filename')).toHaveTextContent('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf');
+});
+
+
+const sourceRoutes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
+const wholeSource = { ...child, page_start: 1, page_end: 3 };
+const sourceSession = { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' };
+const historyDraft = { refId: 'ref-1', sessionKey: intakeSessionKey(sourceSession), selected: child.id,
+  draft: { expected: null, selected: [child.id], reason: 'Draft from history', acknowledged: true },
+  batch: { id: 'batch-1', position: 1, filename: 'Private.pdf' } };
+function historySource(context = historyDraft) {
+  const router = createMemoryRouter(sourceRoutes, { initialEntries: [{ pathname: '/posteingang/belege/ref-1', state: { intakeReview: context } }] });
+  const view = render(<RouterProvider router={router} />);
+  return { router, view };
+}
+
+it.each([
+  { sessionKey: intakeSessionKey({ ...sourceSession, organization_id: 'other-org' }) },
+  { sessionKey: intakeSessionKey({ ...sourceSession, user_id: 'other-user' }) },
+  { sessionKey: intakeSessionKey({ ...sourceSession, role: 'OWNER_ADMIN' }) }, { refId: 'different-source' },
+])('ignores stored draft and batch context of a different source or session (%o)', async mismatch => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
+  historySource({ ...historyDraft, ...mismatch });
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
+  expect(screen.queryByRole('link', { name: '← Zum Dokumentenstapel' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Private.pdf/)).not.toBeInTheDocument();
+});
+
+it('requires explicit adoption of a changed saved version before using a history draft', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/partition')
+    ? json({ current: { id: 'new-version', revision_number: 1, logical_document_ids: [child.id], reason: 'Saved review' }, can_review: true, can_export: true })
+    : url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url)));
+  historySource();
+  await screen.findByText('Geprüfte Aufteilung · Version 1');
+  const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
+  if (!ack.checked) fireEvent.click(ack);
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Neueste Aufteilung übernehmen' }));
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
+});
+
+it('retains the boundaries, reason and uncertain command after reload, requiring a fresh acknowledgement', async () => {
+  const requests: RequestInit[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { requests.push(init); return json({}, 503); }
+    return url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url);
+  }));
+  const { router, view } = historySource();
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
+  if (!ack.checked) fireEvent.click(ack);
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
+  await screen.findByText(/Keine bestätigte Antwort erhalten. Senden/);
+  const entry = router.state.location;
+  expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
+  view.unmount();
+  render(<RouterProvider router={createMemoryRouter(sourceRoutes, { initialEntries: [entry] })} />);
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
+  expect(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0].body).toBe(requests[1].body);
+  expect(new Headers(requests[0].headers).get('Idempotency-Key')).toBe(new Headers(requests[1].headers).get('Idempotency-Key'));
+});
+
+it.each(['processing', 'children'])('clears history on access denial from %s', async endpoint => {
+  let denied = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => denied && (endpoint === 'processing' ? url.endsWith('/processing') : url.startsWith('/api/logical-documents?')) ? json({}, 404) : response(url)));
+  const { router } = historySource();
+  await screen.findByText('Gesamtbetrag: 119,00 EUR');
+  denied = true;
+  fireEvent.click(screen.getByRole('button', { name: endpoint === 'processing' ? 'Vorschläge aktualisieren' : 'Belege aktualisieren' }));
+  await screen.findByRole('alert');
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+});
+
+it('distinguishes an excluded document from one waiting for a decision', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/processing')
+    ? json({ ...status, status: 'awaiting_split', error_code: 'not_in_split', can_retry: false, attempt_number: 0 })
+    : url.includes('/extractions?') ? json({ items: [] }) : response(url)));
+  page();
+  expect(await screen.findByText('Nicht Teil der Aufteilung')).toBeVisible();
+  expect(screen.queryByText('Wartet auf die Aufteilung')).not.toBeInTheDocument();
+  expect(screen.getByText(/Dieser Beleg gehört nicht zur bestätigten Aufteilung/)).toBeVisible();
+});
+
+it('follows an assignment reference from a read-only clarification case to the source with no write controls', async () => {
+  const caseItem = { id: 'case-1', document_ref_id: 'ref-1', logical_document_id: child.id, extraction_revision_id: revision.id,
+    scope_label: 'WEG Lindenstraße', scope_type: 'WEG', cause: 'scope_hint_conflict', revision_number: 1, workflow_state: 'open', resolution_state: 'unresolved', dependency_count: 1, can_work: false };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/exceptions/case-1') return json(caseItem);
+    if (url.endsWith('/completion-preview')) return json({ can_complete: false, expected_event_id: 'event-1', preview_digest: null, members: [], comparisons: [], dispositions: [] });
+    if (url.startsWith('/api/exceptions/case-1/')) return json({ items: [], next_before_revision: null });
+    if (url.endsWith('/partition')) return json({ current: { id: 'partition', revision_number: 1, logical_document_ids: [child.id], reason: 'Saved' }, can_review: false, can_export: true });
+    if (url.endsWith('/processing')) return json({ ...status, can_retry: false });
+    if (url.includes('/assignment-proposals')) return json({ items: [{ id: 'assignment', revision_number: 1, scope_label: 'WEG Lindenstraße', scope_type: 'WEG', state: 'blocked', reason: 'Assignment evidence', blockers: [], partition_revision_id: 'partition', extraction_revision_id: revision.id }], next_before_revision: null });
+    if (url.endsWith('/revision-1')) return json({ ...revision, document_ref_id: 'ref-1' });
+    return response(url);
+  }));
+  render(<RouterProvider router={createMemoryRouter([...sourceRoutes, { path: '/klaerungsfaelle/:caseId', element: <ExceptionDetailPage /> }], { initialEntries: ['/klaerungsfaelle/case-1'] })} />);
+  fireEvent.click(await screen.findByRole('link', { name: 'Original und Zuordnungsvorschläge prüfen' }));
+  await screen.findByText('Assignment evidence');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue(child.id);
+  expect(await screen.findByText('Gesamtbetrag: 119,00 EUR')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Geprüfte Aufteilung · Version 1' })).toBeVisible();
+  expect(screen.getByText('Vorgeschlagener Abrechnungskreis', { selector: 'dt' }).nextElementSibling).toHaveTextContent('WEG Lindenstraße · WEG');
+  expect(screen.queryByRole('heading', { name: 'Übernommene Zuordnung' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Bestätigte Kosten' })).not.toBeInTheDocument();
+  for (const name of ['Aufteilung speichern', 'Zuordnung vorschlagen', 'Feldprüfung speichern', 'Kontextprüfung speichern', 'Privaten Auszug erzeugen', 'Auswertung erneut anfordern']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+});
+
+
+it('uses the responsive split layout and limits emergency wrapping to file names', () => {
+  expect(journeyCss).toMatch(/\.intake-journey\s*\{[^{}]*padding-block:[^{}]*\}/);
+  expect(journeyCss).not.toMatch(/\.intake-journey\s*\{[^{}]*overflow-wrap/);
+  expect(journeyCss).toMatch(/\.intake-filename\s*\{[^{}]*overflow-wrap:\s*anywhere/);
+  expect(journeyCss).not.toMatch(/\.intake-filename\s*\{[^{}]*overflow-x:/);
+  expect(sharedCss).toMatch(/:is\(\[type="checkbox"\], \[type="radio"\]\)\s*\{[^}]*flex:\s*none/);
+  expect(journeyCss).toMatch(/\.btn\[hidden\]\s*\{\s*display:\s*none/);
+  expect(journeyCss).toMatch(/@media \(min-width: 1024px\)\s*\{\s*\.intake-review-grid\s*\{[^{}]*minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  expect(journeyCss).toMatch(/\.intake-review-grid\[data-inspecting="true"\] \.intake-boundaries\s*\{\s*display:\s*none/);
 });

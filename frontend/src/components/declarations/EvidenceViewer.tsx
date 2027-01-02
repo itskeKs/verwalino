@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { declarationImportDocumentContentUrl } from "../../api/endpoints";
 import type { CandidateEvidence } from "../../api/types";
+import { BreakableText } from "../ui/BreakableText";
 
 interface EvidenceViewerProps {
   importId: string;
@@ -11,7 +12,7 @@ interface EvidenceViewerProps {
 export function EvidenceViewer({ importId, evidence, documentTitles }: EvidenceViewerProps) {
   const [selected, setSelected] = useState<CandidateEvidence | null>(null);
 
-  if (!evidence.length) return <p className="empty-hint">Keine Quellen hinterlegt.</p>;
+  if (!evidence.length) return <p className="empty-hint empty-hint--flush">Keine Quellen hinterlegt.</p>;
 
   const documentTitle = selected
     ? documentTitles.get(selected.document_id) ?? selected.document_id
@@ -25,15 +26,17 @@ export function EvidenceViewer({ importId, evidence, documentTitles }: EvidenceV
           const title = documentTitles.get(item.document_id) ?? item.document_id;
           return (
             <li key={item.id}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setSelected(item)}
-                aria-label={`Quelle auf Seite ${item.pdf_page}: ${title}`}
-              >
-                {title}, Seite {item.pdf_page}
-              </button>
-              <p>{item.quote}</p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSelected(item)}
+                  aria-label={`Quelle auf Seite ${item.pdf_page}: ${title}`}
+                >
+                  <BreakableText>{title}</BreakableText>, Seite {item.pdf_page}
+                </button>
+              </div>
+              <p><BreakableText>{item.quote}</BreakableText></p>
             </li>
           );
         })}

@@ -1,3 +1,4 @@
+import { nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
@@ -25,8 +26,8 @@ it('offers only current confirmed costs and accepted resolutions', async () => {
   const cost = screen.getByLabelText('Bestätigter Kostenbeleg *');
   const register = screen.getByLabelText('Beschluss-Sammlung *');
   await waitFor(() => expect(cost).not.toBeDisabled());
-  expect(within(cost).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'confirmed']);
-  expect(within(register).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'accepted']);
+  expect(within(nativeSelect(cost)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'confirmed']);
+  expect(within(nativeSelect(register)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'accepted']);
 });
 
 it.each(['draft', 'superseded'])('retains a linked %s cost and rejected resolution as the current values', async selected => {
@@ -35,7 +36,7 @@ it.each(['draft', 'superseded'])('retains a linked %s cost and rejected resoluti
   const cost = screen.getByLabelText('Bestätigter Kostenbeleg *');
   const register = screen.getByLabelText('Beschluss-Sammlung *');
   await waitFor(() => expect(cost).not.toBeDisabled());
-  expect(cost).toHaveValue(selected);
-  expect(register).toHaveValue('rejected');
-  expect(within(cost).getAllByRole('option').map(row => row.getAttribute('value'))).toEqual(['', 'confirmed', selected]);
+  expect(nativeSelect(cost)).toHaveValue(selected);
+  expect(nativeSelect(register)).toHaveValue('rejected');
+  expect(within(nativeSelect(cost)).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('value'))).toEqual(['', 'confirmed', selected]);
 });

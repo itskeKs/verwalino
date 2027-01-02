@@ -1,6 +1,8 @@
+import { Notice } from "./ui/notice";
+import { DateField } from "./ui/date-field";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ApiError } from "../api/client";
+import { errorMessage } from "../api/client";
 import { getWegDunningFees, saveWegDunningFees } from "../api/endpoints";
 import type { WegDunningFee } from "../api/types";
 import { amountInputValue, amountMessage, parseGermanAmount } from "../lib/germanAmount";
@@ -42,7 +44,7 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
       setHeld(value);
       setRows(rowsOf(value));
     }).catch(reason => {
-      if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      if (active) setError(errorMessage(reason));
     });
     return () => { active = false; };
   }, [propertyId, revision]);
@@ -91,45 +93,48 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
       setRows(rowsOf(saved));
       setMessage("Mahngebühren gespeichert.");
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "Verbindung fehlgeschlagen. Bitte erneut versuchen.");
+      setError(errorMessage(reason));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <section className="card" aria-labelledby="weg-dunning-fees-heading" style={{ marginBottom: "1.5rem" }}>
+    <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="weg-dunning-fees-heading">
       <h2 id="weg-dunning-fees-heading">Mahngebühren für Eigentümer</h2>
-      <p className="muted mb-3">
+      <p className="muted">
         Die Gebühr je Mahnstufe, die die Eigentümer dieser WEG beschlossen haben, mit dem Datum des Beschlusses.
         Ohne hinterlegte Gebühr berechnet eine Mahnung an Eigentümer dieses Objekts keine Mahngebühr (0,00&nbsp;€).
         Die Mahngebühren der Mahneinstellungen gelten nur für Mieter.
       </p>
       {!held && !error && <p role="status">Mahngebühren werden geladen…</p>}
       {held && (
-        <form onSubmit={save}>
+        <form onSubmit={save} className="grid gap-4 [&>*]:!my-0">
           <fieldset disabled={saving} className="form-grid min-w-0 border-0 p-0">
             {LEVELS.map(({ level, name }) => (
               <div key={level} className="form-full-width grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
+                <div className="grid gap-2">
                 <label>
                   Gebühr Stufe {level} – {name} (EUR)
-                  <input inputMode="decimal" readOnly={!canEdit} placeholder={canEdit ? "nicht beschlossen" : "—"}
+                  <input inputMode="decimal" readOnly={!canEdit}
                     value={rows[level]?.amount ?? ""} onChange={event => change(level, { amount: event.target.value })} />
                 </label>
+                {!rows[level]?.amount && <span className="muted">Nicht beschlossen</span>}
+                </div>
                 <label>
                   Beschluss vom (Stufe {level})
-                  <input type="date" readOnly={!canEdit} value={rows[level]?.resolvedOn ?? ""}
+                  <DateField readOnly={!canEdit} value={rows[level]?.resolvedOn ?? ""}
                     onChange={event => change(level, { resolvedOn: event.target.value })} />
                 </label>
               </div>
             ))}
           </fieldset>
-          {canEdit && <button className="btn btn--primary mt-2" disabled={saving}>Mahngebühren speichern</button>}
+          {canEdit && <div className="actions"><button className="btn btn--primary" disabled={saving}>Mahngebühren speichern</button></div>}
         </form>
       )}
-      {error && <p role="alert" className="error-text">{error}</p>}
-      {!held && error && <button className="btn" onClick={() => { setError(""); setRevision(value => value + 1); }}>Erneut laden</button>}
-      {message && <p role="status" className="mt-2">{message}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {!held && error && <div className="actions"><button className="btn" onClick={() => { setError(""); setRevision(value => value + 1); }}>Erneut laden</button></div>}
+      {message && <Notice tone="success" confirmation onClose={() => setMessage("")}>{message}</Notice>}
     </section>
   );
 }

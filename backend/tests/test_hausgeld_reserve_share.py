@@ -205,6 +205,7 @@ async def test_a_payment_of_a_month_outside_the_plan_keeps_the_ratio_of_the_whol
     assert not any(row['kind'] == 'UNASSIGNED' for row in ledger['entries'])
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_finalized_statement_keeps_the_reserve_it_froze(client_a_admin, seed_data):
     # The ledger of a finalized statement is read from its snapshot, never derived again: what the Jahresabrechnung froze with

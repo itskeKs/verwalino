@@ -9,14 +9,10 @@ the owners of the unit on its due date. A month counts as booked when its open a
 and the payer, who must be one of the debtors of that month's claim.
 
 A month that a Hausgeld draft holds is offered as a draft and refused until that draft is booked or discarded, so booking
-the draft later cannot book the month twice (`PaymentService.hausgeld_drafts`). A draft holds a unit's month only where
-booking it would count for that month in the unit's account, that is where its payer owes that month for that unit
-(`owes_claim`, the one test the account files a credit by and `book` checks the payer by), whether it names the unit or
-none; the month it stands for is the month it names, else the month of its value date. A draft of a payer who does not owe
-the month (a former owner whose standing order runs on, a future owner paying ahead) holds nothing: booked, it stands under
-its payer as a position of its own and settles no month, so the month stays bookable. The refusal of a month held by a
-draft without a month says so and does not send the user to book it: booked as it is, that payment is a position of its own
-in the unit's account and settles no month (§2.4b), so the month would be offered again. `book` takes the organization-wide
+the draft later cannot book the month twice (`PaymentService.hausgeld_drafts`). A draft holds the named month, or conservatively the month of its
+value date, only on units where its payer owes that month (`owes_claim`). A draft that names a unit holds only that unit.
+When booked without a complete period, the receipt pays the oldest eligible claim first (§2.4b), which may leave the held
+month open. `book` takes the organization-wide
 financial input lock before it reads that state, so two identical requests at the same moment book once and the second
 one is refused.
 """
@@ -156,13 +152,12 @@ class HausgeldBookingService:
                              f"Für Einheit {numbers[key[0]]} ist der Monat {key[2]:02d}/{key[1]} bereits gebucht.")
         for key in keys:
             if offer[key].draft_without_month:
-                # Booked as it is, such a draft is a position of its own in the unit's account and leaves the month open:
-                # sending the user to book it would lead into a second booking of the same receipt.
+                # The held month need not be the oldest unpaid one.
                 raise _error(409, "HAUSGELD_MONTH_DRAFT",
                              f"Für Einheit {numbers[key[0]]} gibt es zum Monat {key[2]:02d}/{key[1]} einen "
                              "Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, "
-                             "weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der "
-                             "Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über "
+                             "weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung gleicht die Zahlung "
+                             "zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über "
                              "„Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen "
                              "Sie den Monat hier.")
             if offer[key].draft:

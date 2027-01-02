@@ -11,14 +11,6 @@ export function saveAiSettings(organizationId: string, body: OrganizationAiSetti
 export function listAiModels(organizationId: string, apiKey?: string, provider?: OrganizationAiSettings['provider'], baseUrl?: string | null): Promise<{ models: AiModel[] }> {
   return api.post(`${aiSettingsPath(organizationId)}/models`, { ...(apiKey ? { api_key:apiKey } : {}), ...(provider ? { provider, base_url:baseUrl ?? null } : {}) });
 }
-import type { DesignTheme, UserPreferences } from "./types";
-
-export function getPreferences(signal?: AbortSignal): Promise<UserPreferences> {
-  return api.get("/api/auth/preferences", { signal });
-}
-export function updatePreferences(designTheme: DesignTheme, signal?: AbortSignal): Promise<UserPreferences> {
-  return api.patch("/api/auth/preferences", { design_theme: designTheme }, { signal });
-}
 import type { ReserveLedger, ReserveOverride } from './types';
 
 export function getReserveLedger(runId: string): Promise<ReserveLedger> {
@@ -93,6 +85,7 @@ import type {
   InvoiceModelUsage,
   VerifyResult,
   SettlementRun,
+  CorrectionGroupRequest, CorrectionGroupPreview, CorrectionGroupResult,
   SettlementRunCreate,
   SettlementBatchCreate,
   SettlementBatchResult,
@@ -277,8 +270,11 @@ export function listMandates(): Promise<Mandate[]> {
 
 // --- Properties ---
 
-export function listProperties(): Promise<Property[]> {
-  return api.get<Property[]>("/api/properties");
+const propertyOrder = new Intl.Collator("de", { numeric: true });
+
+export async function listProperties(): Promise<Property[]> {
+  const properties = await api.get<Property[]>("/api/properties");
+  return [...properties].sort((a, b) => propertyOrder.compare(a.name, b.name));
 }
 
 export function getProperty(id: string): Promise<Property> {
@@ -883,6 +879,14 @@ export function finalizeSettlement(
   body?: ComputeRequest,
 ): Promise<SettlementRun> {
   return api.post<SettlementRun>(`/api/settlements/${id}/finalize`, body ?? null);
+}
+
+export function previewSettlementCorrectionGroup(body: CorrectionGroupRequest) {
+  return api.post<CorrectionGroupPreview>("/api/settlements/correction-group/preview", body);
+}
+
+export function finalizeSettlementCorrectionGroup(body: CorrectionGroupRequest & { preview_digest: string }) {
+  return api.post<CorrectionGroupResult>("/api/settlements/correction-group/finalize", body);
 }
 
 export function createSettlementCorrection(id: string): Promise<SettlementRun> {

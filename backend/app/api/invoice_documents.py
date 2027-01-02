@@ -67,7 +67,7 @@ async def list_documents(
     if cost_entry_id:
         items = await repo.list_by_cost_entry(cost_entry_id)
     else:
-        items = await repo.list_all()
+        items = await repo.list_all(InvoiceDocument.created_at)
     return [_to_out(d) for d in items]
 
 
@@ -80,7 +80,7 @@ async def get_document(
     repo = InvoiceDocumentRepository(db, auth.organization_id)
     doc = await repo.get_by_id(doc_id)
     if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
     return _to_out(doc)
 
 
@@ -114,21 +114,21 @@ async def stream_document_content(
     repo = InvoiceDocumentRepository(db, auth.organization_id)
     doc = await repo.get_by_id(doc_id)
     if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
 
     await InvoiceDocumentService(db, auth.organization_id, auth.user_id).require_source(doc.id, 'export')
     store = get_store()
     try:
         chunks = store.iter_chunks(doc.storage_uri)
     except (FileNotFoundError, PermissionError, ValueError):
-        raise HTTPException(status_code=404, detail="Document file not found in storage")
+        raise HTTPException(status_code=404, detail="Die Originaldatei ist in der Dokumentablage nicht verfügbar. Bitte informieren Sie den Betreiber der Installation.")
 
     return StreamingResponse(
         chunks,
         media_type=doc.mime_type,
         headers={
             "Content-Disposition": attachment_content_disposition(
-                doc.original_filename or "document"
+                doc.original_filename or "dokument"
             ),
             "Content-Length": str(doc.content_byte_size),
             "X-Content-Type-Options": "nosniff",
@@ -146,7 +146,7 @@ async def verify_document(
     repo = InvoiceDocumentRepository(db, auth.organization_id)
     doc = await repo.get_by_id(doc_id)
     if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
 
     svc = InvoiceDocumentService(db, auth.organization_id, auth.user_id)
     await svc.require_source(doc.id, 'export')
@@ -170,7 +170,7 @@ async def create_document_version(
     repo = InvoiceDocumentRepository(db, auth.organization_id)
     doc = await repo.get_by_id(doc_id)
     if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden.")
 
     file_bytes = await read_upload_limited(file, max_bytes=MAX_UPLOAD_BYTES)
 
@@ -192,7 +192,7 @@ async def retry_extraction(doc_id: uuid.UUID, auth: AuthContext = Depends(requir
     await source.prepare_storage_write()
     doc = await InvoiceDocumentRepository(db, auth.organization_id).get_by_id_for_update(doc_id)
     if doc is None:
-        raise HTTPException(404, "Document not found")
+        raise HTTPException(404, "Dokument nicht gefunden.")
     await source.require_source(doc.id, 'prepare')
     await InvoiceProcessingService(db, auth.organization_id).enqueue(doc, initiated_by=auth.user_id)
     return _to_out(doc)
@@ -203,7 +203,7 @@ async def processing_attempts(doc_id: uuid.UUID, auth: AuthContext = Depends(get
                               db: AsyncSession = Depends(get_db)):
     svc = InvoiceProcessingService(db, auth.organization_id)
     if await svc.documents.get_by_id(doc_id) is None:
-        raise HTTPException(404, "Document not found")
+        raise HTTPException(404, "Dokument nicht gefunden.")
     return [{"id": str(a.id), "attempt_no": a.attempt_no, "status": a.status,
              "error_code": a.error_code, "processor_version": a.processor_version,
              "created_at": a.created_at, "completed_at": a.completed_at}
@@ -215,7 +215,7 @@ async def model_usage(doc_id: uuid.UUID, auth: AuthContext = Depends(get_current
                       db: AsyncSession = Depends(get_db)):
     """What the model-assisted processing of this invoice has cost so far, over all its attempts."""
     if await InvoiceDocumentRepository(db, auth.organization_id).get_by_id(doc_id) is None:
-        raise HTTPException(404, "Document not found")
+        raise HTTPException(404, "Dokument nicht gefunden.")
     return summarize(await InvoiceModelCallRepository(db, auth.organization_id).for_document(doc_id))
 
 

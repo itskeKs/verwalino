@@ -99,13 +99,13 @@ def create_session_token(
     return _serializer.dumps(payload, salt=_SALT)
 
 
-def _load_session_token(token: str) -> tuple[dict[str, Any], datetime] | None:
+def _load_session_token(token: str, max_age: int) -> tuple[dict[str, Any], datetime] | None:
     """Verify signature, age and shape; return the claims and the moment the token was signed."""
     try:
         data, issued_at = _serializer.loads(
             token,
             salt=_SALT,
-            max_age=settings.session_max_age_seconds,
+            max_age=max_age,
             return_timestamp=True,
         )
         # Validate expected keys. Tokens issued before the token id existed carry none and stay valid until they expire.
@@ -128,8 +128,8 @@ def _load_session_token(token: str) -> tuple[dict[str, Any], datetime] | None:
 
 
 def decode_session_token(token: str) -> dict[str, Any] | None:
-    """Decode and verify a session token.  Returns None on failure."""
-    loaded = _load_session_token(token)
+    """Decode and verify a session token within the authentication window. Returns None on failure."""
+    loaded = _load_session_token(token, settings.session_max_age_seconds)
     return loaded[0] if loaded else None
 
 
@@ -144,9 +144,9 @@ class SessionToken:
     revoke_until: datetime
 
 
-def read_session_token(token: str) -> SessionToken | None:
-    """Verify a token and name its session; None for anything that does not verify."""
-    loaded = _load_session_token(token)
+def _read_session_token(token: str, max_age: int) -> SessionToken | None:
+    """Name a verified session within the given age limit."""
+    loaded = _load_session_token(token, max_age)
     if loaded is None:
         return None
     data, issued_at = loaded
@@ -163,3 +163,17 @@ def read_session_token(token: str) -> SessionToken | None:
         digest=hashlib.sha256(identity.encode()).digest(),
         revoke_until=issued_at + REVOCATION_RETENTION,
     )
+
+
+def read_session_token(token: str) -> SessionToken | None:
+    """Name a verified session within the current configured authentication window."""
+    return _read_session_token(token, settings.session_max_age_seconds)
+
+
+def read_session_token_for_sign_out(token: str) -> SessionToken | None:
+    """Name a verified session through the ceiling that determines revocation retention.
+
+    The operator can change the authentication lifetime. Signing out must end a session
+    even if restoring that lifetime later would make the token verify again.
+    """
+    return _read_session_token(token, SESSION_MAX_AGE_CEILING_SECONDS)

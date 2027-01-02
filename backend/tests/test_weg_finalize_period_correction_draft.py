@@ -55,6 +55,7 @@ def refusal(draft, start='2025-01-01', end='2025-12-31'):
 # ---------------------------------------------------------------------------
 # What the user sees: user check (a) and (b) of the issue
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_the_vermoegensbericht_is_refused_while_the_jahresabrechnung_of_its_period_has_a_correction_draft_and_follows_it_once_it_is_finalized(
         client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -94,6 +95,7 @@ async def test_the_vermoegensbericht_is_refused_while_the_jahresabrechnung_of_it
     assert (await read_run(api, w['root']))['snapshot_sha256'] == root_before['snapshot_sha256']
 
 
+@pytest.mark.engine_m4_20
 async def test_the_vermoegensbericht_finalizes_with_the_reserve_of_the_statement_once_the_correction_draft_is_deleted(
         client_a_admin, seed_data):
     api = client_a_admin
@@ -111,6 +113,7 @@ async def test_the_vermoegensbericht_finalizes_with_the_reserve_of_the_statement
     assert (await api.get(f"/api/weg-settlements/{w['draft']}")).status_code == 404
 
 
+@pytest.mark.engine_m4_20
 async def test_a_vermoegensbericht_finalized_before_the_correction_draft_existed_is_neither_refused_nor_changed(
         client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -133,6 +136,7 @@ async def test_a_vermoegensbericht_finalized_before_the_correction_draft_existed
     assert (await ledger(api, later))['closing_balance'] == '600.00'
 
 
+@pytest.mark.engine_m4_20
 async def test_a_jahresabrechnung_of_the_period_without_a_correction_draft_is_no_reason_to_refuse(client_a_admin, seed_data):
     api = client_a_admin
     w = await finalized_2025(api, seed_data)
@@ -245,6 +249,7 @@ async def test_a_correction_draft_of_another_property_is_no_reason_to_refuse(mig
 # ---------------------------------------------------------------------------
 # Concurrency: the check runs under the financial-inputs lock that the creation of a correction takes too
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('first', ['correction', 'finalization'])
 async def test_a_correction_and_the_finalization_of_the_vermoegensbericht_that_wait_for_the_lock_are_decided_in_the_order_they_got_it(
         client_a_admin, seed_data, first):

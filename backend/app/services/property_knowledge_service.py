@@ -72,6 +72,19 @@ _LEGAL_REFERENCE_TEXT_FIELDS = {
 _ASSIGNMENT_TEXT_FIELDS = {"assignment_type", "designation", "location", "description"}
 _OPAQUE_ASSIGNMENT_FIELDS = {"unit_subject_key", "details"}
 _OPAQUE_LEGAL_REFERENCE_FIELDS = {"details"}
+# The title of a fact hit names its subject and field in the words of the pages (frontend/src/lib/domainLabels.ts);
+# the publication's own field labels feed the stored search text and use other terms.
+_FACT_SUBJECT_TITLES = {
+    "PROPERTY": "Objekt", "UNIT": "Einheit", "LEGAL_REFERENCE": "Rechtlicher Bezug", "ASSIGNMENT": "Zuordnung",
+}
+_FACT_FIELD_TITLES = {
+    "name": "Name", "street": "Straße", "zip_code": "PLZ", "city": "Ort", "management_type": "Verwaltungsart",
+    "mea_denominator": "MEA-Nenner", "number": "Nummer", "location": "Lage", "building_part": "Gebäudeteil",
+    "area": "Fläche", "heated_area": "Beheizte Fläche", "usage_type": "Nutzungsart", "mea": "Miteigentumsanteil",
+    "reference_type": "Art", "district": "Grundbuchbezirk", "cadastral_district": "Gemarkung", "field_number": "Flur",
+    "parcel": "Flurstück", "sheet": "Grundbuchblatt", "details": "Einzelheiten", "assignment_type": "Art der Zuordnung",
+    "designation": "Bezeichnung", "description": "Beschreibung", "unit_subject_key": "Einheit",
+}
 SAFE_NOT_DOCUMENTED_TEXT = "In den freigegebenen Unterlagen ist dazu keine belastbare Information dokumentiert."
 UNVERIFIED_ANSWER_TEXT = "Die automatisierte Antwort konnte nicht verifiziert werden."
 KNOWLEDGE_ANSWER_SCHEMA_VERSION = "knowledge-answer-v1"
@@ -140,6 +153,12 @@ def clamp_retrieval_limit(limit: int) -> int:
     return max(1, min(50, int(limit)))
 
 
+def _fact_title(subject_kind: str, field_key: str) -> str:
+    if subject_kind == "DOCUMENT_RELATION":
+        return "Dokumentbeziehung"
+    return f"{_FACT_SUBJECT_TITLES.get(subject_kind, subject_kind)}: {_FACT_FIELD_TITLES.get(field_key, field_key)}"
+
+
 class PropertyKnowledgeService:
     """Tenant-local browse, retrieval, and detached Q&A preparation.
 
@@ -203,7 +222,7 @@ class PropertyKnowledgeService:
                 for relation in document_relations
             ],
             rules_by_topic=dict(grouped),
-            open_rule_topics=sorted({rule.topic for rule in rules if rule.status == "NEEDS_CLARIFICATION"}),
+            open_rule_topics=list(dict.fromkeys(rule.topic for rule in rules if rule.status == "NEEDS_CLARIFICATION")),
         )
 
     async def search(
@@ -352,7 +371,7 @@ class PropertyKnowledgeService:
         fact_id = _fact_hit_id(property_id, candidate)
         return KnowledgeHit(
             id=fact_id, kind="FACT", topic=str(candidate["subject_kind"]).lower(),
-            title=f"{candidate['subject_kind'].replace('_', ' ').title()}: {candidate['field_key']}",
+            title=_fact_title(str(candidate["subject_kind"]), str(candidate["field_key"])),
             summary=approved_value_display(value), status=status, scope={},
             effect={"field_key": str(candidate["field_key"])}, score=score,
             sources=[self._fact_source_out(source, title) for source, title in sources],
@@ -679,24 +698,27 @@ def _usage_for_reservation(
     reservation: KnowledgeQueryReservation,
     price_provider: str = "openai",
 ) -> tuple[ProviderUsage | None, Decimal, str | None]:
-    """Validate opaque SDK metering before accepting either cost or model prose."""
+    """Validate opaque SDK metering before accepting either cost or model prose.
+
+    The label says why the metering is not accepted. Only usage above the reservation is a matter of the budget.
+    Metering that is absent or disagrees with the ledger makes an answer unusable, and nothing more: unknown is never
+    zero, so at least the reservation stays booked. The first value is None when no usage can be read at all.
+    """
     input_tokens = getattr(usage, "input_tokens", None)
     output_tokens = getattr(usage, "output_tokens", None)
     attempt_count = getattr(usage, "attempt_count", None)
     cost_usd = getattr(usage, "cost_usd", None)
-    valid_numbers = (
-        not isinstance(input_tokens, bool)
-        and not isinstance(output_tokens, bool)
-        and isinstance(input_tokens, int)
-        and isinstance(output_tokens, int)
-        and input_tokens >= 0
-        and output_tokens >= 0
-        and isinstance(cost_usd, Decimal)
-        and cost_usd.is_finite()
-        and cost_usd >= 0
+    counted_input, counted_output = (
+        isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0 for tokens in (input_tokens, output_tokens)
     )
-    if not valid_numbers:
-        return None, reservation.reserved_cost_usd, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+    priced = isinstance(cost_usd, Decimal) and cost_usd.is_finite() and cost_usd >= 0
+    if not (counted_input and counted_output and priced):
+        excess = (
+            (counted_input and input_tokens > reservation.reserved_input_tokens)
+            or (counted_output and output_tokens > reservation.max_output_tokens)
+            or (priced and cost_usd > reservation.reserved_cost_usd)
+        )
+        return None, reservation.reserved_cost_usd, "PROVIDER_USAGE_EXCEEDED_RESERVATION" if excess else ProviderInvalidOutput.code
     sanitized_attempt_count = (
         attempt_count
         if isinstance(attempt_count, int) and not isinstance(attempt_count, bool) and attempt_count >= 0
@@ -707,9 +729,7 @@ def _usage_for_reservation(
     if (
         input_tokens > reservation.reserved_input_tokens
         or output_tokens > reservation.max_output_tokens
-        or attempt_count != 1
-        or cost_usd != expected_cost
-        or _stored_cost(expected_cost) > reservation.reserved_cost_usd
+        or _stored_cost(max(expected_cost, cost_usd)) > reservation.reserved_cost_usd
     ):
         conservative_cost = max(
             reservation.reserved_cost_usd,
@@ -717,6 +737,8 @@ def _usage_for_reservation(
             _stored_cost(cost_usd),
         )
         return sanitized, conservative_cost, "PROVIDER_USAGE_EXCEEDED_RESERVATION"
+    if attempt_count != 1 or cost_usd != expected_cost:
+        return sanitized, reservation.reserved_cost_usd, ProviderInvalidOutput.code
     return sanitized, _stored_cost(expected_cost), None
 
 
@@ -725,7 +747,7 @@ async def _knowledge_actor(session: AsyncSession, organization_id: uuid.UUID, ac
     await require_live_principal(session, AuthContext(actor_user_id, organization_id, "", session_version=session_version), writer=False)
     if not await session.scalar(text("SELECT knowledge_query_source_access(:org,:property)"),
         {"org":organization_id,"property":property_id}):
-        raise HTTPException(status_code=404,detail="Property not found")
+        raise HTTPException(status_code=404,detail="Objekt nicht gefunden.")
 
 
 async def query_property_knowledge(
@@ -853,8 +875,11 @@ async def query_property_knowledge(
             usage, finalized_cost, mismatch = None, Decimal("0"), None
         else:
             usage, finalized_cost, mismatch = _usage_for_reservation(raw_usage, reservation, getattr(provider, "_price_provider", "openai"))
-            if provider_error is not None and raw_usage is None:
-                finalized_cost = reservation.reserved_cost_usd
+            if mismatch == ProviderInvalidOutput.code:
+                # No excess: a failure is answered as what it is, and an answer that came with such metering is not shown.
+                mismatch = None
+                if provider_error is None:
+                    provider_error, provider_result = ProviderInvalidOutput(), None
         outcome = mismatch or (
             getattr(provider_error, "code", None) if provider_error is not None else "SUCCESS"
         )
@@ -867,7 +892,7 @@ async def query_property_knowledge(
                 await session.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor":str(actor_user_id)})
                 persisted_actor = await session.scalar(text("SELECT knowledge_query_actor(:org,:run)"), {"org": organization_id, "run": reservation.run_id})
                 if persisted_actor != actor_user_id:
-                    raise HTTPException(status_code=401, detail="Not authenticated")
+                    raise HTTPException(status_code=401, detail="Sie sind nicht angemeldet. Bitte melden Sie sich erneut an.")
                 await _knowledge_actor(session, organization_id, persisted_actor, property_id, session_version)
                 if provider_result is not None and mismatch is None:
                     answer = await PropertyKnowledgeService(session, organization_id).finalize_provider_result(
@@ -900,6 +925,9 @@ async def query_property_knowledge(
         if isinstance(provider_error, ProviderBudgetExceeded):
             raise KnowledgeQueryBudgetExceeded("QA_BUDGET_EXCEEDED")
         if isinstance(provider_error, (ProviderInvalidCitation, ProviderInvalidOutput)):
+            # Without reported usage nothing vouches for an answer to call unverified: it is unavailable.
+            if usage is None:
+                raise KnowledgeQueryUnavailable("QA_TEMPORARILY_UNAVAILABLE")
             return PropertyKnowledgeService._unverified_answer()
         if isinstance(provider_error, (ProviderTimeout, ProviderUnavailable)):
             raise KnowledgeQueryUnavailable("QA_TEMPORARILY_UNAVAILABLE")

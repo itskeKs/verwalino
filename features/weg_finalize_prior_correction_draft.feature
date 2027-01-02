@@ -8,6 +8,7 @@ Feature: A WEG statement waits for the correction draft of the year before
   Background:
     Given a WEG with one owner whose 2025 statement is finalized after 11000 euros Hausgeld and 1000 euros reserve share against a Soll of 12000 euros
 
+  @engine_m4_20
   Scenario: The next year calculates but is not finalized while the year before has a correction draft
     Given the plan of 2025 is corrected to a Soll of 11500 euros and a correction draft of the 2025 statement is open
     Given a statement for 2026 on a Soll of 12000 euros with 12000 euros Hausgeld booked
@@ -17,6 +18,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     Then it is refused until the correction draft of the 2025 statement is finalized or deleted
     And the refusal leads to the correction draft of 2025
 
+  @engine_m4_20
   Scenario: The next year opens with the corrected closing balance once the correction is finalized
     Given the plan of 2025 is corrected to a Soll of 11500 euros and a correction draft of the 2025 statement is open
     Given a statement for 2026 on a Soll of 12000 euros with 12000 euros Hausgeld booked
@@ -26,6 +28,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     When I finalize the 2026 statement
     Then it is finalized
 
+  @engine_m4_20
   Scenario: An asset report of the next year waits for the correction draft too
     Given the plan of 2025 is corrected to a Soll of 11500 euros and a correction draft of the 2025 statement is open
     Given an asset report for 2026
@@ -40,6 +43,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     When I finalize the 2026 asset report
     Then it is finalized
 
+  @engine_m4_20
   Scenario: A correction draft that took back its own reserve entries finalizes with the figures of the statement it corrects
     Given a confirmed Kostenbeleg of 1000 euros without a payment and an accepted Beschluss
     And a correction draft of the 2025 statement is open without a corrected plan
@@ -63,6 +67,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     When I finalize the 2026 statement
     Then it is finalized
 
+  @engine_m4_20
   Scenario: A corrected closing balance stays when an entry of the correction draft is recorded and taken back
     Given the plan of 2025 is corrected to a Soll of 11500 euros and a correction draft of the 2025 statement is open
     And a confirmed Kostenbeleg of 1000 euros without a payment and an accepted Beschluss
@@ -79,6 +84,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     Then it is finalized
 
   @browser
+  @engine_m4_20
   Scenario: The manager follows the sentence of a correction draft with the button of the reserve ledger
     Given a confirmed Kostenbeleg of 1000 euros without a payment and an accepted Beschluss
     And a correction draft of the 2025 statement is open without a corrected plan

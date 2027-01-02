@@ -35,6 +35,21 @@ it('shows every connected source, pair and retained disposition and requires exp
   expect(JSON.parse(String(requests[0].body))).toEqual({ preview_digest: 'digest', reason: 'Changed reason', completion_reviewed: true });
   expect(new Headers(requests[0].headers).get('If-Match')).toBe('"event"');
 });
+it('loads once and checks the members of a new draft before the panel is shown', async () => {
+  const fetch = vi.fn(async (url: string) => json(url.endsWith('/case') ? item : preview));
+  vi.stubGlobal('fetch', fetch);
+  render(panel()); await refreshed();
+  expect(screen.getByLabelText('Begründung des Abschlusses')).toBeInTheDocument();
+  const requested = fetch.mock.calls.map(([url]) => url);
+  expect(requested.filter(url => url.endsWith('/completion-preview'))).toHaveLength(1);
+  expect(requested.filter(url => url.includes('/invoice-reviews/'))).toHaveLength(3);
+});
+it('shows a heading only above a list that has entries', async () => {
+  const current = { ...preview, members: [], comparisons: [], dispositions: [] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/case') ? item : current)));
+  render(panel()); await refreshed();
+  for (const heading of ['Alle zusammenhängenden Belege', 'Erforderliche Belegvergleiche', 'Erhaltene Fallhinweise']) expect(screen.queryByRole('heading', { name: heading })).not.toBeInTheDocument();
+});
 it('preserves an unknown command through parent unavailability, changed basis and a recorded completion', async () => {
   const requests: RequestInit[] = []; let current = preview;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(url.endsWith('/case') ? { ...item, completion_id: 'receipt', completion_changed: current.preview_digest !== 'digest' } : url.includes('/completions/') ? receipt : current); }));
@@ -54,6 +69,7 @@ it('requires fresh reason and acknowledgement after a changed exact basis', asyn
   const rendered = render(panel()); await fill(); current = { ...preview, preview_digest: 'new' };
   rendered.rerender(panel({ parentGeneration: 1 })); await refreshed();
   expect(screen.getByRole('button', { name: 'Geprüften Fall abschließen' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Aktuelle Abschlussgrundlage übernehmen' }).parentElement).toHaveClass('actions');
   fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Abschlussgrundlage übernehmen' }));
   expect(screen.getByLabelText('Begründung des Abschlusses')).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();
 });

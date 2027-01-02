@@ -1,11 +1,10 @@
 """A wrong tenant statement draft is deleted for good, and the period can be started again (#556)."""
-import asyncio
 import re
 
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
-from tests.bdd.steps.browser_common import browser_step, german_date
+from tests.bdd.steps.browser_common import browser_step, confirm_in_app, german_date
 from tests.bdd.steps.browser_setup import create, rental
 from tests.bdd.steps.records import create_bank_account
 from tests.financial_coverage_helpers import attest_fixture
@@ -125,12 +124,10 @@ async def browser_delete(browser_world, width):
     await expect(button).to_be_enabled()
     asked = browser_world.world.data['asked'] = []
 
-    async def accept(dialog):
-        asked.append(dialog.message)
-        await dialog.accept()
-    page.once('dialog', lambda dialog: asyncio.ensure_future(accept(dialog)))
     async with page.expect_response(lambda r: r.request.method == 'DELETE' and '/api/settlements/' in r.url) as pending:
         await button.click()
+        asked.append(await page.get_by_role("dialog").inner_text())
+        await confirm_in_app(page, "Entwurf löschen")
     assert (await pending.value).status == 204
 
 
@@ -148,7 +145,7 @@ async def browser_list(browser_world):
     page = browser_world.page
     world = browser_world.world
     await expect(page).to_have_url(re.compile(r"/abrechnungen$"))
-    status = page.get_by_role('status')
+    status = page.get_by_role('status').filter(has_text='wurde gelöscht')
     await expect(status).to_contain_text('wurde gelöscht')
     await expect(status).to_contain_text(first_tenant(world))
     rows = page.get_by_role('row')

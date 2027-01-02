@@ -1,10 +1,16 @@
-import { formatDate } from "../lib/format";
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
+import { clearFileInput } from "./ui/form-control";
+import { FileField } from "./ui/file-field";
+import { Select } from "./ui/select";
+import { formatDate, formatFileSize } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from "../lib/uploads";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { archiveAttachment, attachmentDownloadUrl, listAttachments, listProperties, uploadAttachment } from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { Attachment, AttachmentFilters, Property } from "../api/types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { BreakableText } from "./ui/BreakableText";
 
 type Props = { canWrite: boolean; unitId?: string } & (
   { propertyId: string; personId?: string } | { propertyId?: undefined; personId: string }
@@ -124,7 +130,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       await uploadAttachment(file, { property_id: uploadProperty, title, ...(unitId ? { unit_id: unitId } : {}), ...(personId ? { person_id: personId } : {}) });
       if (!alive.current) return;
       setFile(null); setTitle("");
-      if (fileInput.current) fileInput.current.value = "";
+      clearFileInput(fileInput.current);
       setStatus("Dokument hochgeladen.");
       void load();
     } catch (error) {
@@ -160,48 +166,49 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
     }
   }
 
-  return <section className="card" aria-labelledby={headingId} style={{ marginBottom: "1.5rem" }}>
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby={headingId}>
     <h2 id={headingId}>Dokumente</h2>
     <p>Originale bleiben erhalten. Archivieren löscht keine Datei. Maximal {formatUploadLimit(maxUploadBytes)} je Dokument.</p>
-    {status && <p role="status">{status}</p>}
-    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className="form-grid">
+    {status && <Notice tone="success" confirmation onClose={() => setStatus(null)}>{status}</Notice>}
+    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className={`form-grid ${propertyId ? "" : "select-caption-grid"}`}>
       {!propertyId && <>
-        <label>Objekt *<select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
+        <label>Objekt *<Select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
           if (mutationLock.current) return;
           setSelectedProperty(e.target.value); setUploadError(null); setStatus(null);
         }}>
           <option value="">Bitte Objekt auswählen</option>
           {properties.map((property) => <option key={property.id} value={property.id}>{[property.name, property.street, [property.zip_code, property.city].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
-        </select></label>
+        </Select></label>
         {propertiesLoading && <p role="status">Lade Objekte…</p>}
-        {propertiesError && <div role="alert">{propertiesError} <button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div>}
+        {propertiesError && <div role="alert" className="grid gap-2 [&>*]:!my-0"><p>{propertiesError}</p><div className="actions"><button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div></div>}
         {!propertiesLoading && !propertiesError && properties.length === 0 && <p>Keine zugänglichen Objekte für den Upload vorhanden.</p>}
       </>}
-      <label>Dokumentdatei<input ref={fileInput} type="file" required disabled={pending} onChange={(e) => {
+      <FileField caption="Dokumentdatei" ref={fileInput} required disabled={pending} onChange={(e) => {
         if (mutationLock.current) return;
         setFile(e.target.files?.[0] ?? null); setUploadError(null); setStatus(null);
-      }} /></label>
+      }} />
       <label>Dokumenttitel<input type="text" maxLength={255} value={title} disabled={pending} onChange={(e) => {
         if (mutationLock.current) return;
         setTitle(e.target.value); setUploadError(null); setStatus(null);
       }} /></label>
-      {uploadError && <p role="alert" className="error-text">{uploadError}</p>}
-      <button type="submit" className="btn btn--primary" disabled={pending || (!propertyId && (propertiesLoading || !!propertiesError || properties.length === 0))}>Dokument hochladen</button>
+      {uploadError && <Notice tone="error">{uploadError}</Notice>}
+      <div className="actions form-full-width">
+        <button type="submit" className="btn btn--primary" disabled={pending || (!propertyId && (propertiesLoading || !!propertiesError || properties.length === 0))}>Dokument hochladen</button>
+      </div>
     </form>}
-    <label><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
+    <label className="choice-hang"><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
       if (mutationLock.current) return;
       setIncludeArchived(e.target.checked); setStatus(null);
-    }} /> Archivierte anzeigen</label>
-    {loading && <p role="status">Lade Dokumente…</p>}
-    {listError && <div role="alert">{listError} <button type="button" className="btn" onClick={() => void load()} disabled={pending || loading}>Erneut versuchen</button></div>}
-    {!loading && !listError && items.length === 0 && <p>Keine Dokumente vorhanden.</p>}
-    {items.length > 0 && <ul aria-label="Dokumentenliste">
+    }} /> <span>Archivierte anzeigen</span></label>
+    <ListState flush loading={loading} error={listError} retry={() => { if (!pending) void load(); }}
+      empty={items.length ? null : "Keine Dokumente vorhanden."} />
+    {items.length > 0 && <ul aria-label="Dokumentenliste" className="grid gap-4">
       {items.map((item) => <li key={item.id}>
-        <strong>{item.title || item.original_filename}</strong>
-        {item.title && <span> · {item.original_filename}</span>}
-        <span> · {new Intl.NumberFormat("de-DE").format(item.content_byte_size)} Bytes · {formatDate(item.created_at)}</span>
-        {item.archived_at && <span> · Archiviert: {item.archive_reason}</span>}
-        <div className="form-actions">
+        <strong><BreakableText>{item.title || item.original_filename}</BreakableText></strong>
+        {item.title && <span> · <BreakableText>{item.original_filename}</BreakableText></span>}
+        <span> · {formatFileSize(item.content_byte_size)} · {formatDate(item.created_at)}</span>
+        {item.archived_at && <span> · Archiviert: <BreakableText>{item.archive_reason ?? ""}</BreakableText></span>}
+        <div className="actions form-full-width">
           <button type="button" className="btn" onClick={() => window.open(attachmentDownloadUrl(item.id, INLINE_TYPES.has(item.mime_type)), "_blank", "noopener,noreferrer")}>Öffnen</button>
           {canWrite && !item.archived_at && <button type="button" className="btn" disabled={pending} onClick={() => {
             if (mutationLock.current) return;
@@ -210,18 +217,18 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
         </div>
       </li>)}
     </ul>}
-    {nextOffset !== null && !listError && <button type="button" className="btn" disabled={loading || pending} onClick={() => { if (!loading) void load(nextOffset); }}>Weitere Dokumente laden</button>}
+    {nextOffset !== null && !listError && <div className="actions"><button type="button" className="btn" disabled={loading || pending} onClick={() => { if (!loading) void load(nextOffset); }}>Weitere Dokumente laden</button></div>}
     <Dialog open={archiveTarget !== null} onOpenChange={(open) => { if (!open) closeArchive(); }}>
       <DialogContent onEscapeKeyDown={(event) => { if (mutationLock.current) event.preventDefault(); }} onPointerDownOutside={(event) => { if (mutationLock.current) event.preventDefault(); }}>
         <DialogTitle>Dokument archivieren</DialogTitle>
-        <DialogDescription>{archiveTarget?.title || archiveTarget?.original_filename} wird archiviert. Das Original bleibt erhalten.</DialogDescription>
+        <DialogDescription><BreakableText>{archiveTarget?.title || archiveTarget?.original_filename || ""}</BreakableText> wird archiviert. Das Original bleibt erhalten.</DialogDescription>
         <form onSubmit={archive} noValidate>
           <label>Archivierungsgrund<textarea required maxLength={2000} value={reason} disabled={pending} onChange={(e) => {
             if (mutationLock.current) return;
             setReason(e.target.value); setArchiveError(null);
           }} /></label>
-          {archiveError && <p role="alert" className="error-text">{archiveError}</p>}
-          <div className="form-actions">
+          {archiveError && <Notice tone="error">{archiveError}</Notice>}
+          <div className="actions form-full-width">
             <button type="submit" className="btn btn--primary" disabled={pending}>Dokument archivieren</button>
             <button type="button" className="btn" disabled={pending} onClick={closeArchive}>Abbrechen</button>
           </div>

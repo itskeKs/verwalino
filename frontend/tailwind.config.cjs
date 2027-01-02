@@ -2,7 +2,15 @@
 module.exports = {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
+    // Preserve the 4px spacing scale independently of the 15px type root.
+    spacing: Object.fromEntries(Object.entries(require("tailwindcss/defaultTheme").spacing).map(
+      ([key, value]) => [key, value.endsWith("rem") ? parseFloat(value) * 16 + "px" : value],
+    )),
+    borderRadius: {
+      none: "0", sm: "0", DEFAULT: "0", md: "0", lg: "0", xl: "0", "2xl": "0", "3xl": "0", full: "0",
+    },
     extend: {
+      fontSize: { xs: "14px", sm: "1rem" },
       colors: {
         border: "hsl(var(--ui-border))",
         input: "hsl(var(--ui-input))",
@@ -34,13 +42,8 @@ module.exports = {
           foreground: "hsl(var(--card-foreground))",
         },
       },
-      borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
-      },
       fontFamily: {
-        sans: ['"Inter Variable"', "Inter", "system-ui", "sans-serif"],
+        sans: ['"Source Sans 3 Variable"', '"Source Sans 3"', "system-ui", "sans-serif"],
       },
     },
   },

@@ -37,7 +37,8 @@ from app.repositories.payment_repo import PaymentRepository
 from app.services.payment_service import PaymentAccountWarning, PaymentService, payment_counterparty_error
 from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.financial_scope_service import FinancialScopeService
-from app.repositories.lease_agreement_repo import LeaseAgreementRepository
+from app.repositories.lease_agreement_repo import LeaseAgreementRepository, tenant_name_order
+from app.models.lease_agreement import LeaseAgreement
 
 from app.api.sepa import router as sepa_router
 
@@ -49,7 +50,7 @@ def _dec(value: str, field: str) -> Decimal:
     try:
         return Decimal(value)
     except (InvalidOperation, TypeError):
-        raise HTTPException(status_code=422, detail=f"{field} is not a valid decimal: {value!r}")
+        raise HTTPException(status_code=422, detail=f"Der Wert „{value}“ ist kein gültiger Betrag.")
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +340,8 @@ async def all_lease_open_items(
     """Return one complete view; a denied lease must never disappear silently."""
     await FinancialScopeService(db, auth.organization_id, auth.user_id).select_report_scope(
         accounting_scope_id, scope_type='MIET', period_start=period_start, period_end=period_end)
-    leases = await LeaseAgreementRepository(db, auth.organization_id).list_all()
+    leases = await LeaseAgreementRepository(db, auth.organization_id).list_all(
+        tenant_name_order(), LeaseAgreement.valid_from)
     service = PaymentService(db, auth.organization_id, auth.user_id)
     rows = []
     for lease in leases:
@@ -446,7 +448,7 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
         if await repository(db, auth.organization_id).get_by_id(profile_id) is None or not await db.scalar(text(
             "SELECT profile_source_access(:org,:kind,:profile,'export')"),
             {'org': auth.organization_id, 'kind': kind, 'profile': profile_id}):
-            raise HTTPException(404, 'Payment contact not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil ein Mieter oder Eigentümer nicht gefunden wurde oder von Ihnen nicht exportiert werden darf.')
 
     async def lease(lease_id):
         if lease_id is None:
@@ -455,16 +457,16 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
             "SELECT property_history_row_access(l.organization_id,'lease_agreement',to_jsonb(l),'export') "
             "FROM lease_agreement l WHERE l.organization_id=:org AND l.id=:lease"),
             {'org': auth.organization_id, 'lease': lease_id}):
-            raise HTTPException(404, 'Payment lease not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil ein Mietvertrag nicht gefunden wurde oder von Ihnen nicht exportiert werden darf.')
 
     if bank_account_id is not None:
         bank = await BankAccountRepository(db, auth.organization_id).get_by_id(bank_account_id)
         if bank is None:
-            raise HTTPException(404, 'Payment account not accessible')
+            raise HTTPException(404, 'Bankkonto nicht gefunden oder nicht zugänglich.')
         if not await db.scalar(text(
             "SELECT financial_scope_access(:org,'bank_account',:id,'export')"),
             {'org': auth.organization_id, 'id': bank.id}):
-            raise HTTPException(404, 'Payment account not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie das Bankkonto nicht exportieren dürfen.')
         async with scopes.using(bank, capability=ScopeCapability.EXPORT) as scope_id:
             if scope_id is None:
                 await scopes.require_export(bank)
@@ -478,7 +480,7 @@ async def _require_payment_exports(db, auth, items, *, bank_account_id=None,
         if not await db.scalar(text(
             "SELECT financial_scope_access(:org,'payment',:id,'export')"),
             {'org': auth.organization_id, 'id': item.id}):
-            raise HTTPException(404, 'Financial row not exportable')
+            raise HTTPException(404, 'Die CSV-Datei kann nicht erstellt werden, weil Sie mindestens einen Eintrag nicht exportieren dürfen.')
         async with scopes.using(item, capability=ScopeCapability.EXPORT) as scope_id:
             if scope_id is None:
                 await scopes.require_export(item)
@@ -560,7 +562,7 @@ async def create_payment(
             "ck_payment_ck_payment_counterparty_type",  # naming convention applied to 0016
             "ck_payment_heating_counterparty",
         }:
-            raise payment_counterparty_error(body.payment_type) from exc
+            raise payment_counterparty_error(body.payment_type, owner_given=bool(body.owner_profile_id)) from exc
         raise
     return payment_mutation_out(payment, await svc.account_type_warning(payment))
 

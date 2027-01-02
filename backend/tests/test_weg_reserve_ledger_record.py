@@ -17,6 +17,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+import pytest
 import psycopg2
 from psycopg2.extras import Json
 from sqlalchemy import text
@@ -33,6 +34,7 @@ from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world a
 from tests.test_weg_record_rows import Property, _payload, chronological, plan_amounts
 from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant  # noqa: F401
 from tests.weg_record_clock import at, clock as clock  # noqa: F401
+from tests.weg_statement import statement_block
 from tests.weg_record_rows import ROWS, H, cor, fin, pay
 
 D = Decimal
@@ -109,6 +111,7 @@ def names_naming(ledger, *ids) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- 1. an asset report of a period
+@pytest.mark.engine_m4_20
 async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_back_and_the_next_statement_does_not_list_it_again(
         client_a_admin, seed_data, clock):
     """Story S, but 2026 is a Vermögensbericht (its plan 2026 exists, no Jahresabrechnung 2026 is made).
@@ -148,6 +151,7 @@ async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_ba
 
 
 # ------------------------------------------------------------------------------------------------ 2. the copy of the statement
+@pytest.mark.engine_m4_20
 async def test_an_asset_report_of_a_period_with_a_statement_shows_exactly_its_frozen_ledger(client_a_admin, seed_data, clock):
     """The Vermögensbericht of a year that a finalized Jahresabrechnung covers copies its reserve ledger: the entries, the opening
     and the closing, in the draft and once finalized (`test_finalized_year_freezes_cash_and_carries_closing_into_next_period` and
@@ -190,6 +194,7 @@ def make_v01(run, opening="0.00", closing="250.00") -> None:
         cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
 
 
+@pytest.mark.engine_m4_19
 async def test_a_statement_of_before_the_reserve_ledger_opens_the_year_after_it_and_lists_the_late_share_that_no_ledger_listed(
         client_a_admin, seed_data, clock):
     """A statement of v0.1.x lists no reserve rows (`L` = 0 for every movement) and has the balances of its reserve development.
@@ -235,6 +240,7 @@ async def compute_with_roster(api, run):
     return await api.post(f"/api/weg-settlements/{run}/compute", json=values)
 
 
+@pytest.mark.engine_m4_19       # the per-owner walk: a payer who holds no unit has no plan share (a block statement credits his last block)
 async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignment_and_its_storno_is_taken_back_by_the_assignment(
         client_a_admin, seed_data, clock):
     """Row 45. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and has no Soll, and pays Hausgeld 600,00
@@ -291,6 +297,61 @@ async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignmen
         "credited": [{"start": "2026-01-01", "end": "2026-12-31"}], "amount": "600.00"}]
 
 
+@pytest.mark.engine_m4_20
+async def test_the_payment_of_a_seller_is_credited_to_her_last_block_so_its_reserve_share_is_known_and_its_storno_is_taken_back_there(
+        client_a_admin, seed_data, clock):
+    """Row 45 on the block statement. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and pays Hausgeld
+    600,00 EUR on 10.03.2026 for March 2026, naming no unit.
+
+    By hand: the claim of March 2026 is Bernd's, so Anna owes no claim of the key and the payment is placed by the day of the
+    payer (`_day_of_payer`: she holds nothing that day, her last day before it is 31.12.2025): it is credited in full to the block
+    of her group, unit 1 since 01.01.2020 (a seller's payment never settles the buyer's month). The plan of 2026 has Hausgeld for
+    that unit and a reserve part of 0,00, so the reserve cash of the payment is known and 0,00, not unknown: nothing is
+    `UNASSIGNED`, the statement calculates without an assignment, and an assignment is refused (it is only for a payment without
+    plan share). The Storno of 10.02.2027 negates the credit of its payment in the same block: the 600,00 EUR that 2026 credited
+    are taken back on Anna's block, the reserve cash of the Storno is -0,00 and the ledger of 2027 lists nothing.
+    """
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount="12000.00")
+    await _sell_unit(api, w["unit"], "2025-12-31", "2026-01-01")
+    clock(at("2026-03-10"))
+    payment = await _owner_payment(api, w, w["anna"], "600.00", HV, "2026-03-10", assigned=(2026, 3))
+    run_2026 = await _next_statement_run(api, w)
+    names = {payment: "p"}
+    ledger = await ledger_of(api, run_2026)
+    assert listed(ledger, names) == []
+    assert (ledger["unlinked_payment_ids"], balances(ledger)) == ([], ("0.00", "0.00"))
+    refused = await api.post(f"/api/weg-settlements/{run_2026}/reserve-ledger/overrides", json={
+        "component": "CONTRIBUTION", "payment_id": payment, "amount": "60.00", "reason": "Bank statement and plan reviewed"})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "RESERVE_ASSIGNMENT_REQUIRED")
+    computed_2026 = await compute_with_roster(api, run_2026)
+    assert computed_2026.status_code == 200, computed_2026.text
+    # her block holds the 600,00 EUR she paid: no Soll, no cost, a Guthaben of the whole payment
+    anna_2026 = statement_block(computed_2026.json(), w["anna"])
+    assert (anna_2026["plan_advance"], anna_2026["paid"], anna_2026["payment_amount"]) == ("0.00", "600.00", "-600.00")
+    clock(at("2026-12-20"))
+    await _finalize_statement(api, run_2026)
+    frozen = await ledger_of(api, run_2026)
+    assert (frozen["frozen"], balances(frozen), listed(frozen, names)) == (True, ("0.00", "0.00"), [])
+
+    clock(at("2027-02-10T13:00"))
+    response = await api.post(f"/api/payments/{payment}/reverse", json={"note": "Synthetic return"})
+    assert response.status_code == 201, response.text
+    names[response.json()["id"]] = "q"
+    run_2027 = await _next_statement_run(api, w, year=2027)
+    ledger = await ledger_of(api, run_2027)
+    assert listed(ledger, names) == []
+    assert (ledger["unlinked_payment_ids"], balances(ledger)) == ([], ("0.00", "0.00"))
+    computed = await compute_with_roster(api, run_2027)
+    assert computed.status_code == 200, computed.text
+    # the take-back of 2027 is the whole 600,00 EUR that 2026 credited; its line names the payment of 10.03.2026, 2026 and the
+    # Storno of 10.02.2027 (#1121) on the block that 2026 credited it to, the one of Anna's group
+    anna = statement_block(computed.json(), w["anna"])
+    assert anna["takebacks"] == [{
+        "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2026-03-10", "reversed_on": "2027-02-10",
+        "credited": [{"start": "2026-01-01", "end": "2026-12-31"}], "amount": "600.00"}]
+
+
 # ------------------------------------------------------------------------------------ 6. the organization import round trip
 def reseal(runs) -> None:
     """Write the digest of the payload that a fixture of an older engine put into a finalized statement (an archive refuses a
@@ -312,6 +373,7 @@ async def frozen_of(rent_db, run):
     return row
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_computed_after_it_gives_the_source_rows(
         rent_world, import_target, rent_db, export_store, clock):
     """Story S exported and imported into an empty organization.
@@ -379,6 +441,7 @@ async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_
         assert balances(target[key]) == balances(source[key])
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_a_counter_entry_with_its_movement_and_period_and_a_correction_computed_after_it_keeps_both_rows(
         rent_world, import_target, rent_db, export_store, clock):
     """Row C2 (an older ledger's late split row, countered by the first statement of the new engine) exported and imported.
@@ -452,6 +515,7 @@ async def whole_property_scope(api, seed, part):
     return {**part, "scope": scope["id"], "bank_giro": bank["id"]}
 
 
+@pytest.mark.engine_m4_20
 async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_and_the_whole_property_scope_lists_none_of_it(
         worker_tenant, clock):
     """Row 17: story S in a Teil-Abrechnungskreis (its own account), and beside it a whole-property scope of the same property
@@ -520,6 +584,7 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     assert not [e for e in _payload(whole_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
 
 
+@pytest.mark.engine_m4_20
 async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_never_the_whole_property_scope_beside_it(
         worker_tenant, clock):
     """Row 17 for #1122: a Teil-Abrechnungskreis (its own account) and beside it a whole-property scope of the same property, both
@@ -558,10 +623,10 @@ async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_neve
     carried = lambda run: [e for e in _payload(run)[0]["inputs"]["payment_record"] if e["role"] == "carried"]  # noqa: E731
     assert [(e["movement_id"], e["cash"], e["closed_by"]) for e in carried(part_2026)] == [(late, "600.00", part_2025)]
     assert whole_2025 != part_2025 and carried(whole_2026) == []
-    line = (await api.get(f"/api/weg-settlements/{part_2026}")).json()["owner_results"][0]["late_bookings"]
+    line = (await api.get(f"/api/weg-settlements/{part_2026}")).json()["block_results"][0]["late_bookings"]
     assert line == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
                      "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
-    assert "late_bookings" not in (await api.get(f"/api/weg-settlements/{whole_2026}")).json()["owner_results"][0]
+    assert "late_bookings" not in (await api.get(f"/api/weg-settlements/{whole_2026}")).json()["block_results"][0]
 
 
 # --------------------------------------------------------------- 7. a typed opening of v0.1.x (review round 1 of PR #1182, B1)
@@ -580,6 +645,7 @@ def refused_naming_2026(response, report=False) -> None:
                       "message": OPENING_2026.format(this=this, that=that)}
 
 
+@pytest.mark.engine_m4_19
 async def test_a_typed_opening_of_v01_that_is_not_the_closing_of_the_year_before_refuses_every_reader_until_that_year_is_corrected(
         client_a_admin, seed_data, clock):
     """Before the reserve ledger (v0.1.x) the manager typed the opening of every statement; the sum of the standing statements cannot
@@ -657,6 +723,7 @@ async def test_a_typed_opening_of_v01_that_is_not_the_closing_of_the_year_before
     assert (balances(report_ledger), report_ledger["opening_corrections"]) == (("1500.00", "1500.00"), "0.00")
 
 
+@pytest.mark.engine_m4_19
 async def test_a_typed_opening_of_one_reserve_does_not_refuse_the_statement_of_another_reserve_of_the_property(
         worker_tenant, clock):
     """Two reserves of one property (row 17's world): a Teil-Abrechnungskreis with its own reserve and account, and a whole-property

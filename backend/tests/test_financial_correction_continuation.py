@@ -25,6 +25,7 @@ async def plan_successor(api,original,finalize=True):
     return successor
 
 
+@pytest.mark.engine_m4_20
 async def test_reviewed_plan_successor_invalidates_draft_and_retry_preserves_later_compute(client_a_admin,m4_seed):
     api=client_a_admin
     target,url,values,_=await prepared_financial(api,m4_seed,'weg')
@@ -46,6 +47,7 @@ async def test_reviewed_plan_successor_invalidates_draft_and_retry_preserves_lat
     assert await read_value("SELECT count(*) FROM audit_event WHERE organization_id=:org AND entity_id=:target AND action='settlement.plan_successor_selected'",params)==1
 
 
+@pytest.mark.engine_m4_20
 async def test_finalized_weg_correction_keeps_original_hash_and_uses_new_plan(client_a_admin,m4_seed):
     api=client_a_admin;target,url,values,_=await prepared_financial(api,m4_seed,'weg')
     original=await api.post(url+'/finalize',json=values);assert original.status_code==200,original.text
@@ -62,6 +64,7 @@ async def test_finalized_weg_correction_keeps_original_hash_and_uses_new_plan(cl
     assert (await api.post('/api/settlements/'+target+'/correction')).status_code==409
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('case',['draft_plan','changed_context','unrelated','nonterminal','cycle','finalized_run','wrong_family'])
 async def test_plan_selection_rejects_invalid_successors(client_a_admin,m4_seed,case):
     api=client_a_admin;target,url,values,_=await prepared_financial(api,m4_seed,'asset' if case=='wrong_family' else 'weg')
@@ -78,7 +81,9 @@ async def test_plan_selection_rejects_invalid_successors(client_a_admin,m4_seed,
         plan_values={'planned_costs':[],'reserve_contribution_total':'0.00'}
         await attest_fixture(api,'economic_plan',successor,plan_values)
         result=await api.post('/api/economic-plans/'+successor+'/finalize',json=plan_values);assert result.status_code==200,result.text
-    elif case=='unrelated':successor=await _create_and_finalize_plan(api,m4_seed)
+    elif case=='unrelated':
+        other=await _create_and_finalize_plan(api,m4_seed,plan_year=2026)
+        successor=await plan_successor(api,other)
     elif case=='nonterminal':await plan_successor(api,successor)
     elif case=='cycle':await mutate(text('UPDATE economic_plan SET superseded_by_id=:original WHERE id=:successor'),params)
     response=await api.patch(url+'/economic-plan',json={'expected_plan_id':original,'successor_id':successor,'confirmed':True,'reason':'Invalid fixture selection'})
@@ -87,6 +92,7 @@ async def test_plan_selection_rejects_invalid_successors(client_a_admin,m4_seed,
     assert retained['economic_plan_id']==(None if case=='wrong_family' else original)
 
 
+@pytest.mark.engine_m4_20
 async def test_plan_selection_concurrent_replay_tenant_denial_and_rollback(client_a_admin,client_b_admin,m4_seed,monkeypatch):
     import asyncio
     from app.repositories.audit_repo import AuditRepository

@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { chooseOption } from "../test/select";
 import { api } from "../api/client";
 import { formatUploadLimit, MAX_UPLOAD_BYTES } from "../lib/uploads";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -239,8 +241,18 @@ function pendingImport(overrides: Partial<ReturnType<typeof declarationImport>> 
 const NOT_SET_UP = /Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet\. Bitte wenden Sie sich an Ihre Administration\./;
 const MISSING_READING_MODEL = /Für den Import fehlt das Modell zum Einlesen von Dokumenten\. Bitte wenden Sie sich an Ihre Administration: In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden\. Hochgeladene Dokumente bleiben erhalten\./;
 
+// What the API says next to each code.
+const SERVER_REFUSALS: Record<string, string> = {
+  DECLARATION_IMPORT_DISABLED: "Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet. Bitte wenden Sie sich an Ihre Administration.",
+  DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING: "Für den Import fehlt das Modell zum Einlesen von Dokumenten. Bitte wenden Sie sich an Ihre Administration: In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden.",
+  DOCUMENT_LIMIT_REACHED: "Die Höchstzahl an Dokumenten für diesen Import ist erreicht.",
+};
+
 describe("Teilungserklärung upload wizard", () => {
   it.each([
+    // no page text of its own: the server's sentence is shown
+    ["DOCUMENT_LIMIT_REACHED", "upload", "/api/declaration-imports/import-1/documents",
+      /Die Höchstzahl an Dokumenten für diesen Import ist erreicht\./],
     ["DECLARATION_IMPORT_DISABLED", "draft creation", "/api/declaration-imports",
       NOT_SET_UP],
     ["DECLARATION_IMPORT_DISABLED", "upload", "/api/declaration-imports/import-1/documents",
@@ -255,7 +267,7 @@ describe("Teilungserklärung upload wizard", () => {
       MISSING_READING_MODEL],
   ])("explains the %s refusal after %s (%s) without exposing the code or request ID", async (code, action, endpoint, message) => {
     const requestId = "disabled-import-1234";
-    const refusal = jsonResponse({ detail: code }, 503);
+    const refusal = jsonResponse({ detail: { code, message: SERVER_REFUSALS[code] } }, code === "DOCUMENT_LIMIT_REACHED" ? 422 : 503);
     refusal.headers.set("X-Request-ID", requestId);
     const fetchMock = vi.fn((url: string) =>
       Promise.resolve(url === endpoint ? refusal : jsonResponse({}, 404)),
@@ -276,6 +288,7 @@ describe("Teilungserklärung upload wizard", () => {
       fireEvent.change(input, {
         target: { files: [new File(["%PDF"], "Erklärung.pdf", { type: "application/pdf" })] },
       });
+      expect(screen.getByRole("button", { name: "Ausgewählte PDFs hochladen" }).parentElement).toHaveClass("actions");
       fireEvent.click(screen.getByRole("button", { name: "Ausgewählte PDFs hochladen" }));
     } else if (action === "start") {
       const start = await screen.findByRole("button", { name: "Import starten" });
@@ -284,6 +297,7 @@ describe("Teilungserklärung upload wizard", () => {
     }
 
     expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText("Importentwurf wird vorbereitet.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(endpoint, expect.objectContaining({ method: "POST" }));
     expect(screen.queryByText(new RegExp(`${code}|Request-ID|${requestId}`))).not.toBeInTheDocument();
   });
@@ -304,11 +318,32 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/objekte/property-42/teilungserklaerung/import");
 
     expect(await screen.findByText("Nachtrag für das aktuelle Objekt einlesen")).toBeVisible();
-    expect(screen.getByText(/Objekt-ID: property-42/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Zum Objekt" })).toHaveAttribute("href", "/objekte/property-42");
     expect(declarationApi.createDeclarationImport).toHaveBeenCalledWith({
       mode: "EXISTING_PROPERTY",
       target_property_id: "property-42",
     });
+  });
+
+  it("labels the PDF chooser once and clears the status after rejecting or staging files", async () => {
+    vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(pendingImport());
+    vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([]);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+    const input = await screen.findByLabelText<HTMLInputElement>("PDF-Dateien auswählen");
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(screen.getAllByText("Dateien auswählen")).toHaveLength(1);
+    const user = userEvent.setup({ applyAccept: false });
+    await user.upload(input, new File(["text"], "notiz.txt", { type: "text/plain" }));
+    expect(await screen.findByText(/nur PDF-Dateien/i)).toBeVisible();
+    expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
+    await user.upload(input, new File(["%PDF"], "Beleg.pdf", { type: "application/pdf" }));
+    expect(screen.getByDisplayValue("Beleg.pdf")).toBeVisible();
+    expect(input.files).toHaveLength(0);
+    // The chooser is emptied for the next pick, but its status names the staged file instead of saying none is chosen.
+    expect(screen.getByText("Beleg.pdf")).toBeVisible();
+    expect(screen.queryByText("Keine Datei ausgewählt")).toBeNull();
+    await user.upload(input, new File(["%PDF"], "Anlage.pdf", { type: "application/pdf" }));
+    expect(screen.getByText("2 Dateien ausgewählt")).toBeVisible();
   });
 
   it("rejects non-PDFs and too-large files before upload", async () => {
@@ -400,7 +435,7 @@ describe("Teilungserklärung upload wizard", () => {
     expect(firstUpload.get("sequence_no")).toBe("1");
     expect(secondUpload.get("sequence_no")).toBe("2");
     expect(screen.getByRole("button", { name: "Import starten" })).toBeEnabled();
-    fireEvent.change(screen.getAllByLabelText("Dokumenttyp")[0], { target: { value: "AMENDMENT" } });
+    chooseOption(screen.getAllByLabelText("Dokumenttyp")[0], "AMENDMENT");
     fireEvent.click(screen.getByRole("button", { name: "eins.pdf nach unten verschieben" }));
 
     await waitFor(() => expect(declarationApi.updateDeclarationDocument).toHaveBeenCalled());
@@ -419,7 +454,7 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
 
     expect(await screen.findByText("Bereit für die fachliche Prüfung")).toBeVisible();
-    expect(screen.getByText(/Objekt-ID: property-42/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Zum Objekt" })).toHaveAttribute("href", "/objekte/property-42");
     expect(pollSpy).toHaveBeenCalledWith("import-1", expect.objectContaining({ intervalMs: 5_000 }));
   });
 
@@ -456,6 +491,8 @@ describe("Teilungserklärung upload wizard", () => {
     ["OPENAI_REQUEST_FAILED", /Die Anfrage an den Anbieter ist fehlgeschlagen\..*Die Administration kann in den Einstellungen die gewählten Modelle unter „Dokumente einlesen“ und „Informationen extrahieren“ prüfen\./],
     ["PROVIDER_REFUSAL", /Das Modell hat sich geweigert.*anderes Modell/],
     ["PROVIDER_SCHEMA_FAILURE", /Das Modell hat keine auswertbare Antwort geliefert.*anderes Modell/],
+    ["PROVIDER_INCOMPLETE", /Die Antwort des Modells war länger als erlaubt und wurde abgeschnitten\..*Bitte wenden Sie sich an Ihre Administration: In den Einstellungen kann unter „Dokumente einlesen“ und „Informationen extrahieren“ ein anderes Modell ausgewählt werden\./],
+    ["PROVIDER_RESERVATION_ESTIMATE_INVALID", /Der Umfang einer Anfrage an das Modell konnte nicht berechnet werden\..*Bitte wenden Sie sich an Ihre Administration: In den Einstellungen kann unter „Dokumente einlesen“ und „Informationen extrahieren“ ein anderes Modell ausgewählt werden\./],
     ["IMPORT_TOKEN_BUDGET_EXCEEDED", /Das Tokenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
     ["IMPORT_COST_BUDGET_EXCEEDED", /Das Kostenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
     ["ORGANIZATION_AI_BUDGET_EXCEEDED", /Das monatliche KI-Budget ist ausgeschöpft\. Bitte wenden Sie sich an den Betreiber\./],
@@ -476,7 +513,12 @@ describe("Teilungserklärung upload wizard", () => {
     expect(alert).toHaveTextContent(explanation);
     expect(alert).toHaveTextContent(KEPT);
     expect(alert).not.toHaveTextContent(code);
-    expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
+    const retry = screen.queryByRole("button", { name: "Erneut versuchen" });
+    if (code === "PROVIDER_INCOMPLETE") {
+      expect(retry).toBeVisible();
+    } else {
+      expect(retry).toBeNull();
+    }
   });
 
   it("never shows a raw code for a failure it has no text for", async () => {
@@ -632,20 +674,20 @@ const exampleUnit: Unit = {
 };
 
 describe("Teilungserklärung entry points and legal shares", () => {
-  function renderWithRole(children: ReactNode, role = "CLERK") {
+  function renderWithRole(children: ReactNode, role = "CLERK", path = "/") {
     vi.spyOn(declarationApi, "getCurrentSession").mockResolvedValue({
       user_id: "user-1",
       organization_id: "org-1",
       role,
     });
     vi.spyOn(declarationApi, "getMyOrganization").mockResolvedValue({ id: "org-1", name: "Test" });
-    return render(<AuthProvider>{children}</AuthProvider>);
+    return render(<MemoryRouter initialEntries={[path]}><AuthProvider>{children}</AuthProvider></MemoryRouter>);
   }
 
   it("offers a new-property import from the property list", async () => {
     vi.spyOn(declarationApi, "listProperties").mockResolvedValue([]);
     renderWithRole(
-      <MemoryRouter><PropertiesPage /></MemoryRouter>,
+      <PropertiesPage />,
     );
 
     expect(await screen.findByRole("link", { name: "Teilungserklärung importieren" })).toHaveAttribute(
@@ -659,9 +701,8 @@ describe("Teilungserklärung entry points and legal shares", () => {
     vi.spyOn(declarationApi, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [{ id: "doc-1", doc_type: "DECLARATION", title: "TE", document_date: null, deed_reference: null, page_count: 1, archived_at: null }], document_relations: [], rules_by_topic: { HEATING: [] }, open_rule_topics: [] });
     const updateUnitSpy = vi.spyOn(declarationApi, "updateUnit").mockResolvedValue(exampleUnit);
     renderWithRole(
-      <MemoryRouter initialEntries={["/objekte/property-1"]}>
-        <Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>
-      </MemoryRouter>,
+      <Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>,
+      "CLERK", "/objekte/property-1",
     );
 
     expect(await screen.findByText("95,464 / 1.000.000")).toBeVisible();
@@ -679,7 +720,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
 
   it("does not expose property write actions to read-only users", async () => {
     vi.spyOn(api, "get").mockResolvedValue({ items: [exampleProperty], next_cursor: null });
-    renderWithRole(<MemoryRouter><PropertiesPage /></MemoryRouter>, "READ_ONLY");
+    renderWithRole(<PropertiesPage />, "READ_ONLY");
     expect((await screen.findAllByRole("link", { name: "Talstraße 112" }))[0]).toBeVisible();
     expect(screen.queryByRole("link", { name: "Teilungserklärung importieren" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Bearbeiten" })).toBeNull();
@@ -689,7 +730,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
     vi.spyOn(declarationApi, "getProperty").mockResolvedValue(exampleProperty);
     vi.spyOn(declarationApi, "listUnits").mockResolvedValue([exampleUnit]);
     vi.spyOn(declarationApi, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });
-    renderWithRole(<MemoryRouter initialEntries={["/objekte/property-1"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>, "READ_ONLY");
+    renderWithRole(<Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>, "READ_ONLY", "/objekte/property-1");
 
     expect(await screen.findByRole("link", { name: "Dokumente & Wissen öffnen" })).toHaveAttribute("href", "/objekte/property-1/wissen");
     expect(screen.queryByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toBeNull();
@@ -779,6 +820,9 @@ async function renderImportRouteSettled(route: string) {
   return rendered;
 }
 
+// The one place that says the import's status: the badge of the heading, a status region.
+const statusBadge = () => document.querySelector(".declaration-import-heading [role=status]");
+
 describe("status page of a started Teilungserklärung import", () => {
   it("replaces the upload form by a status page that names the import, says it waits and lists the steps", async () => {
     loadImport(queuedImport());
@@ -789,7 +833,8 @@ describe("status page of a started Teilungserklärung import", () => {
     expect(within(steps).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Dateien prüfenWartet", "Angaben auslesenWartet", "Angaben abgleichenWartet", "Zur Prüfung bereitWartet",
     ]);
-    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Wartet auf Verarbeitung$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.getByText("Teilungserklärung Lindenallee.pdf")).toBeVisible();
     expect(screen.getByText("Gestartet: 23.11.2026, 14:05 Uhr")).toBeVisible();
     expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
@@ -804,8 +849,8 @@ describe("status page of a started Teilungserklärung import", () => {
 
     const items = within(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Dateien prüfenErledigt",
-      "Seiten lesenErledigt · 12 Seiten gelesen",
+      "Dateien prüfen · Erledigt",
+      "Seiten lesen · Erledigt · 12 Seiten gelesen",
       "Angaben auslesenLäuft seit 1 Min. 35 s · 2 Modellanfragen abgeschlossen",
       "Angaben abgleichenWartet",
       "Zur Prüfung bereitWartet",
@@ -816,8 +861,9 @@ describe("status page of a started Teilungserklärung import", () => {
     expect(screen.queryByText(/\d\s?%/)).toBeNull();
     expect(screen.getByText(/Sie können diese Seite schließen; der serverseitige Importstatus bleibt erhalten\./)).toBeVisible();
     expect(screen.getByRole("link", { name: "Meldungen" })).toHaveAttribute("href", "/meldungen");
-    // The status line carries the server's label, never a raw stage name.
-    expect(screen.getByText("Importstatus: Angaben auslesen.")).toBeVisible();
+    // The status badge carries the server's label, never a raw stage name, and the label is not said a second time.
+    expect(statusBadge()).toHaveTextContent(/^Angaben auslesen$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.queryByText(/extracting|preflight|reconciling|retry_wait|queued/i)).toBeNull();
   });
 
@@ -826,7 +872,7 @@ describe("status page of a started Teilungserklärung import", () => {
     vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
     renderImportRoute("/teilungserklaerung/import/import-1");
 
-    expect(await screen.findByText("Importstatus: Neuer Versuch ist eingeplant.")).toBeVisible();
+    await waitFor(() => expect(statusBadge()).toHaveTextContent(/^Neuer Versuch ist eingeplant$/));
     expect(screen.getByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
     expect(screen.queryByText(/retry_wait/)).toBeNull();
   });
@@ -844,7 +890,8 @@ describe("status page of a started Teilungserklärung import", () => {
 
     expect(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
     expect(start).toHaveBeenCalledWith("import-1", expect.any(String));
-    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Wartet auf Verarbeitung$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Import starten" })).toBeNull();
     expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
   });
@@ -855,7 +902,7 @@ describe("status page of a started Teilungserklärung import", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
 
     expect(await screen.findByLabelText("PDF-Dateien auswählen")).toBeVisible();
-    expect(screen.getByText("Importstatus: Dokumente vorbereiten.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Dokumente vorbereiten$/);
     expect(screen.queryByRole("list", { name: "Verarbeitungsschritte" })).toBeNull();
     expect(document.querySelector("progress")).toBeNull();
     expect(screen.queryByText(/\d\s?%/)).toBeNull();

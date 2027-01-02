@@ -369,7 +369,7 @@ async def test_batch_second_draft_failure_rolls_back_every_result(rent_world, mo
         nonlocal calls
         calls += 1
         if calls == 2:
-            raise HTTPException(422, "Synthetic late second-draft failure")
+            raise HTTPException(422, "Im Test abgelehnt.")
         return await original(repo, notice)
 
     w = rent_world
@@ -580,7 +580,7 @@ async def test_batch_escalation_change_invalidates_basis_and_preserves_issued_no
     await _set_org(rent_db, w["org"])
     await rent_db.execute(
         text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
-             "VALUES (:id, :org, :property, 'LAUFEND', 'T23 Mietkonto', 'DE36302501010002042407')"),
+             "VALUES (:id, :org, :property, 'LAUFEND', 'T23 Mietkonto', 'DE22302501010002042407')"),
         {"id": uuid.uuid4(), "org": w["org"], "property": w["property"]},
     )
     await rent_db.commit()
@@ -652,7 +652,7 @@ class TestDunningEngine:
         ]
 
         ref_date = date(2025, 7, 1)
-        overdue = find_overdue_items(items, ref_date, grace_days=0, current_year=2026)
+        overdue = find_overdue_items(items, ref_date, grace_days=0)
         assert len(overdue) == 2
         assert all(it.open_amount > 0 for it in overdue)
         assert overdue[0].payment_type == "KALTMIETE"
@@ -668,11 +668,11 @@ class TestDunningEngine:
         ]
         # June 2025 due date is June 1; ref_date June 2 with 5 days grace
         # -> deadline June 6, ref June 2 is NOT past deadline.
-        overdue = find_overdue_items(items, date(2025, 6, 2), grace_days=5, current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 6, 2), grace_days=5)
         assert len(overdue) == 0
 
         # But with ref_date July 1 (past June 6) it IS overdue.
-        overdue = find_overdue_items(items, date(2025, 7, 1), grace_days=5, current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 7, 1), grace_days=5)
         assert len(overdue) == 1
 
     def test_escalation_levels(self):
@@ -1011,17 +1011,19 @@ class TestDunningAPI:
             # Fingerprint of the pre-date-rendering template, including an old dated levy; spelled with umlauts since #637.
             assert sha256(html.encode()).hexdigest() == '4522f79c7af80f12fb4a4d4a5ea9e92e5f8484ca4236a0483586584bd325d7ab'
 
+    @pytest.mark.no_db
     def test_owner_notice_omits_the_fallback_date_for_a_payment_without_a_period(self):
+        """A notice issued before #1187 stored a refund without a year as the year 0 and the first of January of the year it was made
+        in as its due date. It is a document: re-rendered it reads as it was issued, the period cell "0" and no date nobody booked,
+        byte for byte (the fingerprint is the letter as the renderer of main made it)."""
+        from hashlib import sha256
         from types import SimpleNamespace
-        from app.engine.dunning import assemble_dunning, find_overdue_items
-        from app.engine.mietkonto import PaymentInput, account_statement
+        from app.engine.dunning import OverdueItem, assemble_dunning
         from app.services.dunning_pdf import build_dunning_html
 
         issue_date = date(2026, 7, 4)
-        payment = PaymentInput(uuid.uuid4(), 'HAUSGELD_VORSCHUSS', 'OUT', Decimal('600.00'),
-            period_year=None, period_month=None)
-        statement = account_statement([], [payment])
-        overdue = find_overdue_items(list(statement.open_items), issue_date, current_year=2026)
+        overdue = [OverdueItem(period_year=0, period_month=None, payment_type='HAUSGELD_VORSCHUSS', soll=Decimal('0.00'),
+            ist=Decimal('-600.00'), open_amount=Decimal('600.00'), due_date=date(2026, 1, 1))]
         draft = assemble_dunning(overdue, 0, issue_date)
         items = draft.items_snapshot()
         assert items == [{'period_year': 0, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
@@ -1029,7 +1031,45 @@ class TestDunningAPI:
             '_dunning_format': 2}]
 
         issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
-        assert 'Fällig am 01.01.2026' not in build_dunning_html(issued)
+        html = build_dunning_html(issued)
+        assert 'Fällig am 01.01.2026' not in html
+        assert '<td>0</td>' in html
+        assert sha256(html.encode()).hexdigest() == '2bfdba5e44469749acf965d501095537e938e150bded2a619dc78046f3da7d9a'
+
+    @pytest.mark.no_db
+    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_names_it_in_the_letter(self, monkeypatch):
+        from types import SimpleNamespace
+        from app.engine.dunning import assemble_dunning, find_overdue_items
+        from app.engine.mietkonto import PaymentInput, account_statement
+        from app.services import dunning_pdf
+        from app.services.dunning_pdf import build_dunning_html
+
+        issue_date = date(2026, 7, 4)
+        payment = PaymentInput(uuid.uuid4(), 'HAUSGELD_VORSCHUSS', 'OUT', Decimal('600.00'),
+            period_year=None, period_month=None, value_date=date(2026, 6, 15))
+        statement = account_statement([], [payment])
+        overdue = find_overdue_items(list(statement.open_items), issue_date)
+        draft = assemble_dunning(overdue, 0, issue_date)
+        items = draft.items_snapshot()
+        # Due on its value date (#1187), the day nobody can read from the clock. The item stores no year at all (null), which is
+        # what tells it from a row of the old rule (the year 0 with the first of January); the letter names the date in the period
+        # cell of the row.
+        assert items == [{'period_year': None, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
+            'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-06-15',
+            '_dunning_format': 2}]
+
+        issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
+        assert '<td>Fällig am 15.06.2026</td>' in build_dunning_html(issued)
+
+        # Rendered again later it reads the same: the letter is a function of the stored rows, no day of the year decides it.
+        class NoClock(date):
+            @classmethod
+            def today(cls):
+                raise AssertionError('the letter read the clock')
+
+        first = build_dunning_html(issued)
+        monkeypatch.setattr(dunning_pdf, 'date', NoClock)
+        assert build_dunning_html(issued) == first
 
     @pytest.mark.parametrize("issued_at", [None, datetime(2026, 11, 1, 12, 26, 4, 611054, tzinfo=_tz.utc)])
     def test_issue_time_serializes_as_iso_with_timezone(self, issued_at):
@@ -1331,15 +1371,30 @@ class TestT35Interest:
         assert "deshalb wurden 5 Prozentpunkte angewendet" in " ".join(text.split())
 
     @pytest.mark.asyncio
+    async def test_january_2027_interest_on_april_arrears(
+        self, client_a_admin, m7_seed, enabled_dunning_interest,
+    ):
+        response = await client_a_admin.post("/api/dunning/tenant", json=self.tenant_body(
+            m7_seed, period_start="2026-04-01", period_end="2026-04-30", reference_date="2027-01-15"))
+        assert response.status_code == 201, response.text
+        notice = response.json()
+        assert notice["principal_amount"] == "600.00"
+        january = [item["segments"][-1] for item in notice["interest_snapshot"]["items"]]
+        assert {(row["start"], row["days"], row["base_interest_rate"], row["annual_rate"])
+                for row in january} == {("2027-01-01", 15, "2.02", "7.02")}
+        # 600 x 7.02 x 15 / 36500 = 1.73095... EUR across rent and advance.
+        assert sum(Decimal(row["interest"]) for row in january) == Decimal("1.73")
+
+    @pytest.mark.asyncio
     async def test_missing_rate_returns_conflict_without_creating_a_draft(
         self, client_a_admin, m7_seed, enabled_dunning_interest,
     ):
         before = (await client_a_admin.get("/api/dunning")).json()
         response = await client_a_admin.post("/api/dunning/tenant", json=self.tenant_body(
-            m7_seed, reference_date="2027-01-01"))
+            m7_seed, reference_date="2027-07-01"))
         assert response.status_code == 409, response.text
         assert response.json()["detail"]["code"] == "base_interest_rate_missing"
-        assert "01.01.2027" in response.json()["detail"]["message"]
+        assert "01.07.2027" in response.json()["detail"]["message"]
         assert (await client_a_admin.get("/api/dunning")).json() == before
 
     @pytest.mark.asyncio
@@ -1713,17 +1768,18 @@ async def test_t35_raw_sql_draft_total_and_provenance_consistency(client_a_admin
 
 @pytest.mark.asyncio
 async def test_t35_aggregated_open_item_overflow_returns_422(client_a_admin, m7_seed, monkeypatch):
-    from types import SimpleNamespace
+    from dataclasses import replace
     from app.engine.mietkonto import OpenItem
     from app.services import payment_service
+    allocate = payment_service.dunning_account
     item = OpenItem(2025, 3, 'KALTMIETE', Decimal('1000000000000.00'), Decimal('0'), Decimal('1000000000000.00'))
     calls = []
 
     def overflowing_statement(*args, **kwargs):
         calls.append(args)
-        return SimpleNamespace(open_items=[item])
+        return replace(allocate(*args, **kwargs), open_items=(item,))
 
-    monkeypatch.setattr(payment_service, 'account_statement', overflowing_statement)
+    monkeypatch.setattr(payment_service, 'dunning_account', overflowing_statement)
     response = await client_a_admin.post('/api/dunning/tenant', json=TestT35Interest.tenant_body(m7_seed))
     assert len(calls) == 1, 'Overflow must be injected into the canonical tenant statement'
     assert response.status_code == 422, response.text
@@ -1771,7 +1827,8 @@ def _mutable_settings(response_json):
 async def test_dunning_settings_report_base_rate_coverage(client_a_admin):
     response = await client_a_admin.get("/api/dunning/settings")
     assert response.status_code == 200, response.text
-    assert response.json()[BASE_RATE_COVERED_UNTIL] == "2026-12-31"
+    assert response.json()[BASE_RATE_COVERED_UNTIL] == "2027-06-30"
+    assert (await client_a_admin.put("/api/dunning/settings", json=response.json())).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1820,7 +1877,8 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
     from sqlalchemy.exc import DBAPIError
     from tests.migration_rehearsal import (
         project_dunning_periods, project_legacy_advance_modes, project_payment_units, project_reserve_take_backs,
-        project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units)
+        project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units,
+        project_legacy_settlement_block_addresses, project_legacy_declaration_passes)
 
     client, seed = isolated_batch_seed
     payload = TestT35Interest.tenant_body(seed)
@@ -1865,15 +1923,14 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     project_weg_dunning_fees(connection)
                     # Nor the notices of a unit (#1127).
                     project_dunning_units(connection)
+                    project_legacy_settlement_block_addresses(connection)
+                    project_legacy_declaration_passes(connection)
                     # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
                     # leave some (frozen evidence); they go after the levy allocations that name them.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
                     command.downgrade(cfg, "0176")
                     connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
                     project_legacy_advance_modes(connection)
-                    # Historical dunning schemas cannot retain appearance preferences.
-                    connection.execute(text("""UPDATE public."user"
-                        SET design_theme='klar' WHERE design_theme<>'klar'"""))
                     # Isolate the one default-policy notice from other test evidence.
                     connection.execute(text("CREATE TEMP TABLE default_policy_notice AS SELECT * FROM dunning_notice WHERE id=:id"), params)
                     connection.execute(text("TRUNCATE public.dunning_settings, public.dunning_notice CASCADE"))
@@ -1882,7 +1939,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0244"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0256"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
@@ -1890,18 +1947,15 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
 
 
 @pytest.mark.asyncio
-async def test_yearless_owner_payout_does_not_create_historical_arrears(
-    isolated_batch_seed, rent_db, monkeypatch,
-):
-    from app.services import dunning_service
-
-    class CurrentDate(date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 11, 5)
-
-    monkeypatch.setattr(dunning_service, "date", CurrentDate)
+async def test_yearless_owner_payout_is_due_on_its_value_date_and_not_before(isolated_batch_seed, rent_db):
+    """A payout of 100.00 without a year, valued 15.05.2025, is a claim due on its value date (#1187): not overdue on 15.05., the
+    day after it is. No clock gives it a due date, so the answer depends on the reference date alone."""
     client, seed = isolated_batch_seed
+    # A payer who never held a unit gets no credit, so the owner holds the unit from 2020.
+    await rent_db.execute(text("""
+        INSERT INTO ownership_history (organization_id, unit_id, owner_profile_id, valid_from, mea_share)
+        VALUES (:org, :unit, :owner, '2020-01-01', 1)
+    """), {"org": seed["org_a_id"], "unit": seed["unit_m7"], "owner": seed["owner_m7"]})
     await rent_db.execute(text("""
         INSERT INTO payment (organization_id, bank_account_id, property_id,
             direction, amount, value_date, payment_type, owner_profile_id,
@@ -1912,12 +1966,18 @@ async def test_yearless_owner_payout_does_not_create_historical_arrears(
            "property": seed["prop_m7"], "owner": seed["owner_m7"], "actor": seed["user_a_admin_id"]})
     await rent_db.commit()
 
-    response = await client.post("/api/dunning/owner", json={
-        "unit_id": str(seed["unit_m7"]), "period_start": "2025-05-01",
-        "period_end": "2025-05-31", "reference_date": "2025-05-31",
-    })
-    assert response.status_code == 422, response.text
+    def body(reference_date):
+        return {"unit_id": str(seed["unit_m7"]), "period_start": "2025-05-01", "period_end": "2025-05-31",
+                "reference_date": reference_date}
+
+    on_its_day = await client.post("/api/dunning/owner", json=body("2025-05-15"))
+    assert on_its_day.status_code == 422, on_its_day.text
     assert (await client.get("/api/dunning")).json() == []
+    next_day = await client.post("/api/dunning/owner", json=body("2025-05-16"))
+    assert next_day.status_code == 201, next_day.text
+    assert next_day.json()["principal_amount"] == "100.00"
+    assert [(row["period_year"], row["due_date"], row["open_amount"]) for row in next_day.json()["included_items"]] == [
+        (None, "2025-05-15", "100.00")]
 
 
 @pytest.mark.asyncio
@@ -2026,7 +2086,7 @@ async def _escalation_lease(api, w, property_key, number):
 async def _escalation_account(api, w, property_key):
     response = await api.post("/api/bank-accounts", json={
         "property_id": str(w[property_key]), "account_type": "LAUFEND",
-        "label": "Mahnkonto", "iban": "DE36302501010002042407"})
+        "label": "Mahnkonto", "iban": "DE22302501010002042407"})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -2479,13 +2539,106 @@ async def _levy_notice(api, ids, owner, reference_date, expected, *, issue=True)
     return notice
 
 
-async def _pay_levy_share(api, ids, owner, amount, value_date):
+async def _pay_levy_share(api, ids, owner, amount, value_date, **extra):
     payment = await api.post("/api/payments", json={
         "bank_account_id": str(ids["bank"]), "direction": "IN", "amount": amount, "value_date": value_date,
         "payment_type": "SONDERZAHLUNG", "owner_profile_id": str(ids["owners"][owner]),
-        "period_year": 2026, "period_month": 6})
+        "period_year": 2026, "period_month": 6, **extra})
     assert payment.status_code == 201, payment.text
     assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
+    return payment.json()["id"]
+
+
+async def _demand_first_levy_twice(api, ids):
+    from tests.test_special_levy import create
+
+    await _hold_fees(api, ids["property"], "2.50", "2.50")
+    await create(api, ids, due_date="2026-06-05")
+    await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+    return await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payer", [0, 1, 2])
+async def test_a_new_levy_due_on_the_paid_levys_day_starts_at_level_one(levy_db, levy_fixture, payer):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    if payer:
+        await _make_unit_one_co_owned(levy_db, ids)
+    async with client(ids, "actor") as api:
+        second = await _demand_first_levy_twice(api, ids)
+        frozen = await _issued_letter(api, second)
+        assert "_dunning_special_levy_id" not in str(frozen[0])
+        await _pay_levy_share(api, ids, payer, "3000.00", "2026-06-20", unit_id=str(ids["units"][0]))
+        await create(api, ids, due_date="2026-06-05")
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "3000.00"))
+        assert [row["open_amount"] for row in notice["included_items"]] == ["3000.00"]
+        assert await _issued_letter(api, second) == frozen
+
+
+@pytest.mark.asyncio
+async def test_the_first_levy_keeps_its_level_and_a_combined_notice_counts_once_for_the_second(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _demand_first_levy_twice(api, ids)
+        await _levy_notice(api, ids, 0, "2026-06-13", (3, "2.50", "3002.50"), issue=False)
+        await create(api, ids, due_date="2026-06-05")
+        combined = await _levy_notice(api, ids, 0, "2026-06-14", (3, "2.50", "6002.50"))
+        assert [row["open_amount"] for row in combined["included_items"]] == ["3000.00", "3000.00"]
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
+        await _levy_notice(api, ids, 0, "2026-06-28", (2, "2.50", "3002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-29", (3, "2.50", "3002.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_a_partial_payment_reduces_the_first_of_two_levies_demanded_together(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _hold_fees(api, ids["property"], "2.50", "2.50")
+        for _ in range(2):
+            await create(api, ids, due_date="2026-06-05")
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "6000.00"))
+        await _pay_levy_share(api, ids, 0, "1000.00", "2026-06-20")
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", (2, "2.50", "5002.50"), issue=False)
+        assert [row["open_amount"] for row in notice["included_items"]] == ["2000.00", "3000.00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paid, change, expected, amounts", [
+    ("4000.00", None, (1, "0.00", "2000.00"), ["2000.00"]),
+    ("4000.00", "unassigned", (1, "0.00", "2000.00"), ["2000.00"]),
+    ("3000.00", "floating_refund", (1, "0.00", "3500.00"), ["500.00", "3000.00"]),
+    ("3000.00", "refund", (3, "2.50", "3502.50"), ["500.00", "3000.00"]),
+    ("3000.00", "reverse", (3, "2.50", "6002.50"), ["3000.00", "3000.00"]),
+])
+async def test_a_payment_spills_into_the_second_levy_and_a_refund_reopens_the_first(
+        levy_db, levy_fixture, paid, change, expected, amounts):
+    from tests.test_special_levy import client, create
+
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _demand_first_levy_twice(api, ids)
+        await create(api, ids, due_date="2026-06-05")
+        no_period = {"period_year": None, "period_month": None}
+        payment = await _pay_levy_share(api, ids, 0, paid, "2026-06-20",
+                                        **(no_period if change == "unassigned" else {}))
+        if change in {"refund", "floating_refund"}:
+            await _pay_levy_share(api, ids, 0, "500.00", "2026-06-24", direction="OUT",
+                                  **(no_period if change == "floating_refund" else {}))
+        if change == "reverse":
+            reversal = await api.post(f"/api/payments/{payment}/reverse", json={"note": "returned debit"})
+            assert reversal.status_code == 201, reversal.text
+        notice = await _levy_notice(api, ids, 0, "2026-06-28", expected, issue=False)
+        assert [row["open_amount"] for row in notice["included_items"]] == amounts
 
 
 @pytest.mark.asyncio
@@ -2593,13 +2746,7 @@ async def test_two_units_of_one_owner_are_two_notices_with_a_level_each(levy_db,
         await _levy_notice(api, ids, 1, "2026-06-12", (1, "0.00", "3000.00"))
 
 
-@pytest.mark.asyncio
-async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_fixture):
-    """Nobody owes a share (#1051): the unit owes the 3000.00 of its levy once, whoever of the two co-owners pays it, and its
-    notice and its level are the unit's."""
-    from tests.test_special_levy import client, create
-    ids = levy_fixture
-    await _grant_levy_actor(levy_db, ids)
+async def _make_unit_one_co_owned(levy_db, ids):
     # From 1 February owners 2 and 3 co-own unit 1 (300 MEA) in the ratio 1 : 3 and write to one address.
     await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-02-01' WHERE id=:history"),
                           {"history": ids["histories"][0]})
@@ -2612,6 +2759,16 @@ async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_f
                                "(SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"),
                           {"owners": [ids["owners"][1], ids["owners"][2]]})
     await levy_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_co_owners_of_a_levy_are_one_notice_with_one_level(levy_db, levy_fixture):
+    """Nobody owes a share (#1051): the unit owes the 3000.00 of its levy once, whoever of the two co-owners pays it, and its
+    notice and its level are the unit's."""
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    await _make_unit_one_co_owned(levy_db, ids)
     async with client(ids, "actor") as api:
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
@@ -2699,12 +2856,12 @@ def _stored(payment_type, month, due=None, *, year=2026, **extra):
     return row
 
 
-def _key(payment_type, month, due=None, *, year=2026):
+def _key(payment_type, month, due=None, *, year=2026, **extra):
     """The key the engine builds for an overdue item of this type, period and due date."""
     from app.engine.dunning import OverdueItem, item_key
 
     return item_key(OverdueItem(year, month, payment_type, Decimal("1.00"), Decimal("0.00"), Decimal("1.00"),
-                                due_date=date.fromisoformat(due) if due is not None else None))
+                                due_date=date.fromisoformat(due) if due is not None else None, **extra))
 
 
 @pytest.mark.asyncio
@@ -2717,6 +2874,10 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
     async with api_client(w) as api:
         lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
     await _set_org(rent_db, w["org"])
+    first, second = uuid.uuid4(), uuid.uuid4()
+    due = "2026-08-05"
+    a = _stored("SONDERZAHLUNG", 8, due, _dunning_special_levy_id=str(first))
+    b = _stored("SONDERZAHLUNG", 8, due, _dunning_special_levy_id=str(second))
     # Levy A (due 5 June) demanded in two notices, levy B (due 25 June) with a Hausgeld instalment in a
     # third, and a July item stored before items carried a due date.
     for items in (
@@ -2724,7 +2885,13 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         [_stored("SONDERZAHLUNG", 6, "2026-06-05")],
         [_stored("SONDERZAHLUNG", 6, "2026-06-25"), _stored("HAUSGELD_VORSCHUSS", 6, "2026-06-03")],
         [_stored("SONDERZAHLUNG", 7)],
+        [_stored("SONDERZAHLUNG", 8, due)],
+        [_stored("SONDERZAHLUNG", 8)],
+        [_stored("SONDERZAHLUNG", 8, "2026-08-25")],
+        [a],
+        [a, b],
         [_stored("SONDERZAHLUNG", None, "2026-01-01", year=0)],
+        [_stored("SONDERZAHLUNG", None, "2026-03-10", year=None)],
         [_stored("KALTMIETE", 1, "2026-01-06")],
     ):
         await _insert_issued_notice(rent_db, w, lease, items)
@@ -2747,9 +2914,25 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         # An old item without a due date counts for each due date of its month.
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-20")) == 1
-        # An item without a year or month is matched on its null month, whatever fallback date it stored.
+        # Both levies inherit the two unreferenced notices. The combined notice counts once for each.
+        key_a = _key("SONDERZAHLUNG", 8, due, special_levy_id=first)
+        key_b = _key("SONDERZAHLUNG", 8, due, special_levy_id=second)
+        assert key_a["_dunning_special_levy_id"] == str(first)
+        assert await count(key_a) == 4
+        assert await count(key_b) == 3
+        assert await count(key_a, key_b) == 4
+        assert await count(_key("SONDERZAHLUNG", 8, due, special_levy_id=uuid.uuid4())) == 2
+        assert await count(_key("SONDERZAHLUNG", 8, due)) == 4
+        # An item without a year or month and without a due date is matched on its null month, whatever date it stored.
         assert await count(_key("SONDERZAHLUNG", None, year=0)) == 1
         assert await count(_key("SONDERZAHLUNG", None, year=0), _key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
+        # An item without a year is due on its value date (#1187): a notice that demands it for that day counts what was demanded
+        # for that day, never the refund of another day. The row of the old rule stored the year 0 with the first of the year it
+        # was made in as its date; a refund of the new rule (no year at all) never matches it, not even one valued on that very
+        # day, so a refund the old rule demanded starts again at the first level. A row of the new rule matches only its own day.
+        assert await count(_key("SONDERZAHLUNG", None, "2026-01-01", year=None)) == 0
+        assert await count(_key("SONDERZAHLUNG", None, "2026-03-10", year=None)) == 1
+        assert await count(_key("SONDERZAHLUNG", None, "2026-03-11", year=None)) == 0
         # Another payment type of the same month is another item. A monthly obligation has one item per
         # month and type: it counts whatever due date it was stored with, and a moved due date changes nothing.
         assert await count(_key("HAUSGELD_VORSCHUSS", 6, "2026-06-03")) == 1
@@ -3031,7 +3214,7 @@ async def _finalized_hausgeld_plan(api, property_id, yearly):
     return plan
 
 
-IBAN_A, IBAN_B = "DE02200505501015871393", "DE36302501010002042407"
+IBAN_A, IBAN_B = "DE02200505501015871393", "DE22302501010002042407"
 
 
 def _insert_account(w, property_id, iban):
@@ -3385,10 +3568,10 @@ def test_an_owner_account_refuses_a_property_that_differs_from_its_scope_or_its_
     asked, other = uuid.uuid4(), uuid.uuid4()
     read = PaymentService.owner_payments_property
     for sphere, plan, detail in (
-        (SimpleNamespace(property_id=other), None, "Property differs from accounting scope"),
-        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Property differs from accounting scope"),
-        (None, SimpleNamespace(property_id=other), "Property differs from economic plan"),
-        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Property differs from economic plan"),
+        (SimpleNamespace(property_id=other), None, "Das Objekt passt nicht zum gewählten Abrechnungskreis."),
+        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Das Objekt passt nicht zum gewählten Abrechnungskreis."),
+        (None, SimpleNamespace(property_id=other), "Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört."),
+        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Der Wirtschaftsplan gehört nicht zum gewählten Objekt. Bitte wählen Sie einen Wirtschaftsplan, der zu diesem Objekt gehört."),
     ):
         with pytest.raises(HTTPException) as refused:
             read(sphere, plan, asked)

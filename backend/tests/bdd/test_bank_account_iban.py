@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, field
+from tests.bdd.steps.browser_common import browser_step, button, field, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
@@ -130,5 +130,5 @@ async def browser_enter_iban(browser_world, iban):
 @browser_step
 async def browser_listed(browser_world, label, iban):
     page = browser_world.page
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name=label, exact=True))
-    await expect(row.get_by_role("cell", name=iban, exact=True)).to_be_visible()
+    row = page.get_by_role("row").filter(has=value_cell(page, label))
+    await expect(value_cell(row, iban)).to_be_visible()

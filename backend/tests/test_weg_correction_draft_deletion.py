@@ -139,6 +139,7 @@ def pdf_of(kind, run):
 # ---------------------------------------------------------------------------
 # What the user sees: the user check of #1116
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('kind,state', [
     (WEG, 'created'), (WEG, 'confirmed'), (WEG, 'calculated'), (REPORT, 'calculated')])
 async def test_a_correction_draft_is_deleted_and_the_statement_it_corrects_is_as_before(
@@ -184,6 +185,7 @@ async def test_a_correction_draft_is_deleted_and_the_statement_it_corrects_is_as
     assert (await api.get(url)).json()['superseded_by_id'] == again
 
 
+@pytest.mark.engine_m4_20
 async def test_the_statement_it_corrects_survives_the_deletion_of_its_second_correction_draft_too(
         client_a_admin, migrator_session, seed_data):
     """Begin, delete, begin again, delete again: the original is the same each time."""
@@ -200,6 +202,7 @@ async def test_the_statement_it_corrects_survives_the_deletion_of_its_second_cor
 # ---------------------------------------------------------------------------
 # Still refused, with their codes and sentences, and nothing is deleted
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_a_finalized_correction_cannot_be_deleted(client_a_admin, migrator_session, seed_data):
     api = client_a_admin
     w, original = await finalized_original(api, seed_data, WEG)
@@ -214,6 +217,7 @@ async def test_a_finalized_correction_cannot_be_deleted(client_a_admin, migrator
     assert (await frozen(migrator_session, original), await frozen(migrator_session, done)) == before
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('kind', [WEG, REPORT])
 async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_stays_and_says_how_to_go_on(
         client_a_admin, migrator_session, seed_data, kind):
@@ -231,6 +235,7 @@ async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_stays_a
     assert await pointer(migrator_session, original) == uuid.UUID(draft)
 
 
+@pytest.mark.engine_m4_20
 async def test_the_sentence_of_a_correction_draft_names_each_step_the_ledger_offers_and_each_of_them_works(client_a_admin, seed_data):
     """#1178: a draft with an Entnahmekorrektur, a Sonstige Korrektur, a Zuführungskorrektur and a link of a booked payment (FUNDING).
 
@@ -276,6 +281,7 @@ async def test_the_sentence_of_a_correction_draft_names_each_step_the_ledger_off
     assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_LINK_ONLY)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('kind', [WEG, REPORT])
 async def test_an_ordinary_draft_with_reserve_ledger_entries_keeps_the_sentence_of_every_weg_draft(client_a_admin, seed_data, kind):
     """An ordinary draft corrects no statement, so "finalize the correction" would be no advice: it keeps its sentence (#1137)."""
@@ -294,6 +300,7 @@ async def test_an_ordinary_draft_with_reserve_ledger_entries_keeps_the_sentence_
     assert (await api.get(f'/api/weg-settlements/{run}')).status_code == 200
 
 
+@pytest.mark.engine_m4_20
 async def test_a_correction_draft_that_a_payment_names_stays_and_says_why(client_a_admin, migrator_session, seed_data):
     api = client_a_admin
     w, original = await finalized_original(api, seed_data, WEG)
@@ -311,6 +318,7 @@ async def test_a_correction_draft_that_a_payment_names_stays_and_says_why(client
     assert await pointer(migrator_session, original) == uuid.UUID(draft)
 
 
+@pytest.mark.engine_m4_20
 async def test_the_bookings_of_the_period_do_not_keep_a_correction_draft_but_keep_an_ordinary_draft(
         client_a_admin, seed_data):
     """The period's cash belongs to the finalized statement; an ordinary draft of the period still says it has bookings."""
@@ -324,6 +332,7 @@ async def test_the_bookings_of_the_period_do_not_keep_a_correction_draft_but_kee
     assert (await api.get(f'/api/weg-settlements/{ordinary}')).json()['delete_restriction'] == BOOKINGS
 
 
+@pytest.mark.engine_m4_20
 async def test_an_ordinary_draft_with_evidence_is_still_refused(client_a_admin, seed_data):
     """Only a correction draft is deleted with its confirmation and results: the owner decision names exactly that."""
     api = client_a_admin
@@ -333,6 +342,7 @@ async def test_an_ordinary_draft_with_evidence_is_still_refused(client_a_admin, 
     assert (answer.status_code, answer.json()['detail']['code']) == (409, 'SETTLEMENT_DELETE_HAS_EVIDENCE')
 
 
+@pytest.mark.engine_m4_20
 async def test_another_organization_and_another_run_type_find_nothing_to_delete(
         client_a_admin, client_b_admin, client_a_readonly, migrator_session, seed_data):
     api = client_a_admin
@@ -367,6 +377,7 @@ async def standing(session, property_id):
         AND {standing_sql('settlement_run')}"""), {'property': uuid.UUID(property_id)})).scalars().all()
 
 
+@pytest.mark.engine_m4_20
 async def test_in_a_chain_of_corrections_only_the_draft_goes_and_the_finalized_correction_stands_again(
         client_a_admin, migrator_session, seed_data):
     api = client_a_admin
@@ -425,6 +436,7 @@ async def under_the_lock(seed, *requests):
         await connection.close()
 
 
+@pytest.mark.engine_m4_20
 async def test_deleting_and_creating_a_correction_at_once_leave_one_consistent_state(
         client_a_admin, migrator_session, seed_data):
     api = client_a_admin
@@ -447,6 +459,7 @@ async def test_deleting_and_creating_a_correction_at_once_leave_one_consistent_s
     assert corrections == (1 if created.status_code == 201 else 0)
 
 
+@pytest.mark.engine_m4_20
 async def test_deleting_and_finalizing_a_correction_draft_at_once_leave_one_consistent_state(
         client_a_admin, migrator_session, seed_data):
     api = client_a_admin
@@ -498,6 +511,7 @@ async def classified_circle(seed, w, *, whole=True, capabilities=('read', 'prepa
     return ids['scope']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('whole', [True, False], ids=['whole-property', 'part-of-the-property'])
 async def test_a_calculated_correction_draft_in_an_abrechnungskreis_is_deleted_and_the_circle_and_the_original_stay(
         client_a_admin, migrator_session, seed_data, whole):
@@ -525,6 +539,7 @@ async def test_a_calculated_correction_draft_in_an_abrechnungskreis_is_deleted_a
     assert await correction(api, original) != draft
 
 
+@pytest.mark.engine_m4_20
 async def test_deleting_a_correction_draft_asks_for_the_capability_that_creating_it_asked_for(
         client_a_admin, migrator_session, seed_data):
     """A circle's member who may prepare but not approve cannot undo the correction of a finalized statement."""

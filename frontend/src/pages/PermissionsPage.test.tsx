@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api } from "../api/client";
 import { AuthCtx } from "../auth/useAuth";
@@ -81,4 +81,24 @@ it("offers no link when every account has an Abrechnungskreis", async () => {
   renderPage("OWNER_ADMIN");
   expect(await screen.findByText("Konten ohne Abrechnungskreis")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Konten ohne Abrechnungskreis" })).toBeNull();
+});
+
+it.each([
+  ["/api/access-preparation/source-security", "Der aktuelle Quellschutz ist nicht verfügbar. Bitte erneut laden."],
+  ["/api/access-preparation", "Die Bestandszahlen sind nicht verfügbar. Bitte erneut laden."],
+])("brings a failed reload of %s into view, not the failed first load", async (failing, message) => {
+  const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll;
+  try {
+    vi.spyOn(api, "get").mockImplementation(async path => {
+      if (path === failing) throw new Error("lost");
+      return (path === "/api/access-preparation" ? inventory : { mode: "PREPARATION", changed_at: null }) as never;
+    });
+    renderPage("OWNER_ADMIN");
+    await screen.findByText(message);
+    expect(scroll).not.toHaveBeenCalled();
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Status und Bestand neu laden" }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(times));
+    }
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 });

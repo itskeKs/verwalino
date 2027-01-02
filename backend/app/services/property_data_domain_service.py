@@ -13,7 +13,7 @@ class PropertyDataDomainService(AuthorizationService):
         row = await self.session.scalar(select(PropertyDataDomain).where(
             PropertyDataDomain.organization_id == self.auth.organization_id, PropertyDataDomain.id == domain_id))
         if row is None:
-            raise HTTPException(404,'Property data domain not accessible')
+            raise HTTPException(404,'Datenbereich nicht gefunden oder nicht zugänglich.')
         return row
 
     async def create(self, command: DomainCreate, key, *, new_property=False):
@@ -23,14 +23,14 @@ class PropertyDataDomainService(AuthorizationService):
             PropertyDataDomain.created_by == self.auth.user_id, PropertyDataDomain.request_key == key))
         if previous:
             if any(getattr(previous, field) != getattr(command, field) for field in DomainCreate.model_fields):
-                raise HTTPException(409,'Idempotency-Key already used with a different request')
+                raise HTTPException(409,'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if not new_property and not await self.session.scalar(text('SELECT property_data_setup_target_exists(:org,:property)'),
                 {'org':self.auth.organization_id,'property':command.property_id}):
-            raise HTTPException(404,'Property not accessible')
+            raise HTTPException(404,'Objekt nicht gefunden oder nicht zugänglich.')
         if await self.session.scalar(select(PropertyDataDomain.id).where(
                 PropertyDataDomain.organization_id == self.auth.organization_id, PropertyDataDomain.property_id == command.property_id)):
-            raise HTTPException(409,'Property already has an immutable data domain')
+            raise HTTPException(409,'Dieses Objekt hat bereits einen Datenbereich. Die Zuordnung ist dauerhaft.')
         row = PropertyDataDomain(organization_id=self.auth.organization_id,created_by=self.auth.user_id,
                                  request_key=key,**command.model_dump())
         self.session.add(row)
@@ -42,16 +42,16 @@ class PropertyDataDomainService(AuthorizationService):
         role = await self.session.scalar(text('SELECT scope_actor_role(:org)'),
             {'org': self.auth.organization_id})
         if role != 'OWNER_ADMIN':
-            raise HTTPException(403, 'Scope administration requires an active administrator')
+            raise HTTPException(403, 'Dafür ist ein aktives Konto mit Administratorrechten erforderlich.')
         if not any(grant.user_id == self.auth.user_id and {'read','prepare'} <= grant.capabilities
                    for grant in audience.grants):
-            raise HTTPException(422, 'Explicit creator read and prepare grant required')
+            raise HTTPException(422, 'Bitte erteilen Sie sich selbst ausdrücklich die Rechte „Lesen“ und „Bearbeiten“.')
         for grant in audience.grants:
             if grant.expires_at is not None and grant.expires_at <= datetime.now(timezone.utc):
-                raise HTTPException(422, 'Grant expiry must be in the future')
+                raise HTTPException(422, 'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
             if not await self.session.scalar(text('SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.organization_id=m.organization_id AND u.id=m.user_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'),
                 {'org': self.auth.organization_id, 'user': grant.user_id}):
-                raise HTTPException(404, 'Active team member not found')
+                raise HTTPException(404, 'Aktives Teammitglied nicht gefunden.')
 
     async def prepare_new_audience(self, property_id, audience):
         """Explicit authority precedes a new parent in the same deferred-FK transaction."""
@@ -76,17 +76,17 @@ class PropertyDataDomainService(AuthorizationService):
             if (previous.domain_id != domain_id or previous.user_id != command.user_id
                     or set(previous.capabilities) != command.capabilities or previous.reason != command.reason
                     or previous.expires_at != command.expires_at):
-                raise HTTPException(409,'Idempotency-Key already used with a different request')
+                raise HTTPException(409,'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
             return previous
         if command.expires_at is not None and command.expires_at <= datetime.now(timezone.utc):
-            raise HTTPException(422,'Grant expiry must be in the future')
+            raise HTTPException(422,'Der Ablaufzeitpunkt der Freigabe muss in der Zukunft liegen.')
         if not await self.session.scalar(text('SELECT EXISTS(SELECT 1 FROM membership m JOIN "user" u ON u.organization_id=m.organization_id AND u.id=m.user_id WHERE m.organization_id=:org AND m.user_id=:user AND u.is_active)'),
             {'org':self.auth.organization_id,'user':command.user_id}):
-            raise HTTPException(404,'Active team member not found')
+            raise HTTPException(404,'Aktives Teammitglied nicht gefunden.')
         if await self.session.scalar(select(PropertyDataGrant.id).where(
                 PropertyDataGrant.organization_id == self.auth.organization_id, PropertyDataGrant.domain_id == domain_id,
                 PropertyDataGrant.user_id == command.user_id, PropertyDataGrant.revoked_at.is_(None))):
-            raise HTTPException(409,'Revoke the previous grant before replacing it')
+            raise HTTPException(409,'Für dieses Teammitglied gibt es bereits eine nicht widerrufene Freigabe. Bitte widerrufen Sie diese, bevor Sie eine neue erteilen.')
         row = PropertyDataGrant(organization_id=self.auth.organization_id,domain_id=domain_id,
             granted_by=self.auth.user_id,request_key=key,**command.model_dump(exclude={'capabilities'}),
             capabilities=sorted(command.capabilities))
@@ -100,7 +100,7 @@ class PropertyDataDomainService(AuthorizationService):
             PropertyDataGrant.organization_id == self.auth.organization_id, PropertyDataGrant.domain_id == domain_id,
             PropertyDataGrant.id == grant_id).with_for_update())
         if row is None:
-            raise HTTPException(404,'Property data grant not found')
+            raise HTTPException(404,'Freigabe nicht gefunden.')
         if row.revoked_at is not None:
             return
         await self.session.execute(text('UPDATE property_data_grant SET revoked_at=clock_timestamp(),revoked_by=:actor WHERE organization_id=:org AND id=:grant'),

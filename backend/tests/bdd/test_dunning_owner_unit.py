@@ -10,7 +10,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, field, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, month_year, native, submit, value_cell
 from tests.bdd.world import target_url
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
@@ -203,7 +203,7 @@ async def months_of(page, expected):
     table = page.locator(".card").filter(has=page.get_by_role("heading", name="Rückstandsaufstellung", exact=True)).get_by_role("table")
     await expect(table.locator("tbody tr")).to_have_count(len(expected))
     for month in expected:
-        await expect(table.get_by_role("cell", name=f"2026/{month:02d}", exact=True)).to_be_visible()
+        await expect(value_cell(table, month_year(month, 2026))).to_be_visible()
 
 
 @when(parsers.parse(
@@ -217,7 +217,7 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
     await page.set_viewport_size({"width": width, "height": 900})
     await browser_world.visit("/mahnungen")
     await button(page, "+ Neue Mahnung").click()
-    await field(page, "Empfängertyp *").select_option("owner")
+    await choose(field(page, "Empfängertyp *"), "owner")
     # The units are those of the chosen WEG-Objekt: none to choose before it.
     await expect(page.get_by_role("combobox", name="Einheit *", exact=True)).to_be_disabled()
     await browser_world.select("WEG-Objekt *", data["property"])
@@ -225,7 +225,7 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
     await browser_world.select("Wirtschaftsplan", data["plan"])
     for label, value in (("Zeitraum von *", iso(d1, m1, year)), ("Zeitraum bis *", iso(d2, m2, year)),
                          ("Stichtag", iso(day, month, year2))):
-        await field(page, label).fill(value)
+        await fill_date(field(page, label), value)
 
 
 @then("the form offers the units of the WEG and no single owner")
@@ -233,8 +233,8 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
 async def form_offers_units(browser_world):
     page, world = browser_world.page, browser_world.world
     unit = page.get_by_role("combobox", name="Einheit *", exact=True)
-    assert await unit.locator("option").all_text_contents() == ["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 3"]
-    await expect(unit).to_have_value(world.data["unit_form"]["unit"])
+    assert await (await native(unit)).locator("option").all_text_contents() == ["Einheit wählen", "Einheit 1", "Einheit 2", "Einheit 3"]
+    await expect(await native(unit)).to_have_value(world.data["unit_form"]["unit"])
     await expect(page.get_by_role("combobox", name="Eigentümer *", exact=True)).to_have_count(0)
     await capture(page, "after-form")
 
@@ -243,7 +243,7 @@ async def form_offers_units(browser_world):
 @browser_step
 async def create_in_form(browser_world):
     world = browser_world.world
-    notice = await submit(browser_world, "Mahnung erstellen", "/api/dunning/owner")
+    notice = await submit(browser_world, "Entwurf anlegen", "/api/dunning/owner")
     world.data["notice"] = notice
     await expect(button(browser_world.page, "Mahnung ausgeben")).to_be_visible()
 
@@ -266,7 +266,7 @@ async def draft_is_addressed(browser_world, names, total):
 async def list_shows_notice(browser_world, names, level):
     page = browser_world.page
     await browser_world.visit("/mahnungen")
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name=names, exact=True))
+    row = page.get_by_role("row").filter(has=value_cell(page, names))
     await expect(row).to_have_count(1)
     for text in ("Eigentümer", "Ausgestellt", f"Stufe {level}", "80,00 €"):
         await expect(row).to_contain_text(text)
@@ -295,11 +295,11 @@ async def create_for_different_addresses(browser_world):
     page, world = browser_world.page, browser_world.world
     if os.environ.get("VERWALINO_CAPTURE_STATE") == "before":
         # The state before #1134: the notice is refused, the sentence stands above the form.
-        await button(page, "Mahnung erstellen").click()
+        await button(page, "Entwurf anlegen").click()
         await expect(page.get_by_role("alert")).to_contain_text("haben verschiedene Anschriften")
         await capture(page, "before-refusal")
         raise AssertionError("A notice for owners at different postal addresses is refused (the state before #1134)")
-    world.data["notice"] = await submit(browser_world, "Mahnung erstellen", "/api/dunning/owner")
+    world.data["notice"] = await submit(browser_world, "Entwurf anlegen", "/api/dunning/owner")
     await expect(button(page, "Mahnung ausgeben")).to_be_visible()
 
 

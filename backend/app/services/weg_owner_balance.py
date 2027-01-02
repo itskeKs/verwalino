@@ -1,8 +1,9 @@
 """Read the frozen WEG result for both the page and the PDF; never recalculate money."""
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 _UNIT_KEYS = ('unit_number', 'cost_total', 'plan_reserve_soll', 'plan_advance', 'levy_soll', 'abrechnungsspitze')
@@ -109,3 +110,61 @@ def _frozen_results(payload: dict | None) -> list[dict]:
         ]
         results.append(result)
     return results
+
+
+def entry_key(entry: dict) -> str | tuple[str, str]:
+    """Only a block entry has a group start. Legacy entries may already name a unit."""
+    return (entry['unit_id'], entry['since']) if 'since' in entry else entry['owner_profile_id']
+
+
+def _block_periods(payload: dict) -> dict:
+    """Index the inclusive stretches by their original start, even when clipped.
+
+    Apply all events of a day together so a share change with the same
+    holders does not start a new stretch.
+    """
+    start = date.fromisoformat(payload['period']['start'])
+    end = date.fromisoformat(payload['period']['end'])
+    day = timedelta(days=1)
+    events = defaultdict(lambda: defaultdict(Counter))
+    for row in payload['inputs']['owner_periods']:
+        changes = events[row['unit_id']]
+        changes[date.fromisoformat(row['from'])][row['owner_profile_id']] += 1
+        if row['to'] and row['to'] < payload['period']['end']:
+            changes[date.fromisoformat(row['to']) + day][row['owner_profile_id']] -= 1
+
+    periods = {}
+    for unit, changes in events.items():
+        holders = Counter()
+        since = None
+        for current in sorted(changes):
+            if current > end:
+                break
+            before = frozenset(holders)
+            holders += changes[current]
+            if holders.keys() == before:
+                continue
+            if since and current > start:
+                periods[unit, since.isoformat()] = dict(start=max(start, since), end=current - day)
+            since = current if holders else None
+        if since:
+            periods[unit, since.isoformat()] = dict(start=max(start, since), end=end)
+    return periods
+
+
+def block_balance_results(payload, takebacks=None, late_bookings=None, refund_takebacks=None) -> list[dict]:
+    """Read only frozen figures. A historical block can lack both a current stretch and a key-date unit."""
+    result = payload['result']
+    units = {entry_key(unit): unit for unit in result['units']}
+    periods = _block_periods(payload)
+    rows = []
+    for block in result['blocks']:
+        key = entry_key(block)
+        row = dict(block, period=periods.get(key))
+        if key in units:
+            row['unit'] = units[key]
+        for name, lines in (('takebacks', takebacks), ('late_bookings', late_bookings), ('refund_takebacks', refund_takebacks)):
+            if lines and key in lines:
+                row[name] = lines[key]
+        rows.append(row)
+    return rows

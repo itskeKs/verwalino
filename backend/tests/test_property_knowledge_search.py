@@ -146,6 +146,21 @@ def test_knowledge_query_normalization_uses_nfkc_and_keeps_legal_separators() ->
         normalize_knowledge_query(" \t\n ")
 
 
+@pytest.mark.no_db
+def test_a_fact_title_names_every_core_field_in_german() -> None:
+    from app.declarations.schemas import FIXED_CORE_FIELDS
+    from app.services.property_knowledge_service import _FACT_FIELD_TITLES, _fact_title
+
+    assert _fact_title("PROPERTY", "mea_denominator") == "Objekt: MEA-Nenner"
+    assert _fact_title("LEGAL_REFERENCE", "district") == "Rechtlicher Bezug: Grundbuchbezirk"
+    assert _fact_title("DOCUMENT_RELATION", "relation") == "Dokumentbeziehung"
+    # The database does not limit the subject kinds: a kind or field without a title shows as stored, it never raises.
+    assert _fact_title("LEASE_AGREEMENT", "x") == "LEASE_AGREEMENT: x"
+    for subject, fields in FIXED_CORE_FIELDS.items():
+        for field in fields:
+            assert _fact_title(subject.upper(), field).endswith(": " + _FACT_FIELD_TITLES[field])
+
+
 def test_knowledge_search_trigram_threshold_is_bounded() -> None:
     from pydantic import ValidationError
 

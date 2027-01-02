@@ -27,7 +27,7 @@ def normalize_values(value):
     if isinstance(value, Decimal) or isinstance(value, str) and re.fullmatch(r"-?\d+(?:\.\d+)?", value):
         number = Decimal(value)
         if not number.is_finite():
-            raise HTTPException(422, "Financial amounts must be finite")
+            raise HTTPException(422, "Alle Beträge müssen gültige Zahlen sein.")
         return format(number.normalize(), "f")
     if isinstance(value, (uuid.UUID, date)):
         return str(value)
@@ -40,9 +40,30 @@ def rental_values(run):
         "heating_advance_payments_source": run.heating_advance_payments_source}
 
 
+_BLOCKER_ACTION = "Bitte prüfen Sie alle Angaben des Zeitraums. Danach kann die Datengrundlage bestätigt werden."
+# By what is missing: (Betriebskosten, Heizkosten). „Ändern“ is the button of the statement page that opens both fields.
+_MISSING_ADVANCE_MESSAGES = {
+    (True, False): "Die Betriebskosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über „Ändern“ ein, auch wenn er 0,00 ist.",
+    (False, True): "Die Heizkosten-Vorauszahlung fehlt. Bitte tragen Sie den Betrag über „Ändern“ ein, auch wenn er 0,00 ist.",
+    (True, True): ("Die Betriebskosten- und die Heizkosten-Vorauszahlung fehlen. Bitte tragen Sie beide Beträge über "
+                   "„Ändern“ ein, auch wenn ein Betrag 0,00 ist."),
+}
+
+
 def incomplete(code, component):
     raise HTTPException(422, {"code": "financial_inputs_incomplete", "blockers": [
-        {"code": code, "component": component, "action": "Review complete period inputs and record a coverage declaration"}]})
+        {"code": code, "component": component, "action": _BLOCKER_ACTION}]})
+
+
+def require_advance_payments(subject):
+    missing = (subject.advance_payments_total is None, subject.heating_advance_payments_total is None)
+    if not any(missing):
+        return
+    components = (("unknown_advance_payments", "advance_payments"),
+                  ("unknown_heating_advance_payments", "heating_advance_payments"))
+    raise HTTPException(422, {"code": "financial_inputs_incomplete", "message": _MISSING_ADVANCE_MESSAGES[missing], "blockers": [
+        {"code": code, "component": component, "action": _BLOCKER_ACTION}
+        for absent, (code, component) in zip(missing, components) if absent]})
 
 
 def reject_derived_reserve_totals(subject, kind, values):
@@ -68,15 +89,13 @@ class FinancialInputPolicy:
         values = normalize_values(values)
         reserve_fields = {'reserve_opening_balance', 'reserve_withdrawals_total', 'reserve_contributions_total'}
         reject_derived_reserve_totals(subject, kind, values)
+        # Before the generic check: a missing advance payment is named.
+        if kind != "economic_plan" and subject.run_type == "BK_MIETER":
+            require_advance_payments(subject)
         if any(value is None for key, value in values.items() if key not in reserve_fields):
             incomplete("missing_input", self.component(subject, kind))
         if any(values.get(key) is not None for key in reserve_fields) and not values.get('reserve_override_reason', '').strip():
             raise HTTPException(422, {'code': 'RESERVE_CORRECTION_REASON_REQUIRED', 'message': 'Manuelle Rücklagenwerte benötigen eine Begründung.'})
-        if kind != "economic_plan" and subject.run_type == "BK_MIETER":
-            if subject.heating_advance_payments_total is None:
-                incomplete("unknown_heating_advance_payments", "heating_advance_payments")
-            if subject.advance_payments_total is None:
-                incomplete("unknown_advance_payments", "advance_payments")
         return values
 
     async def source_revision(self, subject):
@@ -128,13 +147,13 @@ class FinancialInputPolicy:
                     and any(normalize_values(values).get(field) is not None for field in (
                         'reserve_opening_balance', 'reserve_withdrawals_total', 'reserve_contributions_total'))):
                 raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
-            raise HTTPException(409, "Only draft inputs can be attested")
+            raise HTTPException(409, "Die Datengrundlage kann nur für Entwürfe bestätigt werden. Bitte laden Sie die Seite neu.")
         values = self.validate_values(subject, values, kind)
         if not reason.strip():
-            raise HTTPException(422, "A coverage reason is required, including for zero")
+            raise HTTPException(422, "Bitte geben Sie die Grundlage der Prüfung an, auch bei einem Betrag von 0.")
         for doc_id in source_document_ids:
             if await self.documents.get_by_id(uuid.UUID(doc_id)) is None:
-                raise HTTPException(404, "Source document not found")
+                raise HTTPException(404, "Beleg nicht gefunden.")
         await self.repo.lock_sources()
         await self.validate_scope_coverage(subject, kind, values)
         if kind == 'settlement' and subject.run_type in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT'):
@@ -164,7 +183,7 @@ class FinancialInputPolicy:
     async def require(self, subject, kind, values):
         await FinancialScopeService(self.session, self.org_id, self.user_id).enter(subject, computation=True)
         if not settings.financial_computation_enabled:
-            raise HTTPException(503, "Financial computation is temporarily disabled; existing records remain available")
+            raise HTTPException(503, "Finanzberechnungen sind vorübergehend deaktiviert. Vorhandene Daten bleiben abrufbar.")
         values = self.validate_values(subject, values, kind)
         await self.repo.lock_sources()
         await self.validate_scope_coverage(subject, kind, values)

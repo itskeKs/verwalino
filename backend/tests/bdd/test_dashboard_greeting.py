@@ -1,4 +1,4 @@
-"""The dashboard separates its greeting from organization context."""
+"""The work overview displays the organization separately."""
 from pathlib import Path
 from uuid import uuid4
 
@@ -54,11 +54,11 @@ async def open_dashboard(browser_world, width):
     await browser_world.visit("/")
 
 
-@then("the dashboard shows the exact greeting and the organization above the heading")
+@then("the dashboard shows the work overview and the organization above the heading")
 @browser_step
-async def check_dashboard_greeting(browser_world):
+async def check_work_overview(browser_world):
     page = browser_world.page
-    heading = page.get_by_role("heading", name="Guten Tag", exact=True)
+    heading = page.get_by_role("heading", name="Arbeitsübersicht", exact=True)
     await expect(heading).to_be_visible()
     await expect(heading).not_to_contain_text("Sabine")
     organization = page.get_by_text("Sabine Muster Hausverwaltung", exact=True)

@@ -13,7 +13,9 @@ hand-computed expected values. Covers:
 
 from __future__ import annotations
 
+import re
 import uuid
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -313,14 +315,54 @@ class TestWirtschaftsplan:
 
 
 # ---------------------------------------------------------------------------
+# Wording: /fristen and „Heute“ print the reference and the detail as they are.
+# ---------------------------------------------------------------------------
+class TestWording:
+    def _printed(self):
+        day = date(2026, 6, 2)
+        plan = WirtschaftsplanObligationInput(property_id=uuid.uuid4(), property_name="Hauptstr 5", plan_year=2025, has_finalized_plan=False)
+        items = [
+            *evaluate_bk_obligations([_bk_ob()], day),
+            *evaluate_bk_obligations([_bk_ob(has_finalized_bk=True)], day),
+            *evaluate_weg_obligations([_bk_ob(management_type="WEG")], day),
+            *evaluate_weg_obligations([_bk_ob(management_type="WEG", has_finalized_weg_abrechnung=True, has_finalized_vermoegensbericht=True)], day),
+            *evaluate_wirtschaftsplan_obligations([plan], day),
+        ]
+        return [f"{item.reference} | {item.detail}" for item in items]
+
+    def test_no_english_no_marker_and_no_ascii_dash(self):
+        printed = self._printed()
+        assert len(printed) == 7
+        assert [line for line in printed if re.search(r"\bsection\b|\[|PROVISORISCH|\(r\)| -- ", line)] == []
+
+    def test_the_law_is_cited_with_a_section_sign(self):
+        printed = self._printed()
+        assert "Frist = Abrechnungszeitraum-Ende + 12 Monate (§ 556 Abs. 3 BGB)." in printed[0]
+        assert any("Vermögensbericht (§ 28 Abs. 4 WEG) 2024" in line for line in printed)
+
+    def test_an_open_weg_deadline_is_called_preliminary(self):
+        printed = self._printed()
+        assert sum("Vorläufige Frist" in line for line in printed) == 3
+
+
+# ---------------------------------------------------------------------------
 # Overdue items + retention (nachrichtlich)
 # ---------------------------------------------------------------------------
 class TestNachrichtlich:
-    def test_overdue_items_due(self):
-        items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=3))
+    @pytest.mark.parametrize("count", [1, 3])
+    def test_positive_open_item_count_is_overdue(self, count):
+        items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=count))
         assert items[0].kind == KIND_OFFENE_POSTEN
-        assert items[0].status == STATUS_DUE
-        assert "3" in items[0].detail
+        assert items[0].status == STATUS_OVERDUE
+        assert items[0].due_date is None
+        assert items[0].detail.startswith(f"{count} ")
+
+    @pytest.mark.parametrize(("count", "sentence"), [
+        (1, "1 überfälliger Posten (Mahnwesen prüfen)."),
+        (24, "24 überfällige Posten (Mahnwesen prüfen)."),
+    ])
+    def test_the_overdue_items_are_counted_in_the_right_number(self, count, sentence):
+        assert evaluate_overdue_items(OverdueItemsInput(overdue_item_count=count))[0].detail == sentence
 
     def test_no_overdue_items_ok(self):
         items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=0))
@@ -337,7 +379,9 @@ class TestNachrichtlich:
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].kind == KIND_BELEG_AUFBEWAHRUNG
         assert items[0].status == STATUS_INFO
-        assert "2033-12-31" in items[0].detail
+        assert items[0].detail == "5 freigegebene Belege; frühester Aufbewahrungsablauf 31.12.2033."
+        single = evaluate_retention_anchors([replace(anchors[0], document_count=1)], date(2026, 6, 2))
+        assert single[0].detail.startswith("1 freigegebener Beleg; ")
 
     def test_retention_anchor_no_documents(self):
         anchors = [
@@ -347,6 +391,7 @@ class TestNachrichtlich:
         ]
         items = evaluate_retention_anchors(anchors, date(2026, 6, 2))
         assert items[0].status == STATUS_INFO
+        assert items[0].detail == "Noch keine freigegebenen Belege; die Aufbewahrungsfrist beginnt mit der Freigabe."
 
 
 # ---------------------------------------------------------------------------
@@ -370,13 +415,23 @@ class TestBuildMonitor:
             ],
             reference_date=date(2026, 6, 2),
         )
-        # First item must be the most urgent (OVERDUE).
-        assert monitor[0].status == STATUS_OVERDUE
-        # INFO/OK items rank after action items.
-        statuses = [it.status for it in monitor]
-        assert statuses == sorted(
-            statuses, key=lambda s: fristen._STATUS_RANK[s]
+        assert [(it.kind, it.status) for it in monitor] == [
+            (KIND_BK_ABRECHNUNG, STATUS_OVERDUE),
+            (KIND_OFFENE_POSTEN, STATUS_OVERDUE),
+            (KIND_WIRTSCHAFTSPLAN, STATUS_UPCOMING),
+            (KIND_BELEG_AUFBEWAHRUNG, STATUS_INFO),
+        ]
+
+    def test_properties_that_tie_keep_the_order_the_caller_passes(self):
+        # The service passes properties in German order; code points would put "Zoo" before "Ärger".
+        monitor = build_fristenmonitor(
+            fiscal_obligations=[_bk_ob(property_id=uuid.uuid4(), property_name=name) for name in ("Ärger", "Zoo")],
+            wirtschaftsplan_obligations=[],
+            overdue=OverdueItemsInput(overdue_item_count=0),
+            retention_anchors=[],
+            reference_date=date(2026, 6, 2),
         )
+        assert [it.reference.split(" – ")[0] for it in monitor[:2]] == ["Ärger", "Zoo"]
 
     def test_deterministic(self):
         ob = _bk_ob()

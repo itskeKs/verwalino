@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from sqlalchemy import Boolean, and_, cast, func, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
+from app.engine.dunning import SPECIAL_LEVY_KEY
 from app.engine.mietkonto import PT_HK_VORAUSZAHLUNG, PT_NK_VORAUSZAHLUNG
 from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
@@ -25,12 +26,17 @@ ITEM_KEYS_PER_STATEMENT = 500
 # A stored item of an issued notice demands the item with the given key when its period is the
 # same, its payment type is the same (or it is the joint operating advance that also demanded
 # the heating advance, $joint_advance) and, when the key has a due date (item_key adds it only
-# for special levies), its due date is the same. An item stored without a due date matches every
-# due date of its month and type; so does a key without one.
+# for special levies and for an item without a year, whose value date it is), its due date is the
+# same. When both sides name a levy, the ids must agree. Otherwise match by date alone.
+# An item stored without a due date matches every due date of its month and type; so does
+# a key without one. An item without a year stores no year at all (null, `is_dated_yearless`), so
+# the year decides first: a row of an earlier notice (the year 0 and the first of January of the
+# year it was made in) is never demanded by it, and null equals null only for its own kind (#1187).
 _DEMANDED_ITEM = cast(
     "$[*] ? (@.period_year == $period_year && @.period_month == $period_month"
     " && (@.payment_type == $payment_type"
     " || (@.payment_type == $joint_advance && @.combined_advance == true))"
+    f" && ($levy == null || !exists(@.{SPECIAL_LEVY_KEY}) || @.{SPECIAL_LEVY_KEY} == $levy)"
     " && ($due_date == null || !exists(@.due_date) || @.due_date == $due_date))",
     JSONPATH,
 )
@@ -41,6 +47,7 @@ def _item_vars(key: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "payment_type": key["payment_type"], "period_year": key["period_year"],
         "period_month": key["period_month"], "due_date": key.get("due_date"),
+        "levy": key.get(SPECIAL_LEVY_KEY),
         "joint_advance": PT_NK_VORAUSZAHLUNG if key["payment_type"] == PT_HK_VORAUSZAHLUNG else None,
     }
 
@@ -117,7 +124,7 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
         An item was demanded once per already-issued notice of the same person (the
         same lease for tenants, in every accounting scope of it, see below; the same property for owners)
         whose frozen included_items contain it -- identity is the engine's item_key (payment_type + period_year +
-        period_month, plus the due date of a special levy), so part payments, corrected or
+        period_month, plus the due date and id of a special levy when known), so part payments, corrected or
         reversed postings and a moved due date stay the same item while two levies of one
         month stay apart. An item stored without a due date matches every item of its
         month and type. The

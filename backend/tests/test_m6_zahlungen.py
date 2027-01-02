@@ -22,6 +22,7 @@ from decimal import Decimal
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from tests.weg_statement import statement_block
 from tests.financial_coverage_helpers import attest_fixture
 from tests.migration_rehearsal import lock_for_rehearsal, project_payment_units
 from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
@@ -2056,6 +2057,13 @@ class TestPaymentAPI:
             "code": "PAYMENT_COUNTERPARTY_TYPE_MISMATCH",
             "message": "Dieser Zahlungstyp gehört zu einem Mietverhältnis, nicht zu einem Eigentümer.",
         }
+        # Nobody chose an owner: the refusal names what is missing.
+        response = await client_a_clerk.post("/api/payments", json=body)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == {
+            "code": "PAYMENT_COUNTERPARTY_TYPE_MISMATCH",
+            "message": "Bitte wählen Sie einen Mieter. Dieser Zahlungstyp gehört zu einem Mietverhältnis.",
+        }
         response = await client_a_clerk.post("/api/payments", json={
             **body, "tenant_profile_id": str(m6_seed["tenant"]), "lease_agreement_id": str(m6_seed["lease"]),
         })
@@ -2142,6 +2150,8 @@ class TestPaymentAPI:
         assert storno["direction"] == "OUT"
         assert storno["reverses_id"] == pid
         assert storno["status"] == "booked"
+        # The default note names the original as a user knows it, not by its id.
+        assert storno["note"] == "Storno zur Zahlung vom 01.06.2025 über 150,00 €"
 
         # Original now carries reversed_by_id.
         r = await client_a_clerk.get(f"/api/payments/{pid}")
@@ -2227,7 +2237,7 @@ class TestPaymentAPI:
             value_date="2025-06-01", booked_on="2026-11-08T08:00:00", reversed_on="2026-11-08T09:00:00")
         again = await client_a_clerk.post(f"/api/payments/{original['id']}/reverse")
         assert again.status_code == 409, again.text
-        assert again.json()["detail"] == "This payment has already been reversed"
+        assert again.json()["detail"] == "Diese Zahlung wurde bereits storniert. Bitte laden Sie die Seite neu."
         assert (await client_a_clerk.get(f"/api/payments/{original['id']}")).json()["reversed_by_id"] == storno["id"]
 
     @pytest.mark.asyncio
@@ -2478,7 +2488,7 @@ class TestDerivedEqualsManualExit:
 # ===========================================================================
 # Test 8: WEG Spitze unberuehrt by DERIVED Hausgeld payments (m6 §7.1 #6 / I6-D).
 #   A finalized plan + a WEG run; compute once WITHOUT payments and once WITH the
-#   DERIVED HAUSGELD_VORSCHUSS payments. The Abrechnungsspitze per owner is
+#   DERIVED HAUSGELD_VORSCHUSS payments. The Abrechnungsspitze per block is
 #   IDENTICAL -- payments never enter the Spitze (only the nachrichtliche
 #   ADVANCE_PAYMENT line). Driven via the API (like the M4 tests); the DERIVED
 #   list is produced by the real weg_settlement_service.derive_paid_advances.
@@ -2516,24 +2526,22 @@ class TestWegSpitzeUnberuehrtByPayments:
         await attest_fixture(client, "settlement", run_id, body)
         r = await client.post(f"/api/weg-settlements/{run_id}/compute", json=body)
         assert r.status_code == 200, r.text
-        lines = r.json()["lines"]
-        spitze = {
-            ln["addressee_owner_profile_id"]: ln["amount"]
-            for ln in lines if ln["line_type"] == "ABRECHNUNGSSPITZE"
-        }
-        advance = {
-            ln["addressee_owner_profile_id"]: ln["amount"]
-            for ln in lines if ln["line_type"] == "ADVANCE_PAYMENT"
-        }
-        return spitze, advance
+        run = r.json()
+        block = statement_block(run, m6_seed["owner"], m6_seed["unit_a"])
+        amounts = {line["line_type"]: line["amount"] for line in run["lines"]
+                   if (line.get("addressee_unit_id"), line.get("addressee_since")) == (block["unit_id"], block["since"])}
+        assert amounts["ABRECHNUNGSSPITZE"] == block["abrechnungsspitze"]
+        assert amounts["ADVANCE_PAYMENT"] == block["paid"]
+        return block["abrechnungsspitze"], block["paid"]
 
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_spitze_identical_with_and_without_payments(self, client_a_admin, m6_seed):
         plan_id = await self._create_finalized_plan(client_a_admin, m6_seed)
 
         # (a) No payments -> baseline Spitze.
         spitze_none, _ = await self._weg_spitze(client_a_admin, m6_seed, plan_id, None)
-        assert spitze_none  # at least one owner
+        assert spitze_none  # a block for the unit
 
         # (b) Book HAUSGELD_VORSCHUSS payments, derive them via the real M4 bridge.
         for mo in range(1, 13):
@@ -2571,7 +2579,7 @@ class TestWegSpitzeUnberuehrtByPayments:
         # THE I6-D ASSERTION: the Spitze is identical with and without payments.
         assert spitze_pay == spitze_none
         # And the payment DID surface nachrichtlich (the ADVANCE_PAYMENT line).
-        assert advance_pay.get(str(m6_seed["owner"])) == "6000.00"
+        assert advance_pay == "6000.00"
 
 
 @pytest.mark.asyncio
@@ -2790,7 +2798,7 @@ class TestHausgeldBooking:
         async def refuse_third(service, payment_id):
             calls.append(payment_id)
             if len(calls) == 3:
-                raise HTTPException(409, "Synthetic refusal on the third row")
+                raise HTTPException(409, "Im Test abgelehnt.")
             return await original(service, payment_id)
 
         monkeypatch.setattr(PaymentService, "book", refuse_third)
@@ -2843,22 +2851,21 @@ class TestHausgeldBooking:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("named", [{"value_date": "2026-01-05"}, {"value_date": "2026-01-05", "period_year": 2026}])
-    async def test_a_payment_that_names_no_month_credits_no_month_so_every_month_stays_offered(self, client_a_admin, named):
-        # The unit account files a booked payment without a month as a position of its own (the statement never files it
-        # under a month), and a month is booked only when its open amount in that account is 0,00 or less (#1126; before,
-        # the booking read such a payment as paying the month of its value date, #566).
+    async def test_a_receipt_without_a_complete_period_settles_january_first(self, client_a_admin, named):
+        # January is due and open, so the booking form must prevent a second payment.
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
         await _single_hausgeld(client_a_admin, world, **named)
         offer = (await client_a_admin.get(base)).json()
-        assert _anna_booked(offer, world) == {month: False for month in ALL_MONTHS}
+        assert _anna_booked(offer, world) == {month: month == 1 for month in ALL_MONTHS}
         statement = (await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
             "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})).json()
         january = next(item for item in statement["open_items"] if item["period_month"] == 1)
-        assert (january["soll"], january["ist"], january["open_amount"]) == ("600.00", "0.00", "600.00")
-        assert statement["ist_total"] == "600.00"  # the payment is in the account, as a position of its own
+        assert (january["soll"], january["ist"], january["open_amount"]) == ("600.00", "600.00", "0.00")
+        assert statement["ist_total"] == "600.00"
         again = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
-        assert again.status_code == 201, again.text
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
 
     @pytest.mark.asyncio
     async def test_the_buyer_of_a_unit_gets_the_months_from_the_transfer_on_the_first(self, client_a_admin):
@@ -3256,7 +3263,7 @@ class TestHausgeldBookingDraft:
                              ids=["no period", "year only", "month only"])
     async def test_a_draft_without_a_month_is_refused_with_a_sentence_that_does_not_promise_the_month(
             self, client_a_admin, named):
-        # Booked as it is, such a payment is a position of its own in the unit account and leaves its month open (part B),
+        # An older claim can take this receipt before the month of its value date,
         # so the refusal must not send the user to book it and then book the month here (one receipt twice, review of #1175).
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
@@ -3269,8 +3276,8 @@ class TestHausgeldBookingDraft:
         assert detail["code"] == "HAUSGELD_MONTH_DRAFT"
         assert detail["message"] == (
             "Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner "
-            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt "
-            "der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
+            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung gleicht die Zahlung "
+            "zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
             "und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.")
         assert "buchen oder verwerfen Sie ihn" not in detail["message"]
         assert await _booked(client_a_admin, world, status="booked") == []  # January was not booked either
@@ -3287,7 +3294,7 @@ class TestHausgeldBookingDraft:
         assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT"
         message = refused.json()["detail"]["message"]
         assert message.startswith("Für Einheit 2 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat:")
-        assert "gilt der Monat hier nicht als bezahlt" in message
+        assert "zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung" in message
 
     @pytest.mark.asyncio
     async def test_a_month_held_by_a_draft_with_and_one_without_a_month_gets_the_sentence_for_the_one_without(
@@ -3301,8 +3308,7 @@ class TestHausgeldBookingDraft:
 
     @pytest.mark.asyncio
     async def test_booking_a_draft_without_a_month_as_it_is_leaves_its_month_offered_at_the_full_amount(self, client_a_admin):
-        # The documented consequence behind the refusal sentence, pinned so that nobody changes it unnoticed: a booked
-        # payment without a month is a position of its own (issue #1126, part B), not a payment of the month it is dated in.
+        # January takes the payment first, so March remains open even though the draft held March.
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
         draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02")
@@ -3315,7 +3321,9 @@ class TestHausgeldBookingDraft:
         in_march = next(item for item in statement["open_items"] if item["period_month"] == 3)
         assert (in_march["soll"], in_march["ist"], in_march["open_amount"]) == ("600.00", "0.00", "600.00")
         own = [item for item in statement["open_items"] if item["period_month"] is None]
-        assert [(item["soll"], item["ist"], item["open_amount"]) for item in own] == [("0.00", "600.00", "-600.00")]
+        assert own == []
+        january = next(item for item in statement["open_items"] if item["period_month"] == 1)
+        assert (january["ist"], january["open_amount"]) == ("600.00", "0.00")
         assert statement["ist_total"] == "600.00"
 
     @pytest.mark.asyncio

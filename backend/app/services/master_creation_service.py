@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.iban import validate_person_iban
 from app.core.mea_notation import THOUSANDS_NOTATION
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.review_schemas import NewPropertyAudience
@@ -23,6 +24,7 @@ from app.models.property import Property
 from app.models.unit import Unit
 from app.models.person import Person
 from app.services.quota_service import require_counts
+from app.services.sepa_export import validate_bic
 
 from app.engine.fristen import FederalState
 
@@ -37,6 +39,38 @@ def clean_zip_code(value: str | None) -> str:
     if cleaned and ZIP_CODE_PATTERN.fullmatch(cleaned) is None:
         raise HTTPException(422, {"code": "property_zip_code_invalid", "field": "zip_code", "message": ZIP_CODE_MESSAGE})
     return cleaned
+
+
+# A person has no country field, so the property's five digits would refuse foreign addresses.
+PERSON_ZIP_PATTERN = re.compile(r"(?=[^0-9]*[0-9])[A-Za-z0-9 -]+")
+PERSON_ZIP_MESSAGE = ("PLZ ungültig: Eine Postleitzahl enthält mindestens eine Ziffer und nur Buchstaben, Ziffern, "
+                      "Leerzeichen und Bindestriche, zum Beispiel 10115.")
+PERSON_BIC_MESSAGE = "BIC ungültig: Eine BIC hat 8 oder 11 Zeichen, zum Beispiel COBADEFFXXX."
+
+
+def person_refusal(field: str, value: str | None) -> str | None:
+    """Why a person's postal code, IBAN or BIC cannot be stored; an empty value is allowed."""
+    if not value or not value.strip():
+        return None
+    if field == "zip_code":
+        return None if PERSON_ZIP_PATTERN.fullmatch(value.strip()) else PERSON_ZIP_MESSAGE
+    if field == "iban":
+        try:
+            validate_person_iban(value)
+        except ValueError as exc:
+            return str(exc)
+    if field == "bic":
+        try:
+            validate_bic(value)
+        except ValueError:
+            return PERSON_BIC_MESSAGE
+    return None
+
+
+def require_person_values(values: dict[str, str | None]) -> None:
+    for field, value in values.items():
+        if message := person_refusal(field, value):
+            raise HTTPException(422, {"code": f"person_{field}_invalid", "field": field, "message": message})
 
 
 class PropertyFacts(BaseModel):
@@ -98,11 +132,11 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     repo = PropertyRepository(db, auth.organization_id)
     mode = await db.scalar(text('SELECT property_source_security_mode(:org)'), {'org':auth.organization_id})
     if mode == 'PAUSED':
-        raise HTTPException(404, 'Property creation is paused')
+        raise HTTPException(404, 'Das Anlegen von Objekten ist derzeit pausiert.')
     if mode != 'PREPARATION' and body.data_audience is None:
-        raise HTTPException(422, 'Explicit property data audience required')
+        raise HTTPException(422, 'Für neue Objekte muss ausdrücklich eine Datenfreigabe festgelegt werden.')
     if body.data_audience is not None and idempotency_key is None:
-        raise HTTPException(422, 'Idempotency-Key required for audience creation')
+        raise HTTPException(422, 'Für diese Anfrage fehlt der Wiederholungsschlüssel. Bitte laden Sie die Seite neu.')
     # Keep existing receipt digests stable when callers omit the new facts.
     payload = body.model_dump(mode='json', exclude={
         field for field in ("construction_year", "total_area", "federal_state") if field not in body.model_fields_set
@@ -116,13 +150,13 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     if idempotency_key is not None:
         receipt = await receipts.get(idempotency_key)
         if receipt and receipt['request_digest'] != digest:
-            raise HTTPException(409, 'Idempotency-Key already used with a different request')
+            raise HTTPException(409, 'Dieser Vorgang wurde bereits mit anderen Angaben gesendet. Bitte laden Sie die Seite neu und prüfen Sie den aktuellen Stand.')
         prior = receipt['property_id'] if receipt else None
         if prior:
             await require_property_master(db, auth.organization_id, prior)
             saved = await repo.get_by_id(prior)
             if saved is None:
-                raise HTTPException(404, 'Property not accessible')
+                raise HTTPException(404, 'Objekt nicht gefunden oder nicht zugänglich.')
             return saved
     await require_counts(db, auth.organization_id, properties=1)
     property_id = uuid.uuid4()
@@ -165,7 +199,7 @@ def parse_unit_area(value: str, field: str) -> Decimal:
 async def create_unit(db, auth, body: UnitCreate):
     property_id = uuid.UUID(body.property_id)
     if await PropertyRepository(db, auth.organization_id).get_by_id(property_id) is None:
-        raise HTTPException(404, "Property not found")
+        raise HTTPException(404, "Objekt nicht gefunden.")
     await require_property_master(db, auth.organization_id, property_id)
     _validate_usage_type(body.usage_type)
     await require_counts(db, auth.organization_id, units=1)
@@ -194,6 +228,7 @@ async def create_unit(db, auth, body: UnitCreate):
 async def create_person(db, auth, body: PersonCreate):
     repo = PersonRepository(db, auth.organization_id)
     await require_contact_creation(db, auth.organization_id)
+    require_person_values({"zip_code": body.zip_code, "iban": body.iban, "bic": body.bic})
     person = Person(
         first_name=body.first_name,
         last_name=body.last_name,
@@ -217,12 +252,12 @@ async def create_person(db, auth, body: PersonCreate):
 
 def _validate_management_type(mt: str) -> None:
     if mt not in ("MIET", "WEG", "SEV", "MISCH"):
-        raise HTTPException(status_code=422, detail="Invalid management_type")
+        raise HTTPException(status_code=422, detail="Die Verwaltungsart ist ungültig. Erlaubt sind MIET, WEG, SEV und MISCH.")
 
 
 def _validate_usage_type(ut: str) -> None:
     if ut not in ("WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE"):
-        raise HTTPException(status_code=422, detail="Invalid usage_type")
+        raise HTTPException(status_code=422, detail="Die Nutzungsart ist ungültig. Erlaubt sind WOHNUNG, GEWERBE, STELLPLATZ und SONSTIGE.")
 
 
 def _parse_mea_numerator(value: str) -> Decimal:
@@ -240,7 +275,10 @@ def _parse_mea_numerator(value: str) -> Decimal:
                        f"Schreiben Sie ihn als ganze Zahl ohne Punkt: {typed.replace('.', '')}.",
         })
     if not re.fullmatch(r"[0-9]+", typed):
-        raise HTTPException(status_code=422, detail="MEA_MUST_BE_INTEGER")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_MUST_BE_INTEGER",
+            "message": "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250.",
+        })
     return Decimal(typed)
 
 
@@ -253,7 +291,7 @@ async def lock_unit_property(
     property_repo = PropertyRepository(db, org_id)
     prop = await property_repo.get_by_id_for_update(property_id)
     if prop is None:
-        raise HTTPException(status_code=404, detail="Property not found")
+        raise HTTPException(status_code=404, detail="Objekt nicht gefunden.")
     return prop
 
 
@@ -274,7 +312,7 @@ def _require_confirmed_mea_scale(prop: Property) -> None:
     if prop.mea_scale_status != "CONFIRMED" or prop.mea_denominator is None:
         raise HTTPException(
             status_code=409,
-            detail="Property MEA scale must be confirmed before writing MEA values",
+            detail="Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern.",
         )
 
 
@@ -287,9 +325,17 @@ def _validate_mea_total(
 ) -> None:
     denominator = Decimal(prop.mea_denominator)
     if proposed > denominator:
-        raise HTTPException(status_code=422, detail="MEA_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=422, detail={
+            "code": "MEA_EXCEEDS_DENOMINATOR",
+            "message": "Der MEA-Anteil ist größer als der Nenner der MEA-Skala des Objekts. "
+                       "Bitte geben Sie einen kleineren Anteil ein.",
+        })
     total = sum((unit.mea or Decimal(0) for unit in units), Decimal(0))
     if replacing_unit is not None and replacing_unit.mea is not None:
         total -= replacing_unit.mea
     if total + proposed > denominator:
-        raise HTTPException(status_code=409, detail="MEA_TOTAL_EXCEEDS_DENOMINATOR")
+        raise HTTPException(status_code=409, detail={
+            "code": "MEA_TOTAL_EXCEEDS_DENOMINATOR",
+            "message": "Die MEA-Anteile aller Einheiten wären zusammen größer als der Nenner der MEA-Skala. "
+                       "Bitte prüfen Sie die Anteile.",
+        })

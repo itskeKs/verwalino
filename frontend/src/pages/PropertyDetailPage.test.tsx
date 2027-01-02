@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { PropertyDetailPage } from "./PropertyDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { ManagementType, MeaScaleStatus, PropertyKnowledgeOverview, Unit } from "../api/types";
+import { withRefusalView } from "../test/refusalView";
+
+withRefusalView();
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -25,7 +28,10 @@ vi.mock("../api/endpoints", async (importOriginal) => ({
   getProperty: vi.fn(), listUnits: vi.fn(), getPropertyKnowledge: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(endpoints.getProperty).mockResolvedValue({
@@ -53,10 +59,10 @@ function renderMeaProperty(managementType: ManagementType, mea: (string | null)[
 }
 
 it.each([
-  [new ApiError(404, "Property not found"), "Objekt nicht gefunden."],
+  [new ApiError(404, "Objekt nicht gefunden."), "Objekt nicht gefunden."],
   [new ApiError(404, "Synthetic missing record"), "Objekt nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new Error("Synthetic network failure"), "Synthetic network failure"],
 ])("renders missing-property load errors in German and preserves auth and fallback: %s", async (error, expected) => {
   vi.mocked(endpoints.getProperty).mockRejectedValue(error);
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
@@ -136,6 +142,8 @@ it("keeps the property and panels while a saved unit refreshes", async () => {
   fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "42" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  // The confirmation stands in the units section, below its heading, not above the property.
+  expect(screen.getByRole("heading", { name: "Einheiten" }).compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("heading", { name: "T30 Haus" })).toBeVisible();
   expect(panel).toBeInTheDocument();
   await act(async () => finish({ id: "property", name: "T30 Haus", management_type: "MIET", fiscal_year_start_month: 1 } as never));
@@ -204,16 +212,16 @@ it("saves a location edit without resubmitting legacy negative areas", async () 
     return saved;
   });
   fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByRole("textbox", { name: "Fläche (m²)" })).toHaveValue("-12.50");
-  expect(screen.getByRole("textbox", { name: "Beheizte Fläche (m²)" })).toHaveValue("-4.00");
+  expect(screen.getByRole("textbox", { name: "Fläche (m²)" })).toHaveValue("-12,50");
+  expect(screen.getByRole("textbox", { name: "Beheizte Fläche (m²)" })).toHaveValue("-4,00");
   fireEvent.change(screen.getByRole("textbox", { name: "Lage" }), { target: { value: "Vorderhaus" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
 
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
   expect(update).toHaveBeenCalledWith("unit-0", expect.objectContaining({ location: "Vorderhaus" }));
   expect(await screen.findByRole("cell", { name: "Vorderhaus" })).toBeVisible();
-  expect(screen.getByRole("cell", { name: "-12.50" })).toBeVisible();
-  expect(screen.getByRole("cell", { name: "-4.00" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: /^-12,50\sm²$/ })).toBeVisible();
+  expect(screen.getByRole("cell", { name: /^-4,00\sm²$/ })).toBeVisible();
 });
 
 it.each([
@@ -238,7 +246,38 @@ it.each([
   expect(screen.queryByText(message)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
-  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75,50" }));
+  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75.50" }));
+});
+
+// The API's refusal as it comes over the wire, read by the real client.
+function refuseWrites(status: number, code: string, message: string) {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(
+    JSON.stringify({ detail: { code, message } }), { status, headers: { "Content-Type": "application/json" } }))));
+}
+
+it("associates the integer refusal with the MEA field", async () => {
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  const message = "Der MEA-Anteil muss eine ganze Zahl sein, die nur aus Ziffern besteht, zum Beispiel 250.";
+  refuseWrites(422, "MEA_MUST_BE_INTEGER", message);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Nummer *" }), { target: { value: "1" } });
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "1,5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await screen.findByText(message);
+  expect(input).toHaveAccessibleDescription(message);
+  expect(screen.queryByText(/MEA_MUST_BE_INTEGER/)).not.toBeInTheDocument();
+});
+
+it("shows the German sentence of a refused MEA scale confirmation", async () => {
+  renderMeaProperty("WEG", []);
+  const message = "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.";
+  refuseWrites(409, "MEA_SCALE_STATUS_CHANGED", message);
+  await screen.findByRole("heading", { name: "MEA-Skala bestätigen" });
+  fireEvent.change(screen.getByLabelText("Nenner *"), { target: { value: "1000" } });
+  fireEvent.click(screen.getByRole("button", { name: "MEA-Skala bestätigen" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/MEA_SCALE_STATUS_CHANGED/)).not.toBeInTheDocument();
 });
 
 // #1058: "1.000" typed for one thousand is refused by the API, which answers with the sentence; the form shows it at the field.
@@ -469,4 +508,161 @@ it.each(["CLERK", "READ_ONLY"])("jumps from the header to the unit list and move
   } finally {
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
+});
+
+// #1401: a long unit form is left by its buttons, so a refusal without a field stands right above them.
+it.each([
+  "Bitte bestätigen Sie die MEA-Skala des Objekts, bevor Sie MEA-Anteile speichern.",
+  "Eine Eingabe ist zu lang. Bitte kürzen Sie sie.",
+])("shows the refusal of the unit form inside the form, above its buttons: %s", async message => {
+  const scroll = watchScrolls();
+  renderMeaProperty("WEG", ["250.000000"], "CONFIRMED");
+  vi.spyOn(endpoints, "createUnit").mockRejectedValueOnce(new ApiError(409, message));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  const save = screen.getByRole("button", { name: "Speichern" });
+  fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "2" } });
+  fireEvent.click(save);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(save.closest("form")).toContainElement(alert);
+  expect(alert.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("limits the unit's texts to what the API stores", async () => {
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  expect(screen.getByLabelText("Nummer *")).toHaveAttribute("maxlength", "50");
+  expect(screen.getByLabelText("Lage")).toHaveAttribute("maxlength", "255");
+  expect(screen.getByLabelText("Gebäudeteil")).toHaveAttribute("maxlength", "255");
+});
+
+it("shows the refusal of the MEA scale in its card", async () => {
+  const scroll = watchScrolls();
+  renderMeaProperty("WEG", []);
+  const message = "Die MEA-Skala dieses Objekts wurde inzwischen geändert. Bitte laden Sie die Seite neu.";
+  refuseWrites(409, "MEA_SCALE_STATUS_CHANGED", message);
+  await screen.findByRole("heading", { name: "MEA-Skala bestätigen" });
+  fireEvent.change(screen.getByLabelText("Nenner *"), { target: { value: "1000" } });
+  const confirm = screen.getByRole("button", { name: "MEA-Skala bestätigen" });
+  fireEvent.click(confirm);
+  const alert = await screen.findByRole("alert");
+  expect(confirm.closest(".card")).toContainElement(alert);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+});
+
+it("keeps what was typed when the button of the open unit form is pressed again, and returns the focus to it", async () => {
+  renderMeaProperty("MIET", [null, null]);
+  const [first, second] = await screen.findAllByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(first);
+  fireEvent.change(screen.getByLabelText("Lage"), { target: { value: "Dachgeschoss" } });
+  fireEvent.click(first);
+  expect(screen.getByLabelText("Lage")).toHaveValue("Dachgeschoss");
+  expect(screen.getByLabelText("Nummer *")).toHaveFocus();
+  fireEvent.click(second);
+  expect(screen.getByLabelText("Nummer *")).toHaveValue("2");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(second).toHaveFocus();
+  const add = screen.getByRole("button", { name: "+ Neue Einheit" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "7" } });
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Nummer *")).toHaveValue("7");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(add).toHaveFocus();
+});
+
+it("returns the focus to the row's button after the unit is saved", async () => {
+  renderMeaProperty("MIET", [null]);
+  vi.spyOn(endpoints, "updateUnit").mockResolvedValue({ id: "unit-0" } as Unit);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await screen.findByRole("status");
+  // The focus goes back a moment after the form has left, so it is awaited like the confirmation.
+  await waitFor(() => expect(edit).toHaveFocus());
+});
+
+it("writes the unit of every area in the unit list and of the total", async () => {
+  vi.mocked(endpoints.getProperty).mockResolvedValue({
+    id: "property", name: "T30 Haus", management_type: "MIET", fiscal_year_start_month: 1, total_area: "1234.50",
+  } as never);
+  vi.mocked(endpoints.listUnits).mockResolvedValue([{ id: "u", property_id: "property", number: "9", location: "", usage_type: "WOHNUNG",
+    area: "85.50", heated_area: null, mea: null, building_part: "" } as Unit]);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+    <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
+  </AuthCtx.Provider>);
+  const row = (await screen.findByRole("link", { name: "9" })).closest("tr")!;
+  expect(row.cells[3].textContent).toBe("85,50\u00a0m²");
+  expect(row.cells[4].textContent).toBe("—");
+  const total = screen.getByRole("rowheader", { name: "Gesamtfläche" }).closest("tr")!;
+  expect(total.cells[1].textContent).toBe("1.234,50\u00a0m²");
+  expect(screen.queryByText("Gesamtfläche (m²)")).not.toBeInTheDocument();
+});
+
+it("keeps the way back and the title when the property cannot be loaded", async () => {
+  vi.mocked(endpoints.getProperty).mockRejectedValue(new ApiError(500, "Interner Fehler"));
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+    <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
+  </AuthCtx.Provider>);
+  expect(await screen.findByRole("heading", { level: 1, name: "Objekt" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Alle Objekte/ })).toHaveAttribute("href", "/objekte");
+  expect(screen.getByRole("alert")).toHaveTextContent("Interner Fehler");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(endpoints.getProperty).toHaveBeenCalledTimes(2);
+});
+
+it("says that the server cannot be reached when a unit cannot be saved", async () => {
+  renderMeaProperty("MIET", [null]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+});
+
+it("puts the buttons of a unit row at its right edge", async () => {
+  renderMeaProperty("MIET", [null], "LEGACY_UNCONFIRMED", "CLERK");
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  expect(edit.parentElement).toHaveClass("actions", "justify-end");
+});
+
+/** jsdom has no `scrollIntoView`: the calls are recorded, each with the element it scrolled. */
+function watchScrolls() {
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+  return scroll;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
+// -- #1401: what a press asks for is on the screen ------------------------------------------
+
+it("brings the start of the open unit form to the top on the second press and focuses its first field", async () => {
+  const scroll = watchScrolls();
+  renderMeaProperty("MIET", [null]);
+  const edit = await screen.findByRole("button", { name: "Bearbeiten" });
+  fireEvent.click(edit);
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.click(edit);
+  const form = screen.getByRole("heading", { name: "Einheit bearbeiten" }).closest(".card");
+  expect(scroll.mock.contexts).toEqual([form]);
+  expect(scroll).toHaveBeenCalledWith({ block: "start" });
+  expect(screen.getByLabelText("Nummer *")).toHaveFocus();
+});
+
+it.each([
+  [409, "duplicate_unit_number", "Diese Nummer ist in diesem Objekt bereits vergeben.", "Nummer *"],
+  [422, "invalid_unit_area", "Bitte geben Sie die Fläche als Zahl ein.", "Fläche (m²)"],
+  [422, "unit_mea_thousands_dot", "Bitte schreiben Sie den Anteil ohne Punkt.", "MEA (Miteigentumsanteil)"],
+])("focuses the refused field of a unit save and brings its message into view: %s %s", async (status, code, message, label) => {
+  const scroll = watchScrolls();
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  vi.spyOn(endpoints, "createUnit").mockRejectedValue(new ApiError(status, message, code));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByLabelText("Nummer *"), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(scroll.mock.contexts).toContain(alert));
+  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+  expect(screen.getByLabelText(label)).toHaveFocus();
 });

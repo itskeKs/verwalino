@@ -85,9 +85,38 @@ describe("Dokumente & Wissen", () => {
     const dialog = screen.getByRole("dialog", { name: "Originalquelle: Teilungserklärung" });
     expect(within(dialog).getByText(/§ 8 Abs. 5/)).toBeVisible();
     expect(within(dialog).getByText(/gedruckte Seite 5/)).toBeVisible();
-    expect(screen.getByText("AMENDS: Nachtrag")).toBeVisible();
+    expect(screen.getByText("Nachtrag zu: Nachtrag")).toBeVisible();
     expect(screen.getByRole("button", { name: "PDF neu laden" })).toBeVisible();
     expect(screen.getByRole("link", { name: "PDF separat öffnen" })).toHaveAttribute("href", "/api/properties/property-1/documents/document-1/content#page=7");
+  });
+
+  it("titles every topic of a rule in German, lists rules of topics that read alike once, and states the scope as a sentence", async () => {
+    const rule = (id: string, topic: string, extra = {}) => ({
+      ...overview.rules_by_topic.REPAIRS[0], id, topic, title: `Titel ${id}`, ...extra,
+    });
+    const scope = { all_units: true, unit_subject_keys: ["unit:1#2"], building_parts: ["Haus A"], participant_groups: ["Eigentümer"], additional_scope: [] };
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({
+      ...overview,
+      rules_by_topic: {
+        heating_costs: [rule("a", "heating_costs", { scope, effect: { obligation: "Nach Verbrauch", exceptions: ["Leerstand", "Stellplätze"] } })],
+        heating: [rule("b", "heating")],
+        ALLOCATION_KEYS: [rule("c", "ALLOCATION_KEYS")],
+        elevator_costs: [rule("d", "elevator_costs")],
+        modell_erfindung_xyz: [rule("e", "modell_erfindung_xyz")],
+        Hausordnung: [rule("f", "Hausordnung")],
+      },
+    });
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    const topics = screen.getAllByRole("heading", { level: 3 }).filter(heading => heading.id.startsWith("knowledge-topic-")).map(heading => heading.textContent);
+    expect(topics).toEqual(["Heizung", "Verteilerschlüssel", "Aufzug", "Weitere Regelungen", "Hausordnung"]);
+    const card = screen.getByRole("article", { name: "Regel Titel a" });
+    expect(card.textContent).not.toMatch(/\d#\d/);
+    expect(within(card).getByText("Alle Einheiten · Einheiten 1 · Gebäudeteile Haus A · Betrifft Eigentümer")).toBeVisible();
+    expect(within(card).getByText("Nach Verbrauch")).toBeVisible();
+    expect(within(card).getByText("Leerstand; Stellplätze")).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/all_units|exceptions:|[a-z]+_[a-z]+|ALLOCATION/);
   });
 
   it.each([[1, 1, "1 Dokument · 1 Regel", "1 Seite"], [2, 3, "2 Dokumente · 1 Regel", "3 Seiten"]])(
@@ -117,7 +146,7 @@ describe("Dokumente & Wissen", () => {
     const reloadedFrame = screen.getByTitle("Originalquelle: Teilungserklärung");
     expect(reloadedFrame).not.toBe(firstFrame);
     expect(reloadedFrame).toHaveAttribute("src", "/api/properties/property-1/documents/document-1/content#page=7");
-    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
@@ -127,7 +156,8 @@ describe("Dokumente & Wissen", () => {
       property_id: "property-1", normalized_query: "Heizkosten", limit: 20, include_history: false,
       hits: [{ ...overview.rules_by_topic.REPAIRS[0], id: "rule-heating", topic: "HEATING", title: "Heizkosten", sources: [source] }],
     } satisfies KnowledgeSearchResponse);
-    vi.spyOn(knowledgeApi, "queryPropertyKnowledge").mockRejectedValue(new ApiError(503, "QA_DISABLED"));
+    vi.spyOn(knowledgeApi, "queryPropertyKnowledge").mockRejectedValue(
+      new ApiError(503, "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet.", "QA_DISABLED"));
     renderPage();
     await screen.findByRole("heading", { name: "Dokumente & Wissen" });
 
@@ -139,6 +169,34 @@ describe("Dokumente & Wissen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
     expect(await screen.findByText(/vorübergehend nicht verfügbar/i)).toBeVisible();
     expect(screen.getByText("Heizkosten")).toBeVisible();
+  });
+
+  it.each([
+    ["the server's German sentence", JSON.stringify({ detail: { code: "QA_DISABLED", message: "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet." } }),
+      "Automatisierte Antworten sind für Ihre Organisation nicht eingeschaltet."],
+    ["its own sentence for an answer without one", "<html></html>",
+      "Die automatisierte Antwort ist vorübergehend nicht verfügbar. Dokumente, Regeln und Suche bleiben nutzbar."],
+  ])("shows %s when a question ends with a 503", async (_, body, shown) => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 503, statusText: "Service Unavailable" })));
+    renderPage();
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frage an Gebäudewissen" }), { target: { value: "Heizkosten?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(shown);
+  });
+
+  it("shows the server's German sentence when a question is refused for the budget", async () => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
+    const message = "Das Budget für Fragen an das Gebäudewissen reicht für diese Anfrage nicht aus. Bitte stellen Sie eine kürzere Frage oder versuchen Sie es später erneut.";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: { code: "QA_BUDGET_EXCEEDED", message } }),
+      { status: 429, headers: { "Content-Type": "application/json" } })));
+    renderPage();
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Frage an Gebäudewissen" }), { target: { value: "Heizkosten?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/QA_BUDGET_EXCEEDED/)).not.toBeInTheDocument();
   });
 
   it("renders Q&A answers as text with cited source metadata", async () => {
@@ -238,5 +296,25 @@ describe("Dokumente & Wissen", () => {
     fireEvent.change(question, { target: { value: "Frage zwei" } });
     fireEvent.click(screen.getByRole("button", { name: "Frage stellen" }));
     expect(await screen.findByRole("heading", { name: "Klärung erforderlich" })).toBeVisible();
+  });
+});
+
+describe("property knowledge page around its states", () => {
+  it("keeps the way back and the title when the knowledge cannot be loaded", async () => {
+    const get = vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockRejectedValue(new ApiError(500, "Interner Fehler"));
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1, name: "Dokumente & Wissen" })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Zum Objekt/ })).toHaveAttribute("href", "/objekte/property-1");
+    expect(screen.getByRole("alert")).toHaveTextContent("Interner Fehler");
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it("names a kind of document it does not know in words", async () => {
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({ ...overview, documents: [{ ...overview.documents[0], doc_type: "PLAN_SET" as never }] });
+    renderPage();
+    const list = await screen.findByRole("region", { name: "Dokumente" });
+    expect(within(list).getByText("Unbekannt")).toBeInTheDocument();
+    expect(list).not.toHaveTextContent("PLAN_SET");
   });
 });

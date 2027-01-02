@@ -1,8 +1,12 @@
+import { reviewStatusLabels, operationLabels } from "../../lib/domainLabels";
+import { candidateView } from "../../lib/candidateDisplay";
+import { formatDecimal } from "../../lib/format";
 import { useMemo, useState } from "react";
 import type { CandidateReviewResult, DeclarationCandidate } from "../../api/types";
 import { CandidateDecision, type DecisionLock } from "./CandidateDecision";
 import { EvidenceViewer } from "./EvidenceViewer";
 import { issuePrefix } from "./issuePrefix";
+import { BreakableText } from "../ui/BreakableText";
 
 interface ReviewGroupProps {
   title: string;
@@ -11,6 +15,7 @@ interface ReviewGroupProps {
   draftRevision: number;
   decisionLock: DecisionLock;
   documentTitles: ReadonlyMap<string, string>;
+  unitName: (subjectKey: string) => string;
   onSaved: (result: CandidateReviewResult) => Promise<void> | void;
   onStale: () => Promise<void> | void;
   onBulkAccept: (ids: string[]) => Promise<void> | void;
@@ -36,38 +41,7 @@ function riskText(candidate: DeclarationCandidate): string {
   return "Niedriges Risiko";
 }
 
-function renderStructuredRule(value: Record<string, unknown> | null) {
-  if (!value) return null;
-  const effect = value.effect as Record<string, unknown> | undefined;
-  const validity = Object.fromEntries(
-    Object.entries({ proposed_status: value.proposed_status, valid_from: value.valid_from, valid_to: value.valid_to })
-      .filter(([, content]) => content !== undefined && content !== null),
-  );
-  const sections: Array<[string, unknown]> = [
-    ["Geltungsbereich", value.scope],
-    ["Wirkung", effect],
-    ["Pflicht", effect?.obligation],
-    ["Berechtigung", effect?.entitlement],
-    ["Folge", effect?.consequence],
-    ["Hinweis für die Verwaltung", effect?.administrative_note],
-    ["Verteilungsformel", effect?.allocation_formula],
-    ["Verantwortung", effect?.responsibility],
-    ["Ausnahmen", effect?.exceptions],
-    ["Gültigkeit", Object.keys(validity).length > 0 ? validity : undefined],
-    ["Ablösungen", value.supersedes_subject_keys],
-    ["Konflikte", value.conflicts_with_subject_keys],
-    ["Zusammenfassung", value.summary ?? value.value],
-  ];
-  return (
-    <dl className="declaration-rule-details">
-      {sections.filter(([, content]) => content !== undefined && content !== null).map(([label, content]) => (
-        <div key={label}><dt>{label}</dt><dd><pre>{JSON.stringify(content, null, 2)}</pre></dd></div>
-      ))}
-    </dl>
-  );
-}
-
-export function ReviewGroup({ title, importId, candidates, draftRevision, decisionLock, documentTitles, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
+export function ReviewGroup({ title, importId, candidates, draftRevision, decisionLock, documentTitles, unitName, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
   const safeIds = useMemo(() => candidates.filter(isSafeForBulk).map((candidate) => candidate.id), [candidates]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectedSafeIds = safeIds.filter((id) => selectedIds.has(id));
@@ -79,44 +53,51 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
   });
 
   return (
-    <section className="declaration-review-group card" aria-labelledby={`review-group-${title}`}>
-      <div className="declaration-review-group-heading">
+    <section className="card grid gap-4" aria-labelledby={`review-group-${title}`}>
+      <div className="declaration-review-group-heading [&>*]:!my-0">
         <h2 id={`review-group-${title}`}>{title}</h2>
         {safeIds.length > 0 && (
-          <button
-            type="button"
-            className="btn"
-            disabled={bulkPending}
-            onClick={() => void onBulkAccept(selectedSafeIds.length > 0 ? selectedSafeIds : safeIds)}
-          >
-            Sichere Vorschläge akzeptieren ({selectedSafeIds.length || safeIds.length})
-          </button>
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={bulkPending}
+              onClick={() => void onBulkAccept(selectedSafeIds.length > 0 ? selectedSafeIds : safeIds)}
+            >
+              Sichere Vorschläge akzeptieren ({selectedSafeIds.length || safeIds.length})
+            </button>
+          </div>
         )}
       </div>
-      <div className="declaration-candidate-list">
+      <div className="declaration-candidate-list !gap-4">
         {candidates.map((candidate) => {
           const selectable = isSafeForBulk(candidate);
+          const view = candidateView(candidate, documentTitles, unitName);
+          const openIssues = candidate.issues.filter((issue) => issue.resolution_status === "OPEN");
           return (
-            <article className="declaration-candidate" key={candidate.id}>
+            <article className="declaration-candidate grid gap-4 [&>*]:!my-0" key={candidate.id}>
               <header>
                 <div>
-                  <h3>{candidate.field_key ?? candidate.subject_key}</h3>
-                  <p aria-label={`Prüfstatus: ${candidate.review_status}`}><strong>Operation:</strong> {candidate.operation} · <strong>Confidence:</strong> {candidate.confidence} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {candidate.review_status}</p>
+                  <h3 id={candidate.id} tabIndex={-1}><BreakableText>{view.heading}</BreakableText></h3>
+                  <p aria-label={`Prüfstatus: ${reviewStatusLabels[candidate.review_status]}`}><strong>Aktion:</strong> {operationLabels[candidate.operation]} · <strong>Konfidenz:</strong> {formatDecimal(candidate.confidence)} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {reviewStatusLabels[candidate.review_status]}</p>
                 </div>
                 {selectable && (
                   <label className="declaration-bulk-select">
-                    <input type="checkbox" checked={selectedIds.has(candidate.id)} onChange={() => toggle(candidate.id)} aria-label={`${candidate.field_key ?? candidate.subject_key} für Sammelfreigabe auswählen`} />
+                    <input type="checkbox" checked={selectedIds.has(candidate.id)} onChange={() => toggle(candidate.id)} aria-label={`${view.heading} für Sammelfreigabe auswählen`} />
                     Für Sammelfreigabe auswählen
                   </label>
                 )}
               </header>
-              <div className="declaration-value-grid">
-                <section><h4>Alter Wert</h4><pre>{JSON.stringify(candidate.previous_value_json, null, 2) ?? "—"}</pre></section>
-                <section><h4>Vorschlag</h4><pre>{JSON.stringify(candidate.proposed_value_json, null, 2) ?? "—"}</pre></section>
-              </div>
+              {view.single ? <div className="declaration-value-grid">
+                <section><h4>Alter Wert</h4><p><BreakableText>{view.previous}</BreakableText></p></section>
+                <section><h4>Vorschlag</h4><p><BreakableText>{view.proposed}</BreakableText></p></section>
+              </div> : <div className="declaration-value-grid">
+                <section><h4>Vorschlag</h4>{view.rows.length > 0
+                  ? <dl className="declaration-rule-details">{view.rows.map((row, index) => <div key={index}><dt><BreakableText>{row.label}</BreakableText></dt><dd><BreakableText>{row.value}</BreakableText></dd></div>)}</dl>
+                  : <p>—</p>}</section>
+              </div>}
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
-              {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>}
-              {candidate.candidate_type === "RULE" && renderStructuredRule(candidate.proposed_value_json)}
+              {openIssues.length > 0 && <ul className="declaration-issues">{openIssues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: <BreakableText>{issue.message}</BreakableText></li>)}</ul>}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
               <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>

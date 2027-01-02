@@ -17,7 +17,7 @@ Feature: Mobile navigation
 
   Scenario: Desktop navigation remains available across the phone breakpoint
     Given the signed-in manager opens the navigation dashboard at 1280 pixels
-    Then static navigation remains accessible when resizing across 768 pixels
+    Then static navigation remains accessible when resizing across 900 pixels
 
   Scenario Outline: Closing phone navigation preserves keyboard focus when the desktop navigation appears
     Given the signed-in manager opens the navigation dashboard at 360 pixels
@@ -26,7 +26,7 @@ Feature: Mobile navigation
 
     Examples:
       | method  | width |
-      | Escape  | 768   |
+      | Escape  | 900   |
       | Escape  | 1280  |
-      | Objekte | 768   |
-      | Objekte | 1280  |
+      | Bestand | 900   |
+      | Bestand | 1280  |

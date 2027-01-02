@@ -8,11 +8,6 @@ Feature: Organization isolation
     And each organization has a property, a person and a bank account of its own
     And an administrator of "Verwaltung Alpha" is signed in
 
-  Scenario: Personal appearance cannot change another organization's users
-    Given the organizations have independent personal designs
-    When Verwaltung Alpha changes its personal design
-    Then Verwaltung Beta keeps its personal design
-
   Scenario: Reusing another organization's sign-in address is refused exactly like an own-organization duplicate
     When the administrator of "Verwaltung Beta" tries to create one user with an own-organization address and one with Alpha's administrator address
     Then both attempts are refused with the same generic receipt
@@ -65,6 +60,7 @@ Feature: Organization isolation
     When Verwaltung Beta tries to delete the statement draft
     Then the statement draft is not found and remains available to Verwaltung Alpha with its calculation
 
+  @engine_m4_20
   Scenario: Another organization cannot delete a WEG correction draft
     Given a calculated correction draft of an annual WEG statement belongs to Verwaltung Alpha
     When Verwaltung Beta tries to delete the correction draft
@@ -222,6 +218,7 @@ Feature: Organization isolation
     And Verwaltung Beta tries to create, read and link that special levy
     Then the special levy authority is not found and its frozen obligation is unchanged
 
+  @engine_m4_19
   Scenario: Another organization cannot link a resolution to an annual WEG statement
     Given Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it
     When Verwaltung Beta tries to link that resolution to the statement
@@ -280,3 +277,8 @@ Feature: Organization isolation
     Given a hosted signup's legal document assent belongs to Verwaltung Alpha
     When a clerk of Verwaltung Alpha asks for the legal document assents
     Then the clerk is refused and the administrator still sees the assents
+
+  Scenario: Another organization cannot preview or finalize linked tenant corrections
+    Given two tenant correction drafts belong to Verwaltung Alpha
+    When Verwaltung Beta tries to preview and finalize the group of corrections
+    Then the corrections look missing and both Alpha drafts are unchanged

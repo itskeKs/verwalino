@@ -30,7 +30,7 @@ it('shows the refusal of a period that another chain of the reserve holds and of
 });
 
 it('still treats any other conflict of a correction as an outcome that is not confirmed', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'This run has already been superseded' }, 409)));
+  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'Zu diesem Vorgang gibt es bereits eine Korrektur. Bitte laden Sie die Seite neu.' }, 409)));
   render(<MemoryRouter><FinancialCorrectionControls run={run} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Korrekturentwurf anlegen' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Ausgang noch nicht bestätigt.');
@@ -65,6 +65,7 @@ it('retains the exact reviewed plan choice through a lost reply', async () => {
   render(<PlanSuccessorSelector runId="draft" onApplied={applied} onBlockedChange={blocked} />);
   fireEvent.click(screen.getByRole('button', { name: 'Nachfolger des Wirtschaftsplans prüfen' }));
   const apply = await screen.findByRole('button', { name: 'Geprüften Wirtschaftsplan übernehmen' }); expect(apply).toBeDisabled();
+  expect(apply.parentElement).toHaveClass('actions');
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reviewed revised obligations' } });
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reviewed complete corrected plan' } }); expect(apply).toBeDisabled();

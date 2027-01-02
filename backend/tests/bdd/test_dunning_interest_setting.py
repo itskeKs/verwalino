@@ -137,10 +137,10 @@ async def open_draft(browser_world, width):
 async def shows_no_interest(browser_world, *sentences):
     page = browser_world.page
     card = await amounts_card(page)
-    row = card.get_by_role("row").filter(has=page.get_by_role("cell", name="Verzugszinsen", exact=True))
+    row = card.get_by_role("row").filter(has=page.get_by_role("rowheader", name="Verzugszinsen", exact=True))
     await expect(row).to_contain_text("nicht berechnet")
     await expect(row).not_to_contain_text("€")  # no figure, least of all 0,00 €
-    await expect(card.get_by_role("row").filter(has=page.get_by_role("cell", name="Gesamtsumme"))).to_contain_text("400,00 €")
+    await expect(card.get_by_role("row").filter(has=page.get_by_role("rowheader", name="Gesamtsumme"))).to_contain_text("400,00 €")
     await expect(card.get_by_text(REASON)).to_contain_text(" ".join(sentences) if sentences else REASON)
     await expect(page.get_by_role("heading", name="Eingefrorene Zinsberechnung")).to_have_count(0)
 

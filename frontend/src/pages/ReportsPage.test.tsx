@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -20,9 +21,9 @@ const report: PropertyYearReport = {
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const anlageV: AnlageVSummary = {
   property_id: "p1", property_name: "Sonnenhof", year: 2026, accounting_scope_id: null,
-  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "[§/fachlich] Wohnraummiete und Zufluss prüfen." },
-    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "[§/fachlich] Abfluss prüfen." }],
-  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "[§/fachlich] Keine eindeutige Zuordnung." }],
+  lines: [{ key: "rent", label: "Mieteinnahmen für Wohnungen (ohne Umlagen)", section: "Einnahmen", amount: "1234.56", note: "Wohnraummiete und Zufluss prüfen." },
+    { key: "water", label: "Wasserversorgung / Entwässerung", section: "Werbungskosten", amount: "100.03", note: "Abfluss prüfen." }],
+  unmapped: [{ code: "UNKNOWN", label: "Unbekannte Kosten mit einem sehr langen deutschen Namen", section: "Werbungskosten", amount: "-0.01", note: "Keine eindeutige Zuordnung." }],
   reconciliation: [{ section: "Einnahmen", mapped_total: "1234.56", unmapped_total: "0.00", report_total: "1234.56", difference: "0.00" },
     { section: "Werbungskosten", mapped_total: "100.03", unmapped_total: "-0.01", report_total: "100.02", difference: "0.00" }],
   footnote: "Zuordnungshilfe, keine Steuerberatung. Zeilennummern je Formularjahr prüfen.",
@@ -41,14 +42,54 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function choose() {
   const user = userEvent.setup();
-  await screen.findByRole("option", { name: "Sonnenhof" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Objekt *" }), "p1");
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "p1");
   fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2026" } });
+  await screen.findByRole("option", { hidden: true, name: /Sonnenhof Jahreskreis/ });
   return user;
 }
 async function load() { const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" }); return user; }
+// The region is there while its summary still loads; the reconciliation table only comes with the summary.
+async function anlageVPanel() {
+  const panel = await screen.findByRole("region", { name: "Anlage V" });
+  await within(panel).findByRole("table", { name: "Abgleich mit der Jahresübersicht" });
+  return panel;
+}
 
 describe("Objekt-Jahresübersicht", () => {
+  it("starts with the current year and lists the expenses without their category codes", async () => {
+    render(<ReportsPage />);
+    expect(screen.getByLabelText("Jahr *")).toHaveValue(new Date().getFullYear());
+    await load();
+    const expenses = screen.getByRole("table", { name: "Ausgaben" });
+    expect(within(expenses).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Kategorie", "Umlagefähigkeit", "Betrag (EUR)"]);
+    expect(within(expenses).queryByText("REPARATUR")).toBeNull();
+  });
+  it("says that the server cannot be reached, never the browser's own words, for a lost report", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    vi.mocked(endpoints.getPropertyYearReport).mockImplementationOnce(() => api.post("/api/reports/property-year", {}));
+    render(<ReportsPage />);
+    const user = await choose();
+    await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  });
+  it("lets the name of a property break in the heading of the overview", async () => {
+    const name = "OBJEKT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3);
+    vi.spyOn(endpoints, "getPropertyYearReport").mockResolvedValue({ ...report, property_name: name });
+    render(<ReportsPage />);
+    await load();
+    const heading = await screen.findByRole("heading", { level: 2, name: `${name} · 2026` });
+    expect(heading.querySelector(".breakable-token")).toHaveTextContent(name);
+  });
+  it("keeps the property label and field in a caption stack", async () => {
+    render(<ReportsPage />);
+    await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+    const field = screen.getByRole("combobox", { name: "Objekt *" }) as HTMLButtonElement;
+    const row = field.closest(".ui-select")?.parentElement;
+    expect(row).toHaveClass("select-caption-stack");
+    expect(screen.getByLabelText("Jahr *").parentElement).toHaveClass("select-caption-stack");
+    expect(field.labels?.[0].parentElement).toBe(row);
+  });
   it("names reserve payouts as pass-through and retains the server totals", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
       income: [{ payment_type: "HAUSGELD_VORSCHUSS", amount: "24000.00" }, { payment_type: "RUECKLAGENENTNAHME", amount: "-8000.00" }],
@@ -76,13 +117,13 @@ describe("Objekt-Jahresübersicht", () => {
     expect(within(overview).getByText("Nachzahlung (Mieter)")).toBeVisible();
     expect(within(overview).getAllByText("2.250,00 €").length).toBeGreaterThan(0);
     expect(within(overview).getAllByText("875,00 €").length).toBeGreaterThan(0);
-    const panel = await screen.findByRole("region", { name: "Anlage V" });
+    const panel = await anlageVPanel();
     expect(within(panel).getByText("2.250,00 €")).toBeVisible();
     expect(within(panel).getByRole("table", { name: "Abgleich mit der Jahresübersicht" })).toHaveTextContent("875,00 €0,00 €875,00 €0,00 €");
   });
   it("shows Anlage V lines, unassigned amounts and server reconciliation with German euro formatting", async () => {
     render(<ReportsPage />); await load();
-    const panel = await screen.findByRole("region", { name: "Anlage V" });
+    const panel = await anlageVPanel();
     expect(within(panel).getByText("Mieteinnahmen für Wohnungen (ohne Umlagen)")).toBeVisible();
     expect(within(panel).getAllByText("1.234,56 €").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("-0,01 €").length).toBeGreaterThan(0);
@@ -117,7 +158,7 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it("downloads the separate Anlage V CSV with the displayed scope", async () => {
     render(<ReportsPage />); const user = await choose();
-    await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     const link = await screen.findByRole("link", { name: "Anlage V als CSV herunterladen" });
     expect(link).toHaveAttribute("href", "/api/reports/property-year/anlage-v.csv?property_id=p1&year=2026&accounting_scope_id=scope1");
@@ -133,14 +174,14 @@ describe("Objekt-Jahresübersicht", () => {
     render(<ReportsPage />); const user = await load();
     expect(await screen.findByRole("alert")).toHaveTextContent("Zuordnung nicht erreichbar");
     expect(screen.getByRole("table", { name: "Einnahmen" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Anlage V erneut laden" }));
+    await user.click(screen.getByRole("button", { name: "Erneut laden" }));
     expect(await screen.findByRole("link", { name: "Anlage V als CSV herunterladen" })).toBeVisible();
   });
   it("clears a pending Anlage V response and its download when the year changes", async () => {
     const pending = deferred<AnlageVSummary>();
     vi.mocked(endpoints.getAnlageVSummary).mockReturnValueOnce(pending.promise);
     render(<ReportsPage />); await load();
-    expect(await screen.findByRole("status")).toHaveTextContent("Anlage V wird geladen");
+    expect(await screen.findByRole("status")).toHaveTextContent("Wird geladen");
     fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
     await act(async () => pending.resolve(anlageV));
     expect(screen.queryByRole("region", { name: "Anlage V" })).toBeNull();
@@ -155,14 +196,14 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it.each(["property", "year", "scope", "unmount"])("discards a late Anlage V download after %s", async kind => {
     const pending = deferred<Blob>(); vi.mocked(endpoints.getAnlageVSummaryCsv).mockReturnValueOnce(pending.promise);
-    const view = render(<ReportsPage />); const user = await load();
+    const view = render(<ReportsPage />); await load();
     const link = await screen.findByRole("link", { name: "Anlage V als CSV herunterladen" });
     act(() => { fireEvent.click(link); fireEvent.click(link); });
     expect(endpoints.getAnlageVSummaryCsv).toHaveBeenCalledTimes(1);
     if (kind === "unmount") view.unmount();
-    if (kind === "property") await user.selectOptions(screen.getByLabelText("Objekt *"), "p2");
+    if (kind === "property") chooseOption(screen.getByLabelText("Objekt *"), "p2");
     if (kind === "year") fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
-    if (kind === "scope") await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    if (kind === "scope") chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     await act(async () => pending.resolve(new Blob(["CSV"])));
     expect(click).not.toHaveBeenCalled(); expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
@@ -196,7 +237,7 @@ describe("Objekt-Jahresübersicht", () => {
     expect(screen.getByText(report.footnote)).toBeVisible();
     expect(endpoints.getPropertyYearReport).toHaveBeenCalledWith({ property_id: "p1", year: 2026 });
   });
-  it("names tenant backpayments and keeps unknown historical payment types identifiable", async () => {
+  it("names tenant backpayments and labels unknown historical payment types without codes", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
       income: [{ payment_type: "NACHZAHLUNG", amount: "10.00" },
         { payment_type: "ALT_ERSTATTUNG", amount: "-2.00" }],
@@ -204,7 +245,7 @@ describe("Objekt-Jahresübersicht", () => {
     render(<ReportsPage />); await load();
     const income = screen.getByRole("table", { name: "Einnahmen" });
     expect(within(income).getByText("Nachzahlung (Mieter)")).toBeVisible();
-    expect(within(income).getByText("Unbekannter Zahlungstyp (ALT_ERSTATTUNG)")).toBeVisible();
+    expect(within(income).getByText("Unbekannter Zahlungstyp")).toBeVisible();
   });
   it("preserves large amounts, signed cents and server totals without client arithmetic", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report, income: [{ payment_type: "KAUTION", amount: "123456789012345678901234.91" }], expenses: [], income_total: "123456789012345678901234.91", expense_total: "0.01", balance: "-0.09" });
@@ -236,20 +277,20 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it("requires an object and never exposes raw UUID inputs or write actions", async () => {
     render(<ReportsPage />);
-    await screen.findByRole("option", { name: "Sonnenhof" });
+    await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
     fireEvent.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     expect(endpoints.getPropertyYearReport).not.toHaveBeenCalled();
     expect(screen.queryByRole("textbox", { name: /UUID/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /speichern|buchen|anlegen/i })).toBeNull();
   });
   it("uses a property-bound READ scope and sends an explicit circle after 409", async () => {
-    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Select an exact accounting scope for this property"));
+    vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(409, "Bitte wählen Sie einen Abrechnungskreis für dieses Objekt."));
     render(<ReportsPage />); const user = await choose();
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Select an exact accounting scope");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bitte wählen Sie einen Abrechnungskreis für dieses Objekt.");
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining("capability=read"), expect.anything());
     const scope = screen.getByRole("combobox", { name: "Abrechnungskreis" });
-    await user.selectOptions(scope, "scope1");
+    chooseOption(scope, "scope1");
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     await screen.findByRole("table", { name: "Einnahmen" });
     expect(endpoints.getPropertyYearReport).toHaveBeenLastCalledWith({ property_id: "p1", year: 2026, accounting_scope_id: "scope1" });
@@ -259,16 +300,16 @@ describe("Objekt-Jahresübersicht", () => {
     vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(status ? new ApiError(status, `Fehler ${status}`) : new Error("Netzwerkfehler"));
     render(<ReportsPage />); const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(status ? `Fehler ${status}` : "Netzwerkfehler");
-    expect(screen.getByLabelText("Objekt *")).toHaveValue("p1"); expect(screen.getByLabelText("Jahr *")).toHaveValue(2026);
+    expect(nativeSelect(screen.getByLabelText("Objekt *"))).toHaveValue("p1"); expect(screen.getByLabelText("Jahr *")).toHaveValue(2026);
     expect(screen.queryByRole("table")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     expect(await screen.findByRole("table", { name: "Einnahmen" })).toBeVisible();
   });
   it.each(["property", "year", "scope"])("invalidates report and download on %s change until explicit recompute", async kind => {
-    render(<ReportsPage />); const user = await load();
-    if (kind === "property") await user.selectOptions(screen.getByLabelText("Objekt *"), "p2");
+    render(<ReportsPage />); await load();
+    if (kind === "property") chooseOption(screen.getByLabelText("Objekt *"), "p2");
     if (kind === "year") fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
-    if (kind === "scope") await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    if (kind === "scope") chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("button", { name: "CSV herunterladen" })).toBeNull();
     expect(endpoints.getPropertyYearReport).toHaveBeenCalledTimes(1);
@@ -276,9 +317,9 @@ describe("Objekt-Jahresübersicht", () => {
   it.each(["property", "year", "scope"])("ignores a late report response after %s change", async kind => {
     const pending = deferred<PropertyYearReport>(); vi.mocked(endpoints.getPropertyYearReport).mockReturnValueOnce(pending.promise);
     render(<ReportsPage />); const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
-    if (kind === "property") await user.selectOptions(screen.getByLabelText("Objekt *"), "p2");
+    if (kind === "property") chooseOption(screen.getByLabelText("Objekt *"), "p2");
     if (kind === "year") fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
-    if (kind === "scope") await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    if (kind === "scope") chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     await act(async () => pending.resolve(report));
     expect(screen.queryByRole("table")).toBeNull(); expect(screen.queryByRole("button", { name: "CSV herunterladen" })).toBeNull();
   });
@@ -301,17 +342,17 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it("preserves an explicit READ circle through failed report retry and uses it for CSV", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(403, "Kreiszugriff verweigert"));
-    render(<ReportsPage />); const user = await choose(); await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    render(<ReportsPage />); const user = await choose(); chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("alert");
-    expect(screen.getByLabelText("Abrechnungskreis")).toHaveValue("scope1");
+    expect(nativeSelect(screen.getByLabelText("Abrechnungskreis"))).toHaveValue("scope1");
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" });
     await user.click(screen.getByRole("button", { name: "CSV herunterladen" }));
     expect(endpoints.getPropertyYearReportCsv).toHaveBeenCalledWith({ property_id: "p1", year: 2026, accounting_scope_id: "scope1" });
   });
   it("clears a selected circle when changing property", async () => {
-    render(<ReportsPage />); const user = await choose(); await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
-    await user.selectOptions(screen.getByLabelText("Objekt *"), "p2");
-    expect(screen.getByLabelText("Abrechnungskreis")).toHaveValue("");
+    render(<ReportsPage />); const user = await choose(); chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    chooseOption(screen.getByLabelText("Objekt *"), "p2");
+    expect(nativeSelect(screen.getByLabelText("Abrechnungskreis"))).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     expect(endpoints.getPropertyYearReport).toHaveBeenCalledWith({ property_id: "p2", year: 2026 });
   });
@@ -319,7 +360,7 @@ describe("Objekt-Jahresübersicht", () => {
     vi.mocked(endpoints.listProperties).mockRejectedValueOnce(new Error("Objekte nicht erreichbar"));
     render(<ReportsPage />); const user = userEvent.setup();
     expect(await screen.findByRole("alert")).toHaveTextContent("Objekte nicht erreichbar");
-    await user.click(screen.getByRole("button", { name: "Objekte erneut laden" })); await screen.findByRole("option", { name: "Sonnenhof" });
+    await user.click(screen.getByRole("button", { name: "Objekte erneut laden" })); await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
     expect(screen.queryByRole("alert")).toBeNull(); expect(endpoints.getPropertyYearReport).not.toHaveBeenCalled();
   });
   it("downloads server blob through a real anchor with a revoked object URL and exact report query", async () => {
@@ -350,14 +391,14 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it.each(["property", "year", "scope", "unmount"])("does not start a late download after %s", async kind => {
     const pending = deferred<Blob>(); vi.mocked(endpoints.getPropertyYearReportCsv).mockReturnValueOnce(pending.promise);
-    const view = render(<ReportsPage />); const user = await load();
+    const view = render(<ReportsPage />); await load();
     const button = screen.getByRole("button", { name: "CSV herunterladen" });
     act(() => { button.click(); button.click(); });
     expect(endpoints.getPropertyYearReportCsv).toHaveBeenCalledTimes(1);
     if (kind === "unmount") view.unmount();
-    if (kind === "property") await user.selectOptions(screen.getByLabelText("Objekt *"), "p2");
+    if (kind === "property") chooseOption(screen.getByLabelText("Objekt *"), "p2");
     if (kind === "year") fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
-    if (kind === "scope") await user.selectOptions(screen.getByLabelText("Abrechnungskreis"), "scope1");
+    if (kind === "scope") chooseOption(screen.getByLabelText("Abrechnungskreis"), "scope1");
     await act(async () => pending.resolve(new Blob(["CSV"])));
     expect(click).not.toHaveBeenCalled(); expect(URL.createObjectURL).not.toHaveBeenCalled();
   });

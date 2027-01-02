@@ -45,13 +45,24 @@ the gap before the regular 1 April 2026–31 March 2027 plan. The transition can
 finalized and used for a WEG settlement. Reversed periods, periods longer than
 twelve months and dates outside these boundaries return 422.
 
-Creating or finalizing a plan returns 409 when its period overlaps a visible
-finalized, non-superseded plan for the same property, unless both bounds are
-identical (repeat/correction plans). For finalized bounds `[a, b]` and new bounds
-`[s, e]`, the conflict predicate is
-`a <= e AND b >= s AND (a != s OR b != e)`. Contained and containing periods,
-shared starts or ends and overlap on a boundary day all conflict, subject to the
-plan-date boundaries above. Drafts never block creation. WEG annual runs use the
+For the same property and accounting scope, creating or finalizing a plan returns 409
+if it shares even one day with an active finalized plan and the bounds differ.
+Adjacent periods pass. Drafts never block. A plan under correction does not block
+different bounds, so a wrong period can be replaced. A replaced plan never blocks.
+
+For identical bounds, both creation forms link matching drafts and finalized plans
+from the loaded list and still allow creation. Finalization refuses a second plan
+while a finalized plan is in force, even if the new draft is a correction. While
+a correction is open, its original blocks independent drafts only. This lets the
+first correction succeed when older duplicates are both under correction.
+The refusal is HTTP 409 `plan_period_conflict` with „Für diesen Zeitraum ist bereits der
+Wirtschaftsplan 2026 dieses Objekts finalisiert. Änderungen sind nur über eine Korrektur
+dieses Plans möglich.“ (the year is that of the plan in force). Its `detail` carries that plan
+as `existing_plan_id` and `existing_plan_name`, and the plan page shows the name in the
+sentence as a link to it. Dates alone determine the period, regardless of plan year, amounts
+or payments (#1168).
+
+WEG annual runs use the
 same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at
 finalization, compares with the standing statements of the whole reserve, identical bounds included
 ([one standing statement per period](#which-statement-stands-for-a-period-of-a-reserve-1067)). Superseded documents do not block creation. Checks use normal
@@ -332,6 +343,31 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 ### 2.4 Origin of Expected Advances, Booked Hausgeld and the Payment Amount
 
+The block calculation in #1128 E3a is dormant. The service still runs `m4.19.1`.
+With block inputs, each continuous ownership group has one account per unit.
+Its payment amount is its Abrechnungsspitze plus Hausgeld Soll less paid Hausgeld
+plus levy Soll less paid levies. Missing payments count as zero. Only the group
+at period end receives the unit's costs and planned reserve, less the whole unit's
+Hausgeld and levy Soll, as its Abrechnungsspitze. Other groups receive zero Spitze.
+The record and statement share the instalment calculation. See
+[ADR 0018](adr/0018-frozen-payment-record.md) for frozen groups and reserve payments.
+
+Engine `m4.20.0` (activation planned for part E3c2 of #1128) keys payment record entries by unit and
+the first day of a continuous ownership group. The payer stays on each entry. Earlier
+versions keep their per-owner records. A rounding cent after an assigned-month year goes
+to the payer’s lowest unit ID within the statement’s Abrechnungskreis at period start,
+otherwise on the last day of ownership before it or the first day after it. A holding
+in Haus B cannot receive the cent from Haus A’s statement. This placement leaves the
+payer’s total in each statement unchanged. If the payer has no holding in that scope
+or the unit has no matching ownership block, computation stops with HTTP 422
+(`weg_payment_unit_unknown`).
+The block record and reserve ledger use the final
+net amount per receipt, unit and settlement target at the cutoff. The live account keeps
+the dated changes. After allocation, more than 50,000 booked owner payments in the
+property credit basis stop block computation with HTTP 422 (`weg_payment_record_too_large`).
+This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0018-frozen-payment-record.md).
+
+
 - **Expected advance payments (resolution-relevant):** from the linked `economic_plan` (§1.5), per owner/unit, copied into the snapshot. This is the **authoritative** quantity for the settlement balance.
 - **Planned reserve Soll (#401):** an owner's `plan_reserve_soll` is the sum of that owner's
   canonical `reserve_plan_cells` for the settlement's linked economic plan, read through
@@ -379,7 +415,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
-  matches the unit's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  matches the unit's counting amount for that levy is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
   due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
   lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
   cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
@@ -499,9 +535,12 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
   boundaries); finalized ones keep their figures, digest and PDF. The Hausgeld account of a unit
-  (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
-  assigned month, so the account of a unit can show a payment in December that the statement
+  (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" use the
+  assigned month or the month of the claim settled by a receipt without a period, so the account of a unit can show a payment in December that the statement
   counts in the following year.
+  The booked payment type also stays the basis of the statement. For example, a period-less `SONDERZAHLUNG`
+  receipt of 100,00 € can settle 40,00 € of older Hausgeld and 60,00 € of a levy in the unit account.
+  The statement counts the full 100,00 € under levy payments according to its booked type.
   **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
   statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
   let *Y* have been finalized by an engine from `m4.4.0` to `m4.11.0`, which credited a payment by its assigned
@@ -632,8 +671,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Hausgeld Soll, payments, arrears and levy block are the owner's own, by the owner's time, whatever unit Spitze the
   owner receives). A seller's late payments therefore count in the seller's block only. These are
   informational amounts, not a new fee, claim, resolution or dunning action.
-- **Since `m4.14.0` (#899) page and PDF show the unit block apart from the owner's Hausgeld block.** For each
-  unit the owner receives the Spitze of: „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
+- **Unit results since `m4.14.0` (#899).** The page shows owner summaries until a unit is selected.
+  Only the selected unit's block appears above the recipient's Hausgeld figures. The PDF remains unchanged
+  and includes every unit whose Spitze the owner receives. Each unit block shows „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
   (Ist)“, „zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)“ (only when not zero), „abzüglich Hausgeld-Soll
   der Einheit laut Wirtschaftsplan“, „abzüglich Sonderumlage-Soll der Einheit“ (only when not zero), „Abrechnungsspitze
   der Einheit (vorläufig)“ and, for a co-owner whose share differs from it, „Ihr Anteil an der Abrechnungsspitze
@@ -914,9 +954,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   1. *A refund booked after its year was finalized* is a `carried` entry (or `kept`, in the correction of the year that carried it) with a
      negative cash, and it freezes `closed_by` like a late credit does (above; the key is no longer written only for a positive cash). It is
      one more line under „Nachträglich gebuchte Zahlungen“, in the pattern of the late credits, with „Rückzahlung“ for „Zahlung“ and the
-     amount negative, written with the minus sign (U+2212): „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025
-     bereits abgeschlossen): −100,00 €“ (the PDF writes „−100,00 EUR“). The date is the value date of the refund, like the date of a credit,
-     so it lies in the closed year; the amount is the `cash` of the entry (a partial refund of 50,00 € is „−50,00 €“, never the amount of
+     amount negative, written with the minus sign (U+2212) in the PDF: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis
+     31.12.2025 bereits abgeschlossen): −100,00 EUR“; the page shows „…: 100,00 €“, because the word carries the direction (#1401). The date is the value date of the refund, like the date of a credit,
+     so it lies in the closed year; the amount is the `cash` of the entry (a partial refund of 50,00 € is „50,00 €“ on the page, never the amount of
      the payment it refunds). The paragraph above the lines is the one of the late credits. By hand (Soll 7.200,00 €, twelve payments of
      600,00 € in 2025, finalized): a refund of 100,00 € dated 20.12.2025 is booked on 12.03.2026, 2026 has 1.200,00 € received: 2026 shows
      „Hausgeld gezahlt“ 1.100,00 € and the line above, 2025 stays 7.200,00 € and its PDF is the one it was, and 7.200,00 € + 1.100,00 € =
@@ -953,7 +993,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   times: one pure function (`app.engine.reserve_ledger.record_ledger`) over the record, the standing ledgers of the other periods of
   its reserve (one statement per period, the standing member, [below](#which-statement-stands-for-a-period-of-a-reserve-1067)) and the
   reserve cash `λ`, fed by the same record that gives the paid Hausgeld, the levy figures and the frozen snapshot
-  (`ReserveLedgerService.read_with_record`; the statement's engine version is `m4.19.0`). `λ` is what a movement brings into the
+  (`ReserveLedgerService.read_with_record`; the statement's engine version is `m4.19.0`, since #466 `m4.19.1`). `λ` is what a movement brings into the
   reserve: a Rücklagenanteil and a withdrawal its signed amount, a Sonderzahlung 0,00 €, a Hausgeld payment the earliest row of a
   finalized ledger that lists it, else its reserve assignment, else its plan share, else it is `UNASSIGNED` and the calculation
   refuses until it is assigned (an assignment of 0,00 € books 0,00 €), a Storno the negated `λ` of its payment. `L` is what the standing
@@ -1074,6 +1114,48 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   `backend/tests/weg_older/`, `backend/tests/engine/test_reserve_ledger.py`, `backend/tests/engine/test_payment_pair_reading_grid.py` and
   the property test `backend/tests/test_weg_record_property.py`.
 
+- **An asset report measures the Rücklagenanteile against whole plan years (`m4.19.1`, #466,
+  [ADR 0018](adr/0018-frozen-payment-record.md)).** The split rule needs the Soll of a plan of exactly the statement's period, so a
+  Vermögensbericht of a part of a year, or of a calendar year over a plan of another year, counted a split payment twice. By hand,
+  plan 2025 with Soll 7.800,00 € and planned reserve 3.600,00 €, Hausgeld 4.200,00 € and Rücklagenanteil 3.600,00 € received in
+  February: the Vermögensbericht 01.01.–30.06.2025 closed at 5.538,46 € and closes at 3.600,00 €; the one of 01.07.–31.12.2025
+  after it opens and closes at 3.600,00 €.
+  - Today's ledger (rules 1 to 4 above) is computed first and unchanged. The rule applies to a Vermögensbericht that computes its
+    own ledger, with an engine before `m4.20.0`, where the history of the reserve is plain; an annual statement never takes it.
+  - For each open plan year (the standing Wirtschaftsplan on each day of this report and of the standing asset reports) a payment
+    record of the whole plan year, up to the end of the report, gives what leaves the reserve for each owner's shares (`out`). What
+    exceeds the split rows of the period ledgers is one row „Rücklagenanteil bereits im Hausgeld-Soll enthalten“ per owner
+    (`SPLIT_RESERVE`, marked `plan_year`), dated the last day of the report. A later report of the year books the change only, and
+    opens lower by what the report before it held out.
+  - The frozen ledger keeps the balances without these rows and what they hold out per owner (`period_only`). Every reserve history
+    (`frozen_ledger`) reads the ledger without them, so a later Jahresabrechnung, correction or report computes from what the
+    periods booked. Where its opening then differs from the closing a report printed, `opening_corrections` names the difference
+    („Anpassung aus Korrekturen früherer Abrechnungen“): the Jahresabrechnung 2026 after the two reports above opens at
+    5.538,46 € with +1.938,46 €.
+  - When a report holds money out of its opening, only the displayed „Anfangsbestand“ counts as unchanged. Typing the
+    opening before that deduction is a change. A report with a preceding ledger cannot import a different opening.
+    Finalization checks the typed opening again against the ledger it will freeze and returns `coverage_stale` if they differ.
+  - **A history is plain when all of this holds.** The standing statements of the other periods end before the report, follow each
+    other without gap or overlap, and none was finalized after the one that follows it; no member of their chains or of this
+    report's chain is older than `m4.19.0`. One standing Wirtschaftsplan covers each open day. Opening a correction draft
+    immediately leaves those days without a standing plan because it sets `superseded_by_id` on the previous plan. No version
+    of a plan was finalized after the first version of a ledger of its year. Neither this ledger nor a standing one holds a hand
+    entry other than the typed opening (which counts as real money), and no Hausgeld reserve part was assigned by hand.
+    No unreversed Rücklagenanteil refund or unreversed Rücklagenentnahme has a value date after the first open plan year.
+    No owner payment dated on or before the end of a standing Jahresabrechnung was booked after its first version was finalized.
+    Correcting the statement after a late booking does not make the history plain again. A reserve that begins inside a plan
+    year has neither a typed opening nor an earlier payment of that year. Each payer of a Rücklagenanteil held his units
+    through all of the plan year. His planned charges equal the dated instalments, and the plan's due amounts can be followed.
+    A missing time counts as not plain. If any condition fails, the report shows today's ledger, even where that counts
+    a split payment twice (for example, a unit sold inside the plan year, #492).
+  - **Blocks.** A block ledger (`m4.20.0`) names its split by unit, which the rule does not read. The release that activates
+    `m4.20.0` has to carry the rule to blocks first; otherwise every report whose period is not a plan year shows the old figure
+    again. The test of the example runs on the released engine version and fails on that activation.
+
+  Executable acceptance: [maintenance_reserve_ledger.feature](../features/maintenance_reserve_ledger.feature) (half-year report),
+  `backend/tests/test_reserve_plan_year.py` (each condition, the review sequences and the comparison with today's ledger over
+  random histories).
+
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186, #1126)
 
 On a finalized, not superseded plan, "Hausgeld buchen" books the Hausgeld that was paid in one
@@ -1098,10 +1180,8 @@ the payer as `owner_profile_id`), all or none.
   20,00 € of Bernd to units 2 and 3, 20,00 € of Carla to unit 2): March of unit 2 (40,00 − 20,00 − 20,00) and of unit 3
   (20,00 − 20,00) are booked, and with Bernd's payment alone unit 2's March is offered with 20,00 €. A Storno is credited
   back to the same unit, so the month is offered again with its open amount, and a month with a Storno and a new booking
-  counts as booked by the new booking. A payment that names no month is no credit of any month: the account files it as a
-  position of its own (it is not the statement's, either), so its value-date month stays offered; before #1126 the action
-  read it as paying that month (#566). No migration and no reconciliation: months booked before are payments per owner
-  without a unit, and the account credits them as before.
+  counts as booked by the new booking. A receipt without a complete period repays matching refunds before the oldest eligible claim (§2.4b).
+  Its value-date month stays on offer if earlier claims took the whole receipt.
 - **Owner change within the year.** The row of a month is the unit's, whoever owns it; its debtors follow the ownership
   history on the due date: the owner on an installment's due date owes it in full (#898), no month is split. Karl until
   15 July, Lena from 16 July, 400.00 a month, due on the 1st: one row of 400,00 € for every month, Karl the debtor of
@@ -1134,18 +1214,15 @@ the payer as `owner_profile_id`), all or none.
   unit only, owner of two units; the draft names the unit or none; period month and year, none, year only or month only,
   and a period month other than the value-date month), follows every way out the refusal names and asserts that the month
   is paid exactly once, and that a month a draft does not hold is bookable and is not changed by booking that draft.
-  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date where its payer owes that month, but booked
-  as it is it settles no month: a booked payment without a period year and month is a position of its own in the unit's
-  account (§2.4b), so the month would be offered again at its full amount and booking it here would record the receipt
-  twice (a draft of 600,00 € dated 02.03.2026 without a month, booked under „Zahlungen“, leaves March open with 600,00 € next
-  to a position of its own of 600,00 €; booking March here afterwards gives a year's Ist of 1.200,00 € for one receipt). The refusal of such a month, same status and code, therefore does not promise that booking the draft settles
-  it: „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
+  **A draft without a month** (either period field missing) holds the value-date month where its payer owes it.
+  This guards against booking twice. Once booked, the receipt may settle an earlier claim. For example, a draft of
+  600,00 € dated 02.03.2026 holds March, but January takes the full amount if 600,00 € is still due for January.
+  The refusal uses the same status and code and explains the choice. „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung gleicht die Zahlung zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
   and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
   it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
   for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
   sentence that is true for both and does not promise that booking alone settles the month: „Entwurf unter „Zahlungen“ mit Monat
-  buchen oder verwerfen“ (`HausgeldBooking.tsx`). What counts as booked is not
-  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
+  buchen oder verwerfen“ (`HausgeldBooking.tsx`). A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
   (OUT), another payment type and a discarded draft hold nothing; a month without any payment has `draft: false`, not an
   unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so
   two identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
@@ -1243,19 +1320,55 @@ since #1126 (§2.4a) and owner dunning since #1127 (§2.4c); the annual settleme
   open, the page marks it „Eigentümer unbekannt“, no payment settles it, and it counts as overdue. The response adds
   `owners`, the owners of the unit in the period (and of every due date it lists) with their inclusive dates, which the
   page shows as „Eigentümer im Zeitraum: …“.
-- **Placing a credit.** The account never chooses which claim a credit settles; the credit carries it. A credit counts under the
-  key of its own period (period year, month and type), except a credit that `credit_to_units` weighed by the levy its payer still
-  had open (step 3): that one carries the levy claim it was weighed by (`UnitCredit.levy_claim`, the (year, month) of the levy's
-  due date) and counts under it (`credit_key`), so the levy shows what was paid and is settled (the owner decision of 2026-12-07:
-  both units' levies are settled). A credit counts in the group of its key's claim when the payer is one of that claim's debtors;
-  otherwise it is a credit of the group the payer belonged to on the value date, else on the last day he held the unit before it
-  (else the first day after). Inside a group the matching is the existing one (`account_statement`: the same key, the oldest due
-  first, so two levies due in one month are one claim whose older part is paid first); the unit account sets no surplus off, and
-  nothing ever crosses a group. A payment without a period year and month is no payment of a month, as in every statement: it is
-  a position of its own (a credit) of the payer's group, apart from the credit that names a levy claim. That includes a payment
-  without a period dated in the due month of a levy: it is weighed by that month's levy (M is the month of its value date) but
-  names no claim. A surplus beyond the levy stays a credit on its claim (negative open amount). A reversed payment and its Storno
-  count for nothing, so the levy is open again with exactly its old amount.
+- **Placing a credit.** Split each payment once within its accounting scope, as described below.
+  A Storno mirrors the original. Neither side of a reversed pair affects open amounts.
+- Count complete periods first, in order of value date, booking time and id. A payment with a unit
+  keeps its booked key. For an unnamed `SONDERZAHLUNG` without a levy weight in its month, use the
+  payer's single open levy month on each unit at the value date if there is exactly one. Otherwise
+  keep the booked month. This pass sees only earlier payments with complete periods.
+- Walk incoming `HAUSGELD_VORSCHUSS` and `SONDERZAHLUNG` shares missing either period field in the same
+  order, initially without refunds. Each pays up to the open amount of claims the payer owes that
+  are due by the receipt's value date, across both types. Sort by due date, Hausgeld before levy,
+  then year and month. This determines unused money and the weights for later payments.
+- At the reader's reference date D, settle refunds without a year valued through D in payment order.
+  A later refund takes nothing yet. The debtors are the payee's owners' group on the value date,
+  otherwise the last group before it, the first after it or the payee alone, in that order. Refunds
+  of one type, day and group form one claim. Each uses money of its booked type on this unit only.
+  Count the group's assigned surplus once, using every claim on the unit across the scope's plans
+  and levies. A month without a claim supplies no surplus. The money stays on its assigned key.
+  Then take unused receipts from those debtors, followed by money already used on claims.
+  In each step take the refund's own group first, then other groups, earliest money first within
+  each category. A receipt can predate the refund or come from another year.
+- Walk what remains again in the same claim order. Each part belongs to its claim's period and
+  debtor group. A partial-month report includes levy parts only for due dates it covers. Any leftover
+  appears once with negative „Offen“ in the payer's group by value date. The page shows yearless
+  payments separately. Dunning also uses assigned surplus to cover refunds.
+- All readers use this placement at D. Dunning can apply only the surplus on charges it carries.
+  For example, March Hausgeld of 400,00 € paid with 450,00 € assigned to March covers a yearless
+  Hausgeld refund of 50,00 €. A separate 200,00 € receipt that paid a levy stays on that levy.
+  With the plan the refund is settled. Without the plan the levy is still paid, but the refund
+  shows 50,00 € open. The account page shows the assigned surplus and refund separately.
+- To date payments for interest, repeat the walk and refund allocation at each outgoing payment
+  with a period and each eligible yearless refund. On the same day apply the assigned outgoing
+  payment first. Include all assigned receipts from the start. An assigned outgoing payment affects
+  principal even after D, but moves money in the history on its value date. Place a receipt on its
+  value date using that day's result. Later refund moves affect claims the next day. On rows without
+  a year, date arrivals on the day of the move. Date departures that day up to the amount arriving,
+  or in full when the row has a refund that day. Cancel the rest against the latest arrivals first.
+  No payment row or finalized annual statement changes.
+- For example, January and February Hausgeld of 100,00 € each fall due on the sixth and are paid
+  without a period on the tenth of each month. A yearless refund of 100,00 € on 01.12.2026 leaves
+  January paid. February shows +100,00 € on 10.02. and −100,00 € on 02.12. At 31.12. it owes
+  100,00 € with 0,57 € interest at 6,27 % for 07.–09.02. and 02.–31.12.
+- In the 22 December decision, 400,00 € falls due on 6 March, a 50,00 € refund follows on 10 March
+  and a receipt without a period on 18 March pays 50,00 €. At 9 March, March has 350,00 € open.
+  At 20 March the refund is paid and March has 400,00 € open.
+- For 400,00 € due on 6 December, paid on 10 December without a period, a 50,00 € refund on
+  20 December takes nothing at 15 December. At 21 December, December has 50,00 € open from 21 December.
+- The unit account, Fristenmonitor, bank suggestion, owner dunning and „Hausgeld buchen“ read this allocation.
+  It uses live levy amounts and frozen unit lines across finalized, non-superseded plans in the selected scope.
+  For overlapping months the requested plan wins if it covers the month, otherwise only a receipt reaching an open
+  competing claim in the initial walk gives `hausgeld_plan_ambiguous`. At issue a dunning draft still overlays its frozen charges for the recheck.
 
 **The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
 with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
@@ -1266,21 +1379,12 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
    weight of a unit is the payer's own Soll in M on it: for a `SONDERZAHLUNG` his levy due in M, for every other type his Hausgeld
    Soll of M (the owner walk on that unit's lines alone, which includes the planned reserve). The units with a weight above 0,00
    receive the payment, one in full, several by `distribute_amount` over the weights. A `SONDERZAHLUNG` with no levy due in M
-   (a levy paid after its due month without a period, owner decision of 2026-12-07) is weighed by the levy the payer still has
-   open per unit on the value date: his levy due on or before it minus what his earlier `SONDERZAHLUNG` payments credited the
-   unit, never below 0,00. *Earlier* is by value date, on one date by booking time, then by id: the payments are walked in that
-   order, whatever the order they were booked in, and what a payment finds open is what the payments before it left open (a
-   reversed payment and its Storno count for nothing, so a Storno takes the payment out of what later payments find). This walk
-   also says which levy claim the credit settles. A claim is a levy's due month (the key every account matches by; levies due in
-   one month are one claim); it is open on a unit when what the payer owes of it there by the value date exceeds what the account
-   counts under it, that is the credits of his earlier payments counted under its key, by their period or by the claim they were
-   weighed by. When exactly one claim is open on a unit, the credit of that unit names it, and so does the Storno's mirror.
-   When no claim is open although the unit's pool is (a refund that no claim holds reopened it), the credit names none. When
-   claims of two or more different months are open on the unit at once, the credit names none and stays a position of its own,
-   both levies staying open, whatever the amount, also when the payment covers all of them in full or equals one of them: that
-   is the owner's open question (A: the oldest open claim first, a payment that covers more than the oldest goes on to the next;
-   B: leave it as it is), decided in one function, `levy_claim_to_settle` (option A also changes how the payment is split over
-   the claims).
+   uses the payer's own levies due by the value date, less earlier signed Sonderzahlung credits
+   on that unit. Take only positive unit totals. Payments with a period keep the existing split,
+   counting every earlier Sonderzahlung with a period. For payments missing either field, subtract
+   only earlier credits that identify a levy. An assigned credit must count under a month of one
+   of the payer's levies. For an unassigned receipt count only the part placed on a levy in the
+   initial walk. Hausgeld, leftovers and yearless refunds have no weight. The split is independent of D.
    Where no unit has a weight (no finalized plan or levy covers M, which is unknown and never 0,00, or the payer owes nothing in
    M and has no open levy), the units he holds on the value date receive it by their MEA, else those he held on the last day he
    held any before it, else those he holds from the first day he holds any after it (a buyer paying ahead). A payer who never
@@ -1297,7 +1401,7 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
 
 Worked from the domain (the example of #1051: unit 2 belongs to Bernd and Carla, 50 : 50, MEA 400, and owes 40,00 EUR a
 month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the plan lines are per owner, so Bernd's own Soll is
-20,00 EUR on each unit and Carla's 20,00 EUR on unit 2):
+20,00 EUR on each unit and Carla's 20,00 EUR on unit 2). Levy examples assume other due Hausgeld is paid.
 
 | Payment | Credits |
 |---|---|
@@ -1307,11 +1411,15 @@ month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the p
 | Bernd 400,00 EUR Sonderzahlung for June, levy 200,00 EUR per unit | 200,00 / 200,00 EUR |
 | the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open), counted under that levy: with Carla's 200,00 EUR both units' levies are settled (unit 2 400,00 of 400,00, unit 3 200,00 of 200,00) |
 | a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200), each a credit position of its own in the payer's group; the settled levies stay settled |
-| Bernd 500,00 EUR on 15.07.2026, no period | 250,00 / 250,00 EUR (the open levy is 200 : 200): unit 3's levy of 200,00 EUR shows Ist 250,00 and a credit of −50,00 EUR |
-| a second levy of 1.000,00 EUR due 01.09.2026; Bernd 400,00 EUR on 15.07. and 400,00 EUR on 15.10., Carla 200,00 EUR on each day, no period | 15.07.: only the levy of June is due, 200,00 / 200,00 EUR under June, Carla 200,00 EUR on unit 2 under June. 15.10.: June is paid, September is the one open claim, 200,00 / 200,00 EUR under September, Carla 200,00 EUR on unit 2. Every levy of both units is settled, no position without a period, whatever the order the four payments were booked in |
-| the same, then the Storno of Bernd's payment of 15.07. | the payment of 15.07. and its Storno count for nothing, so on 15.10. June and September are both open on unit 3: 200,00 EUR do not name one, the credit stays a position of its own and both levies are open with 200,00 EUR (the owner's open question; a replacement booked with the value date 15.07. restores the two settled levies, one dated after 15.10. does not) |
-| two levies of 200,00 EUR due 01.06. and 20.06.2026 (one claim, June); Bernd 200,00 EUR on 25.07. and 200,00 EUR on 15.08., no period | each 200,00 EUR counts under June and the account's matching pays the older levy first: after the first payment the levy of 01.06. is settled and the one of 20.06. is open with 200,00 EUR, after the second both are settled |
-| levies of 200,00 EUR due 01.03. and 01.06.2026, both open; Bernd 200,00 EUR or 400,00 EUR on 15.07., no period | the credit of 200,00 or 400,00 EUR stays a position of its own and both levies stay open (several claims open on the unit: the owner's open question, also where the payment covers both) |
+| Bernd 500,00 EUR on 15.07.2026, no period, open weight 200 : 200 | 250,00 EUR each. Unit 3 shows Ist 200,00 EUR on its levy and a separate credit of 50,00 EUR |
+| Two levies of 200,00 EUR on 01.06. and 20.06.2026, receipts of 200,00 EUR on 25.07. and 15.08. | The first settles 01.06., the second settles 20.06. |
+| (a) Bernd alone, two levies of 200,00 EUR due 01.06. and 01.07.2026, receipt of 400,00 EUR on 15.07. without a period | Each shows Ist 200,00 EUR and Offen 0,00 EUR. Neither is overdue or dunnable |
+| (b) As above, 500,00 EUR | Both settled, one credit with Offen −100,00 EUR |
+| (c) As above, 150,00 EUR | June still owes 50,00 EUR and July 200,00 EUR |
+| (d) Hausgeld of 40,00 EUR each for March and April, two receipts of 40,00 EUR on 10.04., one naming March | The named receipt pays March, the other April, in either booking order |
+| (e) Reverse (a) | Both levies reopen at 200,00 EUR each |
+| (f) Hausgeld of 40,00 EUR due 01.06., levy of 200,00 EUR due 15.06., receipt of 100,00 EUR on 20.06. | Hausgeld settled, levy Ist 60,00 EUR and Offen 140,00 EUR |
+| (g) Levy of 200,00 EUR due 01.12.2026 paid on 05.01.2027 without a period | December shows Offen 0,00 EUR, no row in 2027 |
 | Bernd 30,00 EUR Rücklagenanteil for March | 15,00 / 15,00 EUR, each a credit under its own type |
 | refund of 40,00 EUR for March (OUT) | −20,00 / −20,00 EUR |
 | 1.234,57 EUR over own Soll 1.000,00 and 333,33 EUR | 925,93 / 308,64 EUR (exact 925,9298… and 308,6401…) |
@@ -1351,10 +1459,13 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   (`item_key`, [escalation levels](m6-zahlungen-mietkonto.md#escalation-levels-m7)), plus the notices made per owner before: for each debtor of the item the number of his issued legacy
   notices of the property that named the item, and of these numbers the **highest**, never their sum. Bernd and Carla were each
   reminded once for January: the first unit notice for January is level 2, „1. Mahnung“, with the level-2 fee, not level 3.
-  The level is capped at 3.
+  The level is capped at 3. Each levy counts separately even on the same due date. Older rows without
+  a levy id count for every levy due that day, or that month if the due date is absent.
 - **Issue.** The unit's account is read again, and a draft whose paid amounts moved is refused with 409
   `dunning_principal_changed` (#1065): a payment by **any** owner of the group refuses the issue of a draft that it settles.
-  `dunning_hausgeld_moved` and `dunning_levy_moved` compare the unit's Soll. A draft made per owner before this change (it has
+  `dunning_hausgeld_moved` compares the unit's Hausgeld Soll. `dunning_levy_moved` compares its whole
+  Soll for each named levy. An older row without an id compares the day's total first. If that still
+  matches but several levies share the day, issue fails with `dunning_item_missing`. A draft made per owner before this change (it has
   no unit) is refused at issue with 409 `dunning_owner_draft_per_owner` („Dieser Entwurf mahnt einen Eigentümer statt der
   Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.“) and can be discarded as before. Issued
   notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.
@@ -1844,8 +1955,8 @@ ergeben aber zusammen 150,00 €. …“). The limit is the gross amount, not wh
 financing: 700,00 € and 300,00 € on a cost of 1.000,00 € with 400,00 € financed from the reserve charge the owners
 420,00 € and 180,00 €, whereas 700,00 € and 400,00 € are refused. A credit note may not be credited beyond its
 amount, and a sum below the cost is not refused. The WEG service does not yet supply per-unit amounts: a WEG cost on
-a direct key is refused today with "carries no per-unit amounts", so the check is an engine guard until an input
-path exists. The amounts of one cost across several statements are not added up for the owners: the tenant statements
+a direct key is refused today („… weil für ihren Verteilerschlüssel keine Beträge je Einheit vorliegen. …“), so
+the check is an engine guard until an input path exists. The amounts of one cost across several statements are not added up for the owners: the tenant statements
 do ([M3 §2.5](m3-abrechnungs-engine.md#25-externe_abrechnung-and-manueller_betrag-direct-per-unit-amounts), #1357), and a
 test fails the day the WEG service supplies per-unit amounts, so that this gap is closed first. The check only refuses an
 input that charged a wrong amount before, so the engine stays `m4.19.0` and no figure of an accepted statement changes.
@@ -2470,7 +2581,8 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   2,938.46; R 6,000.00 alone gives 3,600.00 because its covered part is capped
   at planned reserve (Soll 7,800.00, planned reserve 3,600.00).
   No such plan, missing owner Soll or `R_c = 0` means no correction, including
-  Hausgeld-only overpayments and negative net reserve. Frozen ledgers retain
+  Hausgeld-only overpayments and negative net reserve. A Vermögensbericht also measures
+  the Rücklagenanteile against whole plan years where its history is plain (§2.4, #466). Frozen ledgers retain
   their stored amounts, including historical overcounts. Up to `m4.18.0`, late cash against a
   frozen period with a plan added `stored correction − correction(N)` as a separate
   `LATE_CASH` contribution at that period's end. The stored correction was the
@@ -2743,26 +2855,74 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   that period is still a draft is not the draft's to take back either.
   `POST .../reserve-ledger/overrides/{entry_id}/delete` (reason required, 201 `{id}`, shape unchanged) takes back an
   Entnahmekorrektur or a Sonstige Korrektur by one counter-entry: the same component, the negated remainder, `reverses_entry_id`
-  naming the entry, and its Kostenbeleg and Beschluss. The evidence the original passed is not asked again (a cost entry that was
-  corrected since must not trap the entry), but the funding of the cost chain stays inside its limits, through
-  `reserve_funded_amount`, which counts the entries of every run: the net funding of the chain does not fall below 0,00 €
-  (422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`: “Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €)
-  übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.”, so a positive Sonstige Korrektur
-  or a negative one that relies on an Entnahmekorrektur of the same Kostenbeleg, also of another run, is taken back first) and does
-  not rise above the gross amount the entry was checked against, the larger of the gross amount of the Kostenbeleg item the entry
-  names and that of the chain's countable cost entry, its last confirmed item (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
-  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”); a
-  correction of the Kostenbeleg's gross amount that comes after the entries, which retains the existing bookings, does not trap
-  them. One case stays open: a positive Sonstige Korrektur that is written after the gross amount was lowered, against the
-  lowered item, while the funding already exceeds that item's gross amount, names the lowered item and so keeps the lower bound
-  for its own take-back (Kostenbeleg 1.000,00 €, Entnahmekorrektur 100,00 €, Kostenbeleg corrected to 80,00 €, Sonstige
-  Korrektur +30,00 € against the corrected item: the funding is 70,00 €; the take-back of the +30,00 € is refused with „noch
-  höchstens 10,00 €“, that of the Entnahmekorrektur with „(30,00 €)“, and both rows still show `can_take_back`). Telling this
-  from an out-of-order take-back needs the funding the entry was written on top of, which the table does not keep. The two ways
-  out today: finalize the entries as a correction of their own, or raise the Kostenbeleg's gross amount by a cost correction to
-  100,00 €, take both entries back, and correct the invoice down again, which puts a gross amount that was never invoiced into the
-  cost record's correction chain. A
-  Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
+  naming the entry, and its Kostenbeleg and Beschluss. The counter-entry keeps the original evidence.
+  The service and `guard_reserve_ledger()` (revision 0252, #1167) check net funding across all runs and scopes.
+  `reserve_funded_amount` counts booked, unreversed payouts and withdrawal corrections less adjustments.
+  A take-back that would leave funding below 0,00 € fails with 422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`,
+  for example „Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die
+  verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.“
+
+  For a positive Sonstige Korrektur, the service and guard use `reserve_take_back_ceiling`.
+  The owner chose the largest of three amounts as the limit for funding after the take-back (#1167).
+
+  - **G** is the gross amount of the last confirmed Kostenbeleg in the chain, or zero if none counts.
+  - **H** is what the chain held. At each earlier moment, cap the funding then at the sum of withdrawals,
+    negative corrections and payouts already present then that still stand today. Take the largest result.
+    An entry taken back or a payout reversed since then no longer supports that amount.
+  - **Z** is what the settled books hold: funding without any row that a draft still holds. A draft still holds a
+    row while its run is a draft and no finalized statement of its period lists the row; this covers every draft,
+    with its counter-entries and its funding links. Z counts the rows of finalized statements and the booked,
+    unreversed payouts that name the Kostenbeleg or that a finalized statement links. Z counts only while it does
+    not exceed the larger of G and the gross amount of the item the adjustment names; a larger Z counts as zero.
+
+  A Z above that amount is no room. Example: a finalized statement holds an
+  Entnahmekorrektur of 600,00 € on a Kostenbeleg of 1.000,00 €, its correction draft adds +600,00 € and a payout of
+  900,00 € is booked. Taking back the +600,00 € would give 1.500,00 €; Z would be 1.500,00 €, above 1.000,00 €, so
+  it counts as zero and the take-back fails with „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses
+  Kostenbelegs um 600,00 € erhöhen; zulässig sind noch höchstens 100,00 €.“ Another draft is not part of the
+  settled books either: after 600,00 € withdrawn in the draft of 2026, +600,00 € in the correction draft of 2025,
+  another 400,00 € in the draft of 2026 and a reduction of the Kostenbeleg to 100,00 €, take back the 400,00 €
+  first; then the +600,00 € restores 600,00 €.
+
+  Equal timestamps count as one step. The history uses ledger creation, payment booking (creation for legacy
+  payments without a booking time), funding links and reversals. Overlapping requests can appear in a different
+  order from their commits because ledger timestamps use transaction start and bookings use the application clock.
+  The cost row lock covers the named item only.
+
+  For example, after a withdrawal of 100,00 € and two adjustments of +10,00 € each, either adjustment
+  can go first. Funding rises from 80,00 € to 90,00 €, then to 100,00 €. Undo the withdrawal last.
+  Taking back a withdrawal or a negative adjustment can lower funding to zero even if it starts above the corrected cost.
+
+  For a Kostenbeleg of 1.000,00 €, enter an Entnahmekorrektur of 500,00 €, a Sonstige Korrektur of +400,00 €
+  and another Entnahmekorrektur of 400,00 €. Confirm a reduction of the Kostenbeleg to 100,00 €. Taking back
+  the +400,00 € first would raise funding from 500,00 € to 900,00 €. It fails with 422
+  `RESERVE_PAYOUT_EVIDENCE_REQUIRED` and „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“ The Endbestand stays at −500,00 € from a zero opening.
+  The adjustment was written against 500,00 €. Take back the second withdrawal first and funding falls
+  to 100,00 €. The adjustment can then restore 500,00 € and the first withdrawal can bring funding to zero.
+  Entering both withdrawals before the adjustment would instead set its limit at 900,00 €.
+
+  With a withdrawal of 100,00 € and an adjustment of +30,00 €, funding is 70,00 €. After a reduction of the
+  Kostenbeleg to 80,00 €, taking back the adjustment restores 100,00 € and taking back the withdrawal restores
+  0,00 €. This also works when the +30,00 € was written against the lowered item (#1159). The draft retains
+  its entries and counter-entries. Finalize it at zero funding. Deletion still returns 409.
+
+  Class X stays blocked pending the group take-back in #1159. After an Entnahmekorrektur of 400,00 €,
+  a Sonstige Korrektur of +400,00 €, a payout of 300,00 € and a reduction of the Kostenbeleg to 100,00 €,
+  funding is 300,00 €. Undoing the withdrawal would leave −100,00 €. Undoing the adjustment would give
+  700,00 €, above the ceiling of 400,00 € (G 100,00 €, H 400,00 €, Z 300,00 €). Both actions are refused.
+
+
+  Three more shapes refuse each other in the same way and wait for #1159: the same without a payout once an earlier
+  withdrawal was taken back first (withdrawals of 400,00 € and 400,00 €, +600,00 €, another 400,00 €, reduction to
+  100,00 €, then the first 400,00 € taken back: the +600,00 € would give 800,00 € above the ceiling of 600,00 €,
+  each withdrawal would leave −200,00 €; take back the last withdrawal first to avoid it); the withdrawal and the
+  adjustment in two drafts; and a payout that a draft linked after its adjustment.
+
+  These are classes Y, X′ and L respectively. Class L assumes a legacy payout without its own Kostenbeleg.
+  The validated CHECK in migration 0149 requires both references on every booked, non-reversal reserve payout,
+  so this schema cannot hold such a payout. A payout with its own Kostenbeleg stays in Z even when a draft links it.
+
+  A Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
   with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer
   finalisierten Abrechnung und kann hier nicht zurückgenommen werden.”; the guard's constraint is `reserve_correction_inherited`),
@@ -3165,7 +3325,7 @@ The page fills „Kontostand · <Konto>“ from it with `amountInputValue` (`12.
 saved, and leaves an account that has no entry empty (placeholder „Unbekannt“): an empty field means nothing was entered, never 0,00.
 Because the API takes no unknown balance (`BankBalanceIn.balance` is a required decimal), „Berechnen“, „Finalisieren“ and
 „Datengrundlage speichern“ refuse an empty Kontostand in the page and name the account at its field instead of sending `""`, which
-the API answered with „Invalid decimal for balance:“ (the English text itself is #643). The other typed values of the form are not
+the API refused with a text that named no account (German since #643: „Der Wert „“ ist kein gültiger Betrag.“). The other typed values of the form are not
 returned and are entered again after a reload (#606).
 
 ## Special-levy resolution authority (#203)

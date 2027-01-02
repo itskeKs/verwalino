@@ -1,14 +1,18 @@
+import { headerRow } from "../../lib/utils";
+import { ListState } from "../ui/list-state";
+import { managementLabel } from "../../lib/domainLabels";
 import { formatDate, formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { AllocationProposalPanel } from './AllocationProposalPanel';
 import { ApiError } from '../../api/client';
 import { contextDecisionsApi, type ContextCommand, type ContextHistory, type ContextPreview, type ContextSnapshot } from '../../api/contextDecisions';
+import { BreakableText } from "../ui/BreakableText";
 
 type Draft = { preview: ContextPreview; review: string; expected: string | null; quotation: string; locator: string; note: string; acknowledged: boolean };
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 function Snapshot({ value }: { value: ContextSnapshot }) {
-  return <div className="min-w-0 space-y-1 break-words"><p>{value.property.name} · {value.property.street} · {value.property.zip_code} {value.property.city}</p>
-    <p>{value.scope.label} · {value.scope.scope_type} · {value.scope.whole_property ? 'Gesamtes Objekt' : 'Teil des Objekts'}</p>
+  return <div className="min-w-0 grid gap-2"><p><BreakableText>{value.property.name}</BreakableText> · <BreakableText>{value.property.street}</BreakableText> · {value.property.zip_code} <BreakableText>{value.property.city}</BreakableText></p>
+    <p><BreakableText>{value.scope.label}</BreakableText> · {managementLabel(value.scope.scope_type)} · {value.scope.whole_property ? 'Gesamtes Objekt' : 'Teil des Objekts'}</p>
     <p>Gültig von {formatDate(value.scope.valid_from)} bis {value.scope.valid_to ? formatDate(value.scope.valid_to) : 'unbefristet'}</p></div>;
 }
 function fresh(preview: ContextPreview, history: ContextHistory): Draft {
@@ -23,14 +27,16 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
   const [conflict, setConflict] = useState(false); const [error, setError] = useState<string | null>(null);
   const pending = useRef<{ expected: string | null; body: ContextCommand; key: string } | null>(null);
   const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const draftProposal = draft?.preview.assignment_proposal_id ?? null;
+  // Only a draft of another proposal needs its own read check. The current one is read anyway, so
+  // starting its draft must not load everything a second time behind fields already shown as ready.
+  const retainedProposal = draft && draft.preview.assignment_proposal_id !== proposalId ? draft.preview.assignment_proposal_id : null;
   useEffect(() => {
     const controller = new AbortController(); setBusy(true);
     Promise.all([contextDecisionsApi.history(logicalId, controller.signal).catch(failure => {
       if (!controller.signal.aborted && failure instanceof ApiError && [401, 403, 404].includes(failure.status)) onDenied();
       throw failure;
     }), proposalId && reviewId ? contextDecisionsApi.preview(proposalId, controller.signal) : Promise.resolve(null),
-      proposalId && reviewId && draftProposal && draftProposal !== proposalId ? contextDecisionsApi.preview(draftProposal, controller.signal) : Promise.resolve(null)])
+      proposalId && reviewId && retainedProposal ? contextDecisionsApi.preview(retainedProposal, controller.signal) : Promise.resolve(null)])
       .then(([history, preview, retainedPreview]) => { if (!controller.signal.aborted) {
         setView({ history, preview, authorizedDraftProposal: retainedPreview?.assignment_proposal_id ?? preview?.assignment_proposal_id ?? null });
         if (preview?.invoice_review_id && preview.invoice_review_id === reviewId && ready) setDraft(prior => prior ?? fresh(preview, history));
@@ -41,7 +47,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         }
       } }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [logicalId, proposalId, reviewId, draftProposal, ready, generation, parentGeneration, onDenied]);
+  }, [logicalId, proposalId, reviewId, retainedProposal, ready, generation, parentGeneration, onDenied]);
   const blocked = busy || parentBusy || sending;
   const preview = view?.preview;
   const canReview = !!preview?.can_review && ready && !!reviewId && preview.invoice_review_id === reviewId
@@ -68,7 +74,9 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
     try {
       await contextDecisionsApi.create(logicalId, request.body, request.expected, request.key);
       if (!alive.current) return;
-      pending.current = null; setSubmitted(false); setDraft(null); setConflict(false); setGeneration(value => value + 1);
+      pending.current = null; setSubmitted(false); setDraft(null); setConflict(false);
+      // Busy in the same commit as the outcome: the reload must not start behind buttons already offered.
+      setBusy(true); setGeneration(value => value + 1);
     } catch (failure) {
       if (!alive.current) return;
       if (failure instanceof ApiError && [401, 403, 404, 409, 422, 428].includes(failure.status)) {
@@ -76,40 +84,44 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         if ([401, 403, 404].includes(failure.status)) { setView(null); setDraft(null); }
         if (failure.status === 409) setConflict(true);
         setError(failure.status === 409 ? 'Die Kontextgrundlage wurde geändert oder wird gerade bearbeitet. Ihre Eingaben bleiben erhalten.' : 'Kontextprüfung nicht gespeichert. Bitte Angaben und Berechtigung prüfen.');
-        setGeneration(value => value + 1);
+        setBusy(true); setGeneration(value => value + 1);
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Kontextprüfung erneut.');
     } finally { if (alive.current) setSending(false); }
   }
   const latestDecision = view?.history.items[0];
-  return <><section className="card min-w-0 space-y-4" aria-label="Objekt und Abrechnungskreis abgleichen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Objekt und Abrechnungskreis abgleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Kontextprüfungen aktualisieren</button></div>
+  return <><section className="card min-w-0 grid gap-4" aria-label="Objekt und Abrechnungskreis abgleichen">
+    <div className={headerRow}><h2>Objekt und Abrechnungskreis abgleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Kontextprüfungen aktualisieren</button></div>
     <p>Vergleichen Sie die Objektangaben im Original mit dem vorgesehenen Abrechnungskreis. Die Anschrift des Ausstellers allein belegt das Objekt nicht.</p>
     <p>Diese menschliche Prüfung gilt für genau den ausgewählten Zuordnungsvorschlag und Feldprüfstand. Andere Vorschläge, Steuern und Dubletten bleiben separat zu klären.</p>
-    {busy && <p role="status">Lade Kontextprüfungen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Keine lesbare Kontextprüfung vorhanden." : null} />
     {view && <>
-      {!view.history.items.length && <p>Noch keine lesbare Kontextprüfung.</p>}
-      {view.history.items.map((decision, index) => <details key={decision.id} open={index === 0} className="min-w-0 space-y-2">
-        <summary className="cursor-pointer">Manueller Kontextvergleich · Version {decision.revision_number} · {formatDateTime(decision.created_at)}</summary>
-        <Snapshot value={decision.snapshot} /><p className="break-words">Angegebene Fundstelle: {decision.page_number === null ? decision.xml_path : `Seite ${decision.page_number}`}</p>
-        <blockquote className="break-words">{decision.quotation}</blockquote><p className="break-words">{decision.comparison_note}</p>
+      {view.history.items.map((decision, index) => <details key={decision.id} open={index === 0} className="min-w-0">
+        <summary className="cursor-pointer">Manueller Kontextvergleich · Version {decision.revision_number} · {formatDateTime(decision.created_at)}</summary><div className="grid min-w-0 gap-4">
+        <Snapshot value={decision.snapshot} /><p>Angegebene Fundstelle: {decision.page_number === null ? <BreakableText>{decision.xml_path ?? ''}</BreakableText> : `Seite ${decision.page_number}`}</p>
+        <blockquote><BreakableText>{decision.quotation}</BreakableText></blockquote><p><BreakableText>{decision.comparison_note}</BreakableText></p>
         <p>Gespeicherte menschliche Angabe; keine automatische Identitätsprüfung und keine Kostenfreigabe.</p>
         {(decision.assignment_proposal_id !== proposalId || decision.invoice_review_id !== reviewId || decision.snapshot_digest !== preview?.snapshot_digest) && <p>Frühere Grundlage; nicht automatisch auf den aktuellen Stand übertragbar.</p>}
-      </details>)}
+      </div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Kontextprüfungen angezeigt.</p>}
-      {!canReview && <p>Für eine neue Kontextprüfung werden eine aktuelle Zuordnung, deren Feldprüfung und die nötigen Rechte für ein vollständiges WEG-/MIET-Objekt benötigt.</p>}
+      {!canReview && <p>Für eine neue Kontextprüfung werden eine aktuelle Zuordnung, deren Feldprüfung und die nötigen Rechte für ein vollständiges WEG- oder Mietobjekt benötigt.</p>}
       {draft && draftAuthorized && (canReview || submitted) && <>
-        {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden die bisherigen Eingaben geleert.</p>
-          <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button></div>}
+        {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden die bisherigen Eingaben geleert.</p>
+          <div className="actions">
+            <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button>
+          </div></div>}
         <h3>Zu vergleichende Objekt- und Kreisangaben</h3><Snapshot value={draft.preview.snapshot} />
-        <fieldset disabled={blocked || submitted || !canReview} className="space-y-3 min-w-0">
-          <label className="block" htmlFor="context-locator">{draft.preview.page_start === null ? 'Angegebener XML-Pfad' : 'Seite der Objektangabe'}</label>
-          <input id="context-locator" className={inputClass} maxLength={draft.preview.page_start === null ? 500 : 3} value={draft.locator} onChange={event => edit('locator', event.target.value)} />
+        <fieldset disabled={blocked || submitted || !canReview} className="grid gap-4 min-w-0">
+          <div className="select-caption-stack"><label className="block" htmlFor="context-locator">{draft.preview.page_start === null ? 'Angegebener XML-Pfad' : 'Seite der Objektangabe'}</label>
+          <input id="context-locator" className={inputClass} maxLength={draft.preview.page_start === null ? 500 : 3} value={draft.locator} onChange={event => edit('locator', event.target.value)} /></div>
           {draft.preview.page_start === null ? <p>Der Pfad ist Ihre Fundstellenangabe; er wird nicht automatisch gegen das XML geprüft.</p> : <p>Ausgewählter Beleg: Seiten {draft.preview.page_start}–{draft.preview.page_end}.</p>}
-          <label className="block" htmlFor="context-quote">Zitat zur Objektzuordnung</label><textarea id="context-quote" className={inputClass} maxLength={2000} value={draft.quotation} onChange={event => edit('quotation', event.target.value)} />
-          <label className="block" htmlFor="context-note">Begründung des Kontextvergleichs</label><textarea id="context-note" className={inputClass} maxLength={2000} value={draft.note} onChange={event => edit('note', event.target.value)} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Objektangabe im ausgewählten Original mit den angezeigten Objekt- und Kreisangaben verglichen.</label>
+          <div className="select-caption-stack"><label className="block" htmlFor="context-quote">Zitat zur Objektzuordnung</label><textarea id="context-quote" className={inputClass} maxLength={2000} value={draft.quotation} onChange={event => edit('quotation', event.target.value)} /></div>
+          <div className="select-caption-stack"><label className="block" htmlFor="context-note">Begründung des Kontextvergleichs</label><textarea id="context-note" className={inputClass} maxLength={2000} value={draft.note} onChange={event => edit('note', event.target.value)} /></div>
+          <label className="choice-hang"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} /><span>Objektangabe im ausgewählten Original mit den angezeigten Objekt- und Kreisangaben verglichen.</span></label>
         </fieldset>
-        <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.note.trim() || !draft.quotation.trim() || !draft.locator.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kontextprüfung erneut senden' : 'Kontextprüfung speichern'}</button>
+        <div className="actions">
+          <button className="btn" disabled={blocked || (!submitted && (stale || !canReview || !draft.acknowledged || !draft.note.trim() || !draft.quotation.trim() || !draft.locator.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kontextprüfung erneut senden' : 'Kontextprüfung speichern'}</button>
+        </div>
       </>}
     </>}
   </section><AllocationProposalPanel logicalId={logicalId} contextDecisionId={latestDecision?.id ?? null}

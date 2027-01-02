@@ -7,6 +7,7 @@
  * Accounts 1111/2222/3333/4444 are synthetic TEST identifiers, NOT tax advice.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -21,6 +22,13 @@ const lastName = 'Berichtsmieter';
 const personName = `${firstName} ${lastName}`;
 const field = (scope, name) => scope.getByLabel(name, { exact: true });
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+// „Buchen“ asks in the app dialog, not in a browser dialog: its title names the question, its button gives the answer.
+async function bookInApp(page) {
+  await button(page, 'Buchen').click();
+  const dialog = page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Buchen', exact: true }).click();
+}
 const isApi = (method, pathname) => response => response.request().method() === method
   && new URL(response.url()).pathname === pathname;
 // Decimal strings only; no Number/float conversion, rounding or locale parsing.
@@ -53,14 +61,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -178,7 +185,7 @@ let browser;
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Berichtsweg 49'],
@@ -283,8 +290,8 @@ let browser;
 
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function readDetail(pathname, uiPath) {
     await page.goto(base + uiPath);
@@ -319,7 +326,7 @@ let browser;
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount);
     await field(page, 'Wertstellungsdatum *').fill(date);
-    await selectId(page, 'Mieter', tenant.id);
+    await selectId(page, 'Mieter *', tenant.id);
     await selectId(page, 'Mietvertrag', lease.id);
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {
@@ -339,16 +346,8 @@ let browser;
     checkPayment(draft, 'draft');
     await page.waitForURL(`${base}/zahlungen/${draft.id}`);
     await button(page, 'Buchen').waitFor();
-    let accepted = false;
-    page.once('dialog', async dialog => {
-      assert.equal(dialog.type(), 'confirm');
-      assert.match(dialog.message(), /^Zahlung buchen\?/);
-      accepted = true;
-      await dialog.accept();
-    });
     const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`,
-      () => button(page, 'Buchen').click(), 200);
-    assert.equal(accepted, true);
+      () => bookInApp(page), 200);
     assert.equal(booked.id, draft.id);
     assert.ok(booked.booked_at);
     checkPayment(booked, 'booked');
@@ -387,7 +386,7 @@ let browser;
     const number = `${prefix} ${apportionability}`;
     const filename = `${prefix.replace(/ /g, '-')}-${apportionability}.pdf`;
     await page.goto(`${base}/belege`);
-    await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
+    await field(page, 'Belegdatei *').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf(amount, number) });
     const { json: document } = await uiWrite('POST', '/api/invoice-documents/upload',
       () => button(page, 'Hochladen').click());
     assert.equal(document.original_filename, filename);
@@ -396,7 +395,7 @@ let browser;
     await button(page, 'Kostenposition erstellen').click();
     await selectLabel(page, 'Objekt *', propertyName);
     await eventually(async () => {
-      const labels = (await field(page, 'Kategorie *').getByRole('option').allTextContents()).map(label => label.trim());
+      const labels = (await carrier(field(page, 'Kategorie *')).locator('option').allTextContents()).map(label => label.trim());
       const matches = labels.filter(label => /\bGrundsteuer\b/.test(label));
       assert.equal(matches.length, 1, `Exactly one canonical Grundsteuer category required: ${JSON.stringify(matches)}`);
       await selectLabel(page, 'Kategorie *', matches[0]);
@@ -470,7 +469,8 @@ let browser;
   const previewButton = () => button(ui, 'DATEV-Vorschau erstellen');
   const confirmation = () => ui.getByRole('checkbox', { name: /^Ich habe alle Kontenzuordnungen fachlich geprüft/ });
   const resultRegion = () => ui.getByRole('region', { name: 'Geprüfter DATEV-Buchungsstapel', exact: true });
-  for (const label of ['Kontenrahmen *', 'Wirtschaftsjahresbeginn *', 'Beraternummer *',
+  assert.equal(await carrier(field(ui, 'Kontenrahmen *')).inputValue(), '');
+  for (const label of ['Wirtschaftsjahresbeginn *', 'Beraternummer *',
     'Mandantennummer *', 'Sachkontenlänge *']) {
     assert.equal(await field(ui, label).inputValue(), '', `${label}: no implicit configuration`);
   }
@@ -480,8 +480,8 @@ let browser;
   await field(ui, 'Zeitraum von *').fill('2026-01-01');
   await field(ui, 'Zeitraum bis *').fill('2026-03-31');
   await field(ui, 'Abrechnungskreis suchen').fill(scopeName);
-  await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-  assert.equal(await field(ui, 'Abrechnungskreis').inputValue(), scope.id);
+  await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+  assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
   assert.ok(scopeChoices.some(url => url.searchParams.get('capability') === 'export'
     && url.searchParams.get('property_id') === property.id), 'DATEV selector requires object-bound EXPORT scopes');
   assert.equal(exportRequests.length, 0, 'No blind report request on navigation or selection');
@@ -509,10 +509,10 @@ let browser;
   const byId = rows => [...rows].sort((a, b) => a.source_id.localeCompare(b.source_id));
   const mappings = [
     [`Bankkonto ${bankName} *`, '1111'],
-    ['Zahlungstyp KALTMIETE *', '2222'],
-    ['Zahlungstyp NK_VORAUSZAHLUNG *', '2222'],
-    [`Kategorie ${category.label} (${category.code}) Konto *`, '3333'],
-    [`Kategorie ${category.label} (${category.code}) Gegenkonto *`, '4444'],
+    ['Zahlungstyp Kaltmiete *', '2222'],
+    ['Zahlungstyp Betriebskosten-Vorauszahlung *', '2222'],
+    [`Kategorie ${category.label} Konto *`, '3333'],
+    [`Kategorie ${category.label} Gegenkonto *`, '4444'],
   ];
   async function assertUnmapped() {
     for (const [label] of mappings) assert.equal(await field(ui, label).inputValue(), '', `${label}: no default account`);
@@ -549,11 +549,13 @@ let browser;
     await eventually(async () => {
       const rows = await table.locator('tbody tr').all();
       const cells = await Promise.all(rows.map(row => row.getByRole('cell').allTextContents()));
-      const expected = expectedRows.map(row => [row.source_type, row.day, row.amount, row.side,
-        row.account, row.counter_account, row.text]);
+      const labels = { KALTMIETE: 'Kaltmiete', NK_VORAUSZAHLUNG: 'Betriebskosten-Vorauszahlung', GRUNDSTEUER: category.label };
+      const expected = expectedRows.map(row => [row.source_type === 'cost' ? 'Kosten' : 'Zahlung',
+        row.day.split('-').reverse().join('.'), row.amount.replace('.', ',') + ' €', row.side === 'S' ? 'Soll' : 'Haben',
+        row.account, row.counter_account, labels[row.text]]);
       assert.deepEqual(cells.map(row => JSON.stringify(row)).sort(), expected.map(row => JSON.stringify(row)).sort());
     });
-    await resultRegion().getByText('Zahlungen: 800.00 EUR · Kosten: 125.00 EUR', { exact: true }).waitFor();
+    await resultRegion().getByText('Zahlungen: 800,00 € · Kosten: 125,00 €', { exact: true }).waitFor();
     if (chart === 'SKR04') {
       await page.setViewportSize({ width: 390, height: 844 });
       await table.waitFor({ state: 'visible' });

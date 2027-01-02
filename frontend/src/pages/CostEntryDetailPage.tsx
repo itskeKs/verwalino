@@ -1,3 +1,13 @@
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
+import { Notice } from "../components/ui/notice";
+import { ShortHash } from "../components/ShortHash";
+import { documentLabels, categoryLabel, distributionLabel, apportionabilityLabel } from "../lib/domainLabels";
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
+import { DateField } from "../components/ui/date-field";
+import { Select } from "../components/ui/select";
 /**
  * Cost entry detail page -- view, edit (drafts only), confirm, reject, correct.
  *
@@ -6,8 +16,9 @@
  * 422 validation errors on confirm are displayed clearly.
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader, type AmountRefusal } from "../lib/germanAmount";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
@@ -27,16 +38,16 @@ import type {
   Property,
   InvoiceDocument,
 } from "../api/types";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { SourceBadge } from "../components/SourceBadge";
 import {
   DISTRIBUTION_KEY_LABELS,
-  APPORTIONABILITY_LABELS,
   fromDbDistributionKey,
   toDbDistributionKey,
   fromDbApportionability,
   toDbApportionability,
 } from "../lib/costVocabulary";
+import { BreakableText } from "../components/ui/BreakableText";
 
 const STATUS_LABELS: Record<string, string> = {
   draft_extracted: "Entwurf (extrahiert)",
@@ -57,7 +68,7 @@ const STATUS_CSS: Record<string, string> = {
 // The four amounts of the edit and correction forms. A form holds what the user types (`1.250,50`, opened from the stored
 // decimal); the request carries the API decimal read by the one German parser.
 const AMOUNT_FIELDS = [
-  ["gross_amount", "Bruttobetrag"], ["vat_amount", "USt-Betrag"], ["vat_rate", "USt-Satz (%)"], ["apportionable_tenant_amount", "Umlagef. Betrag (Mieter)"],
+  ["gross_amount", "Bruttobetrag"], ["vat_amount", "USt-Betrag"], ["vat_rate", "USt-Satz (%)"], ["apportionable_tenant_amount", "Umlagefähiger Betrag (Mieter)"],
 ] as const;
 
 function amountTexts(item: CostEntry): CostEntryUpdate {
@@ -74,9 +85,6 @@ function readAmounts(form: CostEntryUpdate): { body: CostEntryUpdate; refusal: A
   for (const [field, label] of AMOUNT_FIELDS) body[field] = amounts.optional(label, form[field] ?? "", null);
   return { body, refusal: amounts.refusal };
 }
-
-// The notices about the correction chain (a card of the page's superseded colours).
-const chainNoticeStyle = { marginBottom: "1rem", background: "#f3e5f5", borderColor: "#ce93d8" } as const;
 
 function isEditable(status: string): boolean {
   return status === "draft_extracted" || status === "needs_review";
@@ -106,7 +114,8 @@ export function CostEntryDetailPage() {
   const [counted, setCounted] = useState<CostEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [actionError, setActionError] = useState<string | null>(null);
+  // A failed action says so next to the action that failed: under the buttons of the card, or in the form it came from.
+  const [actionError, setActionError] = useState<{ place: "actions" | "form"; message: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Edit mode
@@ -160,7 +169,7 @@ export function CostEntryDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(errorMessage(err));
         }
       })
       .finally(() => setLoading(false));
@@ -172,12 +181,12 @@ export function CostEntryDetailPage() {
 
   function getCategoryLabel(id: string): string {
     const cat = categories.find((c) => c.id === id);
-    return cat ? `${cat.code} ${cat.label}` : id.slice(0, 8);
+    return categoryLabel(cat);
   }
 
   function getPropertyName(id: string): string {
     const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+    return prop ? prop.name : "Objekt nicht verfügbar";
   }
 
   function startEdit() {
@@ -212,7 +221,7 @@ export function CostEntryDetailPage() {
       setEntry(updated);
       setEditing(false);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "form", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -227,7 +236,7 @@ export function CostEntryDetailPage() {
       setEntry(confirmed);
       loadCounted(confirmed);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "actions", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -242,7 +251,7 @@ export function CostEntryDetailPage() {
       setEntry(rejected);
       loadCounted(rejected);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "actions", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
@@ -282,16 +291,23 @@ export function CostEntryDetailPage() {
       // Navigate to the new correction version
       navigate(`/kosten/${newVersion.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "form", message: errorMessage(err) });
     } finally {
       setActionLoading(false);
     }
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (error && !entry) return <p className="error-text">{error}</p>;
-  if (!entry) return <p className="error-text">Kostenposition nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!entry) return (
+    <div className="p3-page grid gap-6">
+      <p><ListBackLink to="/kosten" className="link">&larr; Alle Kostenpositionen</ListBackLink></p>
+      <h1>Kostenposition</h1>
+      <ListState flush loading={false} error={error ?? "Kostenposition nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
+  const failed = (place: "actions" | "form") => actionError?.place === place && <Notice tone="error">{actionError.message}</Notice>;
   const editable = isEditable(entry.status);
   const confirmable = isConfirmable(entry.status);
   const correctable = isCorrectable(entry, counted);
@@ -300,182 +316,163 @@ export function CostEntryDetailPage() {
   const countedAmount = counted ? formatMoney(centsFromDecimal(counted.gross_amount)) : null;
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/kosten" className="link">
+    <div className="p3-page grid gap-6">
+      <p>
+        <ListBackLink to="/kosten" className="link">
           &larr; Alle Kostenpositionen
-        </Link>
+        </ListBackLink>
       </p>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>
-          Kostenposition{" "}
-          <span
-            className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
-          >
-            {STATUS_LABELS[entry.status] ?? entry.status}
-          </span>
-        </h1>
-      </div>
+      <h1>
+        Kostenposition{" "}
+        <span
+          className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
+        >
+          {STATUS_LABELS[entry.status] ?? "Unbekannt"}
+        </span>
+      </h1>
 
-      {error && <p className="error-text">{error}</p>}
-      {actionError && <p className="error-text">{actionError}</p>}
+      {/* A failed reload keeps the loaded entry and says so above it. */}
+      {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
 
       {/* GoBD notice for confirmed entries */}
       {entry.status === "confirmed" && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
+        <Notice tone="warning">
           <strong>GoBD:</strong> Diese Kostenposition ist bestätigt und
           unveränderbar. Änderungen sind nur als Korrekturversion möglich.
-        </div>
+        </Notice>
       )}
 
       {/* Which version of the correction chain counts: the last confirmed one (settlements, exports, reports) */}
       {entry.status === "confirmed" && entry.superseded_by_id && countedElsewhere && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           Diese Position wurde ersetzt. Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
-          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link underline">
             Zur bestätigten Version
           </Link>
           .
-        </div>
+        </Notice>
       )}
       {entry.status === "confirmed" && entry.superseded_by_id && countsItself && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt. Die spätere{" "}
-          <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+          <Link to={`/kosten/${entry.superseded_by_id}`} className="link underline">
             Korrekturversion
           </Link>{" "}
           ist nicht bestätigt.
-        </div>
+        </Notice>
       )}
       {entry.status !== "confirmed" && countedElsewhere && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           {entry.status === "rejected"
             ? "Diese Korrektur wurde verworfen und wird nicht gezählt. "
             : "Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. "}
           Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
-          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link underline">
             Zur bestätigten Version
           </Link>
           .
           {entry.superseded_by_id && (
             <>
               {" "}Danach wurde eine neue{" "}
-              <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+              <Link to={`/kosten/${entry.superseded_by_id}`} className="link underline">
                 Korrektur
               </Link>{" "}
               erstellt.
             </>
           )}
-        </div>
+        </Notice>
       )}
 
       {/* Detail card (read-only view) */}
       {!editing && !correcting && (
         <>
-          <div className="card" style={{ marginBottom: "1.5rem" }}>
+          <div className="card grid gap-4">
             <h2>Details</h2>
-            <table className="info-table">
+            <DataTable>
               <tbody>
                 <tr>
-                  <td>Objekt</td>
+                  <th scope="row">Objekt</th>
                   <td>
                     <Link
                       to={`/objekte/${entry.property_id}`}
                       className="link"
                     >
-                      {getPropertyName(entry.property_id)}
+                      <BreakableText>{getPropertyName(entry.property_id)}</BreakableText>
                     </Link>
                   </td>
                 </tr>
                 <tr>
-                  <td>Kategorie</td>
+                  <th scope="row">Kategorie</th>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
                 </tr>
                 <tr>
-                  <td>Rechnungsdatum</td>
+                  <th scope="row">Rechnungsdatum</th>
                   <td>{formatDate(entry.invoice_date)}</td>
                 </tr>
                 <tr>
-                  <td>Leistungszeitraum</td>
+                  <th scope="row">Leistungszeitraum</th>
                   <td>
                     {formatDate(entry.service_period_from)} bis {formatDate(entry.service_period_to)}
                   </td>
                 </tr>
                 <tr>
-                  <td>Bruttobetrag</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>
+                  <th scope="row">Bruttobetrag</th>
+                  <td>
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>
                 </tr>
                 {entry.vat_amount && (
                   <tr>
-                    <td>USt-Betrag</td>
-                    <td style={{ fontFamily: "var(--mono)" }}>
+                    <th scope="row">USt-Betrag</th>
+                    <td>
                       {formatMoney(centsFromDecimal(entry.vat_amount))}
                     </td>
                   </tr>
                 )}
                 {entry.vat_rate && (
                   <tr>
-                    <td>USt-Satz</td>
-                    <td>{entry.vat_rate}%</td>
+                    <th scope="row">USt-Satz</th>
+                    <td>{formatDecimal(entry.vat_rate)} %</td>
                   </tr>
                 )}
                 {entry.document_number && (
                   <tr>
-                    <td>Belegnummer</td>
-                    <td>{entry.document_number}</td>
+                    <th scope="row">Belegnummer</th>
+                    <td><BreakableText>{entry.document_number}</BreakableText></td>
                   </tr>
                 )}
                 <tr>
-                  <td>Verteilerschl. Eigentümer</td>
-                  <td>{entry.owner_distribution_key ?? "—"}</td>
+                  <th scope="row">Verteilerschlüssel Eigentümer</th>
+                  <td>{distributionLabel(entry.owner_distribution_key)}</td>
                 </tr>
                 <tr>
-                  <td>Verteilerschl. Mieter</td>
-                  <td>{entry.tenant_distribution_key ?? "—"}</td>
+                  <th scope="row">Verteilerschlüssel Mieter</th>
+                  <td>{distributionLabel(entry.tenant_distribution_key)}</td>
                 </tr>
                 <tr>
-                  <td>Umlagefähigkeit</td>
-                  <td>{entry.tenant_apportionable}</td>
+                  <th scope="row">Umlagefähigkeit</th>
+                  <td>{apportionabilityLabel(entry.tenant_apportionable)}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
                   <tr>
-                    <td>Umlagef. Betrag</td>
-                    <td style={{ fontFamily: "var(--mono)" }}>
+                    <th scope="row">Umlagefähiger Betrag (Mieter)</th>
+                    <td>
                       {formatMoney(centsFromDecimal(entry.apportionable_tenant_amount))}
                     </td>
                   </tr>
                 )}
                 <tr>
-                  <td>Quelle</td>
+                  <th scope="row">Quelle</th>
                   <td><SourceBadge source={entry.source} /></td>
                 </tr>
                 {entry.confirmed_at && (
                   <tr>
-                    <td>Bestätigt am</td>
+                    <th scope="row">Bestätigt am</th>
                     <td>{entry.confirmed_at ? formatDateTime(entry.confirmed_at) : "—"}</td>
                   </tr>
                 )}
               </tbody>
-            </table>
+            </DataTable>
           </div>
 
           {confirmable && (
@@ -487,14 +484,7 @@ export function CostEntryDetailPage() {
           )}
 
           {/* Action buttons */}
-          <div
-            style={{
-              display: "flex",
-              gap: "0.5rem",
-              marginBottom: "1.5rem",
-              flexWrap: "wrap",
-            }}
-          >
+          {(editable || confirmable || correctable) && <div className="actions">
             {editable && (
               <button className="btn btn--primary" onClick={startEdit}>
                 Bearbeiten
@@ -511,10 +501,9 @@ export function CostEntryDetailPage() {
             )}
             {confirmable && (
               <button
-                className="btn"
+                className="btn btn--danger"
                 onClick={handleReject}
                 disabled={actionLoading}
-                style={{ borderColor: "#b71c1c", color: "#b71c1c" }}
               >
                 Verwerfen
               </button>
@@ -524,18 +513,19 @@ export function CostEntryDetailPage() {
                 {entry.status === "rejected" ? "Neue Korrektur erstellen" : "Korrektur erstellen"}
               </button>
             )}
-          </div>
+          </div>}
+          {failed("actions")}
         </>
       )}
 
       {/* Edit form (drafts only) */}
       {editing && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Entwurf bearbeiten</h2>
-          <form onSubmit={handleEditSubmit} className="form-grid">
+          <form onSubmit={handleEditSubmit} className="select-caption-grid form-grid">
             <label>
               Kategorie
-              <select
+              <Select
                 value={editForm.cost_category_id ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -544,18 +534,17 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={editForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -567,8 +556,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -580,8 +568,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -650,9 +637,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
-              <select
-                aria-label="Verteilerschl. Eigentümer"
+              Verteilerschlüssel Eigentümer
+              <Select
+                aria-label="Verteilerschlüssel Eigentümer"
                 value={fromDbDistributionKey(editForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setEditForm({
@@ -666,12 +653,12 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
-              <select
-                aria-label="Verteilerschl. Mieter"
+              Verteilerschlüssel Mieter
+              <Select
+                aria-label="Verteilerschlüssel Mieter"
                 value={fromDbDistributionKey(editForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
                   setEditForm({
@@ -685,11 +672,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit
-              <select
+              <Select
                 aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(editForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
@@ -699,19 +686,15 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                <ApportionabilityOptions />
+              </Select>
             </label>
             <label>
-              Umlagef. Betrag (Mieter)
+              Umlagefähiger Betrag (Mieter)
               <input
                 type="text"
                 inputMode="decimal"
-                {...amountField("Umlagef. Betrag (Mieter)")}
+                {...amountField("Umlagefähiger Betrag (Mieter)")}
                 value={editForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -722,6 +705,7 @@ export function CostEntryDetailPage() {
               />
             </label>
             {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
+            {actionError?.place === "form" && <div className="form-full-width">{failed("form")}</div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -744,18 +728,18 @@ export function CostEntryDetailPage() {
 
       {/* Correction form (confirmed entries only) */}
       {correcting && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Korrekturversion erstellen</h2>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p className="muted">
             {entry.status === "rejected" && counted
               ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
               : "Die bestehende Kostenposition bleibt unverändert erhalten (GoBD). Es wird eine neue Korrekturversion angelegt."}
           </p>
-          <form onSubmit={handleCorrectionSubmit} className="form-grid">
+          <form onSubmit={handleCorrectionSubmit} className="select-caption-grid form-grid">
             <label>
               Kategorie
-              <select
+              <Select
                 value={correctionForm.cost_category_id ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -764,18 +748,17 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie wählen --</option>
+                <option value="">Kategorie wählen</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -787,8 +770,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -800,8 +782,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -870,9 +851,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
-              <select
-                aria-label="Verteilerschl. Eigentümer"
+              Verteilerschlüssel Eigentümer
+              <Select
+                aria-label="Verteilerschlüssel Eigentümer"
                 value={fromDbDistributionKey(correctionForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -886,12 +867,12 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
-              <select
-                aria-label="Verteilerschl. Mieter"
+              Verteilerschlüssel Mieter
+              <Select
+                aria-label="Verteilerschlüssel Mieter"
                 value={fromDbDistributionKey(correctionForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -905,11 +886,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit
-              <select
+              <Select
                 aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(correctionForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
@@ -919,19 +900,15 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                <ApportionabilityOptions />
+              </Select>
             </label>
             <label>
-              Umlagef. Betrag (Mieter)
+              Umlagefähiger Betrag (Mieter)
               <input
                 type="text"
                 inputMode="decimal"
-                {...amountField("Umlagef. Betrag (Mieter)")}
+                {...amountField("Umlagefähiger Betrag (Mieter)")}
                 value={correctionForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -942,6 +919,7 @@ export function CostEntryDetailPage() {
               />
             </label>
             {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
+            {actionError?.place === "form" && <div className="form-full-width">{failed("form")}</div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -963,12 +941,11 @@ export function CostEntryDetailPage() {
       )}
 
       {/* Linked documents */}
-      <div className="card">
+      <div className="card grid gap-4">
         <h2>Verknüpfte Belege</h2>
-        {documents.length === 0 ? (
-          <p className="empty-hint">Keine Belege verknüpft.</p>
-        ) : (
-          <table className="data-table">
+        <ListState flush loading={false} error={null} retry={reload} empty={documents.length === 0 ? "Keine Belege vorhanden." : null} />
+        {documents.length > 0 && (
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -981,19 +958,17 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "—"}</td>
-                  <td>v{doc.version}</td>
-                  <td>
+                  <td data-label="Dateiname"><FileName name={doc.original_filename ?? "—"} /></td>
+                  <td data-label="Version">v{doc.version}</td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
                     >
-                      {doc.status}
+                      {documentLabels[doc.status] ?? "Unbekannt"}
                     </span>
                   </td>
-                  <td>
-                    <code title={doc.content_sha256}>
-                      {doc.content_sha256.slice(0, 12)}…
-                    </code>
+                  <td data-label="SHA-256">
+                    <ShortHash value={doc.content_sha256} />
                   </td>
                   <td>
                     <Link
@@ -1006,7 +981,7 @@ export function CostEntryDetailPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         )}
       </div>
     </div>

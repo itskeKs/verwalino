@@ -4,11 +4,10 @@ Sign-in, registration, password changes, user administration and session invalid
 
 ## Signing in and registering
 
-The public pages share Verwalino branding, labelled form fields and the Klar design.
+The public pages share Verwalino branding, labelled form fields and the application design.
 Sign in with your email address and password. During the request the fields are
 disabled and the button reads “Anmeldung läuft …”. A failed request keeps the email
 and password for correction; the error receives focus and scrolls into view.
-Your personal design loads after you sign in.
 
 Hosted login offers “Konto erstellen”. Enter the organization, your name and email,
 then choose and repeat a password with 12–128 characters. Mismatching passwords
@@ -21,25 +20,6 @@ The confirmation page asks for the password chosen during registration. A mistyp
 password keeps the link available for another attempt. Invalid links require a
 new registration request. Self-hosted login has no “Konto erstellen” action. “Passwort vergessen?” appears
 when mail is available.
-
-## Choosing your personal design
-
-Open “Einstellungen” from the top bar or the navigation's “Persönlich” group.
-Every signed-in role, including read-only, can choose **Klar** or **Warm**.
-Klar is the default for new and existing accounts: pale side navigation and blue
-accents. Warm uses petrol horizontal desktop navigation, cream surfaces and
-property cards. On phones, the navigation stays at the top; the menu contains all
-other areas available to your role.
-
-Choose a preview and press “Design speichern”. Until the server confirms, the
-choice is marked “Noch nicht gespeichert.” and the previous design stays active.
-Failed saves retain the choice for another attempt. A failed initial load offers
-“Erneut laden” and does not overwrite an existing saved preference. A successful
-save applies immediately without clearing work on the current page.
-
-The choice belongs to your user account, survives reloads and future logins, and
-does not change a colleague's design. Both designs provide the same functions and
-permissions. No additional appearance options or browser-local preferences exist.
 
 ## Recovering a forgotten password
 
@@ -78,8 +58,8 @@ cooling-off period of a deletion, in which it is otherwise read-only: the
 enrolment stays possible, and with a confirmed factor the administrator can then
 cancel the deletion. Signing in, with an authenticator code or a recovery code, also
 stays possible; every other change waits until the deletion is cancelled. An administrator resets a lost factor in the user
-management („Zweiten Faktor zurücksetzen“); the person enrols again at the
-next sign-in.
+management („Zweiten Faktor zurücksetzen“). In the hosted offer the person enrols again at the
+next sign-in and the running sessions end at once; a self-hosted installation asks for no new factor.
 
 A sole OWNER_ADMIN who lost the device **and** all recovery codes cannot get back
 in through the application: no other administrator can reset the factor. Store
@@ -194,11 +174,15 @@ The live check is performed again under the ACL lock; role/active changes
 and non-sensitive audit data are stored atomically. The actual local
 desktop/smartphone flow is `scripts/acceptance/t57_users_browser.cjs`.
 Signing out ends only the presented session on the server (a copied cookie is refused
-afterwards; the user's other sessions stay valid). The database remembers the sign-out
-for the longest a cookie can verify, 30 days after its issue, not for the maximum age
-in force at that moment: raising `session_max_age_seconds` (7200 s by default) later
-revives no cookie that was signed out on this build or a later one. A sign-out made on
-an earlier build (v0.5.1 and before) was remembered only for the maximum age of that
+afterwards; the user's other sessions stay valid). The sign-out accepts any validly
+signed session cookie up to 30 days old, regardless of the configured maximum age at
+that moment, and records it unless the user no longer exists or the organization is being
+erased (such sessions cannot authenticate anyway). Authentication still follows
+`session_max_age_seconds` (7200 s by default). A recorded sign-out is kept for at least
+30 days plus five minutes after the cookie's issue, so raising the setting (including
+restoring it after a temporary reduction) revives no cookie that was signed out on this
+build or a later one. A sign-out made on an earlier
+build (v0.5.1 and before) was remembered only for the maximum age of that
 time plus five minutes and its row may already be gone: do not raise the setting within
 30 days of the upgrade (rotating `session_secret` is not a remedy: it also breaks every
 second factor and every stored AI key, see

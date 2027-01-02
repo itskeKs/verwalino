@@ -601,3 +601,71 @@ class TestI4J_UnitOwnersBearTheUnitShare:
             # a sole owner of a unit carries only the unit's own rounding, a co-owner also the split's
             bound = sum((Fraction(1, 100) * (f + (f < 1)) for _, f in parts), Fraction(0))
             assert abs(Fraction(charged[owner]) - exact) < bound
+
+
+@given(st.data(), st.integers(2, 6), st.integers(100000, 999999))
+@settings(max_examples=60, deadline=None)
+def test_block_shares_never_move_money(data, count, cents):
+    from dataclasses import replace
+    from app.engine.mietkonto import OwnerAdvanceChargeInput
+    from app.engine.payment_blocks import BlockInputs, RecordPart, block_soll
+    from app.engine.payment_record import build_payment_record
+    from app.engine.types import WegBlockInput
+    from app.engine.unit_account import Block, unit_expected_charges
+    from app.engine.weg import compute_weg_jahresabrechnung as compute
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden1MeaTrivial
+    from tests.weg_block_rows import Blocks, NEW
+
+    base = TestGolden1MeaTrivial()._scenario()
+    world = Blocks()
+    units, first, second, groups, levy, advances = [], [], [], {}, [], []
+    parts, charges, shares = {}, {}, {}
+    for i in range(count):
+        u = _U(100+i)
+        units.append(UnitInput(id=u, number=str(i), usage_type='WOHNUNG', mea=Decimal(data.draw(st.integers(1, 500)))))
+        change = YEAR_START + timedelta(days=data.draw(st.integers(1, 364)))
+        for j, (start, end) in enumerate([(YEAR_START, change-timedelta(days=1)), (change, None)]):
+            b = Block(u, start)
+            n = data.draw(st.integers(1, 4))
+            groups[b] = tuple(_U(1000+i*10+j*5+k) for k in range(n))
+            for history in (first, second):
+                cuts = [0, *sorted(data.draw(st.sets(st.integers(1, 99999), min_size=n-1, max_size=n-1))), 100000]
+                history.extend(OwnerPeriodInput(u, owner, start, end, Decimal(cuts[k+1]-cuts[k])/1000)
+                               for k, owner in enumerate(groups[b]))
+            amount = CENT * data.draw(st.integers(-10000, 80000).filter(bool))
+            world.owner_ids['b'] = groups[b][0]
+            row = world.rows[world.pay(amount, u, day=str(start))]
+            parts[row.id] = (RecordPart(u, amount, (None, None, row.payment_type), None, None, groups[b][0], start),)
+            levy.extend(OwnerLevyInput(owner, _U(200+i*2+j), u, start, Decimal(25)) for owner in groups[b])
+        owner = groups[Block(u, YEAR_START)][0]
+        annual = CENT * data.draw(st.integers(10000, 90000))
+        advances.append(OwnerAdvanceInput(owner, annual))
+        shares[u, owner] = annual, annual
+        charges[u] = unit_expected_charges([OwnerAdvanceChargeInput(owner, u, annual)], u, YEAR_START, YEAR_END,
+                                            plan_start=YEAR_START, plan_end=YEAR_END)
+
+    plans = WegSettlementService(None, _U(1), _U(2))._plan_units(shares, [])
+
+    def statement(history):
+        facts = BlockInputs(history, parts, charges, charges, (), {}, frozenset(charges), YEAR_START, YEAR_END)
+        record = build_payment_record(world.rows.values(), YEAR_START, YEAR_END, engine=NEW, blocks=facts)
+        soll = block_soll(history, charges)
+        assert all(f.plan_soll == soll.get(b, 0) for b, f in record.blocks.items())
+        inputs = WegBlockInput(hausgeld_soll=soll, paid=record.paid_by_block(), levy_paid=record.levy_by_block(),
+                               reserve_paid={}, record_blocks=frozenset(record.blocks), owners=groups)
+        inp = replace(base, units=tuple(units), owner_periods=tuple(history), blocks=inputs, engine_version=NEW,
+                      cost_positions=(replace(base.cost_positions[0], gross_amount=cents*CENT),),
+                      special_levies=tuple(levy), plan_advances=tuple(advances), plan_units=plans)
+        result = compute(inp)
+        assert sum(x.paid_advances for x in result.blocks) == sum(e.paid for e in record.entries)
+        assert {u.unit_id: u.plan_advance for u in result.units} == {u.unit_id: u.plan_advance_total for u in plans}
+        return result
+
+    r = statement(first)
+    assert r == statement(second)
+    assert sum(x.owner_cost_total for x in r.blocks) == r.cost_total == cents*CENT
+    assert sum(x.abrechnungsspitze for x in r.blocks) == r.abrechnungsspitze_total
+    assert sum(x.plan_advance for x in r.blocks) == sum(u.plan_advance_total for u in plans)
+    assert [x.unit_id for x in r.blocks if x.cost_lines] == [u.id for u in units]
+    assert all(x.payment_amount == x.abrechnungsspitze + x.account_balance + x.levy_balance for x in r.blocks)

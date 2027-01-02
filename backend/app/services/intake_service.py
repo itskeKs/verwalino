@@ -22,7 +22,7 @@ class IntakeService:
         visible=set((await self.db.scalars(text(
             f'SELECT id FROM {table} WHERE organization_id=:org AND id=ANY(CAST(:ids AS uuid[]))'),
             {'org':self.auth.organization_id,'ids':list(ids)})).all())
-        if visible!=ids:raise HTTPException(404,'Intake parent inaccessible')
+        if visible!=ids:raise HTTPException(404,'Zugehörige Daten nicht gefunden oder nicht zugänglich.')
 
     async def call(self,sql,**params):
         try:
@@ -35,9 +35,11 @@ class IntakeService:
                     raise HTTPException(422, 'Wählen Sie für jede bereits zugeordnete Kostenposition einen neuen Teil.') from None
                 if constraint == 'bank_cost_coverage_floor':
                     raise HTTPException(422, 'Ein neuer Teil darf nicht unter der Summe der übernommenen Bankumsätze liegen.') from None
+                if constraint == 'invoice_review_revision_check':
+                    raise HTTPException(422, '„Leistungszeitraum bis“ darf nicht vor „Leistungszeitraum von“ liegen.') from None
             if code in {'42501','22023','23505','23514','23503'}:
                 raise HTTPException({'42501':404,'23505':409}.get(code,422),
-                    'Intake context inaccessible' if code=='42501' else 'Intake command conflicts with its manifest or prior receipt') from None
+                    'Angeforderte Daten nicht gefunden oder nicht zugänglich.' if code=='42501' else 'Die Aktion wurde nicht ausgeführt: Die Angaben sind ungültig oder passen nicht zum aktuellen Stand oder zu einer früheren Eingabe. Bitte prüfen Sie die Angaben, laden Sie die Seite neu und versuchen Sie es erneut.') from None
             raise
 
     async def create(self,body,key):
@@ -58,7 +60,7 @@ class IntakeService:
                     raise ValueError()
                 before_id=uuid.UUID(payload['id'])
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422,'Invalid or expired inbox cursor') from None
+                raise HTTPException(422,'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows=await self.call('SELECT intake_batch_headers(:org,:before_time,:before_id,:take)',before_time=before_time,before_id=before_id,take=limit)
         cursor=None
         if len(rows)>limit:
@@ -77,7 +79,7 @@ class IntakeService:
                     raise ValueError()
                 after=payload['after']
             except (BadData,ValueError,TypeError,KeyError):
-                raise HTTPException(422,'Invalid or expired intake cursor') from None
+                raise HTTPException(422,'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         value=await self.call('SELECT intake_batch_status(:org,:batch,:after,:take)',batch=batch,after=after,take=limit)
         rows=value['items'];value['next_cursor']=None
         if len(rows)>limit:
@@ -89,12 +91,12 @@ class IntakeService:
         target=await self.call('SELECT intake_upload_target(:org,:batch,:key)',batch=batch,key=key)
         digest=hashlib.sha256(data).hexdigest()
         if len(data)!=target['content_byte_size'] or digest!=target['content_sha256'] or mime!=target['mime_type']:
-            raise HTTPException(422,'Received bytes or MIME differ from the manifest')
+            raise HTTPException(422,'Die übertragene Datei stimmt nicht mit der angemeldeten Datei überein. Bitte übertragen Sie die ursprünglich angemeldete Datei.')
         if target['receipt'] is not None:
             return target['receipt']
         stored=await put_document(self.db,self.auth.organization_id,data,content_type=mime)
         if stored.sha256!=digest or stored.byte_size!=len(data):
-            raise HTTPException(409,'Stored original integrity mismatch')
+            raise HTTPException(409,'Das gespeicherte Original stimmt nicht mit der empfangenen Datei überein. Bitte informieren Sie den Betreiber der Installation.')
         original=uuid.uuid4()
         payload={'id':str(original),'organization_id':str(self.auth.organization_id),'item_id':target['id'],
             'uploaded_by':str(self.auth.user_id),'content_sha256':digest,'content_byte_size':len(data),'mime_type':mime,

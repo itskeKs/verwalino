@@ -36,12 +36,12 @@ def row(amount="850.00", purpose="Warmmiete Januar 2026", **changes):
     return replace(BankImportRow(date(2026, 1, 2), date(2026, 1, 3), Decimal(amount) if isinstance(amount, str) else amount, "Max Müller", IBAN, purpose), **changes)
 
 
-def tenant(*, payments=(), lease_id=LEASE, name="Max Müller", iban=IBAN, base="700.00", nk="150.00"):
+def tenant(*, payments=(), lease_id=LEASE, name="Max Müller", label=None, iban=IBAN, base="700.00", nk="150.00"):
     charges = tenant_expected_charges(
         LeaseChargeInput(lease_id, date(2026, 1, 1), None, Decimal(base), Decimal(nk)),
         date(2026, 1, 1), date(2026, 3, 31),
     )
-    return MatchTarget(name=name, iban=iban, open_items=account_statement(charges, list(payments)).open_items,
+    return MatchTarget(name=name, label=label or name, iban=iban, open_items=account_statement(charges, list(payments)).open_items,
                        lease_agreement_id=lease_id, tenant_profile_id=TENANT)
 
 
@@ -85,6 +85,11 @@ def test_name_only_is_not_high_confidence():
     assert match.lines[0].amount == Decimal("700.00")
 
 
+def test_a_company_is_matched_by_the_account_holder_and_suggested_by_its_name():
+    match, = suggest_matches(row(counterparty_iban=None), [tenant(label="Müller Hausbau GmbH (Max Müller)")])
+    assert match.target_name == "Müller Hausbau GmbH (Max Müller)"
+
+
 def test_iban_whitespace_and_case_are_normalized():
     match, = suggest_matches(row(counterparty_iban="de02 1203 0000 0000 2020 51"), [tenant()])
     assert match.confidence == "HIGH"
@@ -104,7 +109,7 @@ def test_paid_components_are_not_proposed_again():
 
 def test_owner_hausgeld_uses_existing_owner_soll():
     charges = owner_expected_charges([OwnerAdvanceChargeInput(OWNER, None, Decimal("3600.00"))], OWNER, date(2026, 1, 1), date(2026, 1, 31))
-    target = MatchTarget("Erika Eigentümer", IBAN, account_statement(charges, []).open_items, owner_profile_id=OWNER)
+    target = MatchTarget("Erika Eigentümer", "Erika Eigentümer", IBAN, account_statement(charges, []).open_items, owner_profile_id=OWNER)
     match, = suggest_matches(row("300.00", "Hausgeld 01/2026", counterparty_name="Erika Eigentümer"), [target])
     assert match.confidence == "HIGH"
     line, = match.lines
@@ -139,12 +144,19 @@ def test_invalid_money_is_rejected_not_rounded(amount):
         suggest_matches(row(amount=amount), [tenant()])
 
 
-def test_shared_identity_is_deterministic_but_never_high_confidence():
-    targets = [tenant(lease_id=uuid.UUID(int=9)), tenant()]
+def test_shared_identity_keeps_the_order_of_the_targets_but_is_never_high_confidence():
+    # The service passes the targets in German name order; the smaller id does not move Zoe up.
+    targets = [tenant(lease_id=uuid.UUID(int=9), name="Ada Müller"), tenant(name="Zoe Müller")]
     first = suggest_matches(row(), targets)
-    assert first == suggest_matches(row(), list(reversed(targets)))
-    assert len(first) == 2
+    assert [match.target_name for match in first] == ["Ada Müller", "Zoe Müller"]
+    assert [match.target_name for match in suggest_matches(row(), targets[::-1])] == ["Zoe Müller", "Ada Müller"]
     assert all(match.requires_review and match.confidence == "MEDIUM" for match in first)
+
+
+def test_a_surer_suggestion_comes_first_whatever_the_order_of_the_targets():
+    partial = tenant(lease_id=uuid.UUID(int=9), base="800.00", name="Ada Müller")
+    matches = suggest_matches(row(), [partial, tenant(name="Zoe Müller")])
+    assert [(match.target_name, match.confidence) for match in matches] == [("Zoe Müller", "MEDIUM"), ("Ada Müller", "LOW")]
 
 
 def test_cent_values_remain_exact_without_rounding():
@@ -223,7 +235,7 @@ def hausgeld_item(amount, paid="0.00"):
 
 
 def owner_of_two_units(unit_2="40.00", unit_3="20.00", paid_2="0.00"):
-    return MatchTarget("Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
+    return MatchTarget("Bernd Brandt", "Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
         UnitOpenItem(UNIT_2, hausgeld_item(unit_2, paid_2)), UnitOpenItem(UNIT_3, hausgeld_item(unit_3))))
 
 
@@ -251,7 +263,7 @@ def test_a_unit_that_is_settled_is_not_suggested_and_one_open_unit_is_resolved()
 
 def test_the_same_period_and_type_of_two_units_is_no_duplicate_but_one_unit_twice_is():
     suggest_matches(row("60.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN), [owner_of_two_units()])
-    twice = MatchTarget("Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
+    twice = MatchTarget("Bernd Brandt", "Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
         UnitOpenItem(UNIT_2, hausgeld_item("40.00")), UnitOpenItem(UNIT_2, hausgeld_item("40.00"))))
     with pytest.raises(BankMatchingError):
         suggest_matches(row("40.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN), [twice])

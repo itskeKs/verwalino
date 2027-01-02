@@ -24,6 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.core.pdf import render_pdf
+from app.engine.payment_placement import at_least, engine_version
 from app.engine.reserve_ledger import reserve_credited_in_full
 from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
@@ -55,15 +56,8 @@ def _engine_version_at_least(version: str | None, floor: str) -> bool:
     Missing or unparseable versions are treated as older than any floor, so a
     future ENGINE_VERSION bump cannot silently drop a version-gated sentence.
     """
-    if not version:
-        return False
-    try:
-        parts = tuple(int(p) for p in version.removeprefix("m").split("."))
-        floor_parts = tuple(int(p) for p in floor.removeprefix("m").split("."))
-    except ValueError:
-        return False
-    width = max(len(parts), len(floor_parts))
-    return (parts + (0,) * (width - len(parts))) >= (floor_parts + (0,) * (width - len(floor_parts)))
+    minimum = engine_version(floor)
+    return minimum is not None and at_least(version, minimum)
 
 
 @dataclass

@@ -65,6 +65,6 @@ def corrected_password(browser_world):
 def authenticated_overview(browser_world):
     async def run():
         page = browser_world.page
-        await expect(page.get_by_role("heading", name="Guten Tag", exact=True)).to_be_visible()
+        await expect(page.get_by_role("heading", name="Arbeitsübersicht", exact=True)).to_be_visible()
         await expect(page.get_by_role("button", name="Abmelden", exact=True)).to_be_visible()
     browser_world.run(run())

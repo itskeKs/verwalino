@@ -124,6 +124,41 @@ async def _rearm(lease: WorkerLease) -> WorkerLease:
 # ---- the journey: a scanned declaration reaches review through the reading model -------------------------------------------
 
 
+async def test_terra_keeps_proposals_after_rechecking_a_41_page_scan(seed_data):
+    from app.declarations.openai_provider import OpenAiDeclarationProvider
+    from app.declarations.schemas import CoreExtractionOutput, ReconciliationAnswer, TargetedRecheckOutput
+    from tests.test_declaration_openai_provider import FixedTokenEncoder, MockClient, MockResponse, _usage
+
+    lease, key, store = await _seed_pipeline_import(seed_data, _scan(41))
+    model = "gpt-6.1-terra"
+    reader = FakeDocumentReadingProvider(transcripts={(key, page): _text() for page in range(1, 42)}, usage=UNPRICED)
+    answers = _RecordingProvider(key, evidence_quote="missing from the transcript")
+    # Keep three page batches and force two reconciliation requests with long evidence.
+    for fact in answers.core_output.facts:
+        fact.evidence[0].quote = "missing " * 230
+    parts = [ReconciliationAnswer(facts=[fact], rules=[]) for fact in answers.core_output.facts]
+    empty = CoreExtractionOutput(units=[], facts=[])
+    client = MockClient([
+        MockResponse(answer, _usage(100, 5), model=model)
+        for answer in (answers.inventory_output,)*3 + (answers.core_output, empty, empty)
+        + (answers.rules_output,)*3 + tuple(parts) + (TargetedRecheckOutput(),)
+    ])
+    extraction = OpenAiDeclarationProvider(client=client, primary_model=model, escalation_model=model,
+                                           token_encoder=FixedTokenEncoder(100))
+    configured = settings.model_copy(update={"declaration_provider_batch_chars": 3500})
+    await _pipeline(extraction, reader, store, reading_model=model, configured=configured).run(lease)
+
+    item = await _item(lease)
+    assert (item.status, item.error_code) == ("NEEDS_REVIEW", None)
+    assert len(reader.reads) == 41
+    assert len(client.responses.calls) == 12
+    assert any(block["type"] == "input_image" for block in client.responses.calls[-1]["input"][1]["content"])
+    async with get_tenant_session(lease.organization_id) as session:
+        candidates = await session.scalars(select(DeclarationCandidate).where(
+            DeclarationCandidate.import_id == lease.import_id))
+        assert any(candidate.candidate_type == "UNIT_CREATE" for candidate in candidates)
+
+
 async def test_a_scanned_declaration_reaches_review_through_the_reading_model(
     seed_data, migrator_session
 ) -> None:

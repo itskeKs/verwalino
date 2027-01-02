@@ -19,7 +19,7 @@ from app.services.intake_service import IntakeService
 def verified_bytes(store, binding, *, hash_key='content_sha256'):
     size = binding['content_byte_size']
     if type(size) is not int or not 0 < size <= MAX_INPUT_BYTES:
-        raise HTTPException(409, 'Stored visual source size unsupported')
+        raise HTTPException(409, 'Die gespeicherte Datei hat eine nicht unterstützte Größe und kann nicht verarbeitet werden.')
     chunks = []
     total = 0
     try:
@@ -29,10 +29,10 @@ def verified_bytes(store, binding, *, hash_key='content_sha256'):
                 raise ValueError('size changed')
             chunks.append(chunk)
     except (OSError, ValueError):
-        raise HTTPException(409, 'Stored visual source unavailable or changed') from None
+        raise HTTPException(409, 'Die gespeicherte Datei ist nicht verfügbar oder wurde verändert. Bitte informieren Sie den Betreiber der Installation.') from None
     data = b''.join(chunks)
     if total != size or hashlib.sha256(data).hexdigest() != binding[hash_key]:
-        raise HTTPException(409, 'Stored visual source integrity mismatch')
+        raise HTTPException(409, 'Die gespeicherte Datei stimmt nicht mit dem erfassten Stand überein und wird nicht verwendet. Bitte informieren Sie den Betreiber der Installation.')
     return data
 
 
@@ -49,7 +49,8 @@ class VisualExtractService(IntakeService):
         rendered = await run_in_threadpool(run_isolated_visual_extract, data, prepared['source_sha256'],
             prepared['page_start'], prepared['page_end'], prepared['verified_page_count'])
         if rendered.status != 'succeeded':
-            raise HTTPException(422, {'code': 'VISUAL_EXTRACT_UNAVAILABLE', 'reason': rendered.error_code})
+            raise HTTPException(422, {'code': 'VISUAL_EXTRACT_UNAVAILABLE', 'reason': rendered.error_code,
+                'message': 'Aus den Seiten dieses Belegs konnte kein Auszug erzeugt werden. Es wurde kein Auszug gespeichert.'})
         try:
             stored = await put_document(self.db, self.auth.organization_id, rendered.pdf_bytes,
                                         content_type='application/pdf', store=store)
@@ -58,7 +59,7 @@ class VisualExtractService(IntakeService):
                 raise HTTPException(409, error.detail) from error
             raise
         if stored.sha256 != rendered.content_sha256 or stored.byte_size != rendered.content_byte_size:
-            raise HTTPException(409, 'Stored derivative integrity mismatch')
+            raise HTTPException(409, 'Der gespeicherte Auszug stimmt nicht mit dem erzeugten Auszug überein. Bitte versuchen Sie es erneut.')
         # Verify storage readback before trusted attestation; store metadata alone
         # does not prove the bytes that a subsequent preview will retrieve.
         await run_in_threadpool(verified_bytes, store, {'storage_uri': stored.uri,
@@ -91,7 +92,7 @@ class VisualExtractService(IntakeService):
                 if before_time.tzinfo is None:
                     raise ValueError()
             except (BadData, ValueError, TypeError, KeyError):
-                raise HTTPException(422, 'Invalid or expired extract history cursor') from None
+                raise HTTPException(422, 'Die Liste kann an dieser Stelle nicht fortgesetzt werden. Bitte laden Sie die Liste neu.') from None
         rows = await self.call('SELECT visual_extract_history(:org,:logical,:before_time,:before_id,:take)',
                                logical=logical, before_time=before_time, before_id=before_id, take=limit)
         next_cursor = None

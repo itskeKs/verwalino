@@ -25,7 +25,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.services.master_import_service import KIND_COUNTS
 from app.services.organization_archive import (
     ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, ArchiveMeter, add_bytes, add_member, json_bytes,
-    without_credentials,
+    settlement_block_references, without_credentials,
 )
 
 EXPORT_LIFETIME = timedelta(hours=24)
@@ -300,11 +300,16 @@ async def visible_snapshot(db, org, specs):
                     return payload.get("storage_uri") in exported_uris
                 if row["action"] in {"mail_prepared", "mail_completed"} and payload.get("person_id"):
                     return subject_exported("person", payload["person_id"])
+            elif name == "settlement_run":
+                try:
+                    return all(subject_exported(kind, identity) for kind, identity in settlement_block_references(row))
+                except ValueError:
+                    return False
             elif name == "dunning_batch":
                 return all(subject_exported("dunning_notice", item["notice_id"])
                     and subject_exported("lease_agreement", item["lease_agreement_id"]) for item in row["result"])
             return True
-        for name in ("audit_event", "dunning_batch"):
+        for name in ("audit_event", "dunning_batch", "settlement_run"):
             before = result.get(name, [])
             kept = [row for row in before if semantic_access(name, row)]
             if len(kept) != len(before):

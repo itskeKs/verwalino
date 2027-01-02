@@ -5,7 +5,7 @@
  *   E_INVOICE  -> "E-Rechnung" (+ format hint when available), tone=primary
  *   PDF_IMPORT -> "PDF-Import", tone=info
  *   MANUAL     -> "Manuell", tone=default
- *   fallback   -> raw value, tone=outline
+ *   fallback   -> unknown source, tone=outline
  */
 
 import { Badge, type BadgeTone } from "./ui/badge";
@@ -31,20 +31,20 @@ interface SourceBadgeProps {
 
 export function SourceBadge({ source, sourceFormat }: SourceBadgeProps) {
   const meta = SOURCE_META[source];
-  const label = meta?.label ?? source;
+  const label = meta?.label ?? "Unbekannte Quelle";
   const tone = meta?.tone ?? "outline";
 
   // For E_INVOICE, append the format if known
   const formatHint =
     source === "E_INVOICE" && sourceFormat
-      ? FORMAT_LABELS[sourceFormat] ?? sourceFormat
+      ? FORMAT_LABELS[sourceFormat] ?? "Unbekanntes Format"
       : null;
 
   return (
     <Badge tone={tone}>
       {label}
       {formatHint && (
-        <span style={{ opacity: 0.7, marginLeft: "0.25em" }}>
+        <span className="opacity-70">
           ({formatHint})
         </span>
       )}

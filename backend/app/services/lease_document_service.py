@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
-from app.repositories.person_repo import PersonRepository
+from app.repositories.person_repo import PersonRepository, person_addressee
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.unit_repo import UnitRepository
@@ -146,10 +146,10 @@ class LeaseDocumentService:
         if len(submitted) != len(body.readings) or not set(submitted) <= {meter.id for meter in meters}:
             raise HTTPException(422, 'Bitte jeden Zähler der Einheit genau einmal ablesen.')
         values = {reading.meter_id: reading.value for reading in body.readings}
-        rows = []
+        recorded = {}
         service = MeterReadingService(self.db, self.auth)
         reading_repo = MeterReadingRepository(self.db, self.org)
-        for meter in sorted(meters, key=lambda m: m.id):
+        for meter in sorted(meters, key=lambda m: m.id):  # the meters are locked in id order
             await repo.get_by_id_for_update(meter.id)
             preceding = await reading_repo.preceding_reading(meter.id, body.date)
             if meter.id in values:
@@ -161,8 +161,9 @@ class LeaseDocumentService:
                 reading = reading_out(preceding)
             else:
                 raise HTTPException(422, 'Bitte jeden Zähler ohne vorhandene Ablesung zur Übergabe ablesen.')
-            rows.append({'meter_id': str(meter.id), 'reading_id': reading['id'], 'number': meter.meter_number,
-                         'type': meter.meter_type, 'value': reading['value']})
+            recorded[meter.id] = {'meter_id': str(meter.id), 'reading_id': reading['id'], 'number': meter.meter_number,
+                                  'type': meter.meter_type, 'value': reading['value']}
+        rows = [recorded[meter.id] for meter in meters]  # the protocol lists them by number, as `meters` comes
         variables = {'protokoll.art': body.type, 'datum': body.date.strftime('%d.%m.%Y'),
             'objekt.name': prop.name, 'objekt.adresse': f'{prop.street}\n{prop.zip_code} {prop.city}',
             'einheit.nummer': unit.number, 'protokoll.parteien': body.parties,
@@ -171,7 +172,7 @@ class LeaseDocumentService:
         subject = replace_tokens('Übergabeprotokoll · {{protokoll.art}} · Einheit {{einheit.nummer}}', variables)
         rendered = replace_tokens(HANDOVER_TEMPLATE, variables)
         meter_rows = [(r['number'], r['type'], f"{Decimal(r['value']):,.4f}".replace(',', '_').replace('.', ',').replace('_', '.')) for r in rows]
-        pdf = render_letter(person.company_name or f'{person.first_name} {person.last_name}'.strip(),
+        pdf = render_letter(person_addressee(person),
             f'{person.street}\n{person.zip_code} {person.city}'.strip(), subject, rendered, body.date, meter_rows)
         payload = {'format': LETTER_PAYLOAD_FORMAT, 'document_type': 'handover', 'input': body.model_dump(mode='json'), 'meters': rows, 'text': rendered}
         return await self.letters.save_original(template_id=None, lease=lease, person=person, prop=prop,

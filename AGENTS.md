@@ -59,6 +59,13 @@ enforcement; every baseline and safety rule here stays in force.
 - The merge is a merge commit, never squash; the merging session writes the merge comment:
   reviewed SHA, gates run on that SHA with results, user check outcome, what was recorded where
   (lines appended, issues filed).
+- Reproduce a defect before naming its cause. Run the smallest command, test or request that
+  shows the problem. Begin "Why it happens" with `Reproduced: <what ran> → <what it showed>`
+  or `Not reproduced: <reason>`. Mark any unconfirmed cause as assumed. Repeat the reproduction
+  in the issue worktree and correct a mismatched diagnosis in the issue before writing tests.
+- For a new capability, start "Proposed change" with the mechanism to reuse, the affected routes,
+  commands or screens and what already works. Check each file reference against `main`. If the
+  code already provides the whole capability, do not open an issue.
 - Cut before coding: an issue that touches more than one domain mechanism (for example a ledger
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
@@ -81,7 +88,9 @@ enforcement; every baseline and safety rule here stays in force.
   changed lines including their tests; it needs no migration and no new route, field, parameter or
   configuration key; it changes no existing route, API contract or visible behaviour beyond the
   defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
-  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  permissions, auth, backup and restore, security, audit rules or paid external calls including
+  AI pipeline cost). Blocker categories are excluded. After the scope freeze, record all incidental
+  findings. List each earlier fix under "Fixed in passing" in the PR body. When
   in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
   own by default. A finding is what a review or an acceptance run saw and the session confirmed
   against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
@@ -115,13 +124,16 @@ enforcement; every baseline and safety rule here stays in force.
   changes no code.
 - A class is closed only with a guard (test, lint rule or check) that fails when it reappears; a
   bundle's acceptance names the guard or says why none is possible.
-- Pick work by tier and order, not by issue number: labels `tier:1` (launch blocker), `tier:2`
-  (before launch), `tier:3` (after launch).
+- Pick work by outcome in `docs/roadmap.md`. Respect dependencies, items that ship together
+  and holds under "Outcomes". Within that order use `tier:1` (launch blocker), `tier:2`
+  (before launch) and `tier:3` (after launch), then roadmap order. Bundles qualify like other
+  issues. Skip the inbox and issues without a tier.
 - Before a question goes to the owner, read the recorded decisions (issue comments starting
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A session pushes only the branch of the PR it owns and merges only that PR: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
-  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
+  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Delegated Codex workers and
+  subagents never push or merge.
   In the default chain the issue session opens the PR and hands it to a fresh maintainer session,
   which owns review, fixes and merge from then on; the issue session never reviews or merges its
   own. Never push to `main`.
@@ -143,6 +155,11 @@ enforcement; every baseline and safety rule here stays in force.
   hash or audit files, do not build sequential repair or review chains that pass such files
   along, and write no new plan, log or status documents; decisions go into the issue, the PR
   description, or an ADR under `docs/adr/` when they bind future work.
+
+- Kit sessions run a local retrospective at PR handoff, review completion or exit. Kit stores
+  sanitized observations and improvement issues outside this repository. Only explicit owner
+  opt-in for the chain permits preparing one Kit fix in a disposable clone. Run regression checks,
+  obtain an independent review and stop for approval without opening a tracker issue.
 
 ## Worktrees and cleanup
 
@@ -229,22 +246,28 @@ Report cleanup in one line in the status/report, never in a repository file.
 | `make lint` | ruff (backend), eslint and `tsc -b` (frontend) |
 | `make test` | agent rules, installer contracts, backend pytest (with BDD), frontend vitest and typecheck |
 | `make test-agent-rules` | paired rule parity, `CLAUDE.md` symlink and Codex hook contracts (no DB) |
+| `make test-clock TEST_DAY=<YYYY-MM-DD>` | the backend test files whose tests name a year, on that day: moves the clocks of Python and of the test database (`backend/tests/shifted_clock.py`); CI runs them one and two years ahead |
 | `make test-bdd` | API scenarios in `features/` |
 | `make test-browser` | headless `@browser` scenarios; owns the shared DB lock and local stack |
 | `make docs-check` | relative links in all Markdown outside `docs/archive/` |
 | `make test-record-finding` | record-finding script contracts (stdlib only; GitHub is faked, no DB) |
 | `make test-review-worktree` | review-worktree script contracts (stdlib only; `gh`, `uv` and `lsof` are faked, git runs on sandbox repositories, no DB) |
+| `make test-ci-plan` | CI plan contracts of `scripts/ci_plan.py`: when a run executes everything, when a push to `main` reuses a proven full run, what counts as proof, the triggers, job wiring, shard matrices and test commands of the workflow, and that every job reading a deploy secret is bound to the environment `deploy` and to the owner (stdlib only; `gh` is faked, git runs on sandbox repositories, no DB) |
 | `make test-acceptance-handoff` | page-script contracts of `scripts/acceptance/handoff-export-archive.js`: its refusals and a capture → deliver round trip on a fake IndexedDB, URL, DOM and `DataTransfer` (node, no browser, no DB) |
-| `make review-worktree PR=<n>` | first step of a fresh review: detached `../verwalino-review-<n>` on the head of open PR `<n>` with the locked backend environment installed; prints the directory and the line that loads the test environment; refuses an existing directory, a PR that is not open and a PR from a fork; takes no DB lock and runs no tests |
+| `make review-worktree PR=<n>` | first step of a fresh review: detached `../verwalino-review-<n>` on the checked head commit of open PR `<n>` with the locked backend environment installed; prints the directory and the line that loads the test environment; refuses an existing directory and a PR that is not open; installs only for a PR from a branch of this repository that the repository owner opened, and only when GitHub's list of pushes to that branch is a gapless chain from the creation of the branch to the checked head and names only the owner; the list says who moved the branch, not whose commits a move carries; it trusts GitHub's list as far as the chain shows and does not cover someone who controls the owner's account or token; takes no DB lock and runs no tests |
 | `make review-worktree-remove PR=<n>` | last step of a fresh review: removes that worktree when its tree is clean and no process uses it, otherwise says what keeps it |
 | `scripts/acceptance/handoff-export-archive.js` | page script for a blind acceptance of an organization export or import change: `capture("<key>")` before „Daten exportieren“, `stored("<key>")` to check, `deliver("<key>")` on the target's users page before „Daten importieren“; the launching session puts the calls into the tester's brief ([how](docs/acceptance/README.md#handing-an-export-archive-to-the-import-form)) |
 | `make hooks` | enables `.githooks/pre-commit` (ruff and eslint on staged code, docs link check) |
-| `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` | the merge of a reviewed PR: needs the maintainer lock `/tmp/verwalino-maintainer.lock` held by its caller, takes the merge lock itself, merges `main` into the branch, waits for CI on that commit, posts the note, merges with a merge commit, ticks the issue's boxes, removes its worktree; contract test in `make test-installer` |
+| `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` | the merge of a reviewed PR: needs the maintainer lock `/tmp/verwalino-maintainer.lock` held by its caller, takes the merge lock itself, merges `main` into the branch, waits for CI on that commit and accepts it only with a successful job `Full run`, posts the note, merges with a merge commit, ticks the issue's boxes, removes its worktree; contract test in `make test-installer` |
 | `python -m tests.offline_invoice_processing <form>` (from `backend/`, test database settings sourced) | the invoice path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures`, `stub start` / `stub stop`, `process --organization <name> [--fail-extraction]`, `discard`; called by the session that launches the acceptance of an invoice change, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 | `python -m tests.offline_inbox_processing <form>` (from `backend/`, test database settings sourced) | the inbox path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures` (the samples and the page script that hands them to `/posteingang`), `stub start` / `stub stop`, `local --organization <name>`, `process --organization <name> [--fail-extraction]`, `status --organization <name>`, `discard`; called by the session that launches the acceptance of a change to `/posteingang` or the intake workers, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 
-CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. A red job is fixed, not
-skipped. Do not bypass the hook to land code.
+CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. The backend suite and the
+browser scenarios each run as eight shards behind one result job; `Backend checks` fails when a test
+or scenario is in no shard or in two. The job `Plan` picks the mode and gives the reason in the job
+summary: `full` on every PR, whatever it changes; `reuse` only on a push to `main` whose exact tree
+already passed a full run on its PR (the heavy jobs are skipped, frontend and docs still run). A red
+job is fixed, not skipped. Do not bypass the hook to land code.
 
 Update docs in the same PR under the [documentation contract](.claude/rules/docs.md); a change to the
 look or copy of the frontend updates [DESIGN.md](DESIGN.md).
@@ -279,8 +302,10 @@ Codex hook) is subject matter, not attribution.
 
 ## Context economy
 
-One issue per session, cut to fit a 64k context. Read only the files the issue names; read large
-files with `rg -n` and line ranges.
+Keep each issue small enough for a 64k context. Read only the files the issue names, using
+`rg -n` and line ranges for large files. An issue session handles one issue. An outcome session
+coordinates one outcome from `docs/roadmap.md` and assigns each build, review round and
+acceptance run to a fresh subagent.
 
 A session has exactly one task. The issue session owns its issue up to an open pull request and
 stops writing when it hands that PR to a fresh maintainer session. That session owns review and
@@ -290,7 +315,14 @@ for a PR no session owns continues the chain the same way. The chain goes on pas
 that ended blocked or unmerged, and ends only when no issue is left to pick, the picker's data is
 incomplete or another chain is running. The project's handover setting changes this: `after PR`
 lets the issue session start its successor as soon as its PR is open and merge its own, `none`
-starts no successor. The next issue gets a new session with an empty context, never the same chat
+starts no successor.
+
+When a successor is due, Codex starts it directly. In the Claude desktop app, a session started
+by another session can launch a successor only on the owner's turn. Avoid session cards because
+they cannot detach and keep waking the proposer. End the report with one question, "Start the
+session for issue #<n>?" or "Start the maintainer session for PR <PR_NO>?" and launch on yes.
+
+The next issue gets a new session with an empty context, never the same chat
 and never a fork of it: every further task in the same chat pays for the whole previous history on
 every step. The session that owns the open PR stays with it until it is merged or a fixed exit
 applies. It never waits for the owner; a PR that needs the owner is left with a "Not merged"
@@ -312,7 +344,7 @@ runs, often hours: neither has an age after which it is a crash remnant. Only th
 the instance ends it, with `scripts/acceptance-env.sh stop` (non-zero when there is no lock to act on);
 another session never removes either lock and reports a lock whose app is gone to the owner. All
 sessions of a project run on one machine, because these locks and the worktree claims only work there. A maintainer session's
-review worktree is detached on `origin/<branch>`, because the issue worktree holds the branch.
+review worktree is detached on the checked head commit of the PR, because the issue worktree holds the branch.
 
 ## Databases and containers
 
