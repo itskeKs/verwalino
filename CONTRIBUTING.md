@@ -255,27 +255,41 @@ whole merge under the lock. `<sha>` is the full id of the commit the last review
 file holds the merge comment (reviewed SHA, gates run on that SHA with results, user check outcome,
 follow-up issues) and is posted as written. The caller holds the maintainer lock
 `/tmp/verwalino-maintainer.lock` (a directory whose `info` names a PR number and a time); the script
-neither takes nor releases it. In order, the script
+neither takes nor releases it. Run it from a checkout of `main`: the copy in a checkout of the PR is the
+PR's. It refuses the worktree that has the PR's branch checked out, but does not recognize a detached
+checkout of the PR, such as a review worktree.
+
+The script takes no commit from a local ref: a tag can shadow a short name, and on a file system that
+ignores case (macOS) a remote branch `Main` is the same file as `main`. It asks GitHub for the tip of a
+branch by the exact name of its ref, fetches that commit by its id and uses ids from there on. The limit:
+it trusts what GitHub answers for the tips of `main` and of the PR. In order, the script
 
 1. takes the merge lock `/tmp/hausverwaltung-merge.lock` (`info`: PR number and time), waiting while
    another merge holds it, for at most 155 minutes; it releases only what it took, on failure and on
    interrupt too, and removes no crash remnant: a lock still held when the wait ends is reported with
    its `info`;
-2. checks that the PR is open and based on `main`, that its head is the reviewed commit (or that commit
-   plus merges of `main`, which an earlier run left) and that no other open PR is based on its branch:
-   deleting the branch at the merge would close that PR, so the script names it and stops; retarget
-   it first (`gh pr edit <number> --base main`);
-3. merges `origin/main` into the branch in a temporary detached worktree under `/tmp`, stops on a
-   conflict, and pushes the branch when that produced a commit (the only push, never to `main`);
+2. checks that the PR is open and based on `main`, that its head is the reviewed commit and that no
+   other open PR is based on its branch: deleting the branch at the merge would close that PR, so the
+   script names it and stops; retarget it first (`gh pr edit <number> --base main`). Anybody with the
+   write role can push to the branch, so a commit above the reviewed one is named and refused; review the
+   new head then. The one exception is the merge of `main` that an interrupted run left: a merge commit
+   with two parents, the first one the reviewed commit or another such merge, the second one on `main`,
+   exactly the tree that git gives when it merges the two again without a conflict, and exactly the
+   message the script writes (`Merge remote-tracking branch 'origin/main' into <branch>`);
+3. merges the tip of `main` that GitHub named into the branch in a temporary detached worktree under
+   `/tmp`, with git hooks off as in all its git commands, stops on a conflict, and pushes the branch when
+   that produced a commit (the only push, never to `main`);
 4. waits for CI on exactly that commit, in one bounded wait of 45 minutes: every check concluded
    success or skipped, and the job `Full run` of `Tests on PR` concluded success; a failed or neutral
    check, a skipped `Full run` (close and reopen the PR for a fresh run), a moved head or the end of
    the wait stops it;
 5. posts the note file as a comment (a rerun after a refused merge posts it again);
-6. merges with a merge commit pinned to that commit (`gh pr merge --merge --admin --delete-branch
-   --match-head-commit`; never squash or rebase; `--admin` is what lets the repository owner pass the ruleset
-   that reserves `main` for the owner, and the required status checks bind administrators too), verifies state `MERGED` and the
-   merge commit on `origin/main`, and prints the merge commit;
+6. reads the base of the PR again and stops when it is no longer `main`, merges with a merge commit pinned
+   to that commit (`gh pr merge --merge --admin --delete-branch --match-head-commit`; never squash or
+   rebase; `--admin` is what lets the repository owner pass the ruleset that reserves `main` for the owner,
+   and the required status checks bind administrators too), verifies state `MERGED`, prints the merge
+   commit, and asks GitHub again for the tip of `main`: when that tip does not contain the merge commit, or
+   cannot be read or fetched on two tries, it says so and skips steps 7 and 8;
 7. ticks the boxes of the `## Acceptance` section of the issues the PR closes (`Closes #N` means every
    box is done; with a box that has no proof, do not merge with `Closes`) and closes those that are
    still open;
@@ -284,7 +298,7 @@ neither takes nor releases it. In order, the script
    working directory in it; otherwise it says what it kept;
 9. releases the merge lock.
 
-A refusal before step 6 leaves nothing merged, no lock and no temporary worktree behind. After the
+A refusal before the merge in step 6 leaves nothing merged, no lock and no temporary worktree behind. After the
 merge nothing is undone: what could not be finished is named and the exit status is 1.
 
 ## Pull requests
